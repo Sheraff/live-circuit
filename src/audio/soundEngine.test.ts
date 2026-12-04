@@ -1,0 +1,1155 @@
+import { describe, expect, it, vi } from "vitest";
+import { STAGGER_RIVAL_START, STAGGER_SHIFT_AT, SoundEngine, fillRoomImpulse, soundEngine } from "./soundEngine";
+
+interface ParamCall {
+  method:
+    | "setValueAtTime"
+    | "linearRampToValueAtTime"
+    | "exponentialRampToValueAtTime"
+    | "cancelScheduledValues";
+  value?: number;
+  time: number;
+}
+
+class MockAudioParam {
+  value = 0;
+  readonly calls: ParamCall[] = [];
+
+  setValueAtTime(value: number, time: number): this {
+    if (!Number.isFinite(value) || !Number.isFinite(time)) throw new Error("non-finite param");
+    this.value = value;
+    this.calls.push({ method: "setValueAtTime", value, time });
+    return this;
+  }
+
+  linearRampToValueAtTime(value: number, time: number): this {
+    if (!Number.isFinite(value) || !Number.isFinite(time)) throw new Error("non-finite param");
+    this.value = value;
+    this.calls.push({ method: "linearRampToValueAtTime", value, time });
+    return this;
+  }
+
+  exponentialRampToValueAtTime(value: number, time: number): this {
+    if (!(value > 0)) {
+      throw new Error("exponentialRampToValueAtTime requires positive target value");
+    }
+    this.value = value;
+    this.calls.push({ method: "exponentialRampToValueAtTime", value, time });
+    return this;
+  }
+
+  cancelScheduledValues(time: number): this {
+    this.calls.push({ method: "cancelScheduledValues", time });
+    return this;
+  }
+}
+
+class MockNode {
+  readonly connections: unknown[] = [];
+  disconnected = false;
+  connect(dest: unknown): unknown {
+    this.connections.push(dest);
+    return dest;
+  }
+  disconnect(): void {
+    this.disconnected = true;
+  }
+}
+
+class MockGainNode extends MockNode {
+  readonly gain = new MockAudioParam();
+}
+
+class MockBiquadFilterNode extends MockNode {
+  type: BiquadFilterType = "lowpass";
+  readonly frequency = new MockAudioParam();
+  readonly Q = new MockAudioParam();
+  readonly gain = new MockAudioParam();
+}
+
+class MockDynamicsCompressorNode extends MockNode {
+  readonly threshold = new MockAudioParam();
+  readonly knee = new MockAudioParam();
+  readonly ratio = new MockAudioParam();
+  readonly attack = new MockAudioParam();
+  readonly release = new MockAudioParam();
+}
+
+class MockConvolverNode extends MockNode {
+  buffer: MockAudioBuffer | null = null;
+  normalize = false;
+}
+
+class MockStereoPannerNode extends MockNode {
+  readonly pan = new MockAudioParam();
+}
+
+class MockScheduledSource extends MockNode {
+  startedAt: number | null = null;
+  stoppedAt: number | null = null;
+  onended: (() => void) | null = null;
+
+  start(when = 0): void {
+    this.startedAt = when;
+  }
+
+  stop(when = 0): void {
+    this.stoppedAt = when;
+  }
+}
+
+class MockOscillatorNode extends MockScheduledSource {
+  type: OscillatorType = "sine";
+  readonly frequency = new MockAudioParam();
+  readonly detune = new MockAudioParam();
+}
+
+class MockBufferSourceNode extends MockScheduledSource {
+  buffer: MockAudioBuffer | null = null;
+  startOffset: number | null = null;
+
+  override start(when = 0, offset = 0): void {
+    this.startedAt = when;
+    this.startOffset = offset;
+  }
+}
+
+class MockAudioBuffer {
+  readonly length: number;
+  readonly sampleRate: number;
+  readonly numberOfChannels: number;
+  readonly duration: number;
+  private readonly channelData: Float32Array[];
+
+  constructor(channels: number, length: number, sampleRate: number) {
+    this.numberOfChannels = channels;
+    this.length = length;
+    this.sampleRate = sampleRate;
+    this.duration = length / sampleRate;
+    this.channelData = Array.from({ length: channels }, () => new Float32Array(length));
+  }
+
+  getChannelData(channel: number): Float32Array {
+    return this.channelData[channel];
+  }
+}
+
+interface MockFeatures {
+  convolver?: boolean;
+  panner?: boolean;
+}
+
+class MockAudioContext {
+  currentTime = 10.0;
+  sampleRate = 48000;
+  state: AudioContextState = "suspended";
+  readonly destination = { kind: "destination" };
+
+  readonly oscillators: MockOscillatorNode[] = [];
+  readonly bufferSources: MockBufferSourceNode[] = [];
+  readonly gains: MockGainNode[] = [];
+  readonly filters: MockBiquadFilterNode[] = [];
+  readonly compressors: MockDynamicsCompressorNode[] = [];
+  readonly convolvers: MockConvolverNode[] = [];
+  readonly panners: MockStereoPannerNode[] = [];
+  readonly buffers: MockAudioBuffer[] = [];
+
+  readonly resume = vi.fn(async () => {
+    this.state = "running";
+  });
+  readonly close = vi.fn(async () => {
+    this.state = "closed";
+  });
+
+  createConvolver?: () => MockConvolverNode;
+  createStereoPanner?: () => MockStereoPannerNode;
+
+  constructor(features: MockFeatures = {}) {
+    if (features.convolver !== false) {
+      this.createConvolver = () => {
+        const node = new MockConvolverNode();
+        this.convolvers.push(node);
+        return node;
+      };
+    }
+    if (features.panner !== false) {
+      this.createStereoPanner = () => {
+        const node = new MockStereoPannerNode();
+        this.panners.push(node);
+        return node;
+      };
+    }
+  }
+
+  createOscillator(): MockOscillatorNode {
+    const node = new MockOscillatorNode();
+    this.oscillators.push(node);
+    return node;
+  }
+
+  createGain(): MockGainNode {
+    const node = new MockGainNode();
+    this.gains.push(node);
+    return node;
+  }
+
+  createBiquadFilter(): MockBiquadFilterNode {
+    const node = new MockBiquadFilterNode();
+    this.filters.push(node);
+    return node;
+  }
+
+  createDynamicsCompressor(): MockDynamicsCompressorNode {
+    const node = new MockDynamicsCompressorNode();
+    this.compressors.push(node);
+    return node;
+  }
+
+  createBuffer(channels: number, length: number, sampleRate: number): MockAudioBuffer {
+    const buf = new MockAudioBuffer(channels, length, sampleRate);
+    this.buffers.push(buf);
+    return buf;
+  }
+
+  createBufferSource(): MockBufferSourceNode {
+    const node = new MockBufferSourceNode();
+    this.bufferSources.push(node);
+    return node;
+  }
+}
+
+function createHarness(
+  options: {
+    muted?: boolean;
+    volume?: number;
+    hoverThrottleMs?: number;
+    random?: () => number;
+    features?: MockFeatures;
+  } = {},
+) {
+  let clockMs = 1000;
+  let mockCtx: MockAudioContext | null = null;
+  const { features, ...engineOptions } = options;
+  const createContext = vi.fn(() => {
+    mockCtx = new MockAudioContext(features);
+    return mockCtx as unknown as AudioContext;
+  });
+
+  const engine = new SoundEngine({
+    random: () => 0.5,
+    ...engineOptions,
+    createContext,
+    now: () => clockMs,
+  });
+
+  return {
+    engine,
+    createContext,
+    getCtx: () => mockCtx,
+    advanceClock: (ms: number) => {
+      clockMs += ms;
+    },
+  };
+}
+
+/** Follows the first outgoing connection from `start` until a node with no outputs. */
+function followChain(start: MockNode): unknown[] {
+  const path: unknown[] = [start];
+  let node: unknown = start;
+  for (let i = 0; i < 16 && node instanceof MockNode && node.connections.length > 0; i++) {
+    node = node.connections[0];
+    path.push(node);
+  }
+  return path;
+}
+
+function startFreq(osc: MockOscillatorNode): number {
+  return osc.frequency.calls[0].value!;
+}
+
+function playEveryCue(engine: SoundEngine): void {
+  engine.playPickup();
+  engine.playRotate();
+  engine.playPlace();
+  engine.playMove();
+  engine.playRemove();
+  engine.playUndo();
+  engine.playInvalid();
+  engine.playHover();
+  engine.playTickPulse(0.01);
+  engine.playProduce(0.02);
+  engine.playTransform(4, 0.05);
+  engine.playTransform(64, 0.06);
+  engine.playAccumulateCharge(0.07);
+  engine.playAccumulateRelease(10, 0.1);
+  engine.playShield(6, 0.12);
+  engine.playDamage(8, 2, false, 0.15);
+  engine.playDamage(6, 0, true, 0.17);
+  engine.playDamage(0, 5, true, 0.19);
+  engine.playSlow(true, 0.2);
+  engine.playSlow(false, 0.21);
+  engine.playBlocked(0.215);
+  engine.playOverheat(0.22);
+  engine.playSpill(0.23);
+  engine.playClash(0.24);
+  engine.playEnemyShift(0.25);
+  engine.playAltFlip(0.26);
+  engine.playSplit(0.27);
+  engine.playVictory();
+  engine.playDefeat();
+}
+
+describe("SoundEngine", () => {
+  it("exports a singleton SoundEngine instance with the full cue API", () => {
+    expect(soundEngine).toBeInstanceOf(SoundEngine);
+    expect(typeof soundEngine.playPickup).toBe("function");
+  });
+
+  it("gracefully no-ops when Web Audio API is unavailable (SSR / Node)", () => {
+    const engine = new SoundEngine({ createContext: () => null });
+
+    expect(engine.unlock()).toBe(false);
+    expect(() => {
+      playEveryCue(engine);
+      engine.playCueForEvent({ type: "transform", toValue: 4 });
+      engine.playCueForEvent({ type: "pickup" });
+      engine.playTickBatch([{ type: "produce" }, { type: "damage", hpLoss: 3 }]);
+      engine.setMuted(true);
+      engine.setVolume(0.5);
+      engine.dispose();
+    }).not.toThrow();
+  });
+
+  it("never throws with the real default factory under Node (no global AudioContext)", () => {
+    const engine = new SoundEngine();
+    expect(() => {
+      expect(engine.unlock()).toBe(false);
+      playEveryCue(engine);
+      engine.dispose();
+    }).not.toThrow();
+  });
+
+  it("stays silent (no throw) if the context implementation is broken", () => {
+    const engine = new SoundEngine({
+      createContext: () =>
+        ({
+          currentTime: 0,
+          state: "running",
+          createGain: () => {
+            throw new Error("boom");
+          },
+        }) as unknown as AudioContext,
+    });
+    expect(() => playEveryCue(engine)).not.toThrow();
+    expect(engine.unlock()).toBe(false);
+  });
+
+  it("builds the master bus: dry + room send → master → warm shelf → 15 kHz LP → compressor", () => {
+    const { engine, createContext, getCtx } = createHarness();
+
+    expect(createContext).not.toHaveBeenCalled();
+    engine.playPlace();
+    expect(createContext).toHaveBeenCalledTimes(1);
+
+    const ctx = getCtx()!;
+    expect(ctx.resume).toHaveBeenCalledTimes(1);
+    expect(ctx.compressors).toHaveLength(1);
+    expect(ctx.convolvers).toHaveLength(1);
+
+    const masterGain = ctx.gains[0];
+    const dryBus = ctx.gains[1];
+    expect(dryBus.connections).toContain(masterGain);
+
+    // masterGain → subsonic HP → high-shelf → lowpass 15 kHz → compressor → destination
+    const chain = followChain(masterGain);
+    expect(chain[chain.length - 1]).toBe(ctx.destination);
+    expect(chain[chain.length - 2]).toBe(ctx.compressors[0]);
+    const chainFilters = chain.filter(
+      (n): n is MockBiquadFilterNode => n instanceof MockBiquadFilterNode,
+    );
+    expect(chainFilters.map((f) => f.type)).toEqual(["highpass", "highshelf", "lowpass"]);
+    expect(chainFilters[1].gain.value).toBeLessThan(0);
+    expect(chainFilters[2].frequency.value).toBe(15000);
+
+    // Room: wetIn → tone LP → convolver → return → masterGain
+    const convolver = ctx.convolvers[0];
+    expect(convolver.normalize).toBe(true);
+    expect(convolver.buffer).not.toBeNull();
+    const ret = convolver.connections[0] as MockGainNode;
+    expect(ret.connections).toContain(masterGain);
+
+    // Reuses same AudioContext, cached noise buffer and IR on subsequent cues
+    engine.playRotate();
+    engine.playShield(4);
+    expect(createContext).toHaveBeenCalledTimes(1);
+    expect(ctx.buffers).toHaveLength(2); // room IR + shared noise
+    expect(ctx.convolvers).toHaveLength(1);
+  });
+
+  it("generates a deterministic, decaying, darkening stereo ~0.32 s room impulse", () => {
+    const sr = 48000;
+    const a = new MockAudioBuffer(2, Math.floor(sr * 0.324), sr);
+    const b = new MockAudioBuffer(2, Math.floor(sr * 0.324), sr);
+    fillRoomImpulse(a as unknown as AudioBuffer);
+    fillRoomImpulse(b as unknown as AudioBuffer);
+
+    const left = a.getChannelData(0);
+    const right = a.getChannelData(1);
+    expect(Array.from(left)).toEqual(Array.from(b.getChannelData(0)));
+    expect(Array.from(left)).not.toEqual(Array.from(right)); // decorrelated stereo
+    expect(left.every((v) => Number.isFinite(v))).toBe(true);
+
+    const energy = (data: Float32Array, from: number, to: number) => {
+      let sum = 0;
+      for (let i = from; i < to; i++) sum += data[i] * data[i];
+      return sum;
+    };
+    const tenth = Math.floor(left.length / 10);
+    const head = energy(left, 0, tenth);
+    const tail = energy(left, left.length - tenth, left.length);
+    expect(head).toBeGreaterThan(0);
+    expect(tail).toBeLessThan(head * 0.001); // ~−60 dB by the end of the room
+  });
+
+  it("degrades to a dry-only bus when ConvolverNode / StereoPanner are unavailable", () => {
+    const { engine, getCtx } = createHarness({ features: { convolver: false, panner: false } });
+
+    expect(() => playEveryCue(engine)).not.toThrow();
+    const ctx = getCtx()!;
+    expect(ctx.convolvers).toHaveLength(0);
+    expect(ctx.panners).toHaveLength(0);
+    expect(ctx.buffers).toHaveLength(1); // noise only, no IR
+    expect(ctx.oscillators.length).toBeGreaterThan(40);
+    const masterGain = ctx.gains[0];
+    expect(followChain(masterGain).pop()).toBe(ctx.destination);
+  });
+
+  it("keeps mechanical clicks nearly dry and gives harmonic cues lush room air", () => {
+    const { engine, getCtx } = createHarness();
+    engine.unlock();
+    const ctx = getCtx()!;
+    const convolver = ctx.convolvers[0];
+    const wetIn = ctx.gains.find((g) =>
+      g.connections.some(
+        (c) => c instanceof MockBiquadFilterNode && c.connections.includes(convolver),
+      ),
+    )!;
+    expect(wetIn).toBeDefined();
+
+    const sendLevelsFor = (play: () => void): number[] => {
+      const before = ctx.gains.length;
+      play();
+      return ctx.gains
+        .slice(before)
+        .filter((g) => g.connections.includes(wetIn))
+        .map((g) => g.gain.calls[0].value!);
+    };
+
+    const rotateSends = sendLevelsFor(() => engine.playRotate());
+    expect(rotateSends.length).toBeGreaterThan(0);
+    expect(Math.max(...rotateSends)).toBeLessThanOrEqual(0.06);
+
+    for (const play of [
+      () => engine.playShield(6),
+      () => engine.playSlow(true),
+      () => engine.playVictory(),
+      () => engine.playProduce(),
+    ]) {
+      const sends = sendLevelsFor(play);
+      expect(Math.max(...sends)).toBeGreaterThanOrEqual(0.28);
+      expect(Math.max(...sends)).toBeLessThanOrEqual(0.38);
+    }
+
+    // Hover is fully dry
+    expect(sendLevelsFor(() => engine.playHover())).toHaveLength(0);
+  });
+
+  it("applies subtle ±3–4 % organic micro-variation to repeated mechanical clicks", () => {
+    const values = [0, 1, 1, 0, 0.5, 0.5];
+    let i = 0;
+    const { engine, getCtx } = createHarness({ random: () => values[i++ % values.length] });
+
+    engine.playRotate(); // pitch jitter = random()[0], cutoff jitter = random()[1]
+    const ctx = getCtx()!;
+    const first = startFreq(ctx.oscillators[0]);
+    const firstCutoff = ctx.filters.find((f) => f.type === "highpass" && f.frequency.value > 3000)!;
+
+    engine.playRotate();
+    const second = startFreq(ctx.oscillators[1]);
+
+    expect(first).not.toBe(second);
+    for (const f of [first, second]) {
+      expect(f / 240).toBeGreaterThanOrEqual(0.96);
+      expect(f / 240).toBeLessThanOrEqual(1.04);
+    }
+    expect(firstCutoff.frequency.calls[0].value! / 3200).toBeGreaterThanOrEqual(0.96);
+    expect(firstCutoff.frequency.calls[0].value! / 3200).toBeLessThanOrEqual(1.04);
+  });
+
+  it("voices rotate as a two-layer shutter/detent: 6 ms HP impulse, then a 14 ms-late 240→110 Hz body", () => {
+    const { engine, getCtx } = createHarness();
+    engine.playRotate();
+    const ctx = getCtx()!;
+    const t0 = ctx.currentTime;
+
+    const impulse = ctx.bufferSources[0];
+    expect(impulse.startedAt).toBeCloseTo(t0);
+    expect(impulse.stoppedAt! - impulse.startedAt!).toBeLessThan(0.03);
+    expect(ctx.filters.some((f) => f.type === "highpass" && f.frequency.calls[0]?.value === 3200)).toBe(true);
+
+    const body = ctx.oscillators[0];
+    expect(body.startedAt).toBeCloseTo(t0 + 0.014);
+    expect(startFreq(body)).toBeCloseTo(240);
+    const drop = body.frequency.calls.find((c) => c.method === "exponentialRampToValueAtTime")!;
+    expect(drop.value).toBeCloseTo(110);
+  });
+
+  it("voices pickup as a 1.8 kHz snap over a rising 260→340 Hz body tap", () => {
+    const { engine, getCtx } = createHarness();
+    engine.playPickup();
+    const ctx = getCtx()!;
+
+    expect(ctx.filters.some((f) => f.type === "bandpass" && f.frequency.calls[0]?.value === 1800)).toBe(true);
+    const body = ctx.oscillators[0];
+    expect(startFreq(body)).toBeCloseTo(260);
+    const lift = body.frequency.calls.find((c) => c.method === "exponentialRampToValueAtTime")!;
+    expect(lift.value).toBeCloseTo(340);
+  });
+
+  it("voices place as a heavy 150→58 Hz thock with a 2.4 kHz contact click and sparkle", () => {
+    const { engine, getCtx } = createHarness();
+    engine.playPlace();
+    const ctx = getCtx()!;
+
+    expect(ctx.filters.some((f) => f.type === "bandpass" && f.frequency.calls[0]?.value === 2400)).toBe(true);
+    const sub = ctx.oscillators.find((o) => Math.abs(startFreq(o) - 150) < 0.01)!;
+    expect(sub).toBeDefined();
+    expect(sub.frequency.calls.find((c) => c.method === "exponentialRampToValueAtTime")!.value).toBeCloseTo(58);
+    expect(Math.max(...ctx.oscillators.map(startFreq))).toBeGreaterThan(1500); // sparkle
+  });
+
+  it("throttles playHover (65 ms default) and keeps it whisper-quiet", () => {
+    const { engine, getCtx, advanceClock } = createHarness({});
+
+    engine.playHover();
+    const ctx = getCtx()!;
+    expect(ctx.oscillators).toHaveLength(1);
+    expect(ctx.bufferSources).toHaveLength(1);
+
+    // Every voice peak in the hover cue stays at or below 0.04
+    const peaks = ctx.gains
+      .slice(2)
+      .flatMap((g) => g.gain.calls.filter((c) => c.method === "linearRampToValueAtTime"))
+      .map((c) => c.value!);
+    expect(Math.max(...peaks)).toBeLessThanOrEqual(0.04);
+
+    advanceClock(30);
+    engine.playHover();
+    advanceClock(30);
+    engine.playHover();
+    expect(ctx.oscillators).toHaveLength(1);
+
+    advanceClock(6);
+    engine.playHover();
+    expect(ctx.oscillators).toHaveLength(2);
+    expect(ctx.bufferSources).toHaveLength(2);
+  });
+
+  it("manages mute and volume state cleanly and suppresses voices when muted or silent", () => {
+    const { engine, createContext, getCtx } = createHarness({ volume: 0.8 });
+
+    expect(engine.isMuted()).toBe(false);
+    expect(engine.getVolume()).toBeCloseTo(0.8);
+
+    engine.setVolume(1.7);
+    expect(engine.getVolume()).toBe(1);
+    engine.setVolume(-0.4);
+    expect(engine.getVolume()).toBe(0);
+    engine.setVolume(Number.NaN);
+    expect(engine.getVolume()).toBe(0);
+
+    engine.playPlace();
+    expect(createContext).not.toHaveBeenCalled();
+
+    engine.setVolume(0.6);
+    expect(engine.toggleMute()).toBe(true);
+    engine.playPlace();
+    engine.playPickup();
+    expect(createContext).not.toHaveBeenCalled();
+
+    expect(engine.toggleMute()).toBe(false);
+    engine.playPlace();
+    const ctx = getCtx()!;
+    const masterGain = ctx.gains[0];
+    expect(masterGain.gain.value).toBeCloseTo(0.6);
+
+    const oscBeforeMute = ctx.oscillators.length;
+    engine.setMuted(true);
+    // De-clicked ramp to silence
+    const last = masterGain.gain.calls[masterGain.gain.calls.length - 1];
+    expect(last.method).toBe("linearRampToValueAtTime");
+    expect(last.value).toBe(0);
+    expect(masterGain.gain.value).toBe(0);
+    engine.playDamage(5, 0, true);
+    engine.playTickBatch([{ type: "produce" }]);
+    expect(ctx.oscillators.length).toBe(oscBeforeMute);
+  });
+
+  it("synthesizes every cue with valid scheduling, positive ramps and offsetSec support", () => {
+    const { engine, getCtx } = createHarness();
+    playEveryCue(engine);
+
+    const ctx = getCtx()!;
+    expect(ctx.oscillators.length).toBeGreaterThan(60);
+    expect(ctx.bufferSources.length).toBeGreaterThan(25);
+    expect(ctx.panners.length).toBeGreaterThan(0);
+
+    for (const osc of [...ctx.oscillators, ...ctx.bufferSources]) {
+      expect(osc.startedAt).not.toBeNull();
+      expect(osc.stoppedAt).not.toBeNull();
+      expect(osc.startedAt!).toBeGreaterThanOrEqual(ctx.currentTime);
+      expect(osc.stoppedAt!).toBeGreaterThan(osc.startedAt!);
+    }
+    // Every voice owns a cleanup hook (FM bells hang it on their carrier only)
+    const withCleanup = ctx.oscillators.filter((o) => typeof o.onended === "function");
+    expect(withCleanup.length).toBeGreaterThan(ctx.oscillators.length / 2);
+    for (const src of ctx.bufferSources) {
+      expect(typeof src.onended).toBe("function");
+      expect(src.buffer).not.toBeNull();
+      expect(src.startOffset!).toBeGreaterThanOrEqual(0);
+      expect(src.startOffset! + (src.stoppedAt! - src.startedAt!)).toBeLessThanOrEqual(src.buffer!.duration);
+    }
+
+    // Finished voices release their private nodes
+    const osc = ctx.oscillators[0];
+    osc.onended!();
+    expect(osc.disconnected).toBe(true);
+  });
+
+  it("climbs a bright musical ladder with toValue and gets richer, capped at G6", () => {
+    const { engine, getCtx } = createHarness();
+    engine.unlock();
+    const ctx = getCtx()!;
+
+    const probe = (value: number) => {
+      const before = ctx.oscillators.length;
+      engine.playTransform(value, 0);
+      const created = ctx.oscillators.slice(before);
+      return { fundamental: startFreq(created[0]), voices: created.length };
+    };
+
+    const ladder = [2, 4, 8, 16].map(probe);
+    for (let i = 1; i < ladder.length; i++) {
+      expect(ladder[i].fundamental).toBeGreaterThan(ladder[i - 1].fundamental);
+    }
+    expect(ladder[0].fundamental).toBeCloseTo(659.25); // E5
+    expect(ladder[3].fundamental).toBeCloseTo(1318.51); // E6
+    expect(ladder[3].voices).toBeGreaterThan(ladder[0].voices); // fifth sparkle at high tiers
+
+    const high = probe(64);
+    const extreme = probe(99999);
+    const junk = probe(Number.NaN);
+    expect(extreme.fundamental).toBe(high.fundamental);
+    expect(extreme.fundamental).toBeLessThanOrEqual(1600);
+    expect(junk.fundamental).toBeCloseTo(523.25);
+  });
+
+  it("schedules distinct timbres for fully blocked vs partial vs player hit vs rival hit damage", () => {
+    const { engine, getCtx } = createHarness();
+    engine.unlock();
+    const ctx = getCtx()!;
+    const created = (play: () => void) => {
+      const before = ctx.oscillators.length;
+      play();
+      return ctx.oscillators.slice(before);
+    };
+
+    // Fully blocked → metallic ricochet ping, no 808 sub
+    const blocked = created(() => engine.playDamage(0, 5, false, 0));
+    expect(Math.max(...blocked.map(startFreq))).toBeGreaterThan(1500);
+    expect(blocked.some((o) => startFreq(o) === 130)).toBe(false);
+
+    // Rival hit → 130 Hz sub dropping toward ~38 Hz, deeper for bigger hits
+    const small = created(() => engine.playDamage(1, 0, false, 0.1));
+    const big = created(() => engine.playDamage(30, 0, false, 0.2));
+    expect(startFreq(small[0])).toBe(130);
+    const dropOf = (o: MockOscillatorNode) =>
+      o.frequency.calls.find((c) => c.method === "exponentialRampToValueAtTime")!.value!;
+    expect(dropOf(big[0])).toBeLessThan(dropOf(small[0]));
+    expect(dropOf(big[0])).toBeGreaterThanOrEqual(38);
+    expect(dropOf(big[0])).toBeLessThan(42);
+    expect(big[0].stoppedAt! - big[0].startedAt!).toBeGreaterThan(small[0].stoppedAt! - small[0].startedAt!);
+
+    // Player hit → darker sub than rival hit
+    const player = created(() => engine.playDamage(5, 0, true, 0.3));
+    const rival = created(() => engine.playDamage(5, 0, false, 0.4));
+    expect(startFreq(player[0])).toBeLessThan(startFreq(rival[0]));
+
+    // Partial block → deflection ping layered on a tighter punch
+    const partial = created(() => engine.playDamage(5, 3, false, 0.5));
+    expect(partial.some((o) => startFreq(o) > 2000)).toBe(true);
+    expect(partial[0].stoppedAt! - partial[0].startedAt!).toBeLessThan(rival[0].stoppedAt! - rival[0].startedAt!);
+  });
+
+  it("dispatches duck-typed events via playCueForEvent (including pickup)", () => {
+    const { engine, getCtx } = createHarness();
+    const pickupSpy = vi.spyOn(engine, "playPickup");
+
+    expect(engine.playCueForEvent({ type: "orbTransformed", toValue: 6 }, 0.05)).toBe(true);
+    expect(engine.playCueForEvent({ type: "accumulate-release", amount: 12 }, 0.1)).toBe(true);
+    expect(engine.playCueForEvent({ type: "damage", damage: 4, target: "player" }, 0.15)).toBe(true);
+    expect(engine.playCueForEvent({ type: "dragStart" })).toBe(true);
+    expect(engine.playCueForEvent({ type: "pickup" })).toBe(true);
+    expect(engine.playCueForEvent({ type: "unknown_custom_event" })).toBe(false);
+    expect(pickupSpy).toHaveBeenCalledTimes(2);
+
+    const ctx = getCtx()!;
+    // Transform's grace note lands exactly on the requested offset
+    const earliest = Math.min(...ctx.oscillators.slice(0, 6).map((o) => o.startedAt!));
+    expect(earliest).toBeCloseTo(ctx.currentTime + 0.05);
+  });
+
+  it("schedules playTickBatch as a ~320 ms drum-machine phrase and caps dense events", () => {
+    const { engine, getCtx } = createHarness();
+
+    const pulseSpy = vi.spyOn(engine, "playTickPulse");
+    const produceSpy = vi.spyOn(engine, "playProduce");
+    const transformSpy = vi.spyOn(engine, "playTransform");
+    const shieldSpy = vi.spyOn(engine, "playShield");
+    const overheatSpy = vi.spyOn(engine, "playOverheat");
+    const damageSpy = vi.spyOn(engine, "playDamage");
+    const slowSpy = vi.spyOn(engine, "playSlow");
+    const victorySpy = vi.spyOn(engine, "playVictory");
+
+    engine.playTickBatch([
+      ...Array.from({ length: 6 }, () => ({ type: "orb_moved" })),
+      ...Array.from({ length: 5 }, () => ({ type: "produce" })),
+      ...[2, 3, 4, 6, 8, 12].map((toValue) => ({ type: "transform", toValue })),
+      { type: "shield", value: 2 },
+      { type: "shield", value: 9 },
+      { type: "shield", value: 5 },
+      { type: "overheat" },
+      { type: "overheat" },
+      { type: "overheat" },
+      { type: "damage", hpLoss: 2, blocked: 1, isPlayerHit: false },
+      { type: "damage", hpLoss: 3, blocked: 0, isPlayerHit: false },
+      { type: "damage", hpLoss: 4, blocked: 2, isPlayerHit: true },
+      { type: "damage", hpLoss: 1, blocked: 1, isPlayerHit: true },
+      { type: "slow", hit: false },
+      { type: "slow", hit: true },
+      { type: "slow", hit: true },
+      { type: "combat_end", outcome: "victory" },
+    ]);
+
+    expect(pulseSpy).toHaveBeenCalledTimes(1);
+    expect(produceSpy).toHaveBeenCalledTimes(2);
+    expect(transformSpy).toHaveBeenCalledTimes(3);
+    expect(transformSpy.mock.calls.map((c) => c[0])).toEqual([2, 6, 12]);
+    expect(shieldSpy.mock.calls.map((c) => c[0])).toEqual([9, 5]);
+    expect(overheatSpy).toHaveBeenCalledTimes(1);
+    expect(damageSpy).toHaveBeenCalledTimes(2);
+    expect(damageSpy).toHaveBeenNthCalledWith(1, 5, 1, false, expect.any(Number));
+    expect(damageSpy).toHaveBeenNthCalledWith(2, 5, 3, true, expect.any(Number));
+    expect(slowSpy.mock.calls.map((c) => c[0])).toEqual([true, true]);
+    expect(victorySpy).toHaveBeenCalledTimes(1);
+
+    const pulse = pulseSpy.mock.calls[0][0]!;
+    const produce = produceSpy.mock.calls[0][0]!;
+    const transform = transformSpy.mock.calls[0][1]!;
+    const shield = shieldSpy.mock.calls[0][1]!;
+    const damage = damageSpy.mock.calls[0][3]!;
+    const outcome = victorySpy.mock.calls[0][0]!;
+
+    expect(pulse).toBe(0);
+    expect(produce).toBeGreaterThan(pulse);
+    expect(transform).toBeGreaterThan(produce);
+    expect(shield).toBeGreaterThan(transform);
+    expect(damage).toBeGreaterThan(shield);
+    expect(outcome).toBeGreaterThan(damage);
+    expect(outcome).toBeLessThanOrEqual(0.32);
+    expect(getCtx()!.oscillators.length).toBeGreaterThan(0);
+  });
+
+  it("stretches every playTickBatch beat offset by options.timeScale", () => {
+    const batch = [
+      { type: "orb_moved" },
+      { type: "produce" },
+      { type: "produce" },
+      { type: "transform", toValue: 4 },
+      { type: "orb_spill" },
+      { type: "shield", value: 3 },
+      { type: "damage", hpLoss: 4, blocked: 0, isPlayerHit: false },
+      { type: "damage", hpLoss: 2, blocked: 0, isPlayerHit: true },
+      { type: "slow", hit: true },
+      { type: "combat_end", outcome: "victory" },
+    ];
+    const capture = (options?: { timeScale?: number }) => {
+      const { engine } = createHarness();
+      const spies = {
+        pulse: vi.spyOn(engine, "playTickPulse"),
+        produce: vi.spyOn(engine, "playProduce"),
+        transform: vi.spyOn(engine, "playTransform"),
+        spill: vi.spyOn(engine, "playSpill"),
+        shield: vi.spyOn(engine, "playShield"),
+        damage: vi.spyOn(engine, "playDamage"),
+        slow: vi.spyOn(engine, "playSlow"),
+        victory: vi.spyOn(engine, "playVictory"),
+      };
+      engine.playTickBatch(batch, options);
+      return {
+        pulse: spies.pulse.mock.calls[0][0]!,
+        produce: spies.produce.mock.calls.map((c) => c[0]!),
+        transform: spies.transform.mock.calls[0][1]!,
+        spill: spies.spill.mock.calls[0][0]!,
+        shield: spies.shield.mock.calls[0][1]!,
+        damage: spies.damage.mock.calls.map((c) => c[3]!),
+        slow: spies.slow.mock.calls[0][1]!,
+        victory: spies.victory.mock.calls[0][0]!,
+      };
+    };
+
+    const base = capture();
+    const explicitOne = capture({ timeScale: 1 });
+    const slow = capture({ timeScale: 2.1 });
+    const fast = capture({ timeScale: 1.05 });
+    const invalid = capture({ timeScale: -3 });
+
+    expect(explicitOne).toEqual(base);
+    expect(invalid).toEqual(base);
+    expect(slow.pulse).toBe(0);
+    expect(fast.pulse).toBe(0);
+    expect(base.produce).toHaveLength(2);
+    expect(base.damage).toHaveLength(2);
+    for (const [scaled, factor] of [
+      [slow, 2.1],
+      [fast, 1.05],
+    ] as const) {
+      scaled.produce.forEach((v, i) => expect(v).toBeCloseTo(base.produce[i] * factor, 6));
+      scaled.damage.forEach((v, i) => expect(v).toBeCloseTo(base.damage[i] * factor, 6));
+      expect(scaled.transform).toBeCloseTo(base.transform * factor, 6);
+      expect(scaled.spill).toBeCloseTo(base.spill * factor, 6);
+      expect(scaled.shield).toBeCloseTo(base.shield * factor, 6);
+      expect(scaled.slow).toBeCloseTo(base.slow * factor, 6);
+      expect(scaled.victory).toBeCloseTo(base.victory * factor, 6);
+    }
+    // At 2.1x the phrase spans a 720 ms tick: impacts land past the 0.62 visual impact mark.
+    expect(slow.damage[0]).toBeGreaterThan(0.72 * 0.62);
+    expect(slow.victory).toBeLessThan(0.72);
+  });
+
+  it("accepts a pre-aggregated TickBatchSummary and respects includePulse: false", () => {
+    const { engine } = createHarness();
+    const pulseSpy = vi.spyOn(engine, "playTickPulse");
+    const chargeSpy = vi.spyOn(engine, "playAccumulateCharge");
+    const releaseSpy = vi.spyOn(engine, "playAccumulateRelease");
+    const spillSpy = vi.spyOn(engine, "playSpill");
+    const clashSpy = vi.spyOn(engine, "playClash");
+
+    engine.playTickBatch({
+      includePulse: false,
+      accumulateCharges: 4,
+      accumulateReleases: [3, 16, 8],
+      spills: 1,
+      clashes: 5,
+    });
+
+    expect(pulseSpy).not.toHaveBeenCalled();
+    expect(chargeSpy).toHaveBeenCalledTimes(2);
+    expect(releaseSpy.mock.calls.map((c) => c[0])).toEqual([16, 8]);
+    expect(spillSpy).toHaveBeenCalledTimes(1);
+    expect(clashSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("plays a muted icy thud + crystal tap for orbs swallowed by a frozen sink", () => {
+    const { engine, getCtx } = createHarness();
+
+    engine.playBlocked(0.03);
+    const ctx = getCtx()!;
+    expect(startFreq(ctx.oscillators[0])).toBeLessThan(250);
+    expect(ctx.oscillators[0].startedAt).toBeCloseTo(ctx.currentTime + 0.03);
+    expect(Math.max(...ctx.oscillators.map(startFreq))).toBeGreaterThan(2000);
+
+    const blockedSpy = vi.spyOn(engine, "playBlocked");
+    const clashSpy = vi.spyOn(engine, "playClash");
+    expect(engine.playCueForEvent({ type: "orb_blocked", value: 4, side: "player" }, 0.01)).toBe(true);
+    expect(blockedSpy).toHaveBeenCalledWith(0.01);
+
+    blockedSpy.mockClear();
+    engine.playTickBatch([{ type: "orb_blocked" }, { type: "orb_blocked" }, { type: "orb_blocked" }]);
+    expect(blockedSpy).toHaveBeenCalledTimes(2);
+    expect(clashSpy).not.toHaveBeenCalled();
+    expect(blockedSpy.mock.calls[0][0]!).toBeGreaterThan(0.085);
+    expect(blockedSpy.mock.calls[0][0]!).toBeLessThan(0.16);
+  });
+
+  it("voices the rival shift as a servo whir landing on a low metallic latch clunk", () => {
+    const { engine, getCtx } = createHarness();
+    engine.playEnemyShift(0.04);
+    const ctx = getCtx()!;
+    const oscs = ctx.oscillators;
+    // Whir: rising saws starting exactly on the offset
+    const saws = oscs.filter((o) => o.type === "sawtooth");
+    expect(saws.length).toBeGreaterThanOrEqual(2);
+    for (const saw of saws) {
+      expect(saw.startedAt).toBeCloseTo(ctx.currentTime + 0.04);
+      const glide = saw.frequency.calls.find((c) => c.method !== "setValueAtTime")!;
+      expect(glide.value!).toBeGreaterThan(startFreq(saw));
+    }
+    // Latch clunk: a low sine body dropping below 60 Hz, after the whir
+    const clunk = oscs.find((o) => o.type === "sine" && startFreq(o) < 150)!;
+    expect(clunk).toBeDefined();
+    expect(clunk.startedAt!).toBeGreaterThan(saws[0].startedAt! + 0.05);
+    const drop = clunk.frequency.calls.find((c) => c.method === "exponentialRampToValueAtTime")!;
+    expect(drop.value!).toBeLessThan(60);
+    // Distinct from the player's own rotate click (no saw voices there)
+    const { engine: other, getCtx: otherCtx } = createHarness();
+    other.playRotate();
+    expect(otherCtx()!.oscillators.some((o) => o.type === "sawtooth")).toBe(false);
+  });
+
+  it("dispatches script_event via playCueForEvent and schedules it on the shift beat of playTickBatch", () => {
+    const { engine } = createHarness();
+    const shiftSpy = vi.spyOn(engine, "playEnemyShift");
+    const damageSpy = vi.spyOn(engine, "playDamage");
+    const slowSpy = vi.spyOn(engine, "playSlow");
+
+    expect(engine.playCueForEvent({ type: "script_event" }, 0.02)).toBe(true);
+    expect(shiftSpy).toHaveBeenCalledWith(0.02);
+    shiftSpy.mockClear();
+
+    engine.playTickBatch(
+      [
+        { type: "orb_move" },
+        { type: "damage", hpLoss: 2, blocked: 0, isPlayerHit: true },
+        { type: "slow", hit: true },
+        { type: "script_event" },
+        { type: "script_event" },
+      ],
+      { timeScale: 2.1 },
+    );
+    expect(shiftSpy).toHaveBeenCalledTimes(1);
+    const shiftAt = shiftSpy.mock.calls[0][0]!;
+    expect(shiftAt).toBeGreaterThan(damageSpy.mock.calls[0][3]!);
+    expect(shiftAt).toBeGreaterThan(slowSpy.mock.calls[0][1]!);
+    // Lands on the 0.72 shift mark of a 1040 ms tick (±20 ms).
+    expect(Math.abs(shiftAt - 1.04 * 0.72)).toBeLessThan(0.02);
+    // Fast speed (540 ms tick, time scale 1.05) stays inside the shift beat too.
+    shiftSpy.mockClear();
+    engine.playTickBatch([{ type: "script_event" }], { timeScale: 1.05 });
+    const fast = shiftSpy.mock.calls[0][0]!;
+    expect(fast).toBeGreaterThan(0.54 * 0.72 - 0.03);
+    expect(fast).toBeLessThan(0.54);
+
+    // Ticks without a scripted change never play it.
+    shiftSpy.mockClear();
+    engine.playTickBatch([{ type: "orb_move" }, { type: "produce" }]);
+    expect(shiftSpy).not.toHaveBeenCalled();
+  });
+
+  it("voices the alternator flip as a crisp dry latch click: snap + metal tongue + detent knock", () => {
+    const { engine, getCtx } = createHarness();
+    engine.playAltFlip(0.03);
+    const ctx = getCtx()!;
+    const oscs = ctx.oscillators;
+    expect(oscs.length).toBe(2);
+    // Metal tongue starts exactly on the offset and drops in pitch.
+    expect(oscs[0].startedAt).toBeCloseTo(ctx.currentTime + 0.03);
+    const glide = oscs[0].frequency.calls.find((c) => c.method === "exponentialRampToValueAtTime")!;
+    expect(glide.value!).toBeLessThan(startFreq(oscs[0]));
+    expect(startFreq(oscs[0])).toBeGreaterThan(1000);
+    // Detent knock is lower and lands a hair later.
+    expect(startFreq(oscs[1])).toBeLessThan(400);
+    expect(oscs[1].startedAt!).toBeGreaterThan(oscs[0].startedAt!);
+    // Mechanical, so short and nearly dry: every voice ends within ~50 ms.
+    for (const v of [...oscs, ...ctx.bufferSources]) expect(v.stoppedAt! - ctx.currentTime).toBeLessThan(0.1);
+    expect(ctx.bufferSources.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("voices the splitter as a two-partial crystalline chime a fifth apart", () => {
+    const { engine, getCtx } = createHarness();
+    engine.unlock();
+    const ctx = getCtx()!;
+    engine.playSplit(0.02);
+    const freqs = ctx.oscillators.map(startFreq);
+    expect(freqs).toContain(880);
+    expect(freqs.some((f) => Math.abs(f - 1318.51) < 0.01)).toBe(true);
+    const carrierA = ctx.oscillators.find((o) => startFreq(o) === 880)!;
+    const carrierB = ctx.oscillators.find((o) => Math.abs(startFreq(o) - 1318.51) < 0.01)!;
+    expect(carrierA.startedAt).toBeCloseTo(ctx.currentTime + 0.02);
+    expect(carrierB.startedAt!).toBeGreaterThan(carrierA.startedAt!);
+    // Panned apart like the two outgoing lanes.
+    const pans = ctx.panners.map((p) => p.pan.value);
+    expect(pans.some((v) => v < -0.2)).toBe(true);
+    expect(pans.some((v) => v > 0.2)).toBe(true);
+  });
+
+  it("dispatches alt_flip and split via playCueForEvent and schedules them in playTickBatch", () => {
+    const { engine } = createHarness();
+    const flipSpy = vi.spyOn(engine, "playAltFlip");
+    const splitSpy = vi.spyOn(engine, "playSplit");
+    const transformSpy = vi.spyOn(engine, "playTransform");
+
+    expect(engine.playCueForEvent({ type: "alt_flip", side: "player" }, 0.01)).toBe(true);
+    expect(engine.playCueForEvent({ type: "split", value: 4 }, 0.02)).toBe(true);
+    expect(flipSpy).toHaveBeenCalledWith(0.01);
+    expect(splitSpy).toHaveBeenCalledWith(0.02);
+    // A split is its own cue now, never a transform pluck.
+    expect(transformSpy).not.toHaveBeenCalled();
+    flipSpy.mockClear();
+    splitSpy.mockClear();
+
+    engine.playTickBatch([
+      { type: "orb_move" },
+      { type: "transform", toValue: 4 },
+      { type: "split", value: 4 },
+      { type: "split", value: 6 },
+      { type: "split", value: 8 },
+      { type: "alt_flip" },
+      { type: "alt_flip" },
+      { type: "alt_flip" },
+      { type: "damage", hpLoss: 2, isPlayerHit: false },
+    ]);
+    expect(splitSpy).toHaveBeenCalledTimes(2);
+    expect(flipSpy).toHaveBeenCalledTimes(2);
+    expect(transformSpy).toHaveBeenCalledTimes(1);
+    const transformAt = transformSpy.mock.calls[0][1]!;
+    const splitAt = splitSpy.mock.calls[0][0]!;
+    const flipAt = flipSpy.mock.calls[0][0]!;
+    expect(splitAt).toBeGreaterThan(transformAt);
+    expect(flipAt).toBeGreaterThan(splitAt);
+    expect(flipAt).toBeLessThan(0.16);
+  });
+
+  it("staggered ticks play the player's half first and the rival's half from STAGGER_RIVAL_START", () => {
+    const batch = [
+      { type: "orb_move" },
+      { type: "produce", side: "player" },
+      { type: "produce", side: "enemy" },
+      { type: "transform", toValue: 4, side: "player" },
+      { type: "transform", toValue: 8, side: "enemy" },
+      { type: "shield", value: 3, side: "player" },
+      { type: "alt_flip", side: "enemy" },
+      { type: "split", value: 4, side: "player" },
+      { type: "damage", hpLoss: 4, blocked: 0, isPlayerHit: false },
+      { type: "damage", hpLoss: 2, blocked: 3, isPlayerHit: true },
+      { type: "slow", hit: true, side: "enemy" },
+      { type: "script_event" },
+    ];
+    const scale = 1.4;
+    const { engine } = createHarness();
+    const spies = {
+      pulse: vi.spyOn(engine, "playTickPulse"),
+      produce: vi.spyOn(engine, "playProduce"),
+      transform: vi.spyOn(engine, "playTransform"),
+      shield: vi.spyOn(engine, "playShield"),
+      flip: vi.spyOn(engine, "playAltFlip"),
+      split: vi.spyOn(engine, "playSplit"),
+      damage: vi.spyOn(engine, "playDamage"),
+      slow: vi.spyOn(engine, "playSlow"),
+      shift: vi.spyOn(engine, "playEnemyShift"),
+    };
+    engine.playTickBatch(batch, { timeScale: scale, staggered: true });
+
+    const half = STAGGER_RIVAL_START * scale;
+    // Tick-tock clock: one pulse per half.
+    expect(spies.pulse.mock.calls.map((c) => c[0])).toEqual([0, expect.closeTo(half, 6)]);
+    // Player-side cues inside the first half, rival-side cues inside the second.
+    const [pProduce, rProduce] = spies.produce.mock.calls.map((c) => c[0]!);
+    expect(pProduce).toBeLessThan(half);
+    expect(rProduce).toBeGreaterThan(half);
+    expect(rProduce - half).toBeCloseTo(pProduce, 6);
+    expect(spies.transform.mock.calls.map((c) => c[0])).toEqual([4, 8]);
+    expect(spies.transform.mock.calls[0][1]!).toBeLessThan(half);
+    expect(spies.transform.mock.calls[1][1]!).toBeGreaterThan(half);
+    expect(spies.shield.mock.calls[0][1]!).toBeLessThan(half);
+    expect(spies.split.mock.calls[0][0]!).toBeLessThan(half);
+    expect(spies.flip.mock.calls[0][0]!).toBeGreaterThan(half);
+    expect(spies.slow.mock.calls[0][1]!).toBeGreaterThan(half);
+    // The player's hit on the rival lands in the first half; the rival's hit on the player in the second,
+    // each on the same relative impact beat.
+    expect(spies.damage).toHaveBeenCalledTimes(2);
+    expect(spies.damage).toHaveBeenNthCalledWith(1, 4, 0, false, expect.any(Number));
+    expect(spies.damage).toHaveBeenNthCalledWith(2, 2, 3, true, expect.any(Number));
+    const outHit = spies.damage.mock.calls[0][3]!;
+    const inHit = spies.damage.mock.calls[1][3]!;
+    expect(outHit).toBeLessThan(half);
+    expect(inHit).toBeGreaterThan(half);
+    expect(inHit - half).toBeCloseTo(outHit, 6);
+    // Each half's impact sits at ≈ 0.68 of its window.
+    expect(outHit / half).toBeGreaterThan(0.64);
+    expect(outHit / half).toBeLessThan(0.72);
+    // Scripted shift after both halves.
+    expect(spies.shift.mock.calls[0][0]!).toBeCloseTo(STAGGER_SHIFT_AT * scale, 6);
+    expect(spies.shift.mock.calls[0][0]!).toBeGreaterThan(inHit);
+  });
+
+  it("staggered: false keeps the simultaneous single-phrase schedule", () => {
+    const batch = [
+      { type: "orb_move" },
+      { type: "produce", side: "enemy" },
+      { type: "damage", hpLoss: 2, isPlayerHit: true },
+    ];
+    const run = (staggered?: boolean) => {
+      const { engine } = createHarness();
+      const pulse = vi.spyOn(engine, "playTickPulse");
+      const produce = vi.spyOn(engine, "playProduce");
+      const damage = vi.spyOn(engine, "playDamage");
+      engine.playTickBatch(batch, { timeScale: 2, staggered });
+      return { pulses: pulse.mock.calls.length, produce: produce.mock.calls[0][0], damage: damage.mock.calls[0][3] };
+    };
+    expect(run(false)).toEqual(run());
+    expect(run().pulses).toBe(1);
+    expect(run(true).pulses).toBe(2);
+    expect(run(true).produce!).toBeGreaterThan(run().produce!);
+  });
+
+  it("persists the mute preference to localStorage only when opted in, and survives broken storage", () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    };
+    vi.stubGlobal("window", { localStorage: storage });
+    try {
+      const plain = new SoundEngine({ createContext: () => null });
+      plain.setMuted(true);
+      expect(store.size).toBe(0);
+
+      const a = new SoundEngine({ createContext: () => null, persistMuteKey: "live-circuit:muted" });
+      expect(a.isMuted()).toBe(false);
+      a.toggleMute();
+      expect(store.get("live-circuit:muted")).toBe("1");
+      const b = new SoundEngine({ createContext: () => null, persistMuteKey: "live-circuit:muted" });
+      expect(b.isMuted()).toBe(true);
+      b.setMuted(false);
+      expect(store.get("live-circuit:muted")).toBe("0");
+
+      vi.stubGlobal("window", {
+        get localStorage(): Storage {
+          throw new Error("SecurityError");
+        },
+      });
+      const c = new SoundEngine({ createContext: () => null, persistMuteKey: "live-circuit:muted" });
+      expect(c.isMuted()).toBe(false);
+      expect(() => c.setMuted(true)).not.toThrow();
+      expect(c.isMuted()).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("closes the context on dispose and lazily rebuilds a fresh one afterwards", () => {
+    const { engine, getCtx, createContext } = createHarness();
+    engine.unlock();
+    const first = getCtx()!;
+    engine.dispose();
+    expect(first.close).toHaveBeenCalledTimes(1);
+
+    engine.playPlace();
+    expect(createContext).toHaveBeenCalledTimes(2);
+    const second = getCtx()!;
+    expect(second).not.toBe(first);
+    expect(second.convolvers).toHaveLength(1);
+    expect(second.oscillators.length).toBeGreaterThan(0);
+  });
+});

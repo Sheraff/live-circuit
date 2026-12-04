@@ -1,0 +1,853 @@
+import {
+  DIRECTIONS,
+  DIR_DELTA,
+  cellKey,
+  createCellStates,
+  crossoverLaneForEntry,
+  getAccumulatorConfig,
+  getAdderConfig,
+  getAlternatorOutputs,
+  getCrossoverConfig,
+  getSplitterOutputs,
+  getMultiplierConfig,
+  getPieceCells,
+  inBounds,
+  isSinkKind,
+  opposingSide,
+  opposite,
+  rotateDir,
+  slowFreezeDuration,
+  splitValue,
+  getFootprint,
+  validateFootprint,
+} from "./geometry";
+import type {
+  BoardState,
+  CellRuntimeState,
+  CombatOutcome,
+  CombatSnapshot,
+  CombatState,
+  CrossoverLaneId,
+  Direction,
+  EncounterDefinition,
+  FighterState,
+  Orb,
+  PieceCellDef,
+  PieceDefinition,
+  PieceDefs,
+  PiecePlacementSpec,
+  PlacedPiece,
+  Ports,
+  ScriptedChange,
+  ScriptedEnemyAction,
+  Side,
+  TickDelta,
+  TickEvent,
+  TickResult,
+  TrayItem,
+} from "./types";
+
+const SIDES: readonly Side[] = ["player", "enemy"];
+
+// ---------------------------------------------------------------------------
+// Board lookup
+// ---------------------------------------------------------------------------
+
+export interface BoardCellRef {
+  x: number;
+  y: number;
+  piece: PlacedPiece;
+  pieceIndex: number;
+  cellIndex: number;
+  def: PieceDefinition;
+  cellDef: PieceCellDef;
+  /** World-frame ports (rotation applied). */
+  ports: Ports;
+  /** Live reference to `piece.cellStates[cellIndex]`. Treat as read-only outside the engine. */
+  state: CellRuntimeState;
+}
+
+/**
+ * Builds a `"x,y" → cell` lookup for a board. Iteration order is deterministic
+ * (piece order, then cell order). Pieces whose definition is unknown are skipped.
+ */
+export function getBoardCellMap(board: BoardState, pieceDefs: PieceDefs): Map<string, BoardCellRef> {
+  const map = new Map<string, BoardCellRef>();
+  board.pieces.forEach((piece, pieceIndex) => {
+    const def = pieceDefs[piece.defId];
+    if (!def) return;
+    for (const cell of getPieceCells(piece, def)) {
+      map.set(cellKey(cell.x, cell.y), {
+        x: cell.x,
+        y: cell.y,
+        piece,
+        pieceIndex,
+        cellIndex: cell.cellIndex,
+        def,
+        cellDef: cell.cellDef,
+        ports: cell.ports,
+        state: piece.cellStates[cell.cellIndex],
+      });
+    }
+  });
+  return map;
+}
+
+// ---------------------------------------------------------------------------
+// Cloning & snapshots
+// ---------------------------------------------------------------------------
+
+export function cloneCellState(cell: CellRuntimeState): CellRuntimeState {
+  return {
+    ...cell,
+    orb: cell.orb ? { ...cell.orb } : null,
+    secondaryOrb: cell.secondaryOrb ? { ...cell.secondaryOrb } : null,
+  };
+}
+
+export function clonePiece(piece: PlacedPiece): PlacedPiece {
+  return { ...piece, cellStates: piece.cellStates.map(cloneCellState) };
+}
+
+export function cloneBoard(board: BoardState): BoardState {
+  return {
+    ...board,
+    pieces: board.pieces.map(clonePiece),
+    ...(board.blockedCells ? { blockedCells: board.blockedCells.map((c) => ({ ...c })) } : {}),
+  };
+}
+
+export function cloneFighter(fighter: FighterState): FighterState {
+  return { ...fighter, board: cloneBoard(fighter.board) };
+}
+
+export function takeSnapshot(state: CombatState | CombatSnapshot): CombatSnapshot {
+  return {
+    player: state.player,
+    enemy: state.enemy,
+    tray: state.tray,
+    nextOrbId: state.nextOrbId,
+    nextInstanceId: state.nextInstanceId,
+    turnEdits: Object.fromEntries(Object.entries(state.turnEdits).map(([k, v]) => [k, { ...v }])),
+  };
+}
+
+export function zeroDelta(): TickDelta {
+  return {
+    playerHpDelta: 0,
+    enemyHpDelta: 0,
+    playerShieldGained: 0,
+    enemyShieldGained: 0,
+    playerDamageBlocked: 0,
+    enemyDamageBlocked: 0,
+    playerRawDamageDealt: 0,
+    enemyRawDamageDealt: 0,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Setup
+// ---------------------------------------------------------------------------
+
+/**
+ * Builds a placed piece from a placement spec, validating its footprint against `board`.
+ * Returns `null` (with a reason) when the placement is invalid.
+ */
+export function instantiatePlacement(
+  board: BoardState,
+  pieceDefs: PieceDefs,
+  spec: PiecePlacementSpec,
+  nextOrbId: number,
+): { ok: true; piece: PlacedPiece; nextOrbId: number } | { ok: false; reason: string } {
+  const def = pieceDefs[spec.defId];
+  if (!def) return { ok: false, reason: `Unknown piece definition "${spec.defId}"` };
+  if (board.pieces.some((p) => p.instanceId === spec.instanceId)) {
+    return { ok: false, reason: `Duplicate instance id "${spec.instanceId}"` };
+  }
+  const fit = validateFootprint(board, pieceDefs, getFootprint(def, spec.x, spec.y, spec.rotation));
+  if (!fit.ok) return fit;
+  const cellStates = createCellStates(def);
+  let orbId = nextOrbId;
+  for (const init of spec.initialOrbs ?? []) {
+    const cell = cellStates[init.cellIndex];
+    if (!cell) return { ok: false, reason: `Invalid initial orb cell index ${init.cellIndex}` };
+    cell.orb = { id: orbId++, value: init.value };
+  }
+  const piece: PlacedPiece = {
+    instanceId: spec.instanceId,
+    defId: spec.defId,
+    x: spec.x,
+    y: spec.y,
+    rotation: spec.rotation,
+    cellStates,
+  };
+  if (spec.locked) piece.locked = true;
+  return { ok: true, piece, nextOrbId: orbId };
+}
+
+/** Creates the initial combat state for an encounter. Throws if the encounter's layout is invalid. */
+export function createCombatState(encounter: EncounterDefinition, pieceDefs: PieceDefs): CombatState {
+  let nextOrbId = 1;
+  const buildBoard = (
+    specs: PiecePlacementSpec[],
+    label: string,
+    blocked: ReadonlyArray<{ x: number; y: number }> | undefined,
+  ): BoardState => {
+    const board: BoardState = { width: encounter.boardWidth, height: encounter.boardHeight, pieces: [] };
+    if (blocked && blocked.length > 0) {
+      for (const c of blocked) {
+        if (!inBounds(board, c.x, c.y)) {
+          throw new Error(`Encounter "${encounter.id}" ${label} blocked cell (${c.x}, ${c.y}) is out of bounds`);
+        }
+      }
+      board.blockedCells = blocked.map((c) => ({ x: c.x, y: c.y }));
+    }
+    for (const spec of specs) {
+      const res = instantiatePlacement(board, pieceDefs, spec, nextOrbId);
+      if (!res.ok) throw new Error(`Encounter "${encounter.id}" ${label} piece "${spec.instanceId}": ${res.reason}`);
+      board.pieces.push(res.piece);
+      nextOrbId = res.nextOrbId;
+    }
+    return board;
+  };
+  const playerBoard = buildBoard(encounter.playerStarterPieces, "player", encounter.playerBlockedCells);
+  const enemyBoard = buildBoard(encounter.enemyInitialPieces, "enemy", encounter.enemyBlockedCells);
+  let nextInstanceId = 1;
+  const tray: TrayItem[] = encounter.playerTrayDefIds.map((defId) => {
+    if (!pieceDefs[defId]) throw new Error(`Encounter "${encounter.id}" tray: unknown piece "${defId}"`);
+    return { trayId: `tray-${nextInstanceId++}`, defId };
+  });
+  const player: FighterState = {
+    hp: encounter.playerMaxHp,
+    maxHp: encounter.playerMaxHp,
+    shield: 0,
+    mana: encounter.playerMaxMana,
+    maxMana: encounter.playerMaxMana,
+    board: playerBoard,
+  };
+  const enemy: FighterState = {
+    hp: encounter.enemyMaxHp,
+    maxHp: encounter.enemyMaxHp,
+    shield: 0,
+    mana: 0,
+    maxMana: 0,
+    board: enemyBoard,
+  };
+  const base = { player, enemy, tray, nextOrbId, nextInstanceId, turnEdits: {} };
+  const state: CombatState = {
+    encounterId: encounter.id,
+    turn: 1,
+    outcome: "ongoing",
+    ...base,
+    lastTickEvents: [],
+    lastAnnouncement: null,
+    actionHistory: [],
+    turnStartSnapshot: takeSnapshot(base),
+  };
+  // Scripted events for turn 1 (if any) fire before the first action phase.
+  return applyScriptsForTurn(state, pieceDefs, encounter, 1, []).state;
+}
+
+// ---------------------------------------------------------------------------
+// Scripted enemy events
+// ---------------------------------------------------------------------------
+
+function applyScriptedAction(
+  board: BoardState,
+  pieceDefs: PieceDefs,
+  action: ScriptedEnemyAction,
+  nextOrbId: number,
+): { board: BoardState; nextOrbId: number; change: ScriptedChange | null } {
+  const noop = { board, nextOrbId, change: null };
+  switch (action.type) {
+    case "rotate_piece": {
+      const idx = board.pieces.findIndex((p) => p.instanceId === action.instanceId);
+      if (idx < 0) return noop;
+      const piece = board.pieces[idx];
+      const def = pieceDefs[piece.defId];
+      if (!def) return noop;
+      const fit = validateFootprint(board, pieceDefs, getFootprint(def, piece.x, piece.y, action.rotation), piece.instanceId);
+      if (!fit.ok) return noop;
+      const pieces = board.pieces.slice();
+      pieces[idx] = { ...piece, rotation: action.rotation };
+      return {
+        board: { ...board, pieces },
+        nextOrbId,
+        change: {
+          kind: "rotate",
+          instanceId: piece.instanceId,
+          defId: piece.defId,
+          x: piece.x,
+          y: piece.y,
+          fromRotation: piece.rotation,
+          toRotation: action.rotation,
+        },
+      };
+    }
+    case "place_piece": {
+      const res = instantiatePlacement(board, pieceDefs, action.piece, nextOrbId);
+      if (!res.ok) return noop;
+      const { instanceId, defId, x, y, rotation } = res.piece;
+      return {
+        board: { ...board, pieces: [...board.pieces, res.piece] },
+        nextOrbId: res.nextOrbId,
+        change: { kind: "place", instanceId, defId, x, y, rotation },
+      };
+    }
+    case "remove_piece": {
+      const piece = board.pieces.find((p) => p.instanceId === action.instanceId);
+      if (!piece) return noop;
+      return {
+        board: { ...board, pieces: board.pieces.filter((p) => p.instanceId !== action.instanceId) },
+        nextOrbId,
+        change: {
+          kind: "remove",
+          instanceId: piece.instanceId,
+          defId: piece.defId,
+          x: piece.x,
+          y: piece.y,
+          rotation: piece.rotation,
+        },
+      };
+    }
+  }
+}
+
+function applyScriptsForTurn(
+  state: CombatState,
+  pieceDefs: PieceDefs,
+  encounter: EncounterDefinition | undefined,
+  turn: number,
+  events: TickEvent[],
+): { state: CombatState; fired: boolean } {
+  const scripted = encounter?.scriptedEvents.filter((e) => e.turn === turn) ?? [];
+  if (scripted.length === 0) return { state, fired: false };
+  let board = state.enemy.board;
+  let nextOrbId = state.nextOrbId;
+  let lastAnnouncement = state.lastAnnouncement;
+  // One `script_event` per distinct announcement, carrying every change applied under it.
+  const announced = new Map<string, Extract<TickEvent, { type: "script_event" }>>();
+  let anyApplied = false;
+  for (const ev of scripted) {
+    const res = applyScriptedAction(board, pieceDefs, ev.action, nextOrbId);
+    // A no-op (invalid rotation/placement, missing piece) stays silent.
+    if (!res.change) continue;
+    anyApplied = true;
+    board = res.board;
+    nextOrbId = res.nextOrbId;
+    let scriptEvent = announced.get(ev.announcement);
+    if (!scriptEvent) {
+      scriptEvent = { type: "script_event", turn, announcement: ev.announcement, actions: [] };
+      announced.set(ev.announcement, scriptEvent);
+      events.push(scriptEvent);
+    }
+    scriptEvent.actions.push(res.change);
+    lastAnnouncement = ev.announcement;
+  }
+  if (!anyApplied) return { state, fired: false };
+  const enemy = { ...state.enemy, board };
+  const next: CombatState = { ...state, enemy, nextOrbId, lastAnnouncement };
+  next.turnStartSnapshot = takeSnapshot(next);
+  return { state: next, fired: true };
+}
+
+// ---------------------------------------------------------------------------
+// Tick
+// ---------------------------------------------------------------------------
+
+interface Arrival {
+  orb: Orb;
+  fromX: number;
+  fromY: number;
+  dir: Direction;
+  /** Crossover lane the orb joins (only set when the destination is a crossover). */
+  lane?: CrossoverLaneId;
+}
+
+interface Exit {
+  orb: Orb;
+  /** World-frame direction the orb leaves through. */
+  dir: Direction;
+}
+
+/**
+ * Step-1 departures of one cell: removes the resting orb(s) from `st` and returns where each
+ * departing orb goes. Emits routing events (alternator flips, splits) into `events`.
+ */
+function collectExits(
+  ref: BoardCellRef,
+  side: Side,
+  events: TickEvent[],
+  allocOrbId: () => number,
+): Exit[] {
+  const st = ref.state;
+  const cellDef = ref.cellDef;
+  const rot = ref.piece.rotation;
+  if (cellDef.kind === "crossover") {
+    const cfg = getCrossoverConfig(cellDef);
+    const exits: Exit[] = [];
+    if (st.orb !== null) {
+      exits.push({ orb: st.orb, dir: rotateDir(cfg.laneA.out, rot) });
+      st.orb = null;
+    }
+    if (st.secondaryOrb !== null) {
+      exits.push({ orb: st.secondaryOrb, dir: rotateDir(cfg.laneB.out, rot) });
+      st.secondaryOrb = null;
+    }
+    return exits;
+  }
+  if (st.orb === null) return [];
+  const outputs = DIRECTIONS.filter((d) => ref.ports[d] === "output");
+  if (outputs.length === 0) return []; // nowhere to go: rests
+  const orb = st.orb;
+  st.orb = null;
+  switch (cellDef.kind) {
+    case "alternator": {
+      const pair = getAlternatorOutputs(cellDef);
+      const fromIndex = st.altIndex;
+      const toIndex: 0 | 1 = fromIndex === 0 ? 1 : 0;
+      const firedDir = rotateDir(pair[fromIndex], rot);
+      const nextDir = rotateDir(pair[toIndex], rot);
+      st.altIndex = toIndex;
+      events.push({ type: "alt_flip", side, x: ref.x, y: ref.y, orbId: orb.id, firedDir, nextDir, fromIndex, toIndex });
+      return [{ orb, dir: firedDir }];
+    }
+    case "splitter": {
+      const [primary, secondary] = getSplitterOutputs(cellDef);
+      const primaryDir = rotateDir(primary, rot);
+      const [high, low] = splitValue(orb.value);
+      if (low <= 0) return [{ orb, dir: primaryDir }];
+      const secondaryDir = rotateDir(secondary, rot);
+      const lowOrb: Orb = { id: allocOrbId(), value: low };
+      events.push({
+        type: "split",
+        side,
+        x: ref.x,
+        y: ref.y,
+        orbId: orb.id,
+        secondaryOrbId: lowOrb.id,
+        inputValue: orb.value,
+        primaryValue: high,
+        secondaryValue: low,
+        primaryDir,
+        secondaryDir,
+      });
+      return [
+        { orb: { id: orb.id, value: high }, dir: primaryDir },
+        { orb: lowOrb, dir: secondaryDir },
+      ];
+    }
+    default:
+      // Extra outputs on a generic cell split the orb into copies with fresh ids.
+      return outputs.map((dir, i) => ({ orb: i === 0 ? orb : { id: allocOrbId(), value: orb.value }, dir }));
+  }
+}
+
+function resolveOutcome(player: FighterState, enemy: FighterState): CombatOutcome {
+  if (player.hp <= 0 && enemy.hp <= 0) return "draw";
+  if (enemy.hp <= 0) return "victory";
+  if (player.hp <= 0) return "defeat";
+  return "ongoing";
+}
+
+/**
+ * Advances the combat by one tick. Pure: never mutates `state`.
+ *
+ * `encounter` is optional; when provided, its scripted enemy events for the new turn fire
+ * at the end of the tick. Without it, scripted events are skipped.
+ */
+export function stepTick(state: CombatState, pieceDefs: PieceDefs, encounter?: EncounterDefinition): TickResult {
+  if (state.outcome !== "ongoing") {
+    return { nextState: state, events: [], delta: zeroDelta() };
+  }
+
+  const fighters: Record<Side, FighterState> = {
+    player: cloneFighter(state.player),
+    enemy: cloneFighter(state.enemy),
+  };
+  const maps: Record<Side, Map<string, BoardCellRef>> = {
+    player: getBoardCellMap(fighters.player.board, pieceDefs),
+    enemy: getBoardCellMap(fighters.enemy.board, pieceDefs),
+  };
+  const events: TickEvent[] = [];
+  const delta = zeroDelta();
+  let nextOrbId = state.nextOrbId;
+  const newlyFrozen = new Set<string>();
+  const newlyOverheated = new Set<string>();
+  const tag = (side: Side, key: string) => `${side}|${key}`;
+
+  // 1. Shield decay.
+  for (const side of SIDES) {
+    const f = fighters[side];
+    if (f.shield > 0) {
+      events.push({ type: "shield_decay", side, amount: f.shield });
+      f.shield = 0;
+    }
+  }
+
+  // 2. Orb step — both boards move simultaneously.
+  const arrivals: Record<Side, Map<string, Arrival[]>> = { player: new Map(), enemy: new Map() };
+  for (const side of SIDES) {
+    const map = maps[side];
+    const board = fighters[side].board;
+    const allocOrbId = () => nextOrbId++;
+    for (const ref of map.values()) {
+      const st = ref.state;
+      if (st.frozenTurns > 0 || st.overheatTurns > 0) continue;
+      for (const { orb: moving, dir } of collectExits(ref, side, events, allocOrbId)) {
+        const nx = ref.x + DIR_DELTA[dir].dx;
+        const ny = ref.y + DIR_DELTA[dir].dy;
+        const spill = (reason: "bounds" | "empty" | "port_mismatch" | "overheated") =>
+          events.push({
+            type: "orb_spill",
+            side,
+            orbId: moving.id,
+            value: moving.value,
+            fromX: ref.x,
+            fromY: ref.y,
+            dir,
+            reason,
+          });
+        if (!inBounds(board, nx, ny)) {
+          spill("bounds");
+          continue;
+        }
+        const key = cellKey(nx, ny);
+        const dest = map.get(key);
+        if (!dest) {
+          spill("empty");
+          continue;
+        }
+        const entrySide = opposite(dir);
+        if (dest.ports[entrySide] !== "input") {
+          spill("port_mismatch");
+          continue;
+        }
+        let lane: CrossoverLaneId | undefined;
+        if (dest.cellDef.kind === "crossover") {
+          lane = crossoverLaneForEntry(dest.cellDef, dest.piece.rotation, entrySide) ?? undefined;
+          if (!lane) {
+            spill("port_mismatch");
+            continue;
+          }
+        }
+        if (dest.state.overheatTurns > 0) {
+          spill("overheated");
+          continue;
+        }
+        if (isSinkKind(dest.cellDef.kind) && dest.state.frozenTurns > 0) {
+          events.push({
+            type: "orb_blocked",
+            side,
+            orbId: moving.id,
+            value: moving.value,
+            fromX: ref.x,
+            fromY: ref.y,
+            toX: nx,
+            toY: ny,
+            reason: "frozen_sink",
+          });
+          continue;
+        }
+        const list = arrivals[side].get(key);
+        const arrival: Arrival = { orb: moving, fromX: ref.x, fromY: ref.y, dir, ...(lane ? { lane } : {}) };
+        if (list) list.push(arrival);
+        else arrivals[side].set(key, [arrival]);
+        events.push({
+          type: "orb_move",
+          side,
+          orbId: moving.id,
+          value: moving.value,
+          fromX: ref.x,
+          fromY: ref.y,
+          toX: nx,
+          toY: ny,
+          dir,
+        });
+      }
+    }
+  }
+
+  // 3. Collision resolution.
+  for (const side of SIDES) {
+    for (const [key, list] of [...arrivals[side]]) {
+      const ref = maps[side].get(key) as BoardCellRef;
+      const st = ref.state;
+      // Accumulators never clash: every arrival (frozen or not) is summed into storage in step 5.
+      if (ref.cellDef.kind === "accumulator") continue;
+      if (ref.cellDef.kind === "crossover") {
+        // Each lane is an independent conduit: lane A ↔ `orb`, lane B ↔ `secondaryOrb`.
+        // Orbs on different lanes cross cleanly; only a lane's own traffic can clash.
+        for (const lane of ["A", "B"] as const) {
+          const laneList = list.filter((a) => a.lane === lane);
+          if (laneList.length === 0) continue;
+          const slot = lane === "A" ? "orb" : "secondaryOrb";
+          const resting = st[slot];
+          if (laneList.length + (resting !== null ? 1 : 0) >= 2) {
+            const cancelledValues = [...(resting ? [resting.value] : []), ...laneList.map((a) => a.orb.value)];
+            st[slot] = null;
+            events.push({ type: "orb_clash", side, x: ref.x, y: ref.y, cancelledValues, lane });
+            continue;
+          }
+          st[slot] = laneList[0].orb;
+        }
+        arrivals[side].delete(key);
+        continue;
+      }
+      const total = list.length + (st.orb !== null ? 1 : 0);
+      if (total >= 2) {
+        const cancelledValues = [...(st.orb ? [st.orb.value] : []), ...list.map((a) => a.orb.value)];
+        st.orb = null;
+        arrivals[side].delete(key);
+        events.push({ type: "orb_clash", side, x: ref.x, y: ref.y, cancelledValues });
+        continue;
+      }
+      if (st.frozenTurns > 0) {
+        // A frozen (non-sink) cell catches the orb and holds it untouched.
+        st.orb = list[0].orb;
+        arrivals[side].delete(key);
+      }
+    }
+  }
+
+  const arrivalsOfKind = (side: Side, kind: PieceCellDef["kind"]) =>
+    [...arrivals[side]]
+      .map(([key, list]) => ({ key, list, ref: maps[side].get(key) as BoardCellRef }))
+      .filter((a) => a.ref.cellDef.kind === kind);
+
+  // 4a. Shield sinks (both sides).
+  for (const side of SIDES) {
+    for (const { ref, list } of arrivalsOfKind(side, "shield_sink")) {
+      const value = list[0].orb.value;
+      const f = fighters[side];
+      f.shield += value;
+      delta[side === "player" ? "playerShieldGained" : "enemyShieldGained"] += value;
+      events.push({ type: "shield", side, x: ref.x, y: ref.y, value, totalShield: f.shield });
+    }
+  }
+
+  // 4b. Damage sinks (both sides).
+  for (const side of SIDES) {
+    const targetSide = opposingSide(side);
+    for (const { ref, list } of arrivalsOfKind(side, "damage_sink")) {
+      const raw = list[0].orb.value;
+      const target = fighters[targetSide];
+      const blocked = Math.min(target.shield, raw);
+      target.shield -= blocked;
+      const hpLoss = Math.min(target.hp, raw - blocked);
+      target.hp -= hpLoss;
+      if (targetSide === "player") {
+        delta.playerHpDelta -= hpLoss;
+        delta.playerDamageBlocked += blocked;
+        delta.enemyRawDamageDealt += raw;
+      } else {
+        delta.enemyHpDelta -= hpLoss;
+        delta.enemyDamageBlocked += blocked;
+        delta.playerRawDamageDealt += raw;
+      }
+      events.push({ type: "damage", sourceSide: side, targetSide, x: ref.x, y: ref.y, raw, blocked, hpLoss });
+    }
+  }
+
+  // 4c. Slow sinks (both sides) — fire along the shared column into the opposing board,
+  // starting from the opposing board's front edge (the edge facing the center gap).
+  for (const side of SIDES) {
+    const targetSide = opposingSide(side);
+    const targetBoard = fighters[targetSide].board;
+    const targetMap = maps[targetSide];
+    for (const { ref, list } of arrivalsOfKind(side, "slow_sink")) {
+      const orbValue = list[0].orb.value;
+      const column = ref.x;
+      let hit: BoardCellRef | undefined;
+      if (column >= 0 && column < targetBoard.width) {
+        for (let i = 0; i < targetBoard.height; i++) {
+          const y = side === "player" ? targetBoard.height - 1 - i : i;
+          const candidate = targetMap.get(cellKey(column, y));
+          if (candidate) {
+            hit = candidate;
+            break;
+          }
+        }
+      }
+      if (!hit) {
+        events.push({ type: "slow_miss", sourceSide: side, targetSide, fromX: ref.x, fromY: ref.y, column });
+        continue;
+      }
+      const duration = slowFreezeDuration(ref.cellDef, orbValue);
+      hit.state.frozenTurns = Math.max(hit.state.frozenTurns, duration);
+      newlyFrozen.add(tag(targetSide, cellKey(hit.x, hit.y)));
+      events.push({
+        type: "slow_hit",
+        sourceSide: side,
+        targetSide,
+        fromX: ref.x,
+        fromY: ref.y,
+        targetX: hit.x,
+        targetY: hit.y,
+        duration,
+        orbValue,
+      });
+    }
+  }
+
+  // 5. Conduits, routers, transformers (multipliers & adders) & accumulators.
+  for (const side of SIDES) {
+    for (const [key, ref] of maps[side]) {
+      const st = ref.state;
+      const kind = ref.cellDef.kind;
+      const list = arrivals[side].get(key);
+      if (
+        kind === "conduit" ||
+        kind === "multiplier" ||
+        kind === "alternator" ||
+        kind === "splitter" ||
+        kind === "adder"
+      ) {
+        if (!list) continue;
+        if (st.frozenTurns > 0) {
+          // Frozen by a slow hit during this very tick: it catches the orb untouched.
+          st.orb = list[0].orb;
+          continue;
+        }
+        const orb = list[0].orb;
+        if (kind === "conduit" || kind === "alternator" || kind === "splitter") {
+          // Routers act on emit (step 2), so they simply catch the orb here.
+          st.orb = orb;
+          continue;
+        }
+        if (kind === "adder") {
+          const nextVal = orb.value + getAdderConfig(ref.cellDef).delta;
+          st.orb = { id: orb.id, value: nextVal };
+          events.push({ type: "transform", side, x: ref.x, y: ref.y, orbId: orb.id, fromValue: orb.value, toValue: nextVal });
+          continue;
+        }
+        const cfg = getMultiplierConfig(ref.cellDef);
+        const nextVal = orb.value * cfg.factor;
+        if (nextVal > cfg.overheatThreshold) {
+          st.overheatTurns = cfg.overheatLockTurns;
+          newlyOverheated.add(tag(side, key));
+          st.orb = null;
+          events.push({
+            type: "overheat",
+            side,
+            x: ref.x,
+            y: ref.y,
+            orbId: orb.id,
+            attemptedValue: nextVal,
+            threshold: cfg.overheatThreshold,
+            lockTurns: cfg.overheatLockTurns,
+          });
+        } else {
+          st.orb = { id: orb.id, value: nextVal };
+          events.push({ type: "transform", side, x: ref.x, y: ref.y, orbId: orb.id, fromValue: orb.value, toValue: nextVal });
+        }
+      } else if (kind === "accumulator") {
+        if (list) {
+          const added = list.reduce((sum, a) => sum + a.orb.value, 0);
+          st.storedValue += added;
+          events.push({
+            type: "accumulate_charge",
+            side,
+            x: ref.x,
+            y: ref.y,
+            addedValue: added,
+            storedValue: st.storedValue,
+            countdown: st.countdown,
+          });
+        }
+        if (st.frozenTurns > 0 || st.overheatTurns > 0) continue;
+        if (st.countdown <= 1) {
+          if (st.storedValue > 0 && st.orb === null) {
+            const orbId = nextOrbId++;
+            st.orb = { id: orbId, value: st.storedValue };
+            events.push({ type: "accumulate_release", side, x: ref.x, y: ref.y, orbId, value: st.storedValue });
+            st.storedValue = 0;
+            st.countdown = getAccumulatorConfig(ref.cellDef).releaseEvery;
+          } else {
+            st.countdown = 1;
+          }
+        } else {
+          st.countdown -= 1;
+        }
+      }
+    }
+  }
+
+  // 6. Producers.
+  for (const side of SIDES) {
+    for (const ref of maps[side].values()) {
+      const cfg = ref.cellDef.producer;
+      if (ref.cellDef.kind !== "producer" || !cfg) continue;
+      const st = ref.state;
+      if (st.frozenTurns > 0 || st.overheatTurns > 0) continue;
+      if (st.countdown <= 1) {
+        if (st.orb === null) {
+          const orbId = nextOrbId++;
+          st.orb = { id: orbId, value: cfg.value };
+          events.push({ type: "produce", side, x: ref.x, y: ref.y, orbId, value: cfg.value });
+          st.countdown = cfg.cadence;
+        } else {
+          st.countdown = 1;
+        }
+      } else {
+        st.countdown -= 1;
+      }
+    }
+  }
+
+  // 7. Status timers, outcome, turn advance, scripts, mana refresh.
+  for (const side of SIDES) {
+    for (const [key, ref] of maps[side]) {
+      const st = ref.state;
+      const t = tag(side, key);
+      if (st.frozenTurns > 0 && !newlyFrozen.has(t)) st.frozenTurns -= 1;
+      if (st.overheatTurns > 0 && !newlyOverheated.has(t)) st.overheatTurns -= 1;
+    }
+  }
+
+  const outcome = resolveOutcome(fighters.player, fighters.enemy);
+  const turn = state.turn + 1;
+  fighters.player.mana = fighters.player.maxMana;
+
+  let nextState: CombatState = {
+    ...state,
+    turn,
+    outcome,
+    nextOrbId,
+    player: fighters.player,
+    enemy: fighters.enemy,
+    lastTickEvents: events,
+    lastAnnouncement: null,
+    turnEdits: {},
+    actionHistory: [],
+    turnStartSnapshot: state.turnStartSnapshot, // replaced below
+  };
+  nextState.turnStartSnapshot = takeSnapshot(nextState);
+  if (outcome === "ongoing") {
+    nextState = applyScriptsForTurn(nextState, pieceDefs, encounter, turn, events).state;
+  }
+  nextState.lastTickEvents = events;
+
+  return { nextState, events, delta };
+}
+
+/**
+ * Simulates up to `steps` ticks ahead without touching `state`. Stops early once the
+ * combat is decided (the deciding tick is included).
+ */
+export function simulateAhead(
+  state: CombatState,
+  pieceDefs: PieceDefs,
+  encounter: EncounterDefinition | undefined,
+  steps: number,
+): TickResult[] {
+  const results: TickResult[] = [];
+  let current = state;
+  for (let i = 0; i < steps; i++) {
+    if (current.outcome !== "ongoing") break;
+    const res = stepTick(current, pieceDefs, encounter);
+    results.push(res);
+    current = res.nextState;
+  }
+  return results;
+}

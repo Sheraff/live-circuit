@@ -1,0 +1,2936 @@
+/**
+ * Procedural Web Audio sound design for LIVE CIRCUIT.
+ *
+ * Aesthetic: boutique tactile hardware — Mini Metro / Balatro / Opus Magnum / Teenage
+ * Engineering. Zero audio assets: every cue is synthesized from FM bells, pitch-enveloped
+ * bodies and filtered noise, then placed in a small procedural "velvet" studio room.
+ *
+ * Signal flow
+ * ───────────
+ *   voice ─┬─▶ [pan] ─▶ dryBus ───────────────────────────────┐
+ *          └─▶ send(wet) ─▶ wetIn ─▶ Convolver(room IR) ─▶ wetReturn ─┤
+ *                                                              ▼
+ *   masterGain ─▶ subsonic HP (24 Hz) ─▶ warm high-shelf (−2.5 dB @ 7 kHz)
+ *              ─▶ air lowpass (15 kHz) ─▶ glue compressor ─▶ destination
+ *
+ * - Mechanical clicks stay almost dry (wet ≈ 0.06) for razor-sharp immediacy.
+ * - Musical cues (bells, shields, cryo, victory) get restrained room air (wet 0.28–0.38).
+ * - Repeated mechanical clicks get ±3.5 % pitch / cutoff jitter so they feel physical.
+ * - Missing Web Audio features (no AudioContext, no ConvolverNode, no StereoPanner) are
+ *   feature-detected and degrade silently — never throw under SSR / Node / Vitest.
+ */
+
+export interface AudioEventLike {
+  type: string;
+  value?: number;
+  toValue?: number;
+  amount?: number;
+  hpLoss?: number;
+  damage?: number;
+  blocked?: number;
+  shieldBlocked?: number;
+  isPlayerHit?: boolean;
+  target?: string;
+  side?: string;
+  owner?: string;
+  hit?: boolean;
+  applied?: boolean;
+  outcome?: string;
+  winner?: string;
+}
+
+export interface DamageCueInput {
+  hpLoss: number;
+  blocked?: number;
+  isPlayerHit?: boolean;
+}
+
+export interface SlowCueInput {
+  hit: boolean;
+}
+
+export interface TickBatchSummary {
+  events?: readonly AudioEventLike[];
+  /** Alternator / switchgate flips. */
+  altFlips?: number;
+  /** Splitter input values. */
+  splits?: readonly number[];
+  /** Play the rim/metronome clock pulse at tick offset 0. Defaults to true. */
+  includePulse?: boolean;
+  produced?: number;
+  transformedValues?: readonly number[];
+  accumulateCharges?: number;
+  accumulateReleases?: readonly number[];
+  shields?: readonly number[];
+  damages?: readonly DamageCueInput[];
+  slows?: readonly SlowCueInput[];
+  overheats?: number;
+  spills?: number;
+  clashes?: number;
+  /** Orbs swallowed by a frozen sink. */
+  blocked?: number;
+  /** Scripted rival board changes (played once, on the `shift` beat). */
+  shifts?: number;
+}
+
+export interface TickBatchOptions {
+  /**
+   * Multiplies every beat offset of the tick phrase (default `1` ≈ 320 ms). Use it to lock the
+   * audio onto a visual tick animation, e.g. `2.1` for a 720 ms tick or `1.05` for 360 ms.
+   * Non-finite or non-positive values fall back to `1`.
+   */
+  timeScale?: number;
+  /**
+   * Staggered turn choreography: the player's machine resolves first, then the rival's. Player
+   * cues play the base phrase from `0`; rival cues (rival-side events, and every hit landing on
+   * the player) replay it from {@link STAGGER_RIVAL_START} (× `timeScale`). The scripted shift
+   * lands at `2 × STAGGER_RIVAL_START`. Pick `timeScale = sideWindowSec / STAGGER_RIVAL_START` to
+   * lock each half onto its visual window (impacts then land at ≈ 0.68 of each window).
+   */
+  staggered?: boolean;
+}
+
+export interface SoundEngineOptions {
+  /** Initial master volume in [0, 1]. Defaults to 0.72. */
+  volume?: number;
+  /** Initial mute state. Defaults to the persisted preference (when enabled), else false. */
+  muted?: boolean;
+  /**
+   * `localStorage` key used to persist the mute preference across sessions.
+   * Omit (or pass null) to disable persistence. Storage failures are always swallowed.
+   */
+  persistMuteKey?: string | null;
+  /** Minimum milliseconds between hover ticks. Defaults to 65. */
+  hoverThrottleMs?: number;
+  /** Optional AudioContext factory (primarily for tests). */
+  createContext?: () => AudioContext | null;
+  /** Optional monotonic clock in ms (primarily for tests). */
+  now?: () => number;
+  /** Optional [0, 1) random source used for organic micro-variation (primarily for tests). */
+  random?: () => number;
+}
+
+// -----------------------------------------------------------------------------
+// Voice specs
+// -----------------------------------------------------------------------------
+
+interface VoiceRouting {
+  /** Reverb send level in [0, 1]. 0 = fully dry. */
+  wet?: number;
+  /** Stereo position in [-1, 1]. Ignored when StereoPannerNode is unavailable. */
+  pan?: number;
+}
+
+interface ToneSpec extends VoiceRouting {
+  type: OscillatorType;
+  freq: number;
+  endFreq?: number;
+  /** Seconds the pitch glide takes (defaults to the full duration). */
+  pitchTime?: number;
+  /** Pitch glide shape. "exp" = drum/body drop, "linear" = tape-stop deceleration. */
+  pitchCurve?: "exp" | "linear";
+  startTime: number;
+  duration: number;
+  attack?: number;
+  gain: number;
+  filterType?: BiquadFilterType;
+  filterFreq?: number;
+  filterEndFreq?: number;
+  q?: number;
+  detune?: number;
+}
+
+interface NoiseSpec extends VoiceRouting {
+  startTime: number;
+  duration: number;
+  attack?: number;
+  gain: number;
+  filterType: BiquadFilterType;
+  filterFreq: number;
+  filterEndFreq?: number;
+  q?: number;
+}
+
+interface BellSpec extends VoiceRouting {
+  /** Carrier (fundamental) frequency in Hz. */
+  freq: number;
+  startTime: number;
+  duration: number;
+  gain: number;
+  attack?: number;
+  /** Modulator:carrier ratio. 1 = Rhodes, 2 = woody/marimba, ~2.76–3.5 = glass/kalimba. */
+  ratio?: number;
+  /** Peak FM index (brightness of the strike). */
+  index?: number;
+  /** Seconds for the FM brightness to settle into a near-pure tone. */
+  indexDecay?: number;
+  /** Relative level of a fast-decaying 2× harmonic partial (0 disables). */
+  harmonic?: number;
+  /** Optional lowpass to round off the strike. */
+  lowpass?: number;
+  detune?: number;
+}
+
+// -----------------------------------------------------------------------------
+// Constants
+// -----------------------------------------------------------------------------
+
+/**
+ * Bright major / Lydian-flavoured ladder for `playTransform`. Value doublings climb
+ * two rungs: 1→C5, 2→E5, 4→A5, 8→C6, 16→E6, 32+→G6 (capped so it never turns shrill).
+ */
+const TRANSFORM_LADDER_HZ = [
+  523.25, // C5
+  587.33, // D5
+  659.25, // E5
+  783.99, // G5
+  880.0, // A5
+  987.77, // B5
+  1046.5, // C6
+  1174.66, // D6
+  1318.51, // E6
+  1479.98, // F#6 (Lydian colour)
+  1567.98, // G6
+] as const;
+
+/** Simultaneous-tick choreography (seconds from tick start), ~320 ms total. */
+const TICK_BEATS = {
+  pulse: 0,
+  produce: 0.02,
+  transform: 0.085,
+  charge: 0.095,
+  clash: 0.1,
+  spill: 0.108,
+  blocked: 0.116,
+  release: 0.16,
+  shield: 0.168,
+  overheat: 0.175,
+  damage: 0.225,
+  slow: 0.245,
+  outcome: 0.3,
+  /**
+   * Scripted rival board change. Lands at the 0.72 "shift" mark of the 4-beat tick
+   * (1040 ms × 0.72 ≈ 749 ms at the 1× time scale of 2.1).
+   */
+  shift: 0.356,
+  /** Splitter chime: right after the transform plucks. */
+  split: 0.104,
+  /** Alternator latch: the diverter snaps over once its orb has left. */
+  altFlip: 0.132,
+} as const;
+
+/** Base-phrase offset (seconds, before `timeScale`) where the rival half of a staggered tick starts. */
+export const STAGGER_RIVAL_START = 0.33;
+/** Scripted shift offset of a staggered tick (after both halves). */
+export const STAGGER_SHIFT_AT = STAGGER_RIVAL_START * 2;
+
+/** Reverb send levels. */
+const WET = {
+  click: 0.06,
+  body: 0.1,
+  bell: 0.3,
+  glass: 0.36,
+  bloom: 0.38,
+} as const;
+
+/** ±3.5 % organic jitter on mechanical clicks. */
+const MECH_JITTER = 0.035;
+
+const MIN_GAIN = 0.0001;
+const NOISE_DURATION_SEC = 1.0;
+const ROOM_SECONDS = 0.32;
+const ROOM_PREDELAY_SEC = 0.004;
+
+export const MUTE_STORAGE_KEY = "live-circuit:muted";
+
+// -----------------------------------------------------------------------------
+// Helpers
+// -----------------------------------------------------------------------------
+
+function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, value));
+}
+
+function finiteOr(value: number, fallback: number): number {
+  return Number.isFinite(value) ? value : fallback;
+}
+
+function normalizeEventType(raw: string): string {
+  return raw
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/[-\s]+/g, "_")
+    .toLowerCase();
+}
+
+function defaultNow(): number {
+  if (typeof performance !== "undefined" && typeof performance.now === "function") {
+    return performance.now();
+  }
+  return Date.now();
+}
+
+/** Browser-only storage accessor: null under Node/SSR, sandboxed iframes, or blocked storage. */
+function getStorage(): Storage | null {
+  try {
+    if (typeof window === "undefined") return null;
+    return window.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function readPersistedMute(key: string): boolean | null {
+  try {
+    const raw = getStorage()?.getItem(key);
+    if (raw === "1") return true;
+    if (raw === "0") return false;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writePersistedMute(key: string, muted: boolean): void {
+  try {
+    getStorage()?.setItem(key, muted ? "1" : "0");
+  } catch {
+    // Private mode / quota / disabled storage: preference simply isn't persisted.
+  }
+}
+
+function defaultCreateAudioContext(): AudioContext | null {
+  if (typeof globalThis === "undefined") return null;
+  const scope = globalThis as typeof globalThis & {
+    webkitAudioContext?: typeof AudioContext;
+  };
+  const Ctor = scope.AudioContext ?? scope.webkitAudioContext;
+  if (typeof Ctor !== "function") return null;
+  try {
+    return new Ctor();
+  } catch {
+    return null;
+  }
+}
+
+/** Deterministic xorshift32 PRNG returning floats in [-1, 1]. */
+function makeXorshift(seed: number): () => number {
+  let s = seed >>> 0 || 0x9e3779b9;
+  return () => {
+    s ^= s << 13;
+    s ^= s >>> 17;
+    s ^= s << 5;
+    return ((s >>> 0) / 0xffffffff) * 2 - 1;
+  };
+}
+
+/**
+ * Fills a buffer with a warm, damped small-room impulse response:
+ * decorrelated noise per channel, an exponential −60 dB decay over `ROOM_SECONDS`,
+ * a one-pole lowpass whose cutoff glides 9.5 kHz → 1.6 kHz (air absorption — the tail
+ * darkens as it dies), a soft onset, and a few sparse early reflections for "room" cues.
+ * Fully deterministic so every session sounds identical.
+ */
+export function fillRoomImpulse(buffer: AudioBuffer): void {
+  const sr = buffer.sampleRate || 44100;
+  const length = buffer.length;
+  const predelay = Math.floor(ROOM_PREDELAY_SEC * sr);
+  const decayRate = 6.91 / ROOM_SECONDS; // ln(1000): −60 dB at ROOM_SECONDS
+  const earlyReflections: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
+    [
+      [0.0071, 0.32],
+      [0.0133, -0.24],
+      [0.0197, 0.17],
+      [0.0283, -0.11],
+    ],
+    [
+      [0.0089, 0.3],
+      [0.0151, -0.22],
+      [0.0229, 0.15],
+      [0.0311, -0.1],
+    ],
+  ];
+
+  const channels = Math.max(1, Math.min(2, buffer.numberOfChannels || 1));
+  for (let ch = 0; ch < channels; ch++) {
+    const data = buffer.getChannelData(ch);
+    const rand = makeXorshift(ch === 0 ? 0x2545f491 : 0x6c8e9cf5);
+    let lp = 0;
+    for (let i = 0; i < length; i++) {
+      const white = rand();
+      if (i < predelay) {
+        data[i] = 0;
+        continue;
+      }
+      const t = (i - predelay) / sr;
+      const progress = i / length;
+      const cutoff = 9500 * Math.pow(1600 / 9500, progress);
+      const a = Math.exp((-2 * Math.PI * cutoff) / sr);
+      lp = (1 - a) * white + a * lp;
+      const env = Math.exp(-t * decayRate);
+      const fadeIn = Math.min(1, t / 0.003);
+      data[i] = lp * env * fadeIn;
+    }
+    for (const [time, amp] of earlyReflections[ch % 2]) {
+      const idx = Math.floor((time + ROOM_PREDELAY_SEC) * sr);
+      if (idx < length) data[idx] += amp * Math.exp(-time * decayRate);
+    }
+  }
+}
+
+function safeDisconnect(node: AudioNode): void {
+  try {
+    if (typeof node.disconnect === "function") node.disconnect();
+  } catch {
+    // Already disconnected / mock node.
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Engine
+// -----------------------------------------------------------------------------
+
+/** One side's aggregated cue counts inside a tick batch. */
+interface SideBatch {
+  produced: number;
+  transformedValues: number[];
+  accumulateCharges: number;
+  accumulateReleases: number[];
+  shields: number[];
+  damages: DamageCueInput[];
+  slows: SlowCueInput[];
+  overheats: number;
+  spills: number;
+  clashes: number;
+  blocked: number;
+  altFlips: number;
+  splits: number[];
+}
+
+function emptySideBatch(): SideBatch {
+  return {
+    produced: 0,
+    transformedValues: [],
+    accumulateCharges: 0,
+    accumulateReleases: [],
+    shields: [],
+    damages: [],
+    slows: [],
+    overheats: 0,
+    spills: 0,
+    clashes: 0,
+    blocked: 0,
+    altFlips: 0,
+    splits: [],
+  };
+}
+
+const DAMAGE_KINDS: ReadonlySet<string> = new Set(["damage", "hit", "attack", "impact", "deal_damage"]);
+
+/** `side` / `owner` naming the rival machine (`"enemy"` / `"rival"` / `"opponent"`). */
+function isRivalSide(ev: AudioEventLike): boolean {
+  const who = ev.side ?? ev.owner;
+  return who === "enemy" || who === "rival" || who === "opponent";
+}
+
+export class SoundEngine {
+  private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private dryBus: GainNode | null = null;
+  private wetIn: GainNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+
+  private muted: boolean;
+  private volume: number;
+  private readonly persistMuteKey: string | null;
+  private readonly hoverThrottleMs: number;
+  private readonly createContext: () => AudioContext | null;
+  private readonly now: () => number;
+  private readonly random: () => number;
+
+  private lastHoverMs = Number.NEGATIVE_INFINITY;
+  private unlockListenersBound = false;
+  private readonly handleUserGesture: () => void;
+
+  constructor(options: SoundEngineOptions = {}) {
+    this.volume = clamp(options.volume ?? 0.72, 0, 1);
+    this.persistMuteKey = options.persistMuteKey ?? null;
+    const persisted = this.persistMuteKey ? readPersistedMute(this.persistMuteKey) : null;
+    this.muted = Boolean(options.muted ?? persisted ?? false);
+    this.hoverThrottleMs = Math.max(0, options.hoverThrottleMs ?? 65);
+    this.createContext = options.createContext ?? defaultCreateAudioContext;
+    this.now = options.now ?? defaultNow;
+    this.random = options.random ?? Math.random;
+
+    this.handleUserGesture = () => {
+      this.unbindUnlockListeners();
+      if (!this.muted) {
+        this.unlock();
+      }
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // State & Lifecycle
+  // ---------------------------------------------------------------------------
+
+  isMuted(): boolean {
+    return this.muted;
+  }
+
+  setMuted(muted: boolean): void {
+    const next = Boolean(muted);
+    if (this.muted === next) return;
+    this.muted = next;
+    if (this.persistMuteKey) writePersistedMute(this.persistMuteKey, next);
+    this.syncMasterGain();
+  }
+
+  toggleMute(): boolean {
+    this.setMuted(!this.muted);
+    return this.muted;
+  }
+
+  getVolume(): number {
+    return this.volume;
+  }
+
+  setVolume(volume: number): void {
+    if (!Number.isFinite(volume)) return;
+    this.volume = clamp(volume, 0, 1);
+    this.syncMasterGain();
+  }
+
+  /**
+   * Explicitly initializes and resumes the AudioContext if available.
+   * Safe to call from any user gesture handler or ignored in SSR/Node.
+   */
+  unlock(): boolean {
+    const ctx = this.ensureContext();
+    if (!ctx) return false;
+    this.resumeIfSuspended(ctx);
+    return true;
+  }
+
+  /** Releases listeners and closes the AudioContext (useful for teardown/tests). */
+  dispose(): void {
+    this.unbindUnlockListeners();
+    const ctx = this.ctx;
+    this.ctx = null;
+    this.masterGain = null;
+    this.dryBus = null;
+    this.wetIn = null;
+    this.noiseBuffer = null;
+    if (ctx && typeof ctx.close === "function") {
+      try {
+        const result = ctx.close();
+        if (result && typeof result.catch === "function") result.catch(() => undefined);
+      } catch {
+        // Ignore close errors in mock/suspended environments
+      }
+    }
+  }
+
+  private ensureContext(): AudioContext | null {
+    if (this.ctx) {
+      this.resumeIfSuspended(this.ctx);
+      return this.ctx;
+    }
+
+    const ctx = this.createContext();
+    if (!ctx) return null;
+
+    try {
+      this.buildMasterChain(ctx);
+    } catch {
+      // A broken/partial Web Audio implementation: stay silent rather than throw.
+      this.masterGain = null;
+      this.dryBus = null;
+      this.wetIn = null;
+      return null;
+    }
+
+    this.ctx = ctx;
+    this.resumeIfSuspended(ctx);
+    return ctx;
+  }
+
+  private buildMasterChain(ctx: AudioContext): void {
+    const t0 = ctx.currentTime;
+
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(this.effectiveGain(), t0);
+
+    const dryBus = ctx.createGain();
+    dryBus.gain.setValueAtTime(1, t0);
+    dryBus.connect(masterGain);
+
+    // Remove inaudible sub-sonic energy so the 808 drops stay tight under the compressor.
+    const subsonic = ctx.createBiquadFilter();
+    subsonic.type = "highpass";
+    subsonic.frequency.setValueAtTime(24, t0);
+    subsonic.Q.setValueAtTime(0.7, t0);
+
+    // Warm tilt: gently tame the top octave like analog hardware.
+    const warmShelf = ctx.createBiquadFilter();
+    warmShelf.type = "highshelf";
+    warmShelf.frequency.setValueAtTime(7000, t0);
+    warmShelf.gain?.setValueAtTime(-2.5, t0);
+
+    const airLowpass = ctx.createBiquadFilter();
+    airLowpass.type = "lowpass";
+    airLowpass.frequency.setValueAtTime(15000, t0);
+    airLowpass.Q.setValueAtTime(0.5, t0);
+
+    // Glue compressor / soft limiter so dense ticks stay punchy without clipping.
+    const glue = ctx.createDynamicsCompressor();
+    glue.threshold.setValueAtTime(-15, t0);
+    glue.knee.setValueAtTime(10, t0);
+    glue.ratio.setValueAtTime(4.5, t0);
+    glue.attack.setValueAtTime(0.003, t0);
+    glue.release.setValueAtTime(0.14, t0);
+
+    masterGain.connect(subsonic);
+    subsonic.connect(warmShelf);
+    warmShelf.connect(airLowpass);
+    airLowpass.connect(glue);
+    glue.connect(ctx.destination);
+
+    this.masterGain = masterGain;
+    this.dryBus = dryBus;
+    this.wetIn = this.buildRoomReverb(ctx, masterGain);
+  }
+
+  /** Builds the procedural velvet-room send. Returns its input, or null if unsupported. */
+  private buildRoomReverb(ctx: AudioContext, output: AudioNode): GainNode | null {
+    if (typeof ctx.createConvolver !== "function" || typeof ctx.createBuffer !== "function") {
+      return null;
+    }
+    try {
+      const sr = ctx.sampleRate || 44100;
+      const length = Math.max(256, Math.floor(sr * (ROOM_SECONDS + ROOM_PREDELAY_SEC)));
+      const impulse = ctx.createBuffer(2, length, sr);
+      fillRoomImpulse(impulse);
+
+      const convolver = ctx.createConvolver();
+      convolver.normalize = true;
+      convolver.buffer = impulse;
+
+      const wetIn = ctx.createGain();
+      wetIn.gain.setValueAtTime(1, ctx.currentTime);
+      // Darken the send slightly before the room: velvet, never splashy.
+      const sendTone = ctx.createBiquadFilter();
+      sendTone.type = "lowpass";
+      sendTone.frequency.setValueAtTime(6500, ctx.currentTime);
+      sendTone.Q.setValueAtTime(0.5, ctx.currentTime);
+      const wetReturn = ctx.createGain();
+      wetReturn.gain.setValueAtTime(0.85, ctx.currentTime);
+
+      wetIn.connect(sendTone);
+      sendTone.connect(convolver);
+      convolver.connect(wetReturn);
+      wetReturn.connect(output);
+      return wetIn;
+    } catch {
+      return null;
+    }
+  }
+
+  private resumeIfSuspended(ctx: AudioContext): void {
+    if (ctx.state === "suspended" && typeof ctx.resume === "function") {
+      this.bindUnlockListeners();
+      try {
+        const result = ctx.resume();
+        if (result && typeof result.catch === "function") {
+          result.catch(() => {
+            // Browser blocked autoplay before user gesture; gesture listener will retry.
+          });
+        }
+      } catch {
+        // Safe no-op
+      }
+    }
+  }
+
+  private bindUnlockListeners(): void {
+    if (this.unlockListenersBound) return;
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") {
+      return;
+    }
+    this.unlockListenersBound = true;
+    window.addEventListener("pointerdown", this.handleUserGesture, {
+      passive: true,
+      once: true,
+    });
+    window.addEventListener("keydown", this.handleUserGesture, {
+      passive: true,
+      once: true,
+    });
+  }
+
+  private unbindUnlockListeners(): void {
+    if (!this.unlockListenersBound) return;
+    this.unlockListenersBound = false;
+    if (typeof window === "undefined" || typeof window.removeEventListener !== "function") {
+      return;
+    }
+    window.removeEventListener("pointerdown", this.handleUserGesture);
+    window.removeEventListener("keydown", this.handleUserGesture);
+  }
+
+  private effectiveGain(): number {
+    return this.muted ? 0 : this.volume;
+  }
+
+  /** De-clicked master gain change (12 ms ramp). */
+  private syncMasterGain(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const gainParam = this.masterGain.gain;
+    const current = gainParam.value;
+    if (typeof gainParam.cancelScheduledValues === "function") {
+      gainParam.cancelScheduledValues(now);
+    }
+    gainParam.setValueAtTime(Number.isFinite(current) ? current : 0, now);
+    gainParam.linearRampToValueAtTime(this.effectiveGain(), now + 0.012);
+  }
+
+  private prepareCue(offsetSec = 0): { ctx: AudioContext; t: number } | null {
+    if (this.muted || this.volume <= 0) return null;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryBus) return null;
+    const safeOffset = Number.isFinite(offsetSec) ? Math.max(0, offsetSec) : 0;
+    return { ctx, t: ctx.currentTime + safeOffset };
+  }
+
+  private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.noiseBuffer) return this.noiseBuffer;
+
+    const sampleRate = ctx.sampleRate || 44100;
+    const frameCount = Math.max(256, Math.floor(sampleRate * NOISE_DURATION_SEC));
+    const buffer = ctx.createBuffer(1, frameCount, sampleRate);
+    const data = buffer.getChannelData(0);
+    const rand = makeXorshift(0x13579bdf);
+    for (let i = 0; i < frameCount; i++) data[i] = rand();
+
+    this.noiseBuffer = buffer;
+    return buffer;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Organic micro-variation
+  // ---------------------------------------------------------------------------
+
+  /** Multiplicative jitter factor in [1 − amount, 1 + amount]. */
+  private vary(amount = MECH_JITTER): number {
+    const r = clamp(this.random(), 0, 1);
+    return 1 + (r * 2 - 1) * amount;
+  }
+
+  /** Small random stereo nudge in [−spread, spread]. */
+  private nudge(spread: number): number {
+    const r = clamp(this.random(), 0, 1);
+    return (r * 2 - 1) * spread;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Synthesis Primitives
+  // ---------------------------------------------------------------------------
+
+  /** Routes a finished voice to the dry bus (optionally panned) and the room send. */
+  private routeVoice(
+    ctx: AudioContext,
+    voiceOut: AudioNode,
+    routing: VoiceRouting,
+    start: number,
+    nodes: AudioNode[],
+  ): void {
+    if (!this.dryBus) return;
+    let out: AudioNode = voiceOut;
+
+    const pan = clamp(routing.pan ?? 0, -1, 1);
+    if (Math.abs(pan) > 0.001 && typeof ctx.createStereoPanner === "function") {
+      try {
+        const panner = ctx.createStereoPanner();
+        panner.pan.setValueAtTime(pan, start);
+        voiceOut.connect(panner);
+        out = panner;
+        nodes.push(panner);
+      } catch {
+        out = voiceOut;
+      }
+    }
+
+    out.connect(this.dryBus);
+
+    const wet = clamp(routing.wet ?? 0, 0, 1);
+    if (wet > 0 && this.wetIn) {
+      const send = ctx.createGain();
+      send.gain.setValueAtTime(wet, start);
+      out.connect(send);
+      send.connect(this.wetIn);
+      nodes.push(send);
+    }
+  }
+
+  /** Disconnects a voice's private nodes once its source has finished. */
+  private scheduleCleanup(source: AudioScheduledSourceNode, nodes: AudioNode[]): void {
+    try {
+      source.onended = () => {
+        for (const node of nodes) safeDisconnect(node);
+      };
+    } catch {
+      // Mock nodes without onended support.
+    }
+  }
+
+  private applyEnvelope(
+    param: AudioParam,
+    start: number,
+    attack: number,
+    peak: number,
+    end: number,
+  ): void {
+    param.setValueAtTime(MIN_GAIN, start);
+    param.linearRampToValueAtTime(Math.max(MIN_GAIN * 2, peak), start + attack);
+    param.exponentialRampToValueAtTime(MIN_GAIN, Math.max(start + attack + 0.001, end));
+  }
+
+  /** Single oscillator with pitch glide, optional filter sweep and percussive envelope. */
+  private tone(ctx: AudioContext, spec: ToneSpec): void {
+    if (!this.dryBus) return;
+
+    const osc = ctx.createOscillator();
+    const env = ctx.createGain();
+    const nodes: AudioNode[] = [osc, env];
+    const start = spec.startTime;
+    const dur = Math.max(0.008, spec.duration);
+    const attack = clamp(spec.attack ?? 0.002, 0.0005, dur * 0.45);
+
+    osc.type = spec.type;
+    osc.frequency.setValueAtTime(Math.max(20, spec.freq), start);
+    if (spec.endFreq !== undefined && spec.endFreq !== spec.freq) {
+      const glideEnd = start + clamp(spec.pitchTime ?? dur, 0.002, dur);
+      const target = Math.max(20, spec.endFreq);
+      if (spec.pitchCurve === "linear") {
+        osc.frequency.linearRampToValueAtTime(target, glideEnd);
+      } else {
+        osc.frequency.exponentialRampToValueAtTime(target, glideEnd);
+      }
+    }
+    if (spec.detune !== undefined && osc.detune) {
+      osc.detune.setValueAtTime(spec.detune, start);
+    }
+
+    this.applyEnvelope(env.gain, start, attack, spec.gain, start + dur);
+
+    if (spec.filterType && spec.filterFreq !== undefined) {
+      const filter = ctx.createBiquadFilter();
+      nodes.push(filter);
+      filter.type = spec.filterType;
+      filter.frequency.setValueAtTime(clamp(spec.filterFreq, 20, 20000), start);
+      if (spec.filterEndFreq !== undefined && spec.filterEndFreq !== spec.filterFreq) {
+        filter.frequency.exponentialRampToValueAtTime(
+          clamp(spec.filterEndFreq, 20, 20000),
+          start + dur,
+        );
+      }
+      if (spec.q !== undefined) filter.Q.setValueAtTime(spec.q, start);
+      osc.connect(filter);
+      filter.connect(env);
+    } else {
+      osc.connect(env);
+    }
+
+    this.routeVoice(ctx, env, spec, start, nodes);
+    osc.start(start);
+    osc.stop(start + dur + 0.02);
+    this.scheduleCleanup(osc, nodes);
+  }
+
+  /** Filtered noise burst read from a random point of the shared buffer (natural grain). */
+  private noise(ctx: AudioContext, spec: NoiseSpec): void {
+    if (!this.dryBus) return;
+
+    const source = ctx.createBufferSource();
+    const buffer = this.getNoiseBuffer(ctx);
+    source.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    const env = ctx.createGain();
+    const nodes: AudioNode[] = [source, filter, env];
+    const start = spec.startTime;
+    const dur = Math.max(0.004, spec.duration);
+    const attack = clamp(spec.attack ?? 0.001, 0.0005, dur * 0.4);
+
+    filter.type = spec.filterType;
+    filter.frequency.setValueAtTime(clamp(spec.filterFreq, 40, 20000), start);
+    if (spec.filterEndFreq !== undefined && spec.filterEndFreq !== spec.filterFreq) {
+      filter.frequency.exponentialRampToValueAtTime(
+        clamp(spec.filterEndFreq, 40, 20000),
+        start + dur,
+      );
+    }
+    if (spec.q !== undefined) filter.Q.setValueAtTime(spec.q, start);
+
+    this.applyEnvelope(env.gain, start, attack, spec.gain, start + dur);
+
+    source.connect(filter);
+    filter.connect(env);
+    this.routeVoice(ctx, env, spec, start, nodes);
+
+    const bufferDur = buffer.duration || NOISE_DURATION_SEC;
+    const maxOffset = Math.max(0, bufferDur - dur - 0.03);
+    const offset = maxOffset > 0 ? clamp(this.random(), 0, 1) * maxOffset : 0;
+    source.start(start, offset);
+    source.stop(start + dur + 0.02);
+    this.scheduleCleanup(source, nodes);
+  }
+
+  /**
+   * Two-operator FM bell: Rhodes / marimba / kalimba / glass depending on ratio.
+   * The FM index decays quickly so each strike is bright and then settles into a warm,
+   * near-sinusoidal tail. The carrier oscillator is always created first.
+   */
+  private bell(ctx: AudioContext, spec: BellSpec): void {
+    if (!this.dryBus) return;
+
+    const start = spec.startTime;
+    const dur = Math.max(0.03, spec.duration);
+    const freq = Math.max(20, spec.freq);
+    const ratio = spec.ratio ?? 1;
+    const index = Math.max(0, spec.index ?? 1.2);
+    const indexDecay = clamp(spec.indexDecay ?? dur * 0.3, 0.005, dur);
+    const attack = clamp(spec.attack ?? 0.0015, 0.0005, dur * 0.3);
+
+    const carrier = ctx.createOscillator();
+    const modulator = ctx.createOscillator();
+    const modDepth = ctx.createGain();
+    const env = ctx.createGain();
+    const nodes: AudioNode[] = [carrier, modulator, modDepth, env];
+
+    carrier.type = "sine";
+    carrier.frequency.setValueAtTime(freq, start);
+    modulator.type = "sine";
+    modulator.frequency.setValueAtTime(freq * ratio, start);
+    if (spec.detune !== undefined) {
+      carrier.detune?.setValueAtTime(spec.detune, start);
+      modulator.detune?.setValueAtTime(spec.detune, start);
+    }
+
+    const peakDeviation = Math.max(MIN_GAIN * 2, freq * index);
+    modDepth.gain.setValueAtTime(peakDeviation, start);
+    modDepth.gain.exponentialRampToValueAtTime(
+      Math.max(MIN_GAIN, peakDeviation * 0.03),
+      start + indexDecay,
+    );
+    modulator.connect(modDepth);
+    modDepth.connect(carrier.frequency);
+
+    this.applyEnvelope(env.gain, start, attack, spec.gain, start + dur);
+    carrier.connect(env);
+
+    let sum: AudioNode = env;
+    if (spec.lowpass !== undefined) {
+      const filter = ctx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(clamp(spec.lowpass, 200, 20000), start);
+      filter.Q.setValueAtTime(0.6, start);
+      env.connect(filter);
+      sum = filter;
+      nodes.push(filter);
+    }
+
+    let partial: OscillatorNode | null = null;
+    const harmonic = spec.harmonic ?? 0;
+    if (harmonic > 0 && freq * 2 < 18000) {
+      partial = ctx.createOscillator();
+      const partialEnv = ctx.createGain();
+      nodes.push(partial, partialEnv);
+      partial.type = "sine";
+      partial.frequency.setValueAtTime(freq * 2, start);
+      if (spec.detune !== undefined) partial.detune?.setValueAtTime(spec.detune, start);
+      this.applyEnvelope(
+        partialEnv.gain,
+        start,
+        attack,
+        spec.gain * harmonic,
+        start + Math.max(0.02, dur * 0.28),
+      );
+      partial.connect(partialEnv);
+      partialEnv.connect(sum);
+    }
+
+    this.routeVoice(ctx, sum, spec, start, nodes);
+
+    const stopAt = start + dur + 0.02;
+    carrier.start(start);
+    modulator.start(start);
+    carrier.stop(stopAt);
+    modulator.stop(stopAt);
+    if (partial) {
+      partial.start(start);
+      partial.stop(start + Math.max(0.02, dur * 0.28) + 0.02);
+    }
+    this.scheduleCleanup(carrier, nodes);
+  }
+
+  // ---------------------------------------------------------------------------
+  // UI / Action Phase Cues (tactile foley)
+  // ---------------------------------------------------------------------------
+
+  /** Lifting a piece to drag: crisp upward lift-click + tiny muted rising body tap. */
+  playPickup(): void {
+    const ready = this.prepareCue();
+    if (!ready) return;
+    const { ctx, t } = ready;
+    const pitch = this.vary();
+    const cutoff = this.vary();
+    const pan = this.nudge(0.08);
+
+    this.noise(ctx, {
+      startTime: t,
+      duration: 0.01,
+      attack: 0.0006,
+      gain: 0.13,
+      filterType: "bandpass",
+      filterFreq: 1800 * cutoff,
+      q: 4.5,
+      wet: WET.click,
+      pan,
+    });
+    this.tone(ctx, {
+      type: "triangle",
+      freq: 260 * pitch,
+      endFreq: 340 * pitch,
+      pitchTime: 0.02,
+      startTime: t + 0.003,
+      duration: 0.032,
+      attack: 0.0015,
+      gain: 0.1,
+      filterType: "lowpass",
+      filterFreq: 900 * cutoff,
+      q: 0.7,
+      wet: WET.click,
+      pan,
+    });
+  }
+
+  /**
+   * Camera-shutter / rotary detent: a super-tight 6 ms high-passed impulse, then 14 ms
+   * later a damped anodized body click with a fast 240 → 110 Hz drop.
+   */
+  playRotate(): void {
+    const ready = this.prepareCue();
+    if (!ready) return;
+    const { ctx, t } = ready;
+    const pitch = this.vary();
+    const cutoff = this.vary();
+    const pan = this.nudge(0.08);
+
+    // Layer 1: shutter impulse
+    this.noise(ctx, {
+      startTime: t,
+      duration: 0.006,
+      attack: 0.0005,
+      gain: 0.16,
+      filterType: "highpass",
+      filterFreq: 3200 * cutoff,
+      q: 0.9,
+      wet: WET.click,
+      pan,
+    });
+    // Layer 2: woody/anodized body click
+    this.tone(ctx, {
+      type: "triangle",
+      freq: 240 * pitch,
+      endFreq: 110 * pitch,
+      pitchTime: 0.018,
+      startTime: t + 0.014,
+      duration: 0.028,
+      attack: 0.0008,
+      gain: 0.17,
+      filterType: "lowpass",
+      filterFreq: 1400 * cutoff,
+      q: 0.8,
+      wet: WET.click,
+      pan,
+    });
+    // Woody grain riding on the body click
+    this.noise(ctx, {
+      startTime: t + 0.014,
+      duration: 0.01,
+      attack: 0.0006,
+      gain: 0.05,
+      filterType: "bandpass",
+      filterFreq: 950 * cutoff,
+      q: 3,
+      wet: WET.click,
+      pan,
+    });
+  }
+
+  /**
+   * Keycap / magnetic socket thock: machined brass contact click, keycap body resonance,
+   * warm 150 → 58 Hz sub thump, and a tiny confirmation sparkle.
+   */
+  playPlace(): void {
+    const ready = this.prepareCue();
+    if (!ready) return;
+    const { ctx, t } = ready;
+    const pitch = this.vary();
+    const cutoff = this.vary();
+    const pan = this.nudge(0.06);
+
+    // Crisp brass contact
+    this.noise(ctx, {
+      startTime: t,
+      duration: 0.009,
+      attack: 0.0005,
+      gain: 0.17,
+      filterType: "bandpass",
+      filterFreq: 2400 * cutoff,
+      q: 3.2,
+      wet: WET.click,
+      pan,
+    });
+    // Keycap body resonance (the "thock")
+    this.noise(ctx, {
+      startTime: t + 0.003,
+      duration: 0.03,
+      attack: 0.0015,
+      gain: 0.1,
+      filterType: "bandpass",
+      filterFreq: 430 * cutoff,
+      q: 2.4,
+      wet: WET.click,
+      pan,
+    });
+    // Warm sub-body thump
+    this.tone(ctx, {
+      type: "sine",
+      freq: 150 * pitch,
+      endFreq: 58,
+      pitchTime: 0.045,
+      startTime: t + 0.003,
+      duration: 0.065,
+      attack: 0.0015,
+      gain: 0.34,
+      wet: 0.04,
+    });
+    // 2nd-harmonic body so the thump reads on small laptop speakers
+    this.tone(ctx, {
+      type: "triangle",
+      freq: 300 * pitch,
+      endFreq: 120,
+      pitchTime: 0.03,
+      startTime: t + 0.003,
+      duration: 0.04,
+      attack: 0.0015,
+      gain: 0.07,
+      filterType: "lowpass",
+      filterFreq: 760 * cutoff,
+      wet: WET.click,
+      pan,
+    });
+    // Tiny confirmation sparkle
+    this.bell(ctx, {
+      freq: 1567.98, // G6
+      startTime: t + 0.028,
+      duration: 0.16,
+      gain: 0.028,
+      ratio: 2,
+      index: 0.6,
+      indexDecay: 0.03,
+      wet: WET.bell,
+      pan: pan + 0.15,
+    });
+  }
+
+  /** Brushed glide-snap: quick airy slide then a lighter tactile settle than place. */
+  playMove(): void {
+    const ready = this.prepareCue();
+    if (!ready) return;
+    const { ctx, t } = ready;
+    const pitch = this.vary();
+    const cutoff = this.vary();
+    const pan = this.nudge(0.1);
+
+    // Brushed glide
+    this.noise(ctx, {
+      startTime: t,
+      duration: 0.04,
+      attack: 0.012,
+      gain: 0.075,
+      filterType: "bandpass",
+      filterFreq: 1250 * cutoff,
+      filterEndFreq: 2600 * cutoff,
+      q: 1.8,
+      wet: WET.click,
+      pan: pan - 0.08,
+    });
+    // Settle snap
+    this.noise(ctx, {
+      startTime: t + 0.038,
+      duration: 0.008,
+      attack: 0.0005,
+      gain: 0.12,
+      filterType: "bandpass",
+      filterFreq: 2100 * cutoff,
+      q: 3,
+      wet: WET.click,
+      pan,
+    });
+    this.tone(ctx, {
+      type: "sine",
+      freq: 190 * pitch,
+      endFreq: 92 * pitch,
+      pitchTime: 0.03,
+      startTime: t + 0.038,
+      duration: 0.045,
+      attack: 0.0012,
+      gain: 0.18,
+      wet: WET.click,
+      pan,
+    });
+  }
+
+  /** Soft spring-release pop: airy click + downward muted 280 → 140 Hz body. */
+  playRemove(): void {
+    const ready = this.prepareCue();
+    if (!ready) return;
+    const { ctx, t } = ready;
+    const pitch = this.vary(0.02);
+
+    this.noise(ctx, {
+      startTime: t,
+      duration: 0.008,
+      attack: 0.0005,
+      gain: 0.09,
+      filterType: "highpass",
+      filterFreq: 4200,
+      q: 0.7,
+      wet: WET.click,
+    });
+    this.tone(ctx, {
+      type: "triangle",
+      freq: 280 * pitch,
+      endFreq: 140 * pitch,
+      pitchTime: 0.04,
+      startTime: t + 0.004,
+      duration: 0.06,
+      attack: 0.0015,
+      gain: 0.13,
+      filterType: "lowpass",
+      filterFreq: 900,
+      q: 0.7,
+      wet: WET.body,
+    });
+    // Little springy "pop" overtone
+    this.tone(ctx, {
+      type: "sine",
+      freq: 620 * pitch,
+      endFreq: 400 * pitch,
+      pitchTime: 0.02,
+      startTime: t + 0.004,
+      duration: 0.03,
+      attack: 0.001,
+      gain: 0.04,
+      wet: WET.body,
+    });
+  }
+
+  /** Mechanical ratchet / rewind double-tap with a descending E5 → B4 harmonic tap. */
+  playUndo(): void {
+    const ready = this.prepareCue();
+    if (!ready) return;
+    const { ctx, t } = ready;
+
+    for (const [offset, cutoff] of [
+      [0, 1500],
+      [0.05, 1250],
+    ] as const) {
+      this.noise(ctx, {
+        startTime: t + offset,
+        duration: 0.008,
+        attack: 0.0005,
+        gain: 0.09,
+        filterType: "bandpass",
+        filterFreq: cutoff * this.vary(0.02),
+        q: 3,
+        wet: WET.click,
+      });
+    }
+    this.bell(ctx, {
+      freq: 659.25, // E5
+      startTime: t + 0.002,
+      duration: 0.12,
+      gain: 0.07,
+      ratio: 1,
+      index: 1.1,
+      indexDecay: 0.03,
+      wet: 0.12,
+      pan: 0.1,
+    });
+    this.bell(ctx, {
+      freq: 493.88, // B4
+      startTime: t + 0.052,
+      duration: 0.17,
+      gain: 0.075,
+      ratio: 1,
+      index: 1.0,
+      indexDecay: 0.04,
+      wet: 0.12,
+      pan: -0.1,
+    });
+  }
+
+  /** Warm muffled rubber bump (110 → 75 Hz), never harsh or buzzing. */
+  playInvalid(): void {
+    const ready = this.prepareCue();
+    if (!ready) return;
+    const { ctx, t } = ready;
+
+    this.tone(ctx, {
+      type: "sine",
+      freq: 110,
+      endFreq: 75,
+      pitchTime: 0.08,
+      startTime: t,
+      duration: 0.12,
+      attack: 0.004,
+      gain: 0.28,
+      filterType: "lowpass",
+      filterFreq: 260,
+      q: 0.6,
+      wet: 0.04,
+    });
+    // Soft upper body so it reads on small speakers without buzzing
+    this.tone(ctx, {
+      type: "triangle",
+      freq: 220,
+      endFreq: 150,
+      pitchTime: 0.05,
+      startTime: t,
+      duration: 0.06,
+      attack: 0.004,
+      gain: 0.05,
+      filterType: "lowpass",
+      filterFreq: 420,
+      wet: 0.04,
+    });
+    // Rubber squish
+    this.noise(ctx, {
+      startTime: t + 0.002,
+      duration: 0.04,
+      attack: 0.005,
+      gain: 0.05,
+      filterType: "bandpass",
+      filterFreq: 380,
+      q: 1.6,
+      wet: 0.04,
+    });
+  }
+
+  /** Whisper-quiet tactile tick for hover feedback, throttled against rapid pointer sweeps. */
+  playHover(): void {
+    const nowMs = this.now();
+    if (nowMs - this.lastHoverMs < this.hoverThrottleMs) return;
+
+    const ready = this.prepareCue();
+    if (!ready) return;
+    this.lastHoverMs = nowMs;
+    const { ctx, t } = ready;
+    const pitch = this.vary();
+    const cutoff = this.vary();
+
+    this.noise(ctx, {
+      startTime: t,
+      duration: 0.006,
+      attack: 0.0005,
+      gain: 0.04,
+      filterType: "bandpass",
+      filterFreq: 4200 * cutoff,
+      q: 2.5,
+    });
+    this.tone(ctx, {
+      type: "sine",
+      freq: 2400 * pitch,
+      startTime: t,
+      duration: 0.008,
+      attack: 0.0008,
+      gain: 0.012,
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Simultaneous Drum-Machine Tick Cues
+  // ---------------------------------------------------------------------------
+
+  /** Ultra-tight warm analog rim / woodblock metronome pulse. */
+  playTickPulse(offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+    const pitch = this.vary(0.015);
+
+    // Stick contact
+    this.noise(ctx, {
+      startTime: t,
+      duration: 0.005,
+      attack: 0.0004,
+      gain: 0.07,
+      filterType: "bandpass",
+      filterFreq: 2200,
+      q: 2.6,
+      wet: 0.04,
+    });
+    // Woodblock resonance
+    this.tone(ctx, {
+      type: "triangle",
+      freq: 1020 * pitch,
+      endFreq: 860 * pitch,
+      pitchTime: 0.01,
+      startTime: t,
+      duration: 0.03,
+      attack: 0.0006,
+      gain: 0.07,
+      filterType: "bandpass",
+      filterFreq: 1000,
+      q: 4,
+      wet: 0.04,
+    });
+    // Grounding body
+    this.tone(ctx, {
+      type: "sine",
+      freq: 190 * pitch,
+      endFreq: 140 * pitch,
+      pitchTime: 0.02,
+      startTime: t,
+      duration: 0.024,
+      attack: 0.0008,
+      gain: 0.06,
+    });
+  }
+
+  /** Warm Rhodes / marimba soft FM bell pluck when a generator produces an orb. */
+  playProduce(offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+
+    this.bell(ctx, {
+      freq: 523.25, // C5
+      startTime: t,
+      duration: 0.42,
+      gain: 0.12,
+      ratio: 1,
+      index: 1.6,
+      indexDecay: 0.07,
+      harmonic: 0.35,
+      lowpass: 4200,
+      wet: WET.bell,
+      pan: -0.12,
+    });
+    // Soft mallet contact
+    this.noise(ctx, {
+      startTime: t,
+      duration: 0.004,
+      attack: 0.0004,
+      gain: 0.03,
+      filterType: "bandpass",
+      filterFreq: 3000,
+      q: 1.5,
+      wet: WET.click,
+    });
+  }
+
+  /**
+   * Balatro / Mini Metro-style escalating harmonic pluck. Each value doubling climbs two
+   * rungs of a bright Lydian ladder and the strike gets brighter (FM index), richer
+   * (octave shimmer + fifth sparkle) and roomier.
+   */
+  playTransform(toValue: number, offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+
+    const safeVal = Number.isFinite(toValue) ? Math.max(1, toValue) : 1;
+    const lastRung = TRANSFORM_LADDER_HZ.length - 1;
+    const rung = clamp(Math.round(Math.log2(safeVal) * 2), 0, lastRung);
+    const target = TRANSFORM_LADDER_HZ[rung];
+    const energy = rung / lastRung; // 0 → 1
+    const pan = (rung % 2 === 0 ? -1 : 1) * (0.1 + energy * 0.15);
+
+    // Main Rhodes/kalimba pluck (carrier = target pitch, created first), landing just
+    // after the grace note
+    this.bell(ctx, {
+      freq: target,
+      startTime: t + 0.018,
+      duration: 0.3 + energy * 0.22,
+      gain: 0.11 + energy * 0.02,
+      ratio: 1,
+      index: 1.1 + energy * 1.8,
+      indexDecay: 0.05 + energy * 0.03,
+      harmonic: 0.2 + energy * 0.3,
+      lowpass: Math.min(7000, target * 4.5),
+      wet: 0.28 + energy * 0.08,
+      pan,
+    });
+    // Grace note a fourth below → the ear hears an upward step every time
+    this.bell(ctx, {
+      freq: target * 0.75,
+      startTime: t,
+      duration: 0.06,
+      gain: 0.03 + energy * 0.01,
+      ratio: 1,
+      index: 0.8,
+      indexDecay: 0.02,
+      wet: 0.2,
+      pan: -pan,
+    });
+    // Soft octave shimmer, louder & longer as the value grows
+    this.tone(ctx, {
+      type: "sine",
+      freq: target * 2,
+      startTime: t + 0.026,
+      duration: 0.16 + energy * 0.22,
+      attack: 0.004,
+      gain: 0.018 + energy * 0.035,
+      wet: WET.glass,
+      pan: pan * -0.6,
+    });
+    // High tiers: an added fifth sparkle for that "jackpot" lift
+    if (energy >= 0.55) {
+      this.bell(ctx, {
+        freq: target * 1.5,
+        startTime: t + 0.06,
+        duration: 0.22 + energy * 0.12,
+        gain: 0.03 * energy,
+        ratio: 2.76,
+        index: 0.6,
+        indexDecay: 0.03,
+        wet: WET.bloom,
+        pan: pan * 0.5,
+      });
+    }
+  }
+
+  /** Subtle resonant rising capacitor hum-pluck. */
+  playAccumulateCharge(offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+
+    this.tone(ctx, {
+      type: "triangle",
+      freq: 196,
+      endFreq: 330,
+      pitchTime: 0.1,
+      startTime: t,
+      duration: 0.11,
+      attack: 0.012,
+      gain: 0.1,
+      filterType: "bandpass",
+      filterFreq: 600,
+      filterEndFreq: 1900,
+      q: 5,
+      wet: 0.14,
+    });
+    this.bell(ctx, {
+      freq: 783.99, // G5
+      startTime: t + 0.055,
+      duration: 0.08,
+      gain: 0.035,
+      ratio: 2,
+      index: 0.6,
+      indexDecay: 0.02,
+      wet: 0.18,
+      pan: 0.15,
+    });
+  }
+
+  /** Rich warm synth chord swell + crisp transient when an accumulator discharges. */
+  playAccumulateRelease(value: number, offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+
+    const power = clamp(finiteOr(value, 4) / 16, 0.25, 1);
+
+    // Crisp release transient
+    this.noise(ctx, {
+      startTime: t,
+      duration: 0.016,
+      attack: 0.0005,
+      gain: 0.08 + power * 0.05,
+      filterType: "bandpass",
+      filterFreq: 3200,
+      q: 1.2,
+      wet: 0.1,
+    });
+    // Sub punch
+    this.tone(ctx, {
+      type: "sine",
+      freq: 120,
+      endFreq: 52,
+      pitchTime: 0.07,
+      startTime: t,
+      duration: 0.14,
+      attack: 0.0015,
+      gain: 0.18 + power * 0.08,
+    });
+    // Warm Cmaj7 (open voicing) swell: detuned saws through a closing lowpass
+    const chord = [261.63, 392.0, 493.88, 659.25];
+    chord.forEach((freq, idx) => {
+      this.tone(ctx, {
+        type: "sawtooth",
+        freq,
+        startTime: t + 0.004,
+        duration: 0.32 + power * 0.1,
+        attack: 0.022,
+        gain: (0.03 + power * 0.012) * (idx === 0 ? 1.2 : 1),
+        filterType: "lowpass",
+        filterFreq: 1600 + power * 1400,
+        filterEndFreq: 420,
+        q: 1.2,
+        detune: idx % 2 === 0 ? -6 : 6,
+        wet: 0.32,
+        pan: -0.3 + (idx / (chord.length - 1)) * 0.6,
+      });
+    });
+    // Bell glint on top
+    this.bell(ctx, {
+      freq: 1318.51, // E6
+      startTime: t + 0.01,
+      duration: 0.28,
+      gain: 0.03 + power * 0.015,
+      ratio: 2,
+      index: 0.8,
+      indexDecay: 0.04,
+      wet: WET.glass,
+    });
+  }
+
+  /** Glassy crystalline barrier chord (A5 + fifth + ninth) with crisp attack and air. */
+  playShield(value: number, offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+
+    const strength = clamp(finiteOr(value, 3) / 12, 0.25, 1);
+
+    // Glassy attack
+    this.noise(ctx, {
+      startTime: t,
+      duration: 0.008,
+      attack: 0.0005,
+      gain: 0.07,
+      filterType: "highpass",
+      filterFreq: 6000,
+      q: 0.8,
+      wet: 0.2,
+    });
+    const voices = [
+      { freq: 880.0, gain: 0.075, dur: 0.5, pan: -0.22, delay: 0.002 }, // A5
+      { freq: 1318.51, gain: 0.058, dur: 0.44, pan: 0.22, delay: 0.008 }, // E6 (fifth)
+      { freq: 1975.53, gain: 0.03, dur: 0.34, pan: 0.0, delay: 0.014 }, // B6 (ninth)
+    ];
+    for (const v of voices) {
+      this.bell(ctx, {
+        freq: v.freq,
+        startTime: t + v.delay,
+        duration: v.dur + strength * 0.1,
+        gain: v.gain + strength * 0.025,
+        ratio: 2.76,
+        index: 0.9,
+        indexDecay: 0.05,
+        wet: WET.glass,
+        pan: v.pan,
+      });
+    }
+    // Soft air shimmer
+    this.noise(ctx, {
+      startTime: t + 0.004,
+      duration: 0.22,
+      attack: 0.03,
+      gain: 0.022 + strength * 0.01,
+      filterType: "highpass",
+      filterFreq: 8000,
+      q: 0.5,
+      wet: WET.bloom,
+    });
+  }
+
+  /**
+   * Damage cue.
+   * - hpLoss > 0: weighty 808 sub drop (130 → 38 Hz, deeper & longer with impact) + crack.
+   *   Darker low-mid warning resonance when the player is hit, brighter punch on the rival.
+   * - Fully blocked: metallic-glass ricochet ping.
+   * - Partially blocked: deflection ping layered on a tighter punch.
+   */
+  playDamage(hpLoss: number, blocked: number, isPlayerHit: boolean, offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+
+    const safeLoss = Math.max(0, finiteOr(hpLoss, 0));
+    const safeBlocked = Math.max(0, finiteOr(blocked, 0));
+
+    // Fully blocked → ricochet ping
+    if (safeLoss <= 0 && safeBlocked > 0) {
+      const intensity = clamp(0.4 + Math.log2(1 + safeBlocked) * 0.18, 0.4, 1);
+      this.bell(ctx, {
+        freq: 1760, // A6
+        startTime: t,
+        duration: 0.3,
+        gain: 0.09 * intensity,
+        ratio: 2.76,
+        index: 1.3,
+        indexDecay: 0.04,
+        wet: 0.28,
+        pan: isPlayerHit ? -0.15 : 0.15,
+      });
+      // Ricochet "zing" glancing away
+      this.tone(ctx, {
+        type: "sine",
+        freq: 2400,
+        endFreq: 2150,
+        startTime: t + 0.006,
+        duration: 0.12,
+        attack: 0.001,
+        gain: 0.035 * intensity,
+        wet: 0.3,
+        pan: isPlayerHit ? 0.25 : -0.25,
+      });
+      this.noise(ctx, {
+        startTime: t,
+        duration: 0.012,
+        attack: 0.0005,
+        gain: 0.11 * intensity,
+        filterType: "highpass",
+        filterFreq: 4000,
+        q: 1.2,
+        wet: 0.12,
+      });
+      // Absorbed energy knock
+      this.tone(ctx, {
+        type: "sine",
+        freq: 160,
+        endFreq: 95,
+        pitchTime: 0.03,
+        startTime: t,
+        duration: 0.05,
+        attack: 0.0015,
+        gain: 0.07 * intensity,
+      });
+      return;
+    }
+
+    const impactEnergy = Math.max(1, safeLoss + safeBlocked * 0.25);
+    const intensity = clamp(0.38 + Math.log2(1 + impactEnergy) * 0.2, 0.38, 1);
+    const partial = safeBlocked > 0;
+    const tighten = partial ? 0.75 : 1;
+    const subStart = isPlayerHit ? 108 : 130;
+    const subEnd = 38 + (1 - intensity) * 18; // bigger hits drop deeper
+    const subDur = (0.16 + intensity * 0.14) * tighten;
+
+    // 808 sub drop (created first)
+    this.tone(ctx, {
+      type: "sine",
+      freq: subStart,
+      endFreq: subEnd,
+      pitchTime: subDur * 0.55,
+      startTime: t,
+      duration: subDur,
+      attack: 0.0015,
+      gain: 0.34 * intensity,
+    });
+    // 2nd-harmonic knock so the punch reads on small speakers
+    this.tone(ctx, {
+      type: "triangle",
+      freq: subStart * 2,
+      endFreq: subEnd * 2,
+      pitchTime: 0.04,
+      startTime: t,
+      duration: 0.06 * tighten,
+      attack: 0.0012,
+      gain: 0.09 * intensity,
+      filterType: "lowpass",
+      filterFreq: 650,
+    });
+    // Filtered transient crack
+    this.noise(ctx, {
+      startTime: t,
+      duration: 0.02,
+      attack: 0.0005,
+      gain: 0.15 * intensity,
+      filterType: "bandpass",
+      filterFreq: isPlayerHit ? 1700 : 3000,
+      q: 1.2,
+      wet: 0.06,
+    });
+    this.noise(ctx, {
+      startTime: t,
+      duration: 0.007,
+      attack: 0.0004,
+      gain: 0.06 * intensity,
+      filterType: "highpass",
+      filterFreq: 5200,
+      wet: 0.06,
+    });
+
+    if (isPlayerHit) {
+      // Darker low-mid warning resonance
+      this.tone(ctx, {
+        type: "sawtooth",
+        freq: 164.81, // E3
+        endFreq: 98,
+        pitchTime: 0.14,
+        startTime: t + 0.004,
+        duration: 0.17 * tighten,
+        attack: 0.003,
+        gain: 0.06 * intensity,
+        filterType: "bandpass",
+        filterFreq: 340,
+        filterEndFreq: 200,
+        q: 3.5,
+        wet: 0.12,
+      });
+    } else {
+      // Brighter triumphant punch on the rival
+      this.bell(ctx, {
+        freq: 783.99, // G5
+        startTime: t + 0.012,
+        duration: 0.16,
+        gain: 0.045 * intensity,
+        ratio: 1,
+        index: 1.4,
+        indexDecay: 0.03,
+        wet: 0.2,
+        pan: 0.18,
+      });
+    }
+
+    if (partial) {
+      // Deflection ping riding on top of the punch
+      this.bell(ctx, {
+        freq: 2093.0, // C7
+        startTime: t + 0.004,
+        duration: 0.14,
+        gain: 0.04,
+        ratio: 2.76,
+        index: 1.0,
+        indexDecay: 0.03,
+        wet: 0.24,
+        pan: isPlayerHit ? -0.2 : 0.2,
+      });
+    }
+  }
+
+  /** Icy crystalline descending bell cluster + airy frost whoosh (soft whoosh on miss). */
+  playSlow(hit: boolean, offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+
+    if (hit) {
+      const notes = [2093.0, 1760.0, 1318.51, 1174.66]; // C7 → A6 → E6 → D6
+      notes.forEach((freq, idx) => {
+        this.bell(ctx, {
+          freq,
+          startTime: t + idx * 0.03,
+          duration: 0.42 - idx * 0.03,
+          gain: 0.055 - idx * 0.006,
+          ratio: 3.5,
+          index: 0.7,
+          indexDecay: 0.035,
+          wet: WET.bloom,
+          pan: idx % 2 === 0 ? -0.25 : 0.25,
+        });
+      });
+      this.noise(ctx, {
+        startTime: t,
+        duration: 0.2,
+        attack: 0.025,
+        gain: 0.04,
+        filterType: "bandpass",
+        filterFreq: 7000,
+        filterEndFreq: 3200,
+        q: 1.4,
+        wet: 0.34,
+      });
+    } else {
+      this.noise(ctx, {
+        startTime: t,
+        duration: 0.14,
+        attack: 0.02,
+        gain: 0.03,
+        filterType: "bandpass",
+        filterFreq: 5200,
+        filterEndFreq: 2400,
+        q: 1.2,
+        wet: 0.3,
+      });
+      this.bell(ctx, {
+        freq: 1318.51,
+        startTime: t + 0.02,
+        duration: 0.18,
+        gain: 0.018,
+        ratio: 3.5,
+        index: 0.5,
+        indexDecay: 0.03,
+        wet: WET.glass,
+      });
+    }
+  }
+
+  /** "Orb hit frozen glass": muted icy thud + crisp crystal tap + frost crackle. */
+  playBlocked(offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+
+    // Muted icy thud (created first)
+    this.tone(ctx, {
+      type: "sine",
+      freq: 180,
+      endFreq: 88,
+      pitchTime: 0.05,
+      startTime: t,
+      duration: 0.09,
+      attack: 0.0015,
+      gain: 0.16,
+      filterType: "lowpass",
+      filterFreq: 520,
+      wet: 0.06,
+    });
+    // Frost crackle
+    this.noise(ctx, {
+      startTime: t + 0.002,
+      duration: 0.025,
+      attack: 0.0008,
+      gain: 0.05,
+      filterType: "highpass",
+      filterFreq: 5200,
+      wet: 0.12,
+    });
+    // Frozen crystal tap
+    this.bell(ctx, {
+      freq: 2637.02, // E7
+      startTime: t + 0.006,
+      duration: 0.14,
+      gain: 0.03,
+      ratio: 3.5,
+      index: 0.5,
+      indexDecay: 0.02,
+      wet: 0.3,
+    });
+  }
+
+  /** Punchy short thermal hiss + warm dual-interval hardware warning chime. */
+  playOverheat(offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+
+    // Thermal hiss
+    this.noise(ctx, {
+      startTime: t,
+      duration: 0.12,
+      attack: 0.004,
+      gain: 0.09,
+      filterType: "bandpass",
+      filterFreq: 4800,
+      filterEndFreq: 2600,
+      q: 0.7,
+      wet: 0.1,
+    });
+    this.noise(ctx, {
+      startTime: t,
+      duration: 0.05,
+      attack: 0.002,
+      gain: 0.035,
+      filterType: "highpass",
+      filterFreq: 7000,
+      wet: 0.1,
+    });
+    // Dual-interval warning chime: D6 → A5 (falling fourth — urgent, not grating)
+    this.bell(ctx, {
+      freq: 1174.66,
+      startTime: t + 0.02,
+      duration: 0.14,
+      gain: 0.07,
+      ratio: 2,
+      index: 1.4,
+      indexDecay: 0.03,
+      lowpass: 3400,
+      wet: 0.18,
+      pan: 0.12,
+    });
+    this.bell(ctx, {
+      freq: 880.0,
+      startTime: t + 0.095,
+      duration: 0.16,
+      gain: 0.07,
+      ratio: 2,
+      index: 1.4,
+      indexDecay: 0.03,
+      lowpass: 3400,
+      wet: 0.18,
+      pan: -0.12,
+    });
+  }
+
+  /** Gentle short airy release puff (downward bandpass noise sweep). */
+  playSpill(offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+
+    this.noise(ctx, {
+      startTime: t,
+      duration: 0.11,
+      attack: 0.01,
+      gain: 0.07,
+      filterType: "bandpass",
+      filterFreq: 2600,
+      filterEndFreq: 700,
+      q: 1.3,
+      wet: 0.12,
+      pan: this.nudge(0.3),
+    });
+  }
+
+  /** Tight percussive dry snap-crunch: two marbles clacking and cancelling. */
+  playClash(offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+
+    // Marble A / marble B resonant clacks
+    this.noise(ctx, {
+      startTime: t,
+      duration: 0.012,
+      attack: 0.0004,
+      gain: 0.12,
+      filterType: "bandpass",
+      filterFreq: 3400,
+      q: 7,
+      wet: 0.04,
+      pan: -0.12,
+    });
+    this.noise(ctx, {
+      startTime: t + 0.009,
+      duration: 0.012,
+      attack: 0.0004,
+      gain: 0.1,
+      filterType: "bandpass",
+      filterFreq: 4300,
+      q: 7,
+      wet: 0.04,
+      pan: 0.12,
+    });
+    // Crunch
+    this.noise(ctx, {
+      startTime: t + 0.004,
+      duration: 0.022,
+      attack: 0.0006,
+      gain: 0.08,
+      filterType: "bandpass",
+      filterFreq: 1800,
+      q: 1,
+      wet: 0.04,
+    });
+    // Body
+    this.tone(ctx, {
+      type: "triangle",
+      freq: 700,
+      endFreq: 260,
+      pitchTime: 0.02,
+      startTime: t,
+      duration: 0.03,
+      attack: 0.0008,
+      gain: 0.09,
+      filterType: "lowpass",
+      filterFreq: 1800,
+    });
+  }
+
+  /**
+   * Alternator / switchgate flip: a crisp mechanical diverter latch — a tight high-passed
+   * snap, a short 1.4 kHz → 900 Hz metal tongue, and a tiny low detent knock 12 ms later.
+   */
+  playAltFlip(offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+    const pitch = this.vary();
+    const pan = this.nudge(0.18);
+
+    // Metal tongue (created first)
+    this.tone(ctx, {
+      type: "square",
+      freq: 1400 * pitch,
+      endFreq: 900 * pitch,
+      pitchTime: 0.012,
+      startTime: t,
+      duration: 0.022,
+      attack: 0.0005,
+      gain: 0.045,
+      filterType: "bandpass",
+      filterFreq: 1800,
+      q: 3.5,
+      wet: WET.click,
+      pan,
+    });
+    // Latch snap
+    this.noise(ctx, {
+      startTime: t,
+      duration: 0.005,
+      attack: 0.0004,
+      gain: 0.1,
+      filterType: "highpass",
+      filterFreq: 4200,
+      q: 1,
+      wet: WET.click,
+      pan,
+    });
+    // Detent knock as the arm seats on its new stop
+    this.tone(ctx, {
+      type: "triangle",
+      freq: 320 * pitch,
+      endFreq: 180 * pitch,
+      pitchTime: 0.014,
+      startTime: t + 0.012,
+      duration: 0.026,
+      attack: 0.0008,
+      gain: 0.09,
+      filterType: "lowpass",
+      filterFreq: 1600,
+      wet: WET.click,
+      pan: -pan,
+    });
+  }
+
+  /**
+   * Splitter: a clean dual-interval crystalline chime — the orb cleaves into two glassy
+   * partials a perfect fifth apart (A5 + E6), panned apart like the two outgoing lanes.
+   */
+  playSplit(offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+
+    // Lower partial (created first, exactly on the offset)
+    this.bell(ctx, {
+      freq: 880.0, // A5
+      startTime: t,
+      duration: 0.26,
+      gain: 0.07,
+      ratio: 3.5,
+      index: 0.9,
+      indexDecay: 0.035,
+      harmonic: 0.2,
+      lowpass: 6000,
+      wet: WET.glass,
+      pan: -0.32,
+    });
+    // Upper partial, a hair later so the ear hears the cleave
+    this.bell(ctx, {
+      freq: 1318.51, // E6
+      startTime: t + 0.016,
+      duration: 0.24,
+      gain: 0.06,
+      ratio: 3.5,
+      index: 0.9,
+      indexDecay: 0.035,
+      harmonic: 0.2,
+      lowpass: 7000,
+      wet: WET.glass,
+      pan: 0.32,
+    });
+    // Glass "tick" of the cleave itself
+    this.noise(ctx, {
+      startTime: t,
+      duration: 0.006,
+      attack: 0.0004,
+      gain: 0.04,
+      filterType: "highpass",
+      filterFreq: 6000,
+      wet: 0.2,
+    });
+  }
+
+  /**
+   * Rival rewires its board: a crisp servo whir (detuned saw glide through a sweeping
+   * bandpass) that lands on a solid metallic latch clunk with a dry ratchet tick and a
+   * short ringing plate partial. Lower and heavier than the player's own rotate/place clicks,
+   * drier and more mechanical than combat impacts.
+   */
+  playEnemyShift(offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+    const pitch = this.vary(0.02);
+    const whir = 0.085;
+
+    // Servo whir: two detuned saws gliding up under a sweeping bandpass
+    this.tone(ctx, {
+      type: "sawtooth",
+      freq: 92 * pitch,
+      endFreq: 176 * pitch,
+      pitchCurve: "linear",
+      startTime: t,
+      duration: whir,
+      attack: 0.012,
+      gain: 0.05,
+      filterType: "bandpass",
+      filterFreq: 620,
+      filterEndFreq: 1500,
+      q: 2.4,
+      wet: WET.body,
+      pan: -0.18,
+    });
+    this.tone(ctx, {
+      type: "sawtooth",
+      freq: 92 * pitch,
+      endFreq: 176 * pitch,
+      pitchCurve: "linear",
+      startTime: t,
+      duration: whir,
+      attack: 0.012,
+      gain: 0.04,
+      filterType: "bandpass",
+      filterFreq: 640,
+      filterEndFreq: 1560,
+      q: 2.4,
+      detune: 14,
+      wet: WET.body,
+      pan: 0.18,
+    });
+    // Gear-train hiss riding the whir
+    this.noise(ctx, {
+      startTime: t,
+      duration: whir,
+      attack: 0.01,
+      gain: 0.03,
+      filterType: "bandpass",
+      filterFreq: 2400,
+      filterEndFreq: 3800,
+      q: 3,
+      wet: WET.click,
+    });
+    // Ratchet tick right before the latch seats
+    this.noise(ctx, {
+      startTime: t + whir - 0.006,
+      duration: 0.006,
+      attack: 0.0004,
+      gain: 0.1,
+      filterType: "bandpass",
+      filterFreq: 3100,
+      q: 5,
+      wet: WET.click,
+    });
+    // Latch clunk: heavy body drop
+    this.tone(ctx, {
+      type: "sine",
+      freq: 132 * pitch,
+      endFreq: 52 * pitch,
+      pitchTime: 0.045,
+      startTime: t + whir,
+      duration: 0.11,
+      attack: 0.0012,
+      gain: 0.24,
+      filterType: "lowpass",
+      filterFreq: 900,
+      wet: WET.body,
+    });
+    // Metallic plate ring on the latch
+    this.bell(ctx, {
+      freq: 412 * pitch,
+      startTime: t + whir + 0.002,
+      duration: 0.16,
+      gain: 0.045,
+      ratio: 2.76,
+      index: 2.2,
+      indexDecay: 0.025,
+      lowpass: 3600,
+      wet: 0.16,
+    });
+  }
+
+  /** Lush warm Cmaj9 Rhodes/bell arpeggio blooming into the room. */
+  playVictory(offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+
+    // Warm root bed
+    this.tone(ctx, {
+      type: "sine",
+      freq: 130.81, // C3
+      startTime: t,
+      duration: 1.2,
+      attack: 0.03,
+      gain: 0.06,
+      wet: 0.3,
+    });
+    // Cmaj9 arpeggio: C4 E4 G4 B4 D5 G5
+    const notes = [261.63, 329.63, 392.0, 493.88, 587.33, 783.99];
+    notes.forEach((freq, idx) => {
+      this.bell(ctx, {
+        freq,
+        startTime: t + idx * 0.065,
+        duration: 1.0 + idx * 0.05,
+        gain: 0.075 - idx * 0.004,
+        ratio: 1,
+        index: 1.5,
+        indexDecay: 0.16,
+        harmonic: 0.25,
+        lowpass: 4200,
+        detune: idx % 2 === 0 ? -3 : 3,
+        wet: WET.bloom,
+        pan: -0.35 + (idx / (notes.length - 1)) * 0.7,
+      });
+    });
+    // Crowning shimmer
+    this.bell(ctx, {
+      freq: 1318.51, // E6
+      startTime: t + notes.length * 0.065 + 0.03,
+      duration: 0.7,
+      gain: 0.03,
+      ratio: 2.76,
+      index: 0.6,
+      indexDecay: 0.05,
+      wet: WET.bloom,
+      pan: 0.2,
+    });
+  }
+
+  /** Tasteful warm filtered tape-stop / power-down chord settle. */
+  playDefeat(offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+
+    // Soft relay click-off
+    this.noise(ctx, {
+      startTime: t,
+      duration: 0.01,
+      attack: 0.0005,
+      gain: 0.08,
+      filterType: "bandpass",
+      filterFreq: 2100,
+      q: 2,
+      wet: 0.06,
+    });
+
+    // Dm9-ish voicing decelerating like a tape stop (linear pitch fall), filter closing.
+    const chord = [146.83, 220.0, 261.63, 349.23]; // D3 A3 C4 F4
+    chord.forEach((freq, idx) => {
+      this.tone(ctx, {
+        type: idx === 0 ? "triangle" : "sawtooth",
+        freq,
+        endFreq: freq * 0.42,
+        pitchTime: 0.55,
+        pitchCurve: "linear",
+        startTime: t + 0.016,
+        duration: 0.7,
+        attack: 0.012,
+        gain: idx === 0 ? 0.13 : 0.05,
+        filterType: "lowpass",
+        filterFreq: 1800,
+        filterEndFreq: 140,
+        q: 1.1,
+        detune: idx % 2 === 0 ? -5 : 5,
+        wet: 0.22,
+        pan: -0.25 + (idx / (chord.length - 1)) * 0.5,
+      });
+    });
+    // Final low settle
+    this.tone(ctx, {
+      type: "sine",
+      freq: 73.42, // D2
+      endFreq: 55,
+      pitchTime: 0.2,
+      startTime: t + 0.45,
+      duration: 0.32,
+      attack: 0.01,
+      gain: 0.07,
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Convenience Duck-Typed Event & Tick Batch Dispatchers
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Plays an appropriate cue for a single duck-typed event object.
+   * Returns true if a cue was matched and dispatched.
+   */
+  playCueForEvent(event: AudioEventLike, offsetSec = 0): boolean {
+    if (!event || typeof event.type !== "string") return false;
+    const kind = normalizeEventType(event.type);
+
+    switch (kind) {
+      case "pickup":
+      case "pick_up":
+      case "lift":
+      case "drag_start":
+      case "module_pickup":
+      case "module_picked_up":
+        this.playPickup();
+        return true;
+
+      case "rotate":
+      case "module_rotate":
+      case "module_rotated":
+        this.playRotate();
+        return true;
+
+      case "place":
+      case "module_place":
+      case "module_placed":
+        this.playPlace();
+        return true;
+
+      case "move":
+      case "module_move":
+      case "module_moved":
+        this.playMove();
+        return true;
+
+      case "remove":
+      case "module_remove":
+      case "module_removed":
+        this.playRemove();
+        return true;
+
+      case "undo":
+        this.playUndo();
+        return true;
+
+      case "invalid":
+      case "error":
+      case "rejected":
+        this.playInvalid();
+        return true;
+
+      case "hover":
+        this.playHover();
+        return true;
+
+      case "tick":
+      case "tick_start":
+      case "pulse":
+      case "orb_move":
+      case "orb_moved":
+      case "move_orb":
+        this.playTickPulse(offsetSec);
+        return true;
+
+      case "produce":
+      case "produced":
+      case "spawn":
+      case "orb_produced":
+      case "orb_spawned":
+      case "generate":
+        this.playProduce(offsetSec);
+        return true;
+
+      case "transform":
+      case "transformed":
+      case "orb_transformed":
+      case "amplify":
+      case "boost": {
+        const toValue = event.toValue ?? event.value ?? event.amount ?? 1;
+        this.playTransform(toValue, offsetSec);
+        return true;
+      }
+
+      case "split":
+      case "splitter":
+      case "orb_split":
+        this.playSplit(offsetSec);
+        return true;
+
+      case "alt_flip":
+      case "alternator_flip":
+      case "switch_flip":
+      case "diverter":
+        this.playAltFlip(offsetSec);
+        return true;
+
+      case "accumulate_charge":
+      case "capacitor_charge":
+      case "accumulator_charge":
+      case "charge":
+        this.playAccumulateCharge(offsetSec);
+        return true;
+
+      case "accumulate_release":
+      case "capacitor_release":
+      case "accumulator_release":
+      case "discharge":
+      case "release": {
+        const val = event.value ?? event.amount ?? event.toValue ?? 4;
+        this.playAccumulateRelease(val, offsetSec);
+        return true;
+      }
+
+      case "shield":
+      case "shield_gain":
+      case "gain_shield":
+      case "barrier":
+      case "block": {
+        const val = event.value ?? event.amount ?? 3;
+        this.playShield(val, offsetSec);
+        return true;
+      }
+
+      case "damage":
+      case "hit":
+      case "attack":
+      case "impact":
+      case "deal_damage": {
+        const hpLoss = event.hpLoss ?? event.damage ?? event.value ?? 0;
+        const blocked = event.blocked ?? event.shieldBlocked ?? 0;
+        const isPlayerHit =
+          typeof event.isPlayerHit === "boolean"
+            ? event.isPlayerHit
+            : event.target === "player" || event.side === "player";
+        this.playDamage(hpLoss, blocked, isPlayerHit, offsetSec);
+        return true;
+      }
+
+      case "slow":
+      case "chill":
+      case "freeze":
+      case "apply_slow": {
+        const hit =
+          typeof event.hit === "boolean"
+            ? event.hit
+            : typeof event.applied === "boolean"
+              ? event.applied
+              : true;
+        this.playSlow(hit, offsetSec);
+        return true;
+      }
+
+      case "overheat":
+      case "overload":
+      case "short_circuit":
+        this.playOverheat(offsetSec);
+        return true;
+
+      case "spill":
+      case "spilled":
+      case "orb_spill":
+      case "orb_spilled":
+      case "edge_spill":
+        this.playSpill(offsetSec);
+        return true;
+
+      case "orb_blocked":
+      case "blocked":
+      case "frozen_sink":
+        this.playBlocked(offsetSec);
+        return true;
+
+      case "clash":
+      case "clashed":
+      case "orb_clash":
+      case "collide":
+      case "cancel":
+        this.playClash(offsetSec);
+        return true;
+
+      case "script_event":
+      case "enemy_shift":
+      case "rival_shift":
+      case "scripted_change":
+        this.playEnemyShift(offsetSec);
+        return true;
+
+      case "victory":
+      case "win":
+      case "player_win":
+        this.playVictory(offsetSec);
+        return true;
+
+      case "defeat":
+      case "lose":
+      case "loss":
+      case "player_loss":
+        this.playDefeat(offsetSec);
+        return true;
+
+      case "combat_end":
+      case "battle_end": {
+        const won = event.outcome === "victory" || event.winner === "player";
+        if (won) {
+          this.playVictory(offsetSec);
+        } else {
+          this.playDefeat(offsetSec);
+        }
+        return true;
+      }
+
+      default:
+        return false;
+    }
+  }
+
+  /**
+   * Schedules a simultaneous combat tick as a tight ~320 ms drum-machine phrase:
+   *   0.000s → rim/metronome pulse
+   *   0.020s → produce pluck
+   *   0.085s → transforms / charges / clashes / spills / frozen-sink blocks / splits / alternator flips
+   *   0.160s → accumulator releases / shields / overheat
+   *   0.225s → impacts (per side) / slows
+   *   0.300s → victory / defeat (if the batch contains an outcome event)
+   *   0.356s → scripted rival shift (servo whir + latch clunk), on the 4-beat tick's shift mark
+   *
+   * Deduplicates and caps simultaneous events so e.g. 6 orbs moving or transforming
+   * on the same tick stay crisp and musical without muddying the mix.
+   *
+   * `options.timeScale` stretches every offset above (including intra-beat staggers) so
+   * the phrase can sit exactly on a longer or shorter visual tick. `options.staggered` plays the
+   * player's half first and the rival's half from {@link STAGGER_RIVAL_START} (see
+   * {@link TickBatchOptions.staggered}).
+   */
+  playTickBatch(input: TickBatchSummary | readonly AudioEventLike[], options?: TickBatchOptions): void {
+    if (this.muted || this.volume <= 0) return;
+
+    const rawScale = options?.timeScale ?? 1;
+    const scale = Number.isFinite(rawScale) && rawScale > 0 ? rawScale : 1;
+    /** Maps a base-choreography offset (seconds) onto the caller's animation timeline. */
+    const at = (sec: number): number => sec * scale;
+    const staggered = options?.staggered === true;
+
+    const summary: TickBatchSummary = Array.isArray(input)
+      ? { events: input, includePulse: true }
+      : (input as TickBatchSummary);
+
+    // Pre-aggregated counts carry no side: they always play in the first (player) half.
+    const player: SideBatch = {
+      produced: summary.produced ?? 0,
+      transformedValues: [...(summary.transformedValues ?? [])],
+      accumulateCharges: summary.accumulateCharges ?? 0,
+      accumulateReleases: [...(summary.accumulateReleases ?? [])],
+      shields: [...(summary.shields ?? [])],
+      damages: [...(summary.damages ?? [])],
+      slows: [...(summary.slows ?? [])],
+      overheats: summary.overheats ?? 0,
+      spills: summary.spills ?? 0,
+      clashes: summary.clashes ?? 0,
+      blocked: summary.blocked ?? 0,
+      altFlips: summary.altFlips ?? 0,
+      splits: [...(summary.splits ?? [])],
+    };
+    const rival = emptySideBatch();
+    let shifts = summary.shifts ?? 0;
+    let sawOrbMotion = false;
+    let endOutcome: "victory" | "defeat" | null = null;
+
+    if (summary.events) {
+      for (const ev of summary.events) {
+        if (!ev || typeof ev.type !== "string") continue;
+        const kind = normalizeEventType(ev.type);
+        const isDamage = DAMAGE_KINDS.has(kind);
+        const isPlayerHit = isDamage
+          ? typeof ev.isPlayerHit === "boolean"
+            ? ev.isPlayerHit
+            : ev.target === "player" || ev.side === "player"
+          : false;
+        // Rival half: rival-side machine events, and every hit that lands on the player.
+        const toRival = staggered && (isDamage ? isPlayerHit : isRivalSide(ev));
+        const b = toRival ? rival : player;
+
+        switch (kind) {
+          case "tick":
+          case "tick_start":
+          case "pulse":
+          case "orb_move":
+          case "orb_moved":
+          case "move_orb":
+          case "move":
+            sawOrbMotion = true;
+            break;
+
+          case "produce":
+          case "produced":
+          case "spawn":
+          case "orb_produced":
+          case "orb_spawned":
+          case "generate":
+            b.produced += 1;
+            break;
+
+          case "transform":
+          case "transformed":
+          case "orb_transformed":
+          case "amplify":
+          case "boost":
+            b.transformedValues.push(ev.toValue ?? ev.value ?? ev.amount ?? 1);
+            break;
+
+          case "split":
+          case "splitter":
+          case "orb_split":
+            b.splits.push(ev.value ?? ev.amount ?? 2);
+            break;
+
+          case "alt_flip":
+          case "alternator_flip":
+          case "switch_flip":
+          case "diverter":
+            b.altFlips += 1;
+            break;
+
+          case "accumulate_charge":
+          case "capacitor_charge":
+          case "accumulator_charge":
+          case "charge":
+            b.accumulateCharges += 1;
+            break;
+
+          case "accumulate_release":
+          case "capacitor_release":
+          case "accumulator_release":
+          case "discharge":
+          case "release":
+            b.accumulateReleases.push(ev.value ?? ev.amount ?? ev.toValue ?? 4);
+            break;
+
+          case "shield":
+          case "shield_gain":
+          case "gain_shield":
+          case "barrier":
+          case "block":
+            b.shields.push(ev.value ?? ev.amount ?? 3);
+            break;
+
+          case "damage":
+          case "hit":
+          case "attack":
+          case "impact":
+          case "deal_damage":
+            b.damages.push({
+              hpLoss: ev.hpLoss ?? ev.damage ?? ev.value ?? 0,
+              blocked: ev.blocked ?? ev.shieldBlocked ?? 0,
+              isPlayerHit,
+            });
+            break;
+
+          case "slow":
+          case "chill":
+          case "freeze":
+          case "apply_slow":
+            b.slows.push({
+              hit:
+                typeof ev.hit === "boolean"
+                  ? ev.hit
+                  : typeof ev.applied === "boolean"
+                    ? ev.applied
+                    : true,
+            });
+            break;
+
+          case "overheat":
+          case "overload":
+          case "short_circuit":
+            b.overheats += 1;
+            break;
+
+          case "spill":
+          case "spilled":
+          case "orb_spill":
+          case "orb_spilled":
+          case "edge_spill":
+            b.spills += 1;
+            break;
+
+          case "clash":
+          case "clashed":
+          case "orb_clash":
+          case "collide":
+          case "cancel":
+            b.clashes += 1;
+            break;
+
+          case "orb_blocked":
+          case "blocked":
+          case "frozen_sink":
+            b.blocked += 1;
+            break;
+
+          case "script_event":
+          case "enemy_shift":
+          case "rival_shift":
+          case "scripted_change":
+            shifts += 1;
+            break;
+
+          case "victory":
+          case "win":
+          case "player_win":
+            endOutcome = "victory";
+            break;
+
+          case "defeat":
+          case "lose":
+          case "loss":
+          case "player_loss":
+            endOutcome = "defeat";
+            break;
+
+          case "combat_end":
+          case "battle_end":
+            endOutcome =
+              ev.outcome === "victory" || ev.winner === "player" ? "victory" : "defeat";
+            break;
+
+          default:
+            break;
+        }
+      }
+    }
+
+    const withPulse = summary.includePulse !== false || sawOrbMotion;
+    const rivalAt = (sec: number): number => at(STAGGER_RIVAL_START + sec);
+
+    // Beat 0: rim pulse (deduplicated even if 6 orbs move at once); staggered ticks tick-tock.
+    if (withPulse) this.playTickPulse(at(TICK_BEATS.pulse));
+    this.scheduleSideBatch(player, at);
+
+    if (staggered) {
+      if (withPulse) this.playTickPulse(rivalAt(TICK_BEATS.pulse));
+      this.scheduleSideBatch(rival, rivalAt);
+    }
+
+    // Scripted rival board change (one servo + latch, however many changes fired)
+    if (shifts > 0) {
+      this.playEnemyShift(at(staggered ? STAGGER_SHIFT_AT : TICK_BEATS.shift));
+    }
+
+    const outcomeAt = staggered ? rivalAt(TICK_BEATS.outcome) : at(TICK_BEATS.outcome);
+    if (endOutcome === "victory") {
+      this.playVictory(outcomeAt);
+    } else if (endOutcome === "defeat") {
+      this.playDefeat(outcomeAt);
+    }
+  }
+
+  /** Beats 1–4 of one tick phrase (everything except the pulse, shift and outcome). */
+  private scheduleSideBatch(b: SideBatch, at: (sec: number) => number): void {
+    // Beat 1: produce (capped at 2)
+    const produceCount = Math.min(2, Math.max(0, b.produced));
+    for (let i = 0; i < produceCount; i++) {
+      this.playProduce(at(TICK_BEATS.produce + i * 0.022));
+    }
+
+    // Beat 2: transforms (≤3 ascending representative values so the ladder climbs cleanly)
+    if (b.transformedValues.length > 0) {
+      const sorted = [...b.transformedValues].sort((x, y) => x - y);
+      const picked =
+        sorted.length <= 3
+          ? sorted
+          : [sorted[0], sorted[Math.floor(sorted.length / 2)], sorted[sorted.length - 1]];
+      picked.forEach((val, idx) => {
+        this.playTransform(val, at(TICK_BEATS.transform + idx * 0.026));
+      });
+    }
+
+    const chargeCount = Math.min(2, Math.max(0, b.accumulateCharges));
+    for (let i = 0; i < chargeCount; i++) {
+      this.playAccumulateCharge(at(TICK_BEATS.charge + i * 0.024));
+    }
+
+    const clashCount = Math.min(2, Math.max(0, b.clashes));
+    for (let i = 0; i < clashCount; i++) {
+      this.playClash(at(TICK_BEATS.clash + i * 0.02));
+    }
+
+    const splitCount = Math.min(2, b.splits.length);
+    for (let i = 0; i < splitCount; i++) {
+      this.playSplit(at(TICK_BEATS.split + i * 0.03));
+    }
+
+    const spillCount = Math.min(2, Math.max(0, b.spills));
+    for (let i = 0; i < spillCount; i++) {
+      this.playSpill(at(TICK_BEATS.spill + i * 0.022));
+    }
+
+    const blockedCount = Math.min(2, Math.max(0, b.blocked));
+    for (let i = 0; i < blockedCount; i++) {
+      this.playBlocked(at(TICK_BEATS.blocked + i * 0.022));
+    }
+
+    const flipCount = Math.min(2, Math.max(0, b.altFlips));
+    for (let i = 0; i < flipCount; i++) {
+      this.playAltFlip(at(TICK_BEATS.altFlip + i * 0.018));
+    }
+
+    // Beat 3: discharges, shields, overheat
+    if (b.accumulateReleases.length > 0) {
+      const topReleases = [...b.accumulateReleases].sort((x, y) => y - x).slice(0, 2);
+      topReleases.forEach((val, idx) => {
+        this.playAccumulateRelease(val, at(TICK_BEATS.release + idx * 0.028));
+      });
+    }
+
+    if (b.shields.length > 0) {
+      const topShields = [...b.shields].sort((x, y) => y - x).slice(0, 2);
+      topShields.forEach((val, idx) => {
+        this.playShield(val, at(TICK_BEATS.shield + idx * 0.024));
+      });
+    }
+
+    if (b.overheats > 0) {
+      this.playOverheat(at(TICK_BEATS.overheat));
+    }
+
+    // Beat 4: impacts (aggregated per side so simultaneous hits stay punchy) & slows
+    if (b.damages.length > 0) {
+      let playerLoss = 0;
+      let playerBlocked = 0;
+      let hasPlayerHit = false;
+      let enemyLoss = 0;
+      let enemyBlocked = 0;
+      let hasEnemyHit = false;
+
+      for (const dmg of b.damages) {
+        if (dmg.isPlayerHit) {
+          hasPlayerHit = true;
+          playerLoss += Math.max(0, finiteOr(dmg.hpLoss, 0));
+          playerBlocked += Math.max(0, finiteOr(dmg.blocked ?? 0, 0));
+        } else {
+          hasEnemyHit = true;
+          enemyLoss += Math.max(0, finiteOr(dmg.hpLoss, 0));
+          enemyBlocked += Math.max(0, finiteOr(dmg.blocked ?? 0, 0));
+        }
+      }
+
+      let impactOffset: number = at(TICK_BEATS.damage);
+      if (hasEnemyHit) {
+        this.playDamage(enemyLoss, enemyBlocked, false, impactOffset);
+        impactOffset += at(0.036) - at(0);
+      }
+      if (hasPlayerHit) {
+        this.playDamage(playerLoss, playerBlocked, true, impactOffset);
+      }
+    }
+
+    if (b.slows.length > 0) {
+      const orderedSlows = [...b.slows].sort((x, y) => Number(y.hit) - Number(x.hit)).slice(0, 2);
+      orderedSlows.forEach((slow, idx) => {
+        this.playSlow(slow.hit, at(TICK_BEATS.slow + idx * 0.028));
+      });
+    }
+  }
+}
+
+export const soundEngine = new SoundEngine({ persistMuteKey: MUTE_STORAGE_KEY });

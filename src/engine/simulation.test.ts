@@ -1,0 +1,1135 @@
+import { describe, expect, it } from "vitest";
+import { PIECE_DEFS } from "../content/pieces";
+import { canMovePiece, canRemovePiece, canRotatePiece, rotatePiece } from "./actions";
+import {
+  addRotation,
+  cellKey,
+  getFootprint,
+  normalizeRotation,
+  ports,
+  rotateDir,
+  rotateOffset,
+  rotatePorts,
+} from "./geometry";
+import { CRUCIBLE, METRONOME } from "../content/encounters";
+import { createCombatState, getBoardCellMap, simulateAhead, stepTick } from "./simulation";
+import type {
+  CombatState,
+  EncounterDefinition,
+  PieceDefs,
+  PiecePlacementSpec,
+  Side,
+  TickEvent,
+  TickResult,
+} from "./types";
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+const DEFS: PieceDefs = {
+  ...PIECE_DEFS,
+  // Test-only: a conduit with two inputs, to force collisions.
+  merge_pipe: {
+    id: "merge_pipe",
+    name: "Merge Pipe",
+    shortLabel: "MRG",
+    description: "test",
+    cost: 1,
+    owner: "both",
+    cells: [{ dx: 0, dy: 0, kind: "conduit", ports: ports({ W: "input", E: "input", N: "output" }) }],
+  },
+  // Test-only: an enemy-flowing (N → S) pipe that is player placeable.
+  down_pipe: {
+    id: "down_pipe",
+    name: "Down Pipe",
+    shortLabel: "DWN",
+    description: "test",
+    cost: 1,
+    owner: "both",
+    cells: [{ dx: 0, dy: 0, kind: "conduit", ports: ports({ N: "input", S: "output" }) }],
+  },
+};
+
+interface Setup {
+  player?: PiecePlacementSpec[];
+  enemy?: PiecePlacementSpec[];
+  playerHp?: number;
+  enemyHp?: number;
+  mana?: number;
+  scripted?: EncounterDefinition["scriptedEvents"];
+  width?: number;
+  height?: number;
+  playerBlocked?: Array<{ x: number; y: number }>;
+  enemyBlocked?: Array<{ x: number; y: number }>;
+}
+
+function makeEncounter(setup: Setup): EncounterDefinition {
+  return {
+    id: "test",
+    name: "Test",
+    subtitle: "",
+    difficulty: 1,
+    description: "",
+    boardWidth: setup.width ?? 5,
+    boardHeight: setup.height ?? 5,
+    ...(setup.playerBlocked ? { playerBlockedCells: setup.playerBlocked } : {}),
+    ...(setup.enemyBlocked ? { enemyBlockedCells: setup.enemyBlocked } : {}),
+    playerMaxHp: setup.playerHp ?? 100,
+    enemyMaxHp: setup.enemyHp ?? 100,
+    playerMaxMana: setup.mana ?? 3,
+    playerStarterPieces: setup.player ?? [],
+    playerTrayDefIds: [],
+    enemyInitialPieces: setup.enemy ?? [],
+    scriptedEvents: setup.scripted ?? [],
+  };
+}
+
+function makeState(setup: Setup): CombatState {
+  return createCombatState(makeEncounter(setup), DEFS);
+}
+
+function cell(state: CombatState, side: Side, x: number, y: number) {
+  const ref = getBoardCellMap(state[side].board, DEFS).get(cellKey(x, y));
+  if (!ref) throw new Error(`no cell at ${side} (${x}, ${y})`);
+  return ref.state;
+}
+
+function orbValue(state: CombatState, side: Side, x: number, y: number): number | null {
+  return cell(state, side, x, y).orb?.value ?? null;
+}
+
+function run(state: CombatState, n: number, encounter?: EncounterDefinition): { state: CombatState; results: TickResult[] } {
+  const results: TickResult[] = [];
+  let s = state;
+  for (let i = 0; i < n; i++) {
+    const r = stepTick(s, DEFS, encounter);
+    results.push(r);
+    s = r.nextState;
+  }
+  return { state: s, results };
+}
+
+function ofType<T extends TickEvent["type"]>(events: TickEvent[], type: T): Extract<TickEvent, { type: T }>[] {
+  return events.filter((e): e is Extract<TickEvent, { type: T }> => e.type === type);
+}
+
+function setPlayerOrb(state: CombatState, instanceId: string, value: number): CombatState {
+  return {
+    ...state,
+    nextOrbId: state.nextOrbId + 1,
+    player: {
+      ...state.player,
+      board: {
+        ...state.player.board,
+        pieces: state.player.board.pieces.map((p) =>
+          p.instanceId === instanceId
+            ? { ...p, cellStates: p.cellStates.map((c, i) => (i === 0 ? { ...c, orb: { id: state.nextOrbId, value } } : c)) }
+            : p,
+        ),
+      },
+    },
+  };
+}
+
+function patchPlayerCell(
+  state: CombatState,
+  instanceId: string,
+  patch: Partial<CombatState["player"]["board"]["pieces"][number]["cellStates"][number]>,
+  cellIndex = 0,
+): CombatState {
+  return {
+    ...state,
+    player: {
+      ...state.player,
+      board: {
+        ...state.player.board,
+        pieces: state.player.board.pieces.map((p) =>
+          p.instanceId === instanceId
+            ? { ...p, cellStates: p.cellStates.map((c, i) => (i === cellIndex ? { ...c, ...patch } : c)) }
+            : p,
+        ),
+      },
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Geometry
+// ---------------------------------------------------------------------------
+
+describe("geometry", () => {
+  it("rotates directions clockwise", () => {
+    expect(rotateDir("N", 1)).toBe("E");
+    expect(rotateDir("E", 1)).toBe("S");
+    expect(rotateDir("S", 1)).toBe("W");
+    expect(rotateDir("W", 1)).toBe("N");
+    expect(rotateDir("S", 3)).toBe("E");
+    expect(rotateDir("N", 0)).toBe("N");
+    expect(addRotation(3, 1)).toBe(0);
+    expect(addRotation(0, 3)).toBe(3);
+    expect(normalizeRotation(-1)).toBe(3);
+  });
+
+  it("rotates ports with the piece", () => {
+    const elbow = ports({ S: "input", E: "output" });
+    expect(rotatePorts(elbow, 0)).toEqual(elbow);
+    expect(rotatePorts(elbow, 1)).toEqual(ports({ W: "input", S: "output" }));
+    expect(rotatePorts(elbow, 2)).toEqual(ports({ N: "input", W: "output" }));
+    expect(rotatePorts(elbow, 3)).toEqual(ports({ E: "input", N: "output" }));
+  });
+
+  it("rotates cell offsets (dx, dy) → (-dy, dx)", () => {
+    expect(rotateOffset(1, 0, 1)).toEqual({ dx: 0, dy: 1 });
+    expect(rotateOffset(1, 0, 2)).toEqual({ dx: -1, dy: 0 });
+    expect(rotateOffset(1, 0, 3)).toEqual({ dx: 0, dy: -1 });
+    expect(rotateOffset(0, -1, 1)).toEqual({ dx: 1, dy: 0 });
+    expect(rotateOffset(0, 0, 3)).toEqual({ dx: 0, dy: 0 });
+  });
+
+  it("rotates a polyomino footprint around its anchor", () => {
+    const arm = DEFS.overclock_arm;
+    const r0 = getFootprint(arm, 2, 2, 0).map((c) => [c.x, c.y, c.cellDef.kind]);
+    expect(r0).toEqual([
+      [2, 2, "multiplier"],
+      [3, 2, "conduit"],
+      [2, 1, "spacer"],
+    ]);
+    const r3 = getFootprint(arm, 2, 2, 3);
+    expect(r3.map((c) => [c.x, c.y])).toEqual([
+      [2, 2],
+      [2, 1],
+      [1, 2],
+    ]);
+    // Multiplier (local in W/S, out E) at rotation 3 → in S/E, out N.
+    expect(r3[0].ports).toEqual(ports({ S: "input", E: "input", N: "output" }));
+    // Conduit (local W → S) at rotation 3 → S → E.
+    expect(r3[1].ports).toEqual(ports({ S: "input", E: "output" }));
+  });
+
+  it("getBoardCellMap indexes every occupied cell with world ports", () => {
+    const state = makeState({ player: [{ instanceId: "arm", defId: "overclock_arm", x: 2, y: 2, rotation: 1 }] });
+    const map = getBoardCellMap(state.player.board, DEFS);
+    expect([...map.keys()].sort()).toEqual(["2,2", "2,3", "3,2"]);
+    expect(map.get("2,3")?.cellDef.kind).toBe("conduit");
+    expect(map.get("2,3")?.ports).toEqual(ports({ N: "input", W: "output" }));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Orb stepping
+// ---------------------------------------------------------------------------
+
+describe("orb stepping", () => {
+  it("moves orbs one cell per tick along connected ports", () => {
+    let state = makeState({
+      player: [
+        { instanceId: "a", defId: "straight_pipe", x: 0, y: 4, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 3 }] },
+        { instanceId: "b", defId: "straight_pipe", x: 0, y: 3, rotation: 0 },
+        { instanceId: "c", defId: "straight_pipe", x: 0, y: 2, rotation: 0 },
+      ],
+    });
+    const r1 = stepTick(state, DEFS);
+    state = r1.nextState;
+    expect(orbValue(state, "player", 0, 4)).toBeNull();
+    expect(orbValue(state, "player", 0, 3)).toBe(3);
+    const moves = ofType(r1.events, "orb_move");
+    expect(moves).toHaveLength(1);
+    expect(moves[0]).toMatchObject({ side: "player", fromX: 0, fromY: 4, toX: 0, toY: 3, dir: "N", value: 3 });
+    state = stepTick(state, DEFS).nextState;
+    expect(orbValue(state, "player", 0, 2)).toBe(3);
+    // Next step leaves the pipe into empty space and spills.
+    const r3 = stepTick(state, DEFS);
+    expect(ofType(r3.events, "orb_spill")).toEqual([
+      expect.objectContaining({ fromX: 0, fromY: 2, dir: "N", reason: "empty", value: 3 }),
+    ]);
+    expect(orbValue(r3.nextState, "player", 0, 2)).toBeNull();
+  });
+
+  it("spills out of bounds and on port mismatch", () => {
+    const state = makeState({
+      player: [
+        { instanceId: "edge", defId: "straight_pipe", x: 1, y: 0, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 2 }] },
+        // Elbow S→E aimed into the side of a straight pipe (whose W port is closed).
+        { instanceId: "elbow", defId: "elbow_pipe", x: 2, y: 3, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 5 }] },
+        { instanceId: "side", defId: "straight_pipe", x: 3, y: 3, rotation: 0 },
+      ],
+    });
+    const { events } = stepTick(state, DEFS);
+    const spills = ofType(events, "orb_spill");
+    expect(spills).toContainEqual(expect.objectContaining({ fromX: 1, fromY: 0, reason: "bounds", value: 2 }));
+    expect(spills).toContainEqual(expect.objectContaining({ fromX: 2, fromY: 3, dir: "E", reason: "port_mismatch", value: 5 }));
+  });
+
+  it("cancels all orbs that collide in the same cell", () => {
+    const withEast = makeState({
+      player: [
+        // Elbow S→E feeding the merge from the west.
+        { instanceId: "w", defId: "elbow_pipe", x: 1, y: 3, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 2 }] },
+        { instanceId: "m", defId: "merge_pipe", x: 2, y: 3, rotation: 0 },
+        // Elbow rotated 2 (N→W) feeding the merge from the east.
+        { instanceId: "e", defId: "elbow_pipe", x: 3, y: 3, rotation: 2, initialOrbs: [{ cellIndex: 0, value: 7 }] },
+      ],
+    });
+    const { nextState, events } = stepTick(withEast, DEFS);
+    const clash = ofType(events, "orb_clash");
+    expect(clash).toHaveLength(1);
+    expect(clash[0]).toMatchObject({ side: "player", x: 2, y: 3 });
+    expect([...clash[0].cancelledValues].sort((a, b) => a - b)).toEqual([2, 7]);
+    expect(orbValue(nextState, "player", 2, 3)).toBeNull();
+  });
+
+  it("lets accumulators sum simultaneous inputs and release on their countdown", () => {
+    // Capacitor at (2,2) takes S and W. Feed both on tick 1.
+    let state = makeState({
+      player: [
+        { instanceId: "cap", defId: "capacitor", x: 2, y: 2, rotation: 0 },
+        { instanceId: "s", defId: "straight_pipe", x: 2, y: 3, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 3 }] },
+        { instanceId: "w", defId: "elbow_pipe", x: 1, y: 2, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 4 }] },
+        { instanceId: "out", defId: "straight_pipe", x: 2, y: 1, rotation: 0 },
+      ],
+    });
+    expect(cell(state, "player", 2, 2).countdown).toBe(3);
+    const r1 = stepTick(state, DEFS);
+    state = r1.nextState;
+    expect(ofType(r1.events, "orb_clash")).toHaveLength(0);
+    expect(ofType(r1.events, "accumulate_charge")).toEqual([
+      expect.objectContaining({ addedValue: 7, storedValue: 7 }),
+    ]);
+    expect(cell(state, "player", 2, 2)).toMatchObject({ storedValue: 7, countdown: 2, orb: null });
+    state = stepTick(state, DEFS).nextState; // countdown → 1
+    expect(cell(state, "player", 2, 2)).toMatchObject({ storedValue: 7, countdown: 1 });
+    const r3 = stepTick(state, DEFS);
+    state = r3.nextState;
+    expect(ofType(r3.events, "accumulate_release")).toEqual([expect.objectContaining({ value: 7 })]);
+    expect(cell(state, "player", 2, 2)).toMatchObject({ storedValue: 0, countdown: 3 });
+    expect(orbValue(state, "player", 2, 2)).toBe(7);
+    state = stepTick(state, DEFS).nextState;
+    expect(orbValue(state, "player", 2, 1)).toBe(7);
+  });
+
+  it("a frozen accumulator absorbs arrivals without leaking or clashing, then releases the full sum", () => {
+    let state = makeState({
+      player: [
+        { instanceId: "cap", defId: "capacitor", x: 2, y: 2, rotation: 0 },
+        { instanceId: "s", defId: "straight_pipe", x: 2, y: 3, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 3 }] },
+        { instanceId: "w", defId: "elbow_pipe", x: 1, y: 2, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 4 }] },
+        { instanceId: "out", defId: "straight_pipe", x: 2, y: 1, rotation: 0 },
+      ],
+    });
+    // Armed (countdown 1) but frozen for 2 ticks, as if hit by a boosted cryo.
+    const cap = state.player.board.pieces.find((p) => p.instanceId === "cap")!;
+    cap.cellStates[0] = { ...cap.cellStates[0], countdown: 1, frozenTurns: 2 };
+
+    // Tick 1: two simultaneous arrivals into the frozen accumulator → summed, no clash, no release.
+    const r1 = stepTick(state, DEFS);
+    state = r1.nextState;
+    expect(ofType(r1.events, "orb_clash")).toHaveLength(0);
+    expect(ofType(r1.events, "accumulate_release")).toHaveLength(0);
+    expect(ofType(r1.events, "accumulate_charge")).toEqual([expect.objectContaining({ addedValue: 7, storedValue: 7 })]);
+    expect(cell(state, "player", 2, 2)).toMatchObject({ storedValue: 7, countdown: 1, frozenTurns: 1, orb: null });
+
+    // Tick 2: still frozen → another arrival is absorbed; nothing leaks out.
+    state = setPlayerOrb(state, "s", 5);
+    const r2 = stepTick(state, DEFS);
+    state = r2.nextState;
+    expect(ofType(r2.events, "orb_clash")).toHaveLength(0);
+    expect(ofType(r2.events, "accumulate_release")).toHaveLength(0);
+    expect(cell(state, "player", 2, 2)).toMatchObject({ storedValue: 12, countdown: 1, frozenTurns: 0, orb: null });
+    expect(orbValue(state, "player", 2, 1)).toBeNull();
+
+    // Tick 3: thawed → releases the full accumulated sum.
+    const r3 = stepTick(state, DEFS);
+    state = r3.nextState;
+    expect(ofType(r3.events, "accumulate_release")).toEqual([expect.objectContaining({ value: 12 })]);
+    expect(cell(state, "player", 2, 2)).toMatchObject({ storedValue: 0, countdown: 3 });
+    expect(orbValue(state, "player", 2, 2)).toBe(12);
+    state = stepTick(state, DEFS).nextState;
+    expect(orbValue(state, "player", 2, 1)).toBe(12);
+  });
+
+  it("keeps an empty accumulator armed at countdown 1", () => {
+    let state = makeState({ player: [{ instanceId: "cap", defId: "capacitor", x: 2, y: 2, rotation: 0 }] });
+    state = run(state, 5).state;
+    expect(cell(state, "player", 2, 2)).toMatchObject({ countdown: 1, storedValue: 0, orb: null });
+  });
+
+  it("producers fire on their countdown and keep their cadence", () => {
+    let state = makeState({ player: [{ instanceId: "core", defId: "pulse_core", x: 0, y: 4, rotation: 0 }] });
+    const produced: number[] = [];
+    for (let t = 1; t <= 7; t++) {
+      const r = stepTick(state, DEFS);
+      if (ofType(r.events, "produce").length) produced.push(t);
+      state = r.nextState;
+    }
+    // pulse_core: initialCountdown 2, cadence 2.
+    expect(produced).toEqual([2, 4, 6]);
+  });
+
+  it("never mutates the input state", () => {
+    const state = makeState({
+      player: [
+        { instanceId: "a", defId: "pulse_core", x: 2, y: 4, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 2 }] },
+        { instanceId: "b", defId: "straight_pipe", x: 2, y: 3, rotation: 0 },
+        { instanceId: "c", defId: "rail_cannon", x: 2, y: 2, rotation: 0 },
+      ],
+      enemy: [{ instanceId: "e", defId: "enemy_emitter", x: 2, y: 0, rotation: 0 }],
+    });
+    const before = JSON.stringify(state);
+    const results = simulateAhead(state, DEFS, undefined, 6);
+    expect(results).toHaveLength(6);
+    expect(JSON.stringify(state)).toBe(before);
+    // Deterministic: running again yields identical output.
+    expect(JSON.stringify(simulateAhead(state, DEFS, undefined, 6))).toBe(JSON.stringify(results));
+  });
+
+  it("refreshes mana, advances the turn, and clears action history", () => {
+    const state = makeState({ mana: 3 });
+    const spent: CombatState = { ...state, player: { ...state.player, mana: 0 }, actionHistory: [state.turnStartSnapshot] };
+    const { nextState } = stepTick(spent, DEFS);
+    expect(nextState.turn).toBe(2);
+    expect(nextState.player.mana).toBe(3);
+    expect(nextState.actionHistory).toEqual([]);
+    expect(nextState.turnStartSnapshot.player).toBe(nextState.player);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Consumers
+// ---------------------------------------------------------------------------
+
+describe("consumers", () => {
+  it("applies shields before damage within the same tick", () => {
+    const state = makeState({
+      player: [
+        // Player shield of 3 lands the same tick as the enemy's 5 damage.
+        { instanceId: "shieldfeed", defId: "straight_pipe", x: 0, y: 4, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 3 }] },
+        { instanceId: "aegis", defId: "aegis_clamp", x: 0, y: 3, rotation: 0 },
+      ],
+      enemy: [
+        { instanceId: "feed", defId: "enemy_conduit", x: 4, y: 0, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 5 }] },
+        { instanceId: "cannon", defId: "enemy_cannon", x: 4, y: 1, rotation: 0 },
+      ],
+      playerHp: 20,
+    });
+    const { nextState, events, delta } = stepTick(state, DEFS);
+    expect(ofType(events, "shield")).toEqual([expect.objectContaining({ side: "player", value: 3, totalShield: 3 })]);
+    expect(ofType(events, "damage")).toEqual([
+      expect.objectContaining({ sourceSide: "enemy", targetSide: "player", raw: 5, blocked: 3, hpLoss: 2 }),
+    ]);
+    expect(nextState.player.hp).toBe(18);
+    expect(nextState.player.shield).toBe(0);
+    expect(delta).toMatchObject({
+      playerHpDelta: -2,
+      playerShieldGained: 3,
+      playerDamageBlocked: 3,
+      enemyRawDamageDealt: 5,
+    });
+    // Shield decays at the start of the next tick.
+    const shielded = { ...nextState, player: { ...nextState.player, shield: 4 } };
+    expect(ofType(stepTick(shielded, DEFS).events, "shield_decay")).toEqual([
+      { type: "shield_decay", side: "player", amount: 4 },
+    ]);
+  });
+
+  it("resolves victory, defeat, draw and freezes finished combats", () => {
+    const dmg = (value: number) => ({
+      player: [
+        { instanceId: "p", defId: "straight_pipe", x: 0, y: 4, rotation: 0 as const, initialOrbs: [{ cellIndex: 0, value }] },
+        { instanceId: "pc", defId: "rail_cannon", x: 0, y: 3, rotation: 0 as const },
+      ],
+    });
+    const enemyDmg = (value: number) => [
+      { instanceId: "e", defId: "enemy_conduit", x: 4, y: 0, rotation: 0 as const, initialOrbs: [{ cellIndex: 0, value }] },
+      { instanceId: "ec", defId: "enemy_cannon", x: 4, y: 1, rotation: 0 as const },
+    ];
+    const victory = stepTick(makeState({ ...dmg(5), enemyHp: 5 }), DEFS).nextState;
+    expect(victory.outcome).toBe("victory");
+    expect(victory.enemy.hp).toBe(0);
+    const defeat = stepTick(makeState({ enemy: enemyDmg(9), playerHp: 4 }), DEFS).nextState;
+    expect(defeat.outcome).toBe("defeat");
+    expect(defeat.player.hp).toBe(0);
+    const draw = stepTick(makeState({ ...dmg(5), enemyHp: 5, enemy: enemyDmg(5), playerHp: 5 }), DEFS).nextState;
+    expect(draw.outcome).toBe("draw");
+    const after = stepTick(victory, DEFS);
+    expect(after.nextState).toBe(victory);
+    expect(after.events).toEqual([]);
+    expect(after.delta.enemyHpDelta).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Valve loop & overheat
+// ---------------------------------------------------------------------------
+
+/**
+ * Valve loop on the player board:
+ *   (2,1) arm conduit  →E→  (3,1) elbow C (W→S)
+ *        ↑N                         ↓S
+ *   (2,2) arm 2× mult  ←W←  (3,2) elbow D (N→W)
+ * plus a rail cannon at (4,1) facing W, which elbow C reaches once rotated to S→E.
+ */
+function valveState(): CombatState {
+  return makeState({
+    player: [
+      { instanceId: "arm", defId: "overclock_arm", x: 2, y: 2, rotation: 3 },
+      { instanceId: "elbowC", defId: "elbow_pipe", x: 3, y: 1, rotation: 1 },
+      { instanceId: "elbowD", defId: "elbow_pipe", x: 3, y: 2, rotation: 2, initialOrbs: [{ cellIndex: 0, value: 2 }] },
+      { instanceId: "cannon", defId: "rail_cannon", x: 4, y: 1, rotation: 1 },
+    ],
+    mana: 3,
+  });
+}
+
+describe("valve loop", () => {
+  it("doubles each lap 2 → 4 → 8 → 16, then a mid-flight rotation opens the valve", () => {
+    let state = valveState();
+    const transforms: number[] = [];
+    for (let t = 1; t <= 11; t++) {
+      const r = stepTick(state, DEFS);
+      for (const e of ofType(r.events, "transform")) transforms.push(e.toValue);
+      expect(ofType(r.events, "orb_spill")).toHaveLength(0);
+      state = r.nextState;
+    }
+    expect(transforms).toEqual([4, 8, 16]);
+    // After tick 11 the 16-orb rests in elbow C.
+    expect(orbValue(state, "player", 3, 1)).toBe(16);
+    const countdownBefore = cell(state, "player", 3, 1).countdown;
+
+    // Open the valve: rotate elbow C counter-clockwise (W→S becomes S→E). The orb stays put.
+    const rotated = rotatePiece(state, DEFS, "elbowC", 3);
+    expect(rotated.ok).toBe(true);
+    state = rotated.state;
+    expect(state.player.mana).toBe(2);
+    expect(state.player.board.pieces.find((p) => p.instanceId === "elbowC")?.rotation).toBe(0);
+    expect(cell(state, "player", 3, 1).orb).toMatchObject({ value: 16 });
+    expect(cell(state, "player", 3, 1).countdown).toBe(countdownBefore);
+
+    const r12 = stepTick(state, DEFS);
+    expect(ofType(r12.events, "orb_move")).toEqual([
+      expect.objectContaining({ fromX: 3, fromY: 1, toX: 4, toY: 1, dir: "E", value: 16 }),
+    ]);
+    expect(ofType(r12.events, "damage")).toEqual([
+      expect.objectContaining({ sourceSide: "player", targetSide: "enemy", raw: 16, hpLoss: 16 }),
+    ]);
+    expect(r12.nextState.enemy.hp).toBe(84);
+  });
+
+  it("overheats when 16 re-enters the doubler: orb destroyed, tile locked for 2 ticks", () => {
+    let state = run(valveState(), 12).state; // 16 now rests in elbow D
+    expect(orbValue(state, "player", 3, 2)).toBe(16);
+    const r13 = stepTick(state, DEFS);
+    state = r13.nextState;
+    expect(ofType(r13.events, "overheat")).toEqual([
+      expect.objectContaining({ x: 2, y: 2, attemptedValue: 32, threshold: 16, lockTurns: 2 }),
+    ]);
+    expect(ofType(r13.events, "transform")).toHaveLength(0);
+    const mult = cell(state, "player", 2, 2);
+    expect(mult.orb).toBeNull();
+    // Newly overheated cells do not decay on the tick they overheat.
+    expect(mult.overheatTurns).toBe(2);
+
+    expect(canRotatePiece(state, DEFS, "arm", 3)).toEqual({ ok: false, reason: "Piece is overheated" });
+    expect(canMovePiece(state, DEFS, "arm", 1, 3)).toEqual({ ok: false, reason: "Piece is overheated" });
+    expect(canRemovePiece(state, DEFS, "arm")).toEqual({ ok: false, reason: "Piece is overheated" });
+
+    // An orb sent into the overheated doubler spills.
+    state = setPlayerOrb(state, "elbowD", 2);
+    const r14 = stepTick(state, DEFS);
+    state = r14.nextState;
+    expect(ofType(r14.events, "orb_spill")).toEqual([
+      expect.objectContaining({ fromX: 3, fromY: 2, dir: "W", reason: "overheated", value: 2 }),
+    ]);
+    expect(cell(state, "player", 2, 2).overheatTurns).toBe(1);
+    expect(canRotatePiece(state, DEFS, "arm", 3).ok).toBe(false);
+
+    state = stepTick(state, DEFS).nextState;
+    expect(cell(state, "player", 2, 2).overheatTurns).toBe(0);
+    expect(canRotatePiece(state, DEFS, "arm", 3).ok).toBe(true);
+    expect(canRemovePiece(state, DEFS, "arm").ok).toBe(true);
+
+    // Unlocked: the doubler works again.
+    state = setPlayerOrb(state, "elbowD", 3);
+    const r16 = stepTick(state, DEFS);
+    expect(ofType(r16.events, "transform")).toEqual([expect.objectContaining({ fromValue: 3, toValue: 6 })]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Slow sinks
+// ---------------------------------------------------------------------------
+
+/** Player cryo rail at (0,1) fed by a pipe at (0,2) holding an orb of `value`. */
+function playerCryo(value: number): PiecePlacementSpec[] {
+  return [
+    { instanceId: "cryo", defId: "cryo_rail", x: 0, y: 1, rotation: 0 },
+    { instanceId: "cryofeed", defId: "straight_pipe", x: 0, y: 2, rotation: 0, initialOrbs: [{ cellIndex: 0, value }] },
+  ];
+}
+
+describe("slow sinks", () => {
+  it("player cryo hits the enemy's frontmost occupied tile in the same column", () => {
+    const state = makeState({
+      player: playerCryo(2),
+      enemy: [
+        { instanceId: "back", defId: "enemy_conduit", x: 0, y: 1, rotation: 0 },
+        { instanceId: "front", defId: "enemy_conduit", x: 0, y: 3, rotation: 0 },
+        { instanceId: "other", defId: "enemy_conduit", x: 1, y: 4, rotation: 0 },
+      ],
+    });
+    const { nextState, events } = stepTick(state, DEFS);
+    expect(ofType(events, "slow_hit")).toEqual([
+      expect.objectContaining({ sourceSide: "player", targetSide: "enemy", targetX: 0, targetY: 3, duration: 1, orbValue: 2 }),
+    ]);
+    // Newly frozen cells do not decay on the tick they were frozen.
+    expect(cell(nextState, "enemy", 0, 3).frozenTurns).toBe(1);
+    expect(cell(nextState, "enemy", 0, 1).frozenTurns).toBe(0);
+    const after = stepTick(nextState, DEFS).nextState;
+    expect(cell(after, "enemy", 0, 3).frozenTurns).toBe(0);
+  });
+
+  it("freezes for 2 turns at value >= 4 and misses an empty column", () => {
+    const hit = stepTick(
+      makeState({ player: playerCryo(4), enemy: [{ instanceId: "t", defId: "enemy_conduit", x: 0, y: 0, rotation: 0 }] }),
+      DEFS,
+    );
+    expect(ofType(hit.events, "slow_hit")[0]).toMatchObject({ targetX: 0, targetY: 0, duration: 2 });
+    expect(cell(hit.nextState, "enemy", 0, 0).frozenTurns).toBe(2);
+
+    const miss = stepTick(makeState({ player: playerCryo(4), enemy: [{ instanceId: "t", defId: "enemy_conduit", x: 1, y: 4, rotation: 0 }] }), DEFS);
+    expect(ofType(miss.events, "slow_miss")).toEqual([
+      expect.objectContaining({ sourceSide: "player", targetSide: "enemy", column: 0 }),
+    ]);
+  });
+
+  it("enemy cryo fires down and hits the player's frontmost tile (spacers count)", () => {
+    const state = makeState({
+      // Overclock arm at rotation 0: spacer sits at (1,1), in front of the multiplier at (1,2).
+      player: [{ instanceId: "arm", defId: "overclock_arm", x: 1, y: 2, rotation: 0 }],
+      enemy: [
+        { instanceId: "feed", defId: "enemy_conduit", x: 1, y: 0, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 2 }] },
+        { instanceId: "cryo", defId: "enemy_cryo", x: 1, y: 1, rotation: 0 },
+      ],
+    });
+    const { nextState, events } = stepTick(state, DEFS);
+    expect(ofType(events, "slow_hit")).toEqual([
+      expect.objectContaining({ sourceSide: "enemy", targetSide: "player", targetX: 1, targetY: 1, duration: 1 }),
+    ]);
+    expect(cell(nextState, "player", 1, 1).frozenTurns).toBe(1);
+    expect(cell(nextState, "player", 1, 2).frozenTurns).toBe(0);
+    // A frozen spacer still freezes the whole piece's actions.
+    expect(canRotatePiece(nextState, DEFS, "arm")).toEqual({ ok: false, reason: "Piece is frozen" });
+  });
+
+  it("a frozen tile skips its tick, holds its orb, and clashes with the next arrival", () => {
+    const state = makeState({
+      player: playerCryo(4),
+      enemy: [
+        { instanceId: "emit", defId: "enemy_emitter", x: 0, y: 1, rotation: 0 },
+        { instanceId: "mid", defId: "enemy_conduit", x: 0, y: 2, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 3 }] },
+        { instanceId: "front", defId: "enemy_conduit", x: 0, y: 3, rotation: 0 },
+      ],
+    });
+    // Tick 1: the 3-orb enters (0,3) as the player's cryo freezes it for 2 → it is caught.
+    const r1 = stepTick(state, DEFS);
+    let s = r1.nextState;
+    expect(ofType(r1.events, "slow_hit")[0]).toMatchObject({ targetX: 0, targetY: 3, duration: 2 });
+    expect(orbValue(s, "enemy", 0, 3)).toBe(3);
+    expect(cell(s, "enemy", 0, 3).frozenTurns).toBe(2);
+    // Tick 2: frozen → the orb does not move.
+    const r2 = stepTick(s, DEFS);
+    s = r2.nextState;
+    expect(ofType(r2.events, "orb_move").some((e) => e.fromY === 3)).toBe(false);
+    expect(orbValue(s, "enemy", 0, 3)).toBe(3);
+    expect(orbValue(s, "enemy", 0, 2)).toBe(2);
+    expect(cell(s, "enemy", 0, 3).frozenTurns).toBe(1);
+    // Tick 3: the emitter's orb enters the still-frozen, occupied tile → clash.
+    const r3 = stepTick(s, DEFS);
+    s = r3.nextState;
+    expect(ofType(r3.events, "orb_clash")).toEqual([
+      expect.objectContaining({ side: "enemy", x: 0, y: 3, cancelledValues: [3, 2] }),
+    ]);
+    expect(orbValue(s, "enemy", 0, 3)).toBeNull();
+    expect(cell(s, "enemy", 0, 3).frozenTurns).toBe(0);
+  });
+
+  it("frozen sinks block incoming orbs and frozen producers skip their countdown", () => {
+    const state = makeState({
+      player: [
+        { instanceId: "core", defId: "pulse_core", x: 3, y: 0, rotation: 0 },
+        { instanceId: "feed", defId: "straight_pipe", x: 2, y: 1, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 5 }] },
+        { instanceId: "cannon", defId: "rail_cannon", x: 2, y: 0, rotation: 0 },
+      ],
+      enemy: [
+        { instanceId: "e1", defId: "enemy_conduit", x: 2, y: 0, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 4 }] },
+        { instanceId: "c1", defId: "enemy_cryo", x: 2, y: 1, rotation: 0 },
+        { instanceId: "e2", defId: "enemy_conduit", x: 3, y: 0, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 4 }] },
+        { instanceId: "c2", defId: "enemy_cryo", x: 3, y: 1, rotation: 0 },
+      ],
+    });
+    // Tick 1: player's 5 hits the cannon (not yet frozen); both enemy cryos freeze for 2.
+    const r1 = stepTick(state, DEFS);
+    expect(ofType(r1.events, "damage")[0]).toMatchObject({ raw: 5 });
+    const s1 = r1.nextState;
+    expect(cell(s1, "player", 2, 0).frozenTurns).toBe(2);
+    expect(cell(s1, "player", 3, 0).frozenTurns).toBe(2);
+    const coreCountdown = cell(s1, "player", 3, 0).countdown;
+    // Tick 2: send an orb into the frozen cannon → blocked.
+    const s1b = setPlayerOrb(s1, "feed", 6);
+    const r2 = stepTick(s1b, DEFS);
+    expect(ofType(r2.events, "orb_blocked")).toEqual([
+      expect.objectContaining({ side: "player", toX: 2, toY: 0, value: 6, reason: "frozen_sink" }),
+    ]);
+    expect(ofType(r2.events, "damage")).toHaveLength(0);
+    expect(cell(r2.nextState, "player", 3, 0).countdown).toBe(coreCountdown);
+    expect(ofType(r2.events, "produce")).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Scripted events
+// ---------------------------------------------------------------------------
+
+describe("scripted events", () => {
+  it("fire when the new turn matches, only with the encounter provided", () => {
+    const encounter = makeEncounter({
+      enemy: [{ instanceId: "pipe", defId: "enemy_conduit", x: 0, y: 0, rotation: 0 }],
+      scripted: [
+        { turn: 3, announcement: "SHIFT", action: { type: "rotate_piece", instanceId: "pipe", rotation: 1 } },
+        {
+          turn: 3,
+          announcement: "SHIFT",
+          action: { type: "place_piece", piece: { instanceId: "new", defId: "enemy_cannon", x: 4, y: 4, rotation: 0 } },
+        },
+        { turn: 4, announcement: "GONE", action: { type: "remove_piece", instanceId: "new" } },
+      ],
+    });
+    let state = createCombatState(encounter, DEFS);
+    const r1 = stepTick(state, DEFS, encounter);
+    expect(ofType(r1.events, "script_event")).toHaveLength(0);
+    const r2 = stepTick(r1.nextState, DEFS, encounter);
+    expect(r2.nextState.turn).toBe(3);
+    expect(ofType(r2.events, "script_event")).toEqual([
+      {
+        type: "script_event",
+        turn: 3,
+        announcement: "SHIFT",
+        actions: [
+          { kind: "rotate", instanceId: "pipe", defId: "enemy_conduit", x: 0, y: 0, fromRotation: 0, toRotation: 1 },
+          { kind: "place", instanceId: "new", defId: "enemy_cannon", x: 4, y: 4, rotation: 0 },
+        ],
+      },
+    ]);
+    expect(r2.nextState.lastAnnouncement).toBe("SHIFT");
+    expect(r2.nextState.enemy.board.pieces.map((p) => [p.instanceId, p.rotation])).toEqual([
+      ["pipe", 1],
+      ["new", 0],
+    ]);
+    expect(r2.nextState.turnStartSnapshot.enemy).toBe(r2.nextState.enemy);
+    state = stepTick(r2.nextState, DEFS, encounter).nextState;
+    expect(state.enemy.board.pieces.map((p) => p.instanceId)).toEqual(["pipe"]);
+    expect(state.lastAnnouncement).toBe("GONE");
+    // Without an encounter, scripts are skipped.
+    const noScript = run(createCombatState(encounter, DEFS), 3).state;
+    expect(noScript.enemy.board.pieces.map((p) => [p.instanceId, p.rotation])).toEqual([["pipe", 0]]);
+  });
+
+  it("attach spatial ScriptedChange metadata for the real encounters", () => {
+    // Crucible turn 4: the standby emitter swings from W (rot 1) down onto the C3 cryo rail (rot 0).
+    const frost = simulateAhead(createCombatState(CRUCIBLE, DEFS), DEFS, CRUCIBLE, 3);
+    const frostScripts = frost.flatMap((r) => ofType(r.events, "script_event"));
+    expect(frostScripts).toHaveLength(1);
+    expect(frostScripts[0]).toMatchObject({ turn: 4, announcement: "CRYO ARRAY SHIFT: Column C3 targeted" });
+    expect(frostScripts[0].actions).toEqual([
+      {
+        kind: "rotate",
+        instanceId: "c-standby-emitter",
+        defId: "enemy_emitter",
+        x: 2,
+        y: 0,
+        fromRotation: 1,
+        toRotation: 0,
+      },
+    ]);
+
+    // Metronome turn 5: one announcement, a remove + a place grouped in order.
+    const metro = simulateAhead(createCombatState(METRONOME, DEFS), DEFS, METRONOME, 4);
+    const metroScripts = metro.flatMap((r) => ofType(r.events, "script_event"));
+    expect(metroScripts).toHaveLength(1);
+    expect(metroScripts[0].turn).toBe(5);
+    expect(metroScripts[0].actions).toEqual([
+      { kind: "remove", instanceId: "m-left-pipe", defId: expect.any(String), x: 1, y: 1, rotation: 0 },
+      { kind: "place", instanceId: "m-left-doubler", defId: "enemy_multiplier", x: 1, y: 1, rotation: 0 },
+    ]);
+  });
+
+  it("stay silent when the scripted action cannot apply", () => {
+    const encounter = makeEncounter({
+      enemy: [{ instanceId: "pipe", defId: "enemy_conduit", x: 0, y: 0, rotation: 0 }],
+      scripted: [{ turn: 2, announcement: "PHANTOM", action: { type: "remove_piece", instanceId: "missing" } }],
+    });
+    const r = stepTick(createCombatState(encounter, DEFS), DEFS, encounter);
+    expect(ofType(r.events, "script_event")).toHaveLength(0);
+    expect(r.nextState.lastAnnouncement).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Automation primitives
+// ---------------------------------------------------------------------------
+
+describe("alternator", () => {
+  // Pulse core → alternator (N: cannon, E: shield clamp rotated to take input from W).
+  const setup = (): CombatState =>
+    makeState({
+      player: [
+        { instanceId: "core", defId: "pulse_core", x: 2, y: 4, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 2 }] },
+        { instanceId: "alt", defId: "alternator_gate", x: 2, y: 3, rotation: 0 },
+        { instanceId: "cannon", defId: "rail_cannon", x: 2, y: 2, rotation: 0 },
+        { instanceId: "clamp", defId: "aegis_clamp", x: 3, y: 3, rotation: 1 },
+      ],
+    });
+
+  it("starts on output A and toggles to the other port after every emitted orb", () => {
+    const state = setup();
+    expect(cell(state, "player", 2, 3).altIndex).toBe(0);
+    const { results, state: end } = run(state, 8);
+    const flips = results.map((r) => ofType(r.events, "alt_flip"));
+    expect(flips.map((f) => f.length)).toEqual([0, 1, 0, 1, 0, 1, 0, 1]);
+    expect(flips[1][0]).toMatchObject({ side: "player", x: 2, y: 3, firedDir: "N", nextDir: "E", fromIndex: 0, toIndex: 1 });
+    expect(flips[3][0]).toMatchObject({ firedDir: "E", nextDir: "N", fromIndex: 1, toIndex: 0 });
+    // Exactly one departure per emitted orb — never a copy out the inactive port.
+    for (const t of [1, 3, 5, 7]) {
+      const moves = ofType(results[t].events, "orb_move").filter((m) => m.fromX === 2 && m.fromY === 3);
+      expect(moves).toHaveLength(1);
+    }
+    // Ticks 2, 6 → cannon; ticks 4, 8 → shield clamp.
+    const dmgTicks = results.flatMap((r, i) => (ofType(r.events, "damage").length ? [i + 1] : []));
+    const shdTicks = results.flatMap((r, i) => (ofType(r.events, "shield").length ? [i + 1] : []));
+    expect(dmgTicks).toEqual([2, 6]);
+    expect(shdTicks).toEqual([4, 8]);
+    expect(cell(end, "player", 2, 3).altIndex).toBe(0);
+  });
+
+  it("keeps its switch position through rotation and fires the rotated active port", () => {
+    let state = run(setup(), 2).state; // fired N once → now aiming E
+    expect(cell(state, "player", 2, 3).altIndex).toBe(1);
+    const rotated = rotatePiece(state, DEFS, "alt", 1);
+    if (!rotated.ok) throw new Error(rotated.reason);
+    state = rotated.state;
+    expect(cell(state, "player", 2, 3).altIndex).toBe(1);
+    // Rotation 1: outputs [N, E] → world [E, S]. Index 1 → South.
+    state = patchPlayerCell(state, "alt", { orb: { id: 900, value: 7 } });
+    const r = stepTick(state, DEFS);
+    expect(ofType(r.events, "alt_flip")[0]).toMatchObject({ orbId: 900, firedDir: "S", nextDir: "E", toIndex: 0 });
+    const moves = ofType(r.events, "orb_move").filter((m) => m.orbId === 900);
+    expect(moves).toEqual([]); // (2,4) is the core: no input on that side → spill
+    expect(ofType(r.events, "orb_spill").find((e) => e.orbId === 900)).toMatchObject({ dir: "S", reason: "port_mismatch" });
+  });
+
+  it("does not fire or flip while frozen", () => {
+    let state = setup();
+    state = patchPlayerCell(state, "alt", { orb: { id: 901, value: 2 }, frozenTurns: 2 });
+    state = patchPlayerCell(state, "core", { orb: null });
+    const r = stepTick(state, DEFS);
+    expect(ofType(r.events, "alt_flip")).toEqual([]);
+    expect(cell(r.nextState, "player", 2, 3)).toMatchObject({ altIndex: 0, orb: { id: 901, value: 2 } });
+  });
+});
+
+describe("splitter", () => {
+  // Splitter (primary W → cannon facing E, secondary E → clamp facing W).
+  const setup = (rotation: 0 | 2 = 0): CombatState =>
+    makeState({
+      player: [
+        { instanceId: "split", defId: "splitter_wedge", x: 2, y: 2, rotation },
+        { instanceId: "cannon", defId: "rail_cannon", x: 1, y: 2, rotation: 3 },
+        { instanceId: "clamp", defId: "aegis_clamp", x: 3, y: 2, rotation: 1 },
+      ],
+    });
+
+  it("splits v >= 2 into ceil/floor halves with two distinct orb ids", () => {
+    const state = patchPlayerCell(setup(), "split", { orb: { id: 500, value: 5 } });
+    const r = stepTick({ ...state, nextOrbId: 600 }, DEFS);
+    const [split] = ofType(r.events, "split");
+    expect(split).toEqual({
+      type: "split",
+      side: "player",
+      x: 2,
+      y: 2,
+      orbId: 500,
+      secondaryOrbId: 600,
+      inputValue: 5,
+      primaryValue: 3,
+      secondaryValue: 2,
+      primaryDir: "W",
+      secondaryDir: "E",
+    });
+    const moves = ofType(r.events, "orb_move");
+    expect(moves.map((m) => [m.orbId, m.value, m.dir])).toEqual([
+      [500, 3, "W"],
+      [600, 2, "E"],
+    ]);
+    expect(ofType(r.events, "damage")[0]).toMatchObject({ raw: 3 });
+    expect(ofType(r.events, "shield")[0]).toMatchObject({ value: 2 });
+    expect(r.nextState.nextOrbId).toBe(601);
+  });
+
+  it.each([
+    [2, 1, 1],
+    [4, 2, 2],
+    [7, 4, 3],
+  ])("splits %i into %i + %i", (value, high, low) => {
+    const r = stepTick(patchPlayerCell(setup(), "split", { orb: { id: 500, value } }), DEFS);
+    expect(ofType(r.events, "split")[0]).toMatchObject({ primaryValue: high, secondaryValue: low });
+  });
+
+  it("sends a 1-orb out the primary port only (no 0-orb)", () => {
+    const r = stepTick(patchPlayerCell(setup(), "split", { orb: { id: 500, value: 1 } }), DEFS);
+    expect(ofType(r.events, "split")).toEqual([]);
+    expect(ofType(r.events, "orb_move").map((m) => [m.orbId, m.value, m.dir])).toEqual([[500, 1, "W"]]);
+    expect(ofType(r.events, "shield")).toEqual([]);
+  });
+
+  it("holds a single orb at rest and redirects both halves when rotated mid-flight", () => {
+    // Rotation 2: input N, primary E, secondary W.
+    const r = stepTick(patchPlayerCell(setup(2), "split", { orb: { id: 500, value: 5 } }), DEFS);
+    expect(ofType(r.events, "split")[0]).toMatchObject({ primaryDir: "E", secondaryDir: "W" });
+    expect(ofType(r.events, "shield")[0]).toMatchObject({ value: 3 });
+    expect(ofType(r.events, "damage")[0]).toMatchObject({ raw: 2 });
+  });
+
+  it("catches arriving orbs whole (the split happens on emit)", () => {
+    const state = makeState({
+      player: [
+        { instanceId: "pipe", defId: "straight_pipe", x: 2, y: 3, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 6 }] },
+        { instanceId: "split", defId: "splitter_wedge", x: 2, y: 2, rotation: 0 },
+      ],
+    });
+    const r = stepTick(state, DEFS);
+    expect(ofType(r.events, "split")).toEqual([]);
+    expect(orbValue(r.nextState, "player", 2, 2)).toBe(6);
+  });
+});
+
+describe("crossover", () => {
+  // Lane A: pipe (2,3) → X (2,2) → cannon (2,1). Lane B: elbow (1,2) → X (2,2) → clamp (3,2).
+  const setup = (a: number | null, b: number | null): CombatState =>
+    makeState({
+      player: [
+        {
+          instanceId: "pipe",
+          defId: "straight_pipe",
+          x: 2,
+          y: 3,
+          rotation: 0,
+          ...(a !== null ? { initialOrbs: [{ cellIndex: 0, value: a }] } : {}),
+        },
+        {
+          instanceId: "elbow",
+          defId: "elbow_pipe",
+          x: 1,
+          y: 2,
+          rotation: 0,
+          ...(b !== null ? { initialOrbs: [{ cellIndex: 0, value: b }] } : {}),
+        },
+        { instanceId: "x", defId: "crossover_bridge", x: 2, y: 2, rotation: 0 },
+        { instanceId: "cannon", defId: "rail_cannon", x: 2, y: 1, rotation: 0 },
+        { instanceId: "clamp", defId: "aegis_clamp", x: 3, y: 2, rotation: 1 },
+      ],
+    });
+
+  it("carries two simultaneous orthogonal orbs without clashing", () => {
+    const { results, state } = run(setup(3, 5), 2);
+    expect(ofType(results[0].events, "orb_clash")).toEqual([]);
+    const mid = results[0].nextState;
+    expect(cell(mid, "player", 2, 2).orb?.value).toBe(3);
+    expect(cell(mid, "player", 2, 2).secondaryOrb?.value).toBe(5);
+    // Tick 2: lane A exits N into the cannon, lane B exits E into the clamp.
+    const moves = ofType(results[1].events, "orb_move").filter((m) => m.fromX === 2 && m.fromY === 2);
+    expect(moves.map((m) => [m.value, m.dir])).toEqual([
+      [3, "N"],
+      [5, "E"],
+    ]);
+    expect(ofType(results[1].events, "damage")[0]).toMatchObject({ raw: 3 });
+    expect(ofType(results[1].events, "shield")[0]).toMatchObject({ value: 5 });
+    expect(cell(state, "player", 2, 2)).toMatchObject({ orb: null, secondaryOrb: null });
+  });
+
+  it("collides orbs on the SAME lane while the other lane passes cleanly", () => {
+    let state = setup(3, 5);
+    // Frozen crossover already holding a lane-A orb: the incoming A orb clashes, B is caught.
+    state = patchPlayerCell(state, "x", { orb: { id: 700, value: 9 }, frozenTurns: 2 });
+    const r = stepTick(state, DEFS);
+    const clashes = ofType(r.events, "orb_clash");
+    expect(clashes).toEqual([{ type: "orb_clash", side: "player", x: 2, y: 2, cancelledValues: [9, 3], lane: "A" }]);
+    expect(cell(r.nextState, "player", 2, 2)).toMatchObject({ orb: null, secondaryOrb: { value: 5 } });
+  });
+
+  it("follows its rotation: lanes re-map and wrong-side entries spill", () => {
+    // Rotation 1: lane A W → E, lane B N → S. The pipe from the south now hits lane B's output side.
+    const state = makeState({
+      player: [
+        { instanceId: "pipe", defId: "straight_pipe", x: 2, y: 3, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 4 }] },
+        { instanceId: "elbow", defId: "elbow_pipe", x: 1, y: 2, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 6 }] },
+        { instanceId: "x", defId: "crossover_bridge", x: 2, y: 2, rotation: 1 },
+      ],
+    });
+    const r = stepTick(state, DEFS);
+    expect(ofType(r.events, "orb_spill").map((e) => [e.value, e.reason])).toEqual([[4, "port_mismatch"]]);
+    // The W entry is now lane A (the main `orb` slot).
+    expect(cell(r.nextState, "player", 2, 2)).toMatchObject({ orb: { value: 6 }, secondaryOrb: null });
+  });
+
+  it("is frozen as a whole: both lanes hold their orbs", () => {
+    let state = setup(null, null);
+    state = patchPlayerCell(state, "x", { orb: { id: 1, value: 2 }, secondaryOrb: { id: 2, value: 3 }, frozenTurns: 1 });
+    const r = stepTick(state, DEFS);
+    expect(ofType(r.events, "orb_move")).toEqual([]);
+    expect(cell(r.nextState, "player", 2, 2)).toMatchObject({ orb: { value: 2 }, secondaryOrb: { value: 3 } });
+    // Thawed on the next tick: both lanes depart.
+    const r2 = stepTick(r.nextState, DEFS);
+    expect(ofType(r2.events, "orb_move").map((m) => m.dir)).toEqual(["N", "E"]);
+  });
+});
+
+describe("adder", () => {
+  it("adds +2 to every orb without ever overheating", () => {
+    const state = makeState({
+      player: [
+        { instanceId: "pipe", defId: "straight_pipe", x: 2, y: 4, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 16 }] },
+        { instanceId: "boost", defId: "booster_coil", x: 2, y: 3, rotation: 0 },
+        { instanceId: "boost2", defId: "booster_coil", x: 2, y: 2, rotation: 0 },
+        { instanceId: "cannon", defId: "rail_cannon", x: 2, y: 1, rotation: 0 },
+      ],
+    });
+    const { results, state: end } = run(state, 3);
+    expect(ofType(results[0].events, "transform")[0]).toMatchObject({ x: 2, y: 3, fromValue: 16, toValue: 18 });
+    expect(ofType(results[1].events, "transform")[0]).toMatchObject({ x: 2, y: 2, fromValue: 18, toValue: 20 });
+    expect(results.flatMap((r) => ofType(r.events, "overheat"))).toEqual([]);
+    expect(ofType(results[2].events, "damage")[0]).toMatchObject({ raw: 20 });
+    expect(cell(end, "player", 2, 3).overheatTurns).toBe(0);
+  });
+
+  it("boost_elbow shifts a lane one column east and adds 2", () => {
+    const state = makeState({
+      player: [
+        { instanceId: "pipe", defId: "straight_pipe", x: 1, y: 4, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 3 }] },
+        { instanceId: "be", defId: "boost_elbow", x: 1, y: 3, rotation: 0 },
+        { instanceId: "cannon", defId: "rail_cannon", x: 2, y: 2, rotation: 0 },
+      ],
+    });
+    const { results } = run(state, 3);
+    expect(ofType(results[0].events, "transform")[0]).toMatchObject({ toValue: 5 });
+    expect(ofType(results[2].events, "damage")[0]).toMatchObject({ x: 2, y: 2, raw: 5 });
+  });
+
+  it("a frozen adder catches the orb untouched", () => {
+    let state = makeState({
+      player: [
+        { instanceId: "pipe", defId: "straight_pipe", x: 2, y: 4, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 3 }] },
+        { instanceId: "boost", defId: "booster_coil", x: 2, y: 3, rotation: 0 },
+      ],
+    });
+    state = patchPlayerCell(state, "boost", { frozenTurns: 2 });
+    const r = stepTick(state, DEFS);
+    expect(ofType(r.events, "transform")).toEqual([]);
+    expect(orbValue(r.nextState, "player", 2, 3)).toBe(3);
+  });
+});
+
+describe("t_regulator", () => {
+  it("welds an alternator to a shield sink: every second orb shields automatically", () => {
+    const state = makeState({
+      player: [
+        { instanceId: "core", defId: "pulse_core", x: 1, y: 4, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 2 }] },
+        { instanceId: "treg", defId: "t_regulator", x: 1, y: 3, rotation: 0 },
+        { instanceId: "cannon", defId: "rail_cannon", x: 1, y: 2, rotation: 0 },
+      ],
+    });
+    const { results } = run(state, 4);
+    expect(ofType(results[1].events, "damage")).toHaveLength(1);
+    expect(ofType(results[3].events, "shield")[0]).toMatchObject({ x: 2, y: 3, value: 2 });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Board shapes & obstacles
+// ---------------------------------------------------------------------------
+
+describe("non-square boards & blocked cells", () => {
+  it.each([
+    [6, 4],
+    [4, 6],
+    [6, 5],
+  ])("respects %i×%i bounds for orbs and cryo targeting", (width, height) => {
+    const state = makeState({
+      width,
+      height,
+      player: [
+        // East edge pipe turning east → spills out of bounds.
+        { instanceId: "edge", defId: "elbow_pipe", x: width - 1, y: height - 1, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 2 }] },
+        // Cryo on the last column, fed by a pipe.
+        { instanceId: "feed", defId: "straight_pipe", x: width - 1, y: 1, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 2 }] },
+        { instanceId: "cryo", defId: "cryo_rail", x: width - 1, y: 0, rotation: 0 },
+      ],
+      enemy: [
+        { instanceId: "back", defId: "enemy_conduit", x: width - 1, y: 0, rotation: 0 },
+        { instanceId: "front", defId: "enemy_spacer", x: width - 1, y: height - 1, rotation: 0 },
+      ],
+    });
+    expect(state.player.board).toMatchObject({ width, height });
+    const r = stepTick(state, DEFS);
+    expect(ofType(r.events, "orb_spill")).toEqual([
+      expect.objectContaining({ fromX: width - 1, fromY: height - 1, dir: "E", reason: "bounds" }),
+    ]);
+    // The enemy's front row is y = height - 1.
+    expect(ofType(r.events, "slow_hit")[0]).toMatchObject({ targetX: width - 1, targetY: height - 1 });
+  });
+
+  it("wires encounter obstacles into both boards and rejects pieces on them", () => {
+    const blocked = [{ x: 2, y: 1 }];
+    const state = makeState({ width: 6, height: 4, playerBlocked: blocked, enemyBlocked: [{ x: 3, y: 2 }] });
+    expect(state.player.board.blockedCells).toEqual(blocked);
+    expect(state.enemy.board.blockedCells).toEqual([{ x: 3, y: 2 }]);
+    expect(() =>
+      makeState({
+        width: 6,
+        height: 4,
+        playerBlocked: blocked,
+        player: [{ instanceId: "p", defId: "straight_pipe", x: 2, y: 1, rotation: 0 }],
+      }),
+    ).toThrow(/blocked/);
+    expect(() => makeState({ width: 6, height: 4, playerBlocked: [{ x: 6, y: 0 }] })).toThrow(/out of bounds/);
+  });
+
+  it("scripted placements cannot land on enemy obstacles", () => {
+    const encounter = makeEncounter({
+      width: 6,
+      height: 4,
+      enemyBlocked: [{ x: 1, y: 1 }],
+      scripted: [
+        {
+          turn: 2,
+          announcement: "BLOCKED",
+          action: { type: "place_piece", piece: { instanceId: "nope", defId: "enemy_conduit", x: 1, y: 1, rotation: 0 } },
+        },
+      ],
+    });
+    const r = stepTick(createCombatState(encounter, DEFS), DEFS, encounter);
+    expect(ofType(r.events, "script_event")).toEqual([]);
+    expect(r.nextState.enemy.board.pieces).toEqual([]);
+    expect(r.nextState.enemy.board.blockedCells).toEqual([{ x: 1, y: 1 }]);
+  });
+
+  it("orbs flowing into an obstacle spill as empty", () => {
+    const state = makeState({
+      width: 6,
+      height: 4,
+      playerBlocked: [{ x: 2, y: 1 }],
+      player: [{ instanceId: "p", defId: "straight_pipe", x: 2, y: 2, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 2 }] }],
+    });
+    const r = stepTick(state, DEFS);
+    expect(ofType(r.events, "orb_spill")[0]).toMatchObject({ reason: "empty", dir: "N" });
+  });
+});
