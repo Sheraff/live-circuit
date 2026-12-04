@@ -73,6 +73,9 @@ Pure client-side app with **zero external art or audio assets** — every board,
 ## Future Ideas
 
 - **Acid Damage (DoT) & Multi-Type Orbs:** A corrosive status stack added in small amounts that deals its current stack value as damage every tick and decays by `1` per tick. One possible model: introduce a distinct **Acid orb** type that can only be synthesized by combining two regular orbs simultaneously inside a special catalyst/reaction transformer (taking `min(a, b)` as the Acid orb's value), then routing it into an **Acid Sink** (or exploring further elemental/alchemical orb synthesis chains).
+- **Volatile / Decay Orbs:** An **Unstable Core** or **Overcharger** produces a huge orb (`+6` or `2×`), but the orb loses `1` value for every tile it travels (fizzling at `0`), forcing cramped front-row engineering right under enemy `Cryo` fire instead of safe backline factories.
+- **Turbine / Clockwork:** Either a regular `S → N` pipe that speeds up adjacent `E` / `W` tiles by `1` tick whenever an orb passes through, or an `S`-input sink that speeds up adjacent `E` / `N` / `W` tiles by `1` tick.
+- **Harmonic Resonator:** A 2-tile transformer pair where receiving equal-value orbs on both tiles in the same tick doubles both orbs' values.
 - **Roguelike Run / Draft Progression:** Multi-encounter runs where you draft new polyomino modules, upgrade existing cores, or pick relics between fights while carrying a persistent Parts Bin.
 - **Custom Level Editor & Shareable Blueprints:** Export/import contraptions and custom rival encounters as compact shareable codes right from the Workbench.
 
