@@ -111,8 +111,8 @@ export function EngagementBus(props: EngagementBusProps) {
   const offenseRawT = (source: Side) => offensePhaseProgress(props.animation, source);
 
   // Cryo frost lance sweeps smoothly across EngagementBus right after leaving the firing Cryo Rail
-  const beamSweepT = (source: Side) => easeOutCubic(clamp01((offenseRawT(source) - 0.14) / 0.32));
-  const impactBurstT = (source: Side) => clamp01((offenseRawT(source) - 0.4) / 0.6);
+  const beamSweepT = (source: Side) => easeOutCubic(clamp01((offenseRawT(source) - 0.14) / 0.22));
+  const impactBurstT = (source: Side) => clamp01((offenseRawT(source) - 0.34) / 0.66);
   const beamOpacity = (source: Side) => {
     const t = offenseRawT(source);
     if (t < 0.14 || t >= 1) return 0;
@@ -348,7 +348,7 @@ export function EngagementBus(props: EngagementBusProps) {
                     stroke-width={1.4}
                     stroke-linecap="round"
                   />
-                  {/* Crystalline diamond burst at target edge */}
+                  {/* Crystalline diamond burst at target edge (hits only — misses sail cleanly past!) */}
                   <Show when={beam().hit && burstT() > 0}>
                     <polygon
                       points={`${cx()},${yTo() - burstSize()} ${cx() + burstSize()},${yTo()} ${cx()},${yTo() + burstSize()} ${cx() - burstSize()},${yTo()}`}
@@ -358,30 +358,6 @@ export function EngagementBus(props: EngagementBusProps) {
                       stroke-width={1.8}
                       opacity={burstOp()}
                     />
-                  </Show>
-                  <Show when={!beam().hit && burstT() > 0}>
-                    <rect
-                      x={cx() - 19}
-                      y={BUS_HEIGHT / 2 - 8}
-                      width={38}
-                      height={16}
-                      rx={3}
-                      fill={PALETTE.slab}
-                      stroke={PALETTE.ink3}
-                      stroke-width={1.2}
-                    />
-                    <text
-                      x={cx()}
-                      y={BUS_HEIGHT / 2 + 0.5}
-                      text-anchor="middle"
-                      dominant-baseline="central"
-                      fill={PALETTE.ink2}
-                      font-family="var(--font-mono)"
-                      font-size="9.5"
-                      font-weight={700}
-                    >
-                      ❄⊘
-                    </text>
                   </Show>
                 </g>
               );

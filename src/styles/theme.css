@@ -557,143 +557,6 @@ button:focus-visible {
   height: 100%;
 }
 
-/* Non-Blocking End-State Banner docked cleanly at the top of .arena-column (NEVER covers boards!) */
-.outcome-banner {
-  width: min(100%, 640px);
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 6px 10px;
-  border-radius: var(--radius-md);
-  background: var(--slab);
-  border: 1.5px solid var(--ink);
-  box-shadow: 0 2px 0 var(--slab-edge);
-  animation: outcomeBannerIn 200ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.outcome-banner--victory {
-  border-color: var(--mult);
-  background: #F1FAF4;
-}
-
-.outcome-banner--defeat {
-  border-color: var(--dmg);
-  background: #FDF3F1;
-}
-
-.outcome-banner--draw {
-  border-color: var(--acc);
-  background: #FCF7EE;
-}
-
-.outcome-banner-left {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.outcome-banner-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: var(--radius-xs);
-  background: var(--ink);
-  color: var(--slab);
-  font-family: var(--font-sans);
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-.outcome-banner--victory .outcome-banner-badge {
-  background: var(--mult);
-}
-
-.outcome-banner--defeat .outcome-banner-badge {
-  background: var(--dmg);
-}
-
-.outcome-banner--draw .outcome-banner-badge {
-  background: var(--acc);
-}
-
-.outcome-banner-sub {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  font-weight: 600;
-  color: var(--ink-2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.outcome-banner-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-shrink: 0;
-}
-
-.outcome-banner-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 9px;
-  border-radius: var(--radius-xs);
-  background: var(--slab);
-  border: 1.5px solid var(--hairline);
-  box-shadow: 0 1.5px 0 var(--slab-edge);
-  font-family: var(--font-sans);
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--ink);
-  white-space: nowrap;
-  transition: border-color 110ms ease, background-color 110ms ease, transform 65ms ease, color 110ms ease;
-}
-
-.outcome-banner-btn:hover:not(:disabled) {
-  border-color: var(--ink);
-  background: #FFFFFF;
-}
-
-.outcome-banner-btn:active:not(:disabled) {
-  transform: translateY(1.5px);
-  box-shadow: none;
-}
-
-.outcome-banner-btn--active {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--slab);
-}
-
-.outcome-banner-btn--primary {
-  background: var(--mult);
-  border-color: var(--mult);
-  color: var(--slab);
-  box-shadow: 0 1.5px 0 rgba(20, 143, 78, 0.28);
-}
-
-.outcome-banner-btn--primary:hover:not(:disabled) {
-  background: #117A42;
-  border-color: #117A42;
-  color: var(--slab);
-}
-
-.outcome-banner--defeat .outcome-banner-btn--primary {
-  background: var(--ink);
-  border-color: var(--ink);
-  box-shadow: 0 1.5px 0 rgba(29, 28, 26, 0.25);
-}
-
 .arena-inner {
   display: flex;
   flex-direction: column;
@@ -703,10 +566,6 @@ button:focus-visible {
   width: min(100%, calc((100vh - 228px) / 2 * (var(--board-cols, 5) / var(--board-rows, 5))));
   max-width: 100%;
   min-height: 0;
-}
-
-.arena-column:has(.outcome-banner) .arena-inner {
-  width: min(100%, calc((100vh - 274px) / 2 * (var(--board-cols, 5) / var(--board-rows, 5))));
 }
 
 /* Fighter Strips (Rival Top, Player Bottom) */
@@ -1320,6 +1179,16 @@ button:focus-visible {
   box-shadow: 0 2px 0 var(--slab-edge);
 }
 
+.spine-row--leaving {
+  overflow: hidden;
+  pointer-events: none;
+  animation: spineRowLeave 300ms cubic-bezier(0.25, 0.85, 0.35, 1) forwards;
+}
+
+.spine-row--entering {
+  animation: spineRowEnter 300ms cubic-bezier(0.25, 0.85, 0.35, 1) both;
+}
+
 .spine-row-head {
   display: flex;
   align-items: center;
@@ -1644,6 +1513,226 @@ button:focus-visible {
   font-weight: 600;
   letter-spacing: 0.06em;
   color: rgba(251, 250, 246, 0.85);
+}
+
+/* Zero-Shift Outcome Dock (replaces .transport-dock in .time-rail — 0px arena shift!) */
+.outcome-dock {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px 10px;
+  border-radius: var(--radius-md);
+  background: var(--slab);
+  border: 1.5px solid var(--ink);
+  box-shadow: 0 2px 0 var(--slab-edge);
+  animation: outcomeDockIn 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.outcome-dock--victory {
+  border-color: var(--mult);
+  background: #F1FAF4;
+}
+
+.outcome-dock--defeat {
+  border-color: var(--dmg);
+  background: #FDF3F1;
+}
+
+.outcome-dock--draw {
+  border-color: var(--acc);
+  background: #FCF7EE;
+}
+
+.outcome-dock-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.outcome-dock-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  background: var(--ink);
+  color: var(--slab);
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.outcome-dock--victory .outcome-dock-badge {
+  background: var(--mult);
+  color: var(--slab);
+}
+
+.outcome-dock--defeat .outcome-dock-badge {
+  background: var(--dmg);
+  color: var(--slab);
+}
+
+.outcome-dock--draw .outcome-dock-badge {
+  background: var(--acc);
+  color: var(--slab);
+}
+
+.outcome-dock-sub {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.outcome-dock-watch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: var(--radius-sm);
+  background: var(--ink);
+  border: 1.5px solid var(--ink);
+  color: var(--slab);
+  box-shadow: 0 2px 0 rgba(29, 28, 26, 0.24);
+  transition: transform 65ms ease, box-shadow 65ms ease, background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+
+.outcome-dock-watch:hover:not(:disabled) {
+  background: #2F2E2A;
+  border-color: #2F2E2A;
+  color: var(--slab);
+}
+
+.outcome-dock-watch:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: none;
+}
+
+.outcome-dock-watch--paused {
+  background: var(--slab);
+  border-color: var(--ink);
+  color: var(--ink);
+  box-shadow: 0 2px 0 var(--slab-edge);
+}
+
+.outcome-dock-watch--paused:hover:not(:disabled) {
+  background: var(--paper);
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.outcome-dock-watch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.outcome-dock-kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 5px;
+  border-radius: 2.5px;
+  border: 1px solid rgba(251, 250, 246, 0.36);
+  background: rgba(251, 250, 246, 0.12);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--slab);
+}
+
+.outcome-dock-watch--paused .outcome-dock-kbd {
+  border-color: var(--hairline);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.outcome-dock-watch--paused:hover .outcome-dock-kbd {
+  border-color: var(--ink-2);
+  background: var(--slab);
+  color: var(--ink);
+}
+
+.outcome-dock-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.outcome-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  background: var(--slab);
+  border: 1.5px solid var(--hairline);
+  box-shadow: 0 2px 0 var(--slab-edge);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+  transition: transform 65ms ease, box-shadow 65ms ease, border-color 110ms ease, background-color 110ms ease, color 110ms ease;
+}
+
+.outcome-dock-btn:hover:not(:disabled) {
+  background: var(--paper);
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.outcome-dock-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: none;
+}
+
+.outcome-dock-btn--primary {
+  background: var(--mult);
+  border-color: var(--mult);
+  color: var(--slab);
+  box-shadow: 0 2px 0 rgba(20, 143, 78, 0.28);
+}
+
+.outcome-dock-btn--primary:hover:not(:disabled) {
+  background: #0F7640;
+  border-color: #0F7640;
+  color: var(--slab);
+}
+
+.outcome-dock--defeat .outcome-dock-btn--primary,
+.outcome-dock--draw .outcome-dock-btn--primary {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--slab);
+  box-shadow: 0 2px 0 rgba(29, 28, 26, 0.25);
+}
+
+.outcome-dock--defeat .outcome-dock-btn--primary:hover:not(:disabled),
+.outcome-dock--draw .outcome-dock-btn--primary:hover:not(:disabled) {
+  background: #2F2E2A;
+  border-color: #2F2E2A;
+  color: var(--slab);
 }
 
 /* ----------------------------------------------------------------------------
@@ -2166,21 +2255,28 @@ button:focus-visible {
   }
 }
 
-@keyframes spineRollUp {
+@keyframes spineRowLeave {
   0% {
-    transform: translateY(18px);
-    opacity: 0.42;
+    max-height: 60px;
+    opacity: 1;
   }
   100% {
-    transform: translateY(0);
-    opacity: 1;
+    max-height: 0;
+    min-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    margin-top: 0;
+    margin-bottom: -4px;
+    border-top-width: 0;
+    border-bottom-width: 0;
+    opacity: 0;
   }
 }
 
-@keyframes spinePastIn {
+@keyframes spineRowEnter {
   0% {
     transform: translateY(12px);
-    opacity: 0.35;
+    opacity: 0;
   }
   100% {
     transform: translateY(0);
@@ -2188,9 +2284,9 @@ button:focus-visible {
   }
 }
 
-@keyframes outcomeBannerIn {
+@keyframes outcomeDockIn {
   0% {
-    transform: translateY(-8px);
+    transform: translateY(6px);
     opacity: 0;
   }
   100% {
@@ -2235,14 +2331,6 @@ button:focus-visible {
 
 .pcb-snap-bridge-glow {
   animation: pcbSnapBridgeGlow 0.85s ease-in-out infinite;
-}
-
-.spine-rows--advancing {
-  animation: spineRollUp 260ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.spine-past--advancing {
-  animation: spinePastIn 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .pcb-plunger-armed {
@@ -2309,9 +2397,9 @@ button:focus-visible {
   .pcb-plunger-armed,
   .pcb-cryo-ghost,
   .pcb-spill-pulse,
-  .spine-rows--advancing,
-  .spine-past--advancing,
-  .outcome-banner,
+  .spine-row--leaving,
+  .spine-row--entering,
+  .outcome-dock,
   .auto-btn-dot,
   .auto-btn--running:not(:has(.auto-btn-dot))::before {
     animation: none;

@@ -2,9 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import {
   BASE_TICK_SEC,
   DISTANT_CUTOFF_HZ,
+  DISTANT_Q,
   DISTANT_VOLUME_SCALE,
   DISTANT_WET_SCALE,
   NORMAL_CUTOFF_HZ,
+  NORMAL_Q,
   STAGGER_RIVAL_START,
   STAGGER_SHIFT_AT,
   STAG_AUDIO_BEATS,
@@ -357,7 +359,7 @@ describe("SoundEngine", () => {
     expect(engine.unlock()).toBe(false);
   });
 
-  it("builds the master bus: dry + room send → master → warm shelf → 15 kHz LP → compressor", () => {
+  it("builds the master bus: dry + room send → master → warm shelf → 2× cascaded 15 kHz LP → compressor", () => {
     const { engine, createContext, getCtx } = createHarness();
 
     expect(createContext).not.toHaveBeenCalled();
@@ -373,16 +375,19 @@ describe("SoundEngine", () => {
     const dryBus = ctx.gains[1];
     expect(dryBus.connections).toContain(masterGain);
 
-    // masterGain → subsonic HP → high-shelf → lowpass 15 kHz → compressor → destination
+    // masterGain → subsonic HP → high-shelf → lowpass 15 kHz → lowpass 15 kHz → compressor → destination
     const chain = followChain(masterGain);
     expect(chain[chain.length - 1]).toBe(ctx.destination);
     expect(chain[chain.length - 2]).toBe(ctx.compressors[0]);
     const chainFilters = chain.filter(
       (n): n is MockBiquadFilterNode => n instanceof MockBiquadFilterNode,
     );
-    expect(chainFilters.map((f) => f.type)).toEqual(["highpass", "highshelf", "lowpass"]);
+    expect(chainFilters.map((f) => f.type)).toEqual(["highpass", "highshelf", "lowpass", "lowpass"]);
     expect(chainFilters[1].gain.value).toBeLessThan(0);
     expect(chainFilters[2].frequency.value).toBe(15000);
+    expect(chainFilters[3].frequency.value).toBe(15000);
+    expect(chainFilters[2].Q.value).toBe(NORMAL_Q);
+    expect(chainFilters[3].Q.value).toBe(NORMAL_Q);
 
     // Room: wetIn → tone LP → convolver → return → masterGain
     const convolver = ctx.convolvers[0];
@@ -881,6 +886,81 @@ describe("SoundEngine", () => {
     }
   });
 
+  it("locks every cue onto exact phaseTimingsMs starts of a dynamic (skipped-beat) Stag timeline", () => {
+    // Stag tick with no shields: flow 0 → player offense 250 → rival offense 540 → machine 830 (1050 ms).
+    const batch = [
+      { type: "orb_move" },
+      { type: "damage", hpLoss: 4, blocked: 0, isPlayerHit: false },
+      { type: "damage", hpLoss: 2, blocked: 0, isPlayerHit: true },
+      { type: "transform", toValue: 4 },
+    ];
+    const durationMs = 1050;
+    const { engine } = createHarness();
+    const pulse = vi.spyOn(engine, "playTickPulse");
+    const damage = vi.spyOn(engine, "playDamage");
+    const transform = vi.spyOn(engine, "playTransform");
+    engine.playTickBatch(batch, {
+      durationMs,
+      staggered: true,
+      phaseTimingsMs: { flow: 0, offense_player: 250, offense_rival: 540, machine: 830 },
+    });
+    expect(pulse.mock.calls.map((c) => c[0])).toEqual([0, expect.closeTo(0.54, 6)]);
+    expect(damage).toHaveBeenNthCalledWith(1, 4, 0, false, expect.closeTo(0.25, 6));
+    expect(damage).toHaveBeenNthCalledWith(2, 2, 0, true, expect.closeTo(0.54, 6));
+    expect(transform.mock.calls[0][1]!).toBeCloseTo(0.83, 6);
+  });
+
+  it("phaseTimingsMs: skipped beats drop the rival tock and fall back to the latest earlier beat", () => {
+    // Only the player fires: no offense_rival beat, so no second "tock" pulse.
+    const { engine } = createHarness();
+    const pulse = vi.spyOn(engine, "playTickPulse");
+    const damage = vi.spyOn(engine, "playDamage");
+    engine.playTickBatch([{ type: "orb_move" }, { type: "damage", hpLoss: 3, isPlayerHit: false }], {
+      durationMs: 540,
+      staggered: true,
+      phaseTimingsMs: { flow: 0, offense_player: 250 },
+    });
+    expect(pulse).toHaveBeenCalledTimes(1);
+    expect(damage.mock.calls[0][3]!).toBeCloseTo(0.25, 6);
+
+    // A cue whose beat is missing from the map lands on the latest earlier beat that plays.
+    const { engine: e2 } = createHarness();
+    const shield = vi.spyOn(e2, "playShield");
+    const transform = vi.spyOn(e2, "playTransform");
+    e2.playTickBatch([{ type: "shield", value: 3 }, { type: "transform", toValue: 4 }], {
+      durationMs: 460,
+      phaseTimingsMs: { shields: 0, machine: 240 },
+    });
+    expect(shield.mock.calls[0][1]!).toBeCloseTo(0, 6);
+    expect(transform.mock.calls[0][1]!).toBeCloseTo(0.24, 6);
+
+    // Sync: both sides' hits share the single offense_player start.
+    const { engine: e3 } = createHarness();
+    const syncDamage = vi.spyOn(e3, "playDamage");
+    e3.playTickBatch(
+      [
+        { type: "damage", hpLoss: 3, isPlayerHit: false },
+        { type: "damage", hpLoss: 2, isPlayerHit: true },
+      ],
+      { durationMs: 290, phaseTimingsMs: { offense_player: 0 } },
+    );
+    expect(syncDamage.mock.calls[0][3]!).toBeCloseTo(0, 6);
+    expect(syncDamage.mock.calls[1][3]!).toBeGreaterThan(0);
+    expect(syncDamage.mock.calls[1][3]!).toBeLessThan(0.29);
+  });
+
+  it("ignores empty or invalid phaseTimingsMs and keeps the fixed beat fractions", () => {
+    const batch = [{ type: "shield", value: 3 }, { type: "damage", hpLoss: 4, isPlayerHit: false }];
+    for (const phaseTimingsMs of [{}, { shields: Number.NaN, offense_player: -5 }]) {
+      const { engine } = createHarness();
+      const shield = vi.spyOn(engine, "playShield");
+      const damage = vi.spyOn(engine, "playDamage");
+      engine.playTickBatch(batch, { durationMs: 700, phaseTimingsMs });
+      expect(shield.mock.calls[0][1]!).toBeCloseTo(SYNC_AUDIO_BEATS.shields * 0.7, 6);
+      expect(damage.mock.calls[0][3]!).toBeCloseTo(SYNC_AUDIO_BEATS.offensePlayer * 0.7, 6);
+    }
+  });
+
   it("always plays shield chords before damage and cryo impacts, in both Sync and Stag", () => {
     const batch = [
       { type: "orb_move" },
@@ -1165,26 +1245,41 @@ describe("SoundEngine", () => {
     expect(run(true).produce!).toBeGreaterThan(run().produce!);
   });
 
-  it("setDistantMode muffles, quiets and widens the room over 180 ms, then restores it", () => {
+  it("setDistantMode cascades two lowpass stages down to 460 Hz, quiets and widens the room over 200 ms, then restores it", () => {
+    expect(DISTANT_CUTOFF_HZ).toBe(460);
+    expect(DISTANT_Q).toBe(0.55);
+    expect(DISTANT_VOLUME_SCALE).toBe(0.46);
+    expect(DISTANT_WET_SCALE).toBe(1.85);
+
     const { engine, getCtx } = createHarness({ volume: 0.8 });
     expect(engine.isDistantMode()).toBe(false);
     engine.playPlace();
     const ctx = getCtx()!;
     const masterGain = ctx.gains[0];
-    const lowpass = ctx.filters.find((f) => f.type === "lowpass" && f.frequency.calls[0]?.value === NORMAL_CUTOFF_HZ)!;
-    expect(lowpass).toBeDefined();
+    const lowpasses = followChain(masterGain).filter(
+      (n): n is MockBiquadFilterNode => n instanceof MockBiquadFilterNode && n.type === "lowpass",
+    );
+    expect(lowpasses).toHaveLength(2);
+    // Series (lp1 → lp2) for a steep 24 dB/oct rolloff.
+    expect(lowpasses[0].connections).toContain(lowpasses[1]);
+    for (const lp of lowpasses) expect(lp.frequency.value).toBe(NORMAL_CUTOFF_HZ);
     const wetReturn = ctx.convolvers[0].connections[0] as MockGainNode;
     const normalWet = wetReturn.gain.value;
 
     engine.setDistantMode(true);
     expect(engine.isDistantMode()).toBe(true);
     const lastCall = (p: MockAudioParam) => p.calls[p.calls.length - 1];
-    expect(lowpass.frequency.value).toBe(DISTANT_CUTOFF_HZ);
-    expect(lastCall(lowpass.frequency).time).toBeCloseTo(ctx.currentTime + 0.18, 6);
+    for (const lp of lowpasses) {
+      expect(lp.frequency.value).toBe(DISTANT_CUTOFF_HZ);
+      expect(lastCall(lp.frequency).method).toBe("exponentialRampToValueAtTime");
+      expect(lastCall(lp.frequency).time).toBeCloseTo(ctx.currentTime + 0.2, 6);
+      expect(lp.Q.value).toBeCloseTo(DISTANT_Q, 6);
+    }
     expect(masterGain.gain.value).toBeCloseTo(0.8 * DISTANT_VOLUME_SCALE, 6);
     expect(lastCall(masterGain.gain).method).toBe("linearRampToValueAtTime");
-    expect(lastCall(masterGain.gain).time).toBeCloseTo(ctx.currentTime + 0.18, 6);
+    expect(lastCall(masterGain.gain).time).toBeCloseTo(ctx.currentTime + 0.2, 6);
     expect(wetReturn.gain.value).toBeCloseTo(normalWet * DISTANT_WET_SCALE, 6);
+    expect(lastCall(wetReturn.gain).time).toBeCloseTo(ctx.currentTime + 0.2, 6);
 
     // Volume changes respect the distant scale; muting still silences.
     engine.setVolume(0.5);
@@ -1192,7 +1287,10 @@ describe("SoundEngine", () => {
 
     engine.setDistantMode(false);
     expect(engine.isDistantMode()).toBe(false);
-    expect(lowpass.frequency.value).toBe(NORMAL_CUTOFF_HZ);
+    for (const lp of lowpasses) {
+      expect(lp.frequency.value).toBe(NORMAL_CUTOFF_HZ);
+      expect(lp.Q.value).toBeCloseTo(NORMAL_Q, 6);
+    }
     expect(masterGain.gain.value).toBeCloseTo(0.5, 6);
     expect(wetReturn.gain.value).toBeCloseTo(normalWet, 6);
   });
@@ -1209,7 +1307,11 @@ describe("SoundEngine", () => {
     engine.playPlace();
     const ctx = getCtx()!;
     expect(ctx.gains[0].gain.value).toBeCloseTo(DISTANT_VOLUME_SCALE, 6);
-    expect(ctx.filters.some((f) => f.type === "lowpass" && f.frequency.calls[0]?.value === DISTANT_CUTOFF_HZ)).toBe(true);
+    const distantStages = ctx.filters.filter(
+      (f) => f.type === "lowpass" && f.frequency.calls[0]?.value === DISTANT_CUTOFF_HZ,
+    );
+    expect(distantStages).toHaveLength(2);
+    for (const lp of distantStages) expect(lp.Q.calls[0]?.value).toBe(DISTANT_Q);
   });
 
   it("persists the mute preference to localStorage only when opted in, and survives broken storage", () => {

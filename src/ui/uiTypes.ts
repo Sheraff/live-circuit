@@ -33,6 +33,9 @@ export interface RotatingHint {
  *
  * - `Sync` (`!staggered`): `flow` → `shields` → `offense_player` (both sides fire) → `machine` → (`shift`?)
  * - `Stag` (`staggered`):  `flow` → `shields` → `offense_player` → `offense_rival` → `machine` → (`shift`?)
+ *
+ * The timeline is built per tick from its events: any beat with nothing to show is skipped
+ * (see {@link TickAnimationState.phaseWindows}), so ticks never pause on an empty beat.
  */
 export type TickAnimationPhase =
   | "flow" // Orbs glide 1 tile along tracks (and splitters burst, switchgates flip)
@@ -71,6 +74,19 @@ export interface TickAnimationState {
   scriptedChanges?: ScriptedChange[];
   /** True when stepping in post-victory free-run / victory-lap mode. */
   freeRun?: boolean;
+  /**
+   * Normalized `[start, end)` window (in overall `progress`) of every beat this tick actually
+   * plays. Beats with zero events are skipped entirely (absent here) — zero dead air.
+   */
+  phaseWindows: Partial<Record<TickAnimationPhase, PhaseWindow>>;
+  /** Total length of this tick's beats in milliseconds (excluding hit-stops). */
+  durationMs: number;
+}
+
+/** Normalized `[start, end)` window of one beat within a tick's overall `progress`. */
+export interface PhaseWindow {
+  start: number;
+  end: number;
 }
 
 /** Zero-based index of a beat in engine order (`flow = 0 ... shift = 5`). */
@@ -78,7 +94,19 @@ export function phaseIndex(phase: TickAnimationPhase): number {
   return TICK_PHASE_ORDER.indexOf(phase);
 }
 
-/** True once `anim` has entered `targetPhase` (currently in `targetPhase` or a later beat). */
+/** True when `targetPhase` actually plays on this tick (it had events and was not skipped). */
+export function phaseIncluded(
+  anim: TickAnimationState | null | undefined,
+  targetPhase: TickAnimationPhase,
+): boolean {
+  return anim?.phaseWindows?.[targetPhase] !== undefined;
+}
+
+/**
+ * True once `anim` has entered `targetPhase` — currently in it or in any later beat. Works when
+ * `targetPhase` was skipped (no events): it counts as reached as soon as the current beat sits at
+ * or past its engine-order index.
+ */
 export function phaseReached(
   anim: TickAnimationState | null | undefined,
   targetPhase: TickAnimationPhase,
@@ -87,7 +115,10 @@ export function phaseReached(
   return phaseIndex(anim.phase) >= phaseIndex(targetPhase);
 }
 
-/** True strictly after `anim` has finished `targetPhase` (currently in a later beat). */
+/**
+ * True strictly after `anim` has finished `targetPhase` (currently in a later beat). A skipped
+ * `targetPhase` counts as passed once the current beat sits past its engine-order index.
+ */
 export function phasePassed(
   anim: TickAnimationState | null | undefined,
   targetPhase: TickAnimationPhase,

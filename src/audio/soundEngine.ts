@@ -11,7 +11,8 @@
  *          └─▶ send(wet) ─▶ wetIn ─▶ Convolver(room IR) ─▶ wetReturn ─┤
  *                                                              ▼
  *   masterGain ─▶ subsonic HP (24 Hz) ─▶ warm high-shelf (−2.5 dB @ 7 kHz)
- *              ─▶ air lowpass (15 kHz) ─▶ glue compressor ─▶ destination
+ *              ─▶ air lowpass 1 ─▶ air lowpass 2 (cascaded 24 dB/oct, both 15 kHz;
+ *                 460 Hz in distant mode) ─▶ glue compressor ─▶ destination
  *
  * - Mechanical clicks stay almost dry (wet ≈ 0.06) for razor-sharp immediacy.
  * - Musical cues (bells, shields, cryo, victory) get restrained room air (wet 0.28–0.38).
@@ -90,7 +91,29 @@ export interface TickBatchOptions {
    * `durationMs / 1000` seconds so cues lock onto the matching animation phase.
    */
   durationMs?: number;
+  /**
+   * Exact start (ms from the tick start) of every beat the visual timeline actually plays, keyed
+   * by animation phase name (`"flow" | "shields" | "offense_player" | "offense_rival" | "machine"
+   * | "shift"` — duck-typed so audio stays decoupled from the UI). When given, each cue family
+   * lands on its phase's start instead of the fixed {@link STAG_AUDIO_BEATS} / {@link SYNC_AUDIO_BEATS}
+   * fractions; a beat missing from the map (skipped visually) falls back to the latest earlier
+   * beat that is present.
+   */
+  phaseTimingsMs?: Partial<Record<TickPhaseName, number>>;
 }
+
+/** Animation phase names understood by {@link TickBatchOptions.phaseTimingsMs}. */
+export type TickPhaseName = "flow" | "shields" | "offense_player" | "offense_rival" | "machine" | "shift";
+
+/** Engine-order phase names, in order. */
+const TICK_PHASE_NAMES: readonly TickPhaseName[] = [
+  "flow",
+  "shields",
+  "offense_player",
+  "offense_rival",
+  "machine",
+  "shift",
+];
 
 /** Engine-order beat starts, as fractions of the whole tick. */
 export interface AudioBeatFractions {
@@ -257,13 +280,20 @@ export const STAGGER_RIVAL_START = STAG_AUDIO_BEATS.offenseRival * BASE_TICK_SEC
 /** Scripted shift offset (seconds, before `timeScale`) of a staggered tick. */
 export const STAGGER_SHIFT_AT = STAG_AUDIO_BEATS.shift * BASE_TICK_SEC;
 
-/** Victory-lap "distant" master settings. */
-export const DISTANT_CUTOFF_HZ = 880;
+/**
+ * Post-game Watch "distant" master settings: two cascaded lowpass stages (24 dB/oct) glide to
+ * {@link DISTANT_CUTOFF_HZ} so bells and chimes are deeply muffled, as if heard through a wall.
+ */
+export const DISTANT_CUTOFF_HZ = 460;
 export const NORMAL_CUTOFF_HZ = 15000;
-export const DISTANT_VOLUME_SCALE = 0.58;
-export const DISTANT_WET_SCALE = 1.55;
+/** Resonance of both lowpass stages in distant mode (soft, no peak). */
+export const DISTANT_Q = 0.55;
+/** Resonance of both lowpass stages in the normal mix. */
+export const NORMAL_Q = 0.5;
+export const DISTANT_VOLUME_SCALE = 0.46;
+export const DISTANT_WET_SCALE = 1.85;
 const NORMAL_WET_RETURN = 0.85;
-const DISTANT_RAMP_SEC = 0.18;
+const DISTANT_RAMP_SEC = 0.2;
 
 /** Reverb send levels. */
 const WET = {
@@ -475,13 +505,48 @@ function isRivalSide(ev: AudioEventLike): boolean {
   return who === "enemy" || who === "rival" || who === "opponent";
 }
 
+/** Keeps only finite, non-negative phase starts; `null` when nothing usable was given. */
+function sanitizePhaseTimings(
+  raw: Partial<Record<TickPhaseName, number>> | undefined,
+): Partial<Record<TickPhaseName, number>> | null {
+  if (!raw) return null;
+  const out: Partial<Record<TickPhaseName, number>> = {};
+  let any = false;
+  for (const phase of TICK_PHASE_NAMES) {
+    const ms = raw[phase];
+    if (typeof ms === "number" && Number.isFinite(ms) && ms >= 0) {
+      out[phase] = ms;
+      any = true;
+    }
+  }
+  return any ? out : null;
+}
+
+/**
+ * Start (seconds) of `phase` in a dynamic timeline. A phase that was skipped visually falls back
+ * to the latest earlier phase that plays (or the first one that plays, else `0`).
+ */
+function resolvePhaseStartSec(timings: Partial<Record<TickPhaseName, number>>, phase: TickPhaseName): number {
+  const idx = TICK_PHASE_NAMES.indexOf(phase);
+  for (let i = idx; i >= 0; i--) {
+    const ms = timings[TICK_PHASE_NAMES[i]];
+    if (ms !== undefined) return ms / 1000;
+  }
+  for (const name of TICK_PHASE_NAMES) {
+    const ms = timings[name];
+    if (ms !== undefined) return ms / 1000;
+  }
+  return 0;
+}
+
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private dryBus: GainNode | null = null;
   private wetIn: GainNode | null = null;
   private wetReturn: GainNode | null = null;
-  private airLowpass: BiquadFilterNode | null = null;
+  /** Cascaded master lowpass stages (`lp1 → lp2`, 24 dB/oct). */
+  private airLowpasses: BiquadFilterNode[] = [];
   private distant = false;
   private noiseBuffer: AudioBuffer | null = null;
 
@@ -566,7 +631,7 @@ export class SoundEngine {
     this.dryBus = null;
     this.wetIn = null;
     this.wetReturn = null;
-    this.airLowpass = null;
+    this.airLowpasses = [];
     this.noiseBuffer = null;
     if (ctx && typeof ctx.close === "function") {
       try {
@@ -595,7 +660,7 @@ export class SoundEngine {
       this.dryBus = null;
       this.wetIn = null;
       this.wetReturn = null;
-      this.airLowpass = null;
+      this.airLowpasses = [];
       return null;
     }
 
@@ -626,10 +691,16 @@ export class SoundEngine {
     warmShelf.frequency.setValueAtTime(7000, t0);
     warmShelf.gain?.setValueAtTime(-2.5, t0);
 
-    const airLowpass = ctx.createBiquadFilter();
-    airLowpass.type = "lowpass";
-    airLowpass.frequency.setValueAtTime(this.distant ? DISTANT_CUTOFF_HZ : NORMAL_CUTOFF_HZ, t0);
-    airLowpass.Q.setValueAtTime(0.5, t0);
+    // Two cascaded lowpass stages (24 dB/oct): transparent at 15 kHz, deeply muffled when distant.
+    const makeLowpass = (): BiquadFilterNode => {
+      const lp = ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(this.distant ? DISTANT_CUTOFF_HZ : NORMAL_CUTOFF_HZ, t0);
+      lp.Q.setValueAtTime(this.distant ? DISTANT_Q : NORMAL_Q, t0);
+      return lp;
+    };
+    const lp1 = makeLowpass();
+    const lp2 = makeLowpass();
 
     // Glue compressor / soft limiter so dense ticks stay punchy without clipping.
     const glue = ctx.createDynamicsCompressor();
@@ -641,13 +712,14 @@ export class SoundEngine {
 
     masterGain.connect(subsonic);
     subsonic.connect(warmShelf);
-    warmShelf.connect(airLowpass);
-    airLowpass.connect(glue);
+    warmShelf.connect(lp1);
+    lp1.connect(lp2);
+    lp2.connect(glue);
     glue.connect(ctx.destination);
 
     this.masterGain = masterGain;
     this.dryBus = dryBus;
-    this.airLowpass = airLowpass;
+    this.airLowpasses = [lp1, lp2];
     this.wetIn = this.buildRoomReverb(ctx, masterGain);
   }
 
@@ -754,10 +826,11 @@ export class SoundEngine {
   // ---------------------------------------------------------------------------
 
   /**
-   * Victory-lap "heard from the next room" mix: ramps the master lowpass to
-   * {@link DISTANT_CUTOFF_HZ}, scales the master volume by {@link DISTANT_VOLUME_SCALE} and
-   * boosts the velvet reverb return by {@link DISTANT_WET_SCALE} over 180 ms. `false` restores
-   * the bright, full, normal mix. Safe before the AudioContext exists (applied when it is built).
+   * Post-game Watch "heard through the wall" mix: ramps BOTH cascaded master lowpass stages to
+   * {@link DISTANT_CUTOFF_HZ} (Q {@link DISTANT_Q}, 24 dB/oct), scales the master volume by
+   * {@link DISTANT_VOLUME_SCALE} and boosts the velvet reverb return by {@link DISTANT_WET_SCALE}
+   * over 200 ms. `false` restores the bright, full, normal mix. Safe before the AudioContext
+   * exists (applied when it is built).
    */
   setDistantMode(enabled: boolean): void {
     const next = Boolean(enabled);
@@ -766,8 +839,9 @@ export class SoundEngine {
     if (!this.ctx) return;
     try {
       if (this.masterGain) this.rampParam(this.masterGain.gain, this.effectiveGain(), DISTANT_RAMP_SEC);
-      if (this.airLowpass) {
-        this.rampParam(this.airLowpass.frequency, next ? DISTANT_CUTOFF_HZ : NORMAL_CUTOFF_HZ, DISTANT_RAMP_SEC, true);
+      for (const lp of this.airLowpasses) {
+        this.rampParam(lp.frequency, next ? DISTANT_CUTOFF_HZ : NORMAL_CUTOFF_HZ, DISTANT_RAMP_SEC, true);
+        this.rampParam(lp.Q, next ? DISTANT_Q : NORMAL_Q, DISTANT_RAMP_SEC);
       }
       if (this.wetReturn) this.rampParam(this.wetReturn.gain, this.wetReturnLevel(), DISTANT_RAMP_SEC);
     } catch {
@@ -2713,8 +2787,18 @@ export class SoundEngine {
         : BASE_TICK_SEC * timeScale;
     /** Intra-beat spacing scales with the phrase length. */
     const k = totalSec / BASE_TICK_SEC;
+    const timings = sanitizePhaseTimings(options?.phaseTimingsMs);
+    /**
+     * Absolute offset (seconds) of a beat start: the exact visual phase start when
+     * `phaseTimingsMs` is given, otherwise `fraction` of the whole tick.
+     */
+    const beatStart = (fraction: number, phase: TickPhaseName): number => {
+      if (!timings) return fraction * totalSec;
+      return resolvePhaseStartSec(timings, phase);
+    };
     /** Absolute offset (seconds) of `intraSec` after the beat starting at `fraction` of the tick. */
-    const at = (fraction: number, intraSec = 0): number => fraction * totalSec + intraSec * k;
+    const at = (fraction: number, intraSec = 0, phase?: TickPhaseName): number =>
+      (phase ? beatStart(fraction, phase) : fraction * totalSec) + intraSec * k;
 
     const summary: TickBatchSummary = Array.isArray(input)
       ? { events: input, includePulse: true }
@@ -2907,33 +2991,39 @@ export class SoundEngine {
     const withPulse = summary.includePulse !== false || sawOrbMotion;
 
     // Beat 1 — Flow: rim pulse (deduplicated) + routing cues as orbs leave their cells.
-    if (withPulse) this.playTickPulse(at(beats.flow));
-    this.scheduleFlowBeat(all, (intra) => at(beats.flow, intra));
+    if (withPulse) this.playTickPulse(at(beats.flow, 0, "flow"));
+    this.scheduleFlowBeat(all, (intra) => at(beats.flow, intra, "flow"));
 
     // Beat 2 — Shields: both sides lock in strictly before any impact.
-    this.scheduleShieldBeat(all, (intra) => at(beats.shields, intra));
+    this.scheduleShieldBeat(all, (intra) => at(beats.shields, intra, "shields"));
 
     // Beat 3 — Offense. In `Sync` both lists share one beat (rival hits a hair after the player's).
     if (staggered) {
-      this.scheduleOffenseBeat(all, (intra) => at(beats.offensePlayer, intra));
-      if (withPulse) this.playTickPulse(at(beats.offenseRival));
-      this.scheduleOffenseBeat(rivalOffense, (intra) => at(beats.offenseRival, intra));
+      this.scheduleOffenseBeat(all, (intra) => at(beats.offensePlayer, intra, "offense_player"));
+      // The rival "tock" only sounds when the rival offense beat actually plays.
+      if (withPulse && (!timings || timings.offense_rival !== undefined)) {
+        this.playTickPulse(at(beats.offenseRival, 0, "offense_rival"));
+      }
+      this.scheduleOffenseBeat(rivalOffense, (intra) => at(beats.offenseRival, intra, "offense_rival"));
     } else {
       const merged: SideBatch = {
         ...emptySideBatch(),
         damages: [...all.damages, ...rivalOffense.damages],
         slows: [...all.slows, ...rivalOffense.slows],
       };
-      this.scheduleOffenseBeat(merged, (intra) => at(beats.offensePlayer, intra));
+      this.scheduleOffenseBeat(merged, (intra) => at(beats.offensePlayer, intra, "offense_player"));
     }
 
     // Beat 4 — Machines: transforms, capacitors, producers.
-    this.scheduleMachineBeat(all, (intra) => at(beats.machines, intra));
+    this.scheduleMachineBeat(all, (intra) => at(beats.machines, intra, "machine"));
 
     // Beat 5 — Shift: one servo + latch, however many scripted changes fired.
-    if (shifts > 0) this.playEnemyShift(at(beats.shift));
+    if (shifts > 0) this.playEnemyShift(at(beats.shift, 0, "shift"));
 
-    const outcomeAt = at(beats.shift, INTRA.outcome);
+    // Outcome lands after the last beat: the last played phase start (or the shift fraction).
+    const outcomeAt = timings
+      ? Math.max(resolvePhaseStartSec(timings, "shift"), beats.shift * totalSec) + INTRA.outcome * k
+      : at(beats.shift, INTRA.outcome);
     if (endOutcome === "victory") {
       this.playVictory(outcomeAt);
     } else if (endOutcome === "defeat") {

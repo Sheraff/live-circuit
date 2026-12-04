@@ -65,15 +65,14 @@ export interface TimeSpineProps {
   onScrubPin: (step: ScrubStep) => void;
   onChipHover: (chip: OutcomeChip | null) => void;
   onChipPin: (chip: OutcomeChip) => void;
-  /**
-   * Incremented each time a real gameplay tick finishes (never on victory-lap ticks or resets).
-   * Each increment plays the conveyor slide: `+2 → +1`, `+3 → +2`, `+1 → LAST`.
-   */
-  advanceSeq?: number;
 }
 
-/** Duration (ms) of the conveyor-slide classes after a real tick lands. */
-export const SPINE_ADVANCE_MS = 290;
+/**
+ * Conveyor hold (ms) after a real turn advances: the previous `+1` row stays mounted with
+ * `.spine-row--leaving` while it collapses out the top, and the new `+3` row carries
+ * `.spine-row--entering` while it slides in at the bottom.
+ */
+export const SPINE_CONVEYOR_MS = 300;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -699,11 +698,25 @@ const TONE_CLASS: Record<ChipTone, string | null> = {
 // ---------------------------------------------------------------------------
 
 interface SpineRowModel {
+  /**
+   * Stable conveyor identity: `"now"` for the NOW row, `"t-<targetTurn>"` for forecast rows, so a
+   * forecast card keeps its exact DOM element as it glides `+3 → +2 → +1` across turns.
+   */
+  key: string;
   step: ScrubStep;
   label: string;
   turnLabel: string;
   tags: SpineTag[];
   available: boolean;
+  /** Previous `+1` row collapsing out the top right after a real turn advanced. */
+  leaving?: boolean;
+  /** Freshly appeared `+3` row sliding in at the bottom right after a real turn advanced. */
+  entering?: boolean;
+}
+
+interface ConveyorTransition {
+  leaving: SpineRowModel;
+  enteringKey: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -776,30 +789,14 @@ export function computeScrubTrails(
 
 /** Right-rail Time Spine: LAST tick causal chips + replay, and NOW / +1 / +2 / +3 scrubbable forecast rows. */
 export function TimeSpine(props: TimeSpineProps) {
-  // Conveyor slide: toggled for SPINE_ADVANCE_MS whenever `advanceSeq` moves forward.
-  const [advancing, setAdvancing] = createSignal(false);
-  createEffect(
-    () => props.advanceSeq ?? 0,
-    (seq, prev) => {
-      if (prev === undefined || seq <= prev) return;
-      setAdvancing(false);
-      // Restart the CSS animation on back-to-back ticks.
-      const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame(() => setAdvancing(true)) : null;
-      if (raf === null) setAdvancing(true);
-      const timer = setTimeout(() => setAdvancing(false), SPINE_ADVANCE_MS);
-      return () => {
-        if (raf !== null) cancelAnimationFrame(raf);
-        clearTimeout(timer);
-      };
-    },
-  );
-
   const chips = createMemo(() => deriveOutcomeChips(props.lastTickRecord, props.pieceDefs, props.scriptedEvents));
 
-  const rows = createMemo<SpineRowModel[]>(() => {
+  /** NOW + `+1..+3` rows, each forecast row keyed by its actual target turn. */
+  const baseRows = createMemo<SpineRowModel[]>(() => {
     const base = props.baseState;
     const out: SpineRowModel[] = [
       {
+        key: "now",
         step: 0,
         label: "Now",
         turnLabel: turnTag(base.turn),
@@ -809,10 +806,12 @@ export function TimeSpine(props: TimeSpineProps) {
     ];
     for (const step of [1, 2, 3] as const) {
       const tick = props.forecast[step - 1];
+      const targetTurn = base.turn + step;
       out.push({
+        key: `t-${targetTurn}`,
         step,
         label: `+${step}`,
-        turnLabel: `→${turnTag(base.turn + step)}`,
+        turnLabel: `→${turnTag(targetTurn)}`,
         tags: deriveForecastTags(tick, props.pieceDefs),
         available: tick !== undefined,
       });
@@ -820,12 +819,75 @@ export function TimeSpine(props: TimeSpineProps) {
     return out;
   });
 
+  // Physical conveyor: when a real turn lands (`turn + 1` from a live combat — never on resets,
+  // encounter switches or post-game Watch ticks) the old `+1` card lingers on the exact same
+  // render frame as a collapsing `leaving` row, so the surviving cards (same keys → same DOM
+  // nodes) glide seamlessly up one slot with zero flicker and zero effect-relay writes.
+  const [clearedSeq, setClearedSeq] = createSignal(0);
+  const conveyorState = createMemo<{
+    prevRows: SpineRowModel[];
+    prevTurn: number;
+    prevOngoing: boolean;
+    seq: number;
+    transition: ConveyorTransition | null;
+  }>((prev) => {
+    const curRows = baseRows();
+    const curTurn = props.baseState.turn;
+    const curOngoing = props.baseState.outcome === "ongoing";
+    if (!prev) {
+      return { prevRows: curRows, prevTurn: curTurn, prevOngoing: curOngoing, seq: 0, transition: null };
+    }
+    if (curTurn === prev.prevTurn + 1 && prev.prevOngoing) {
+      const oldPlusOne = prev.prevRows[1];
+      const newest = curRows[curRows.length - 1];
+      if (oldPlusOne && newest) {
+        return {
+          prevRows: curRows,
+          prevTurn: curTurn,
+          prevOngoing: curOngoing,
+          seq: prev.seq + 1,
+          transition: {
+            leaving: { ...oldPlusOne, leaving: true, available: false },
+            enteringKey: newest.key,
+          },
+        };
+      }
+    }
+    if (curTurn !== prev.prevTurn) {
+      return { prevRows: curRows, prevTurn: curTurn, prevOngoing: curOngoing, seq: prev.seq + 1, transition: null };
+    }
+    return { ...prev, prevRows: curRows, prevOngoing: curOngoing };
+  });
+
+  createEffect(
+    () => {
+      const st = conveyorState();
+      return st.transition ? st.seq : 0;
+    },
+    (seq) => {
+      if (seq <= 0) return;
+      const timer = setTimeout(() => setClearedSeq(seq), SPINE_CONVEYOR_MS);
+      return () => clearTimeout(timer);
+    },
+  );
+
+  const rows = createMemo<SpineRowModel[]>(() => {
+    const base = baseRows();
+    const st = conveyorState();
+    const tr = st.transition && clearedSeq() < st.seq ? st.transition : null;
+    if (!tr) return base;
+    const out: SpineRowModel[] = [];
+    for (const row of base) {
+      out.push(row.key === tr.enteringKey ? { ...row, entering: true } : row);
+      // The leaving card sits at the top of the future rows, right under NOW.
+      if (row.step === 0 && !base.some((r) => r.key === tr.leaving.key)) out.push(tr.leaving);
+    }
+    return out;
+  });
+
   return (
     <div class="time-spine">
-      <section
-        class={["spine-section", "spine-section--past", { "spine-past--advancing": advancing() }]}
-        aria-label="Last tick"
-      >
+      <section class="spine-section spine-section--past" aria-label="Last tick">
         <div class="spine-header">
           <span class="spine-title">
             Last
@@ -881,8 +943,8 @@ export function TimeSpine(props: TimeSpineProps) {
             <span class="spine-meta">hold Tab · +3</span>
           </span>
         </div>
-        <div class={["spine-rows", { "spine-rows--advancing": advancing() }]} onPointerLeave={() => props.onScrubHover(null)}>
-          <For each={rows()} keyed={(r) => r.step}>
+        <div class="spine-rows" onPointerLeave={() => props.onScrubHover(null)}>
+          <For each={rows()} keyed={(r) => r.key}>
             {(row) => (
               <button
                 type="button"
@@ -890,17 +952,23 @@ export function TimeSpine(props: TimeSpineProps) {
                   "spine-row",
                   {
                     "spine-row--now": row().step === 0,
-                    "spine-row--active": props.scrubStep === row().step && row().step < 2,
-                    "spine-row--scrubbing": props.scrubStep === row().step && row().step >= 2,
+                    "spine-row--active": !row().leaving && props.scrubStep === row().step && row().step < 2,
+                    "spine-row--scrubbing": !row().leaving && props.scrubStep === row().step && row().step >= 2,
+                    "spine-row--leaving": row().leaving === true,
+                    "spine-row--entering": row().entering === true,
                   },
                 ]}
                 disabled={!row().available}
-                aria-pressed={props.pinnedScrub === row().step ? "true" : "false"}
-                title={row().step >= 2 ? `Scrub the boards to ${row().label}` : undefined}
+                aria-hidden={row().leaving ? "true" : undefined}
+                tabindex={row().leaving ? -1 : undefined}
+                aria-pressed={!row().leaving && props.pinnedScrub === row().step ? "true" : "false"}
+                title={!row().leaving && row().step >= 2 ? `Scrub the boards to ${row().label}` : undefined}
                 onPointerEnter={() => {
-                  if (row().available) props.onScrubHover(row().step);
+                  if (row().available && !row().leaving) props.onScrubHover(row().step);
                 }}
-                onClick={() => props.onScrubPin(row().step)}
+                onClick={() => {
+                  if (!row().leaving) props.onScrubPin(row().step);
+                }}
               >
                 <span class="spine-row-head">
                   <span class="spine-row-tick">{row().label}</span>
