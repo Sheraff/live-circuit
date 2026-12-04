@@ -272,15 +272,19 @@ export function sideArrow(side: Side): "↓" | "↑" {
   return side === "player" ? "↓" : "↑";
 }
 
-/** Damage + shield on one target side, combined into a single unmistakable badge. */
-export function damageBadge(target: Side, hpLoss: number, blocked: number): BadgeText | null {
+/**
+ * Damage + shield on one target side, combined into a single unmistakable badge. On an
+ * infinite-HP (sandbox) target the exact `−N` is still shown — only the hover reads `∞ HP`.
+ */
+export function damageBadge(target: Side, hpLoss: number, blocked: number, infiniteHp = false): BadgeText | null {
   const arrow = sideArrow(target);
   const who = ownerLabel(target);
   if (hpLoss > 0) {
+    const hpText = infiniteHp ? `takes ${hpLoss} (∞ HP)` : `−${hpLoss} HP`;
     return {
       label: blocked > 0 ? `${arrow} ${hpLoss} · ⛨${blocked}` : `${arrow} ${hpLoss}`,
       tone: target === "player" ? "dmg" : "out",
-      title: `${who} −${hpLoss} HP${blocked > 0 ? ` (shield blocks ${blocked})` : ""}`,
+      title: `${who} ${hpText}${blocked > 0 ? ` (shield blocks ${blocked})` : ""}`,
     };
   }
   if (blocked > 0) return { label: `${arrow} ⛨${blocked}`, tone: "shd", title: `${possessive(target)} shield blocks ${blocked}` };
@@ -661,7 +665,7 @@ export function deriveOutcomeChips(
     }
     const gained = shields.reduce((sum, e) => sum + e.value, 0);
 
-    const dmg = damageBadge(target, hp, blocked);
+    const dmg = damageBadge(target, hp, blocked, record.nextState[target].infiniteHp === true);
     if (dmg) {
       const fb = new FocusBuilder(lineage, events);
       for (const h of hits) fb.arrivalsAt(h.sourceSide, h.x, h.y).column(h.x);
@@ -815,8 +819,9 @@ export function deriveForecastTags(tick: TickResult | undefined, pieceDefs?: Pie
     if (badge) tags.push({ key, label: badge.label, tone: badge.tone, title: badge.title });
   };
 
-  add("in", damageBadge("player", -delta.playerHpDelta, delta.playerDamageBlocked));
-  add("out", damageBadge("enemy", -delta.enemyHpDelta, delta.enemyDamageBlocked));
+  const inf = (side: Side) => tick.nextState[side].infiniteHp === true;
+  add("in", damageBadge("player", -delta.playerHpDelta, delta.playerDamageBlocked, inf("player")));
+  add("out", damageBadge("enemy", -delta.enemyHpDelta, delta.enemyDamageBlocked, inf("enemy")));
   add("shd-player", unusedShieldBadge("player", delta.playerShieldGained, delta.playerDamageBlocked));
   add("shd-enemy", unusedShieldBadge("enemy", delta.enemyShieldGained, delta.enemyDamageBlocked));
 

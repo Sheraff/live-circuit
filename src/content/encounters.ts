@@ -333,7 +333,7 @@ export const FOUNDRY: EncounterDefinition = {
 
 /**
  * 5. THE WORKBENCH (7×6, wide open) — sandbox playground for the automation kit.
- * No obstacles, deep HP pools and 10 mana: build giant spirals, resonators, wormholes and momentum
+ * No obstacles, infinite HP on both sides (combat never ends) and 10 mana: build giant spirals, resonators, wormholes and momentum
  * runs without pressure. The player starts with a single primed Pulse Core at (3,5).
  *
  * Sparring rival: two short, readable wings so every reactive piece has something to react to.
@@ -347,8 +347,9 @@ export const WORKBENCH: EncounterDefinition = {
   subtitle: "Sandbox: build anything",
   difficulty: 0,
   isSandbox: true,
+  infiniteHp: true,
   description:
-    "An open 7×6 playground with the full automation kit: momentum rails, combiners, sync gates, resonators, reactive cores, skim pipes, wormholes and more. A sparring rival pings 2 damage and raises 2 shield on every even tick — perfect for testing contraptions.",
+    "An open 7×6 playground with the full automation kit: momentum rails, combiners, sync gates, resonators, reactive cores, skim pipes, wormholes and more. Both sides have infinite HP, and a sparring rival pings 2 damage and raises 2 shield on every even tick — perfect for testing contraptions.",
   boardWidth: 7,
   boardHeight: 6,
   playerMaxHp: 120,

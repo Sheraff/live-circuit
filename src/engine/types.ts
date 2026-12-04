@@ -251,6 +251,11 @@ export interface FighterState {
    */
   bonusManaNextTurn: number;
   board: BoardState;
+  /**
+   * Sandbox immortality (e.g. the Workbench): damage still resolves, is blocked by shields and is
+   * reported in deltas/events, but `hp` never drops and this fighter can never lose. Omitted = `false`.
+   */
+  infiniteHp?: boolean;
 }
 
 export interface TrayItem {
@@ -307,6 +312,8 @@ export interface EncounterDefinition {
   difficulty: 1 | 2 | 3 | 4 | 0;
   /** Free-play playground (e.g. the Workbench): not part of the campaign ramp. Defaults to `false`. */
   isSandbox?: boolean;
+  /** Both fighters are immortal (see {@link FighterState.infiniteHp}): combat never ends. Defaults to `false`. */
+  infiniteHp?: boolean;
   description: string;
   boardWidth: number;
   boardHeight: number;

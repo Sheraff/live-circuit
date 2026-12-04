@@ -316,6 +316,13 @@ function playEveryCue(engine: SoundEngine): void {
   engine.playCombine(5, 0.31);
   engine.playCombine(64, 0.32);
   engine.playSyncRelease(0.33);
+  engine.playRetaliate(3, 0.34);
+  engine.playRetaliate(40, 0.35);
+  engine.playOverflowRecycle(2, 0.36);
+  engine.playResonate(6, 0.37);
+  engine.playResonate(48, 0.38);
+  engine.playMomentum(1, 2, 0.39);
+  engine.playMomentum(5, 12, 0.4);
   engine.playVictory();
   engine.playDefeat();
 }
@@ -1399,15 +1406,22 @@ describe("SoundEngine", () => {
       expect(shimmer.startedAt!).toBeGreaterThan(ctx.currentTime + 0.02);
     });
 
-    it("voices the skim as a soft main pulse plus a crisp side tap panned off to the side", () => {
+    it("voices the skim as a blade shear + high ping, then a side-tap ping ~35 ms later off to the side", () => {
       const { engine, getCtx } = createHarness();
       engine.unlock();
       const ctx = getCtx()!;
       engine.playSkim(0.01);
+      const t0 = ctx.currentTime + 0.01;
       const freqs = ctx.oscillators.map(startFreq);
       expect(freqs.some((f) => f < 500)).toBe(true);
-      expect(freqs.some((f) => f > 2000)).toBe(true);
-      expect(ctx.bufferSources.length).toBeGreaterThan(0);
+      expect(freqs.some((f) => f > 3000)).toBe(true);
+      // Blade shear: a tight bandpassed noise slice right on the strike.
+      const shear = ctx.bufferSources.find((b) => Math.abs(b.startedAt! - t0) < 1e-6)!;
+      expect(shear).toBeDefined();
+      // Side tap: an FM ping + tick ~35 ms later, panned off to the side.
+      const tapPing = ctx.oscillators.find((o) => Math.abs(startFreq(o) - 1760) < 0.01)!;
+      expect(tapPing.startedAt! - t0).toBeCloseTo(0.035, 5);
+      expect(ctx.bufferSources.some((b) => Math.abs(b.startedAt! - t0 - 0.035) < 1e-6)).toBe(true);
       expect(ctx.panners.some((p) => p.pan.value > 0.3)).toBe(true);
     });
 
@@ -1432,15 +1446,25 @@ describe("SoundEngine", () => {
       expect(() => e3.playCombine(Number.NaN)).not.toThrow();
     });
 
-    it("voices the sync release as a double latch snap ~22 ms apart", () => {
+    it("voices the sync release as a twin latch snap 18 ms apart, a release breath and a unison fifth", () => {
       const { engine, getCtx } = createHarness();
       engine.unlock();
       const ctx = getCtx()!;
       engine.playSyncRelease(0.03);
-      const snaps = ctx.bufferSources.map((b) => b.startedAt!).sort((a, b) => a - b);
-      expect(snaps).toHaveLength(2);
-      expect(snaps[0]).toBeCloseTo(ctx.currentTime + 0.03);
-      expect(snaps[1] - snaps[0]).toBeCloseTo(0.022, 5);
+      const sources = [...ctx.bufferSources].sort((a, b) => a.startedAt! - b.startedAt!);
+      expect(sources).toHaveLength(3);
+      const [snapA, snapB, breath] = sources;
+      expect(snapA.startedAt!).toBeCloseTo(ctx.currentTime + 0.03);
+      expect(snapB.startedAt! - snapA.startedAt!).toBeCloseTo(0.018, 5);
+      // The pressurized breath lasts far longer than the snaps.
+      expect(breath.stoppedAt! - breath.startedAt!).toBeGreaterThan((snapA.stoppedAt! - snapA.startedAt!) * 3);
+      // Bold unison fifth: D5 + A5 strike together.
+      const root = ctx.oscillators.find((o) => Math.abs(startFreq(o) - 587.33) < 0.01)!;
+      const fifth = ctx.oscillators.find((o) => Math.abs(startFreq(o) - 587.33 * 1.5) < 0.01)!;
+      expect(root).toBeDefined();
+      expect(fifth).toBeDefined();
+      expect(root.startedAt!).toBeCloseTo(fifth.startedAt!, 6);
+      expect(root.startedAt!).toBeGreaterThan(snapB.startedAt!);
     });
 
     it("dispatches all five new events via playCueForEvent", () => {
@@ -1533,6 +1557,206 @@ describe("SoundEngine", () => {
       engine.playSkim();
       engine.playCombine(4);
       engine.playSyncRelease();
+      expect(getCtx()?.oscillators.length ?? 0).toBe(0);
+    });
+  });
+
+  describe("special-tile cues (retaliation, overflow, resonator, momentum)", () => {
+    it("voices the Retaliation Core as a gritty swell snapping into a brass bell that climbs with value", () => {
+      const brassRoot = (value: number) => {
+        const { engine, getCtx } = createHarness();
+        engine.unlock();
+        engine.playRetaliate(value, 0.02);
+        const ctx = getCtx()!;
+        // The brass bell carrier is the first oscillator; it strikes after the swell.
+        const carrier = ctx.oscillators[0];
+        expect(carrier.startedAt!).toBeCloseTo(ctx.currentTime + 0.02 + 0.07, 6);
+        const swell = ctx.oscillators.find((o) => o.type === "sawtooth")!;
+        expect(swell.startedAt!).toBeCloseTo(ctx.currentTime + 0.02, 6);
+        const glide = swell.frequency.calls.at(-1)!.value!;
+        expect(glide).toBeGreaterThan(startFreq(swell));
+        return startFreq(carrier);
+      };
+      const low = brassRoot(1);
+      const high = brassRoot(32);
+      expect(high).toBeGreaterThan(low);
+      expect(brassRoot(1_000_000)).toBeCloseTo(high, 6);
+    });
+
+    it("voices the Overflow Core as an upward glass sweep into a bright shield-glass chime", () => {
+      const { engine, getCtx } = createHarness();
+      engine.unlock();
+      const ctx = getCtx()!;
+      engine.playOverflowRecycle(2, 0.01);
+      const chime = ctx.oscillators[0];
+      expect(chime.startedAt!).toBeCloseTo(ctx.currentTime + 0.01 + 0.085, 6);
+      // FM glass ratio (2.76) matches the shield chime being recycled.
+      const modulator = ctx.oscillators[1];
+      expect(startFreq(modulator) / startFreq(chime)).toBeCloseTo(2.76, 6);
+      const sweeps = ctx.oscillators.filter((o) => o.startedAt === ctx.currentTime + 0.01 && o.type === "sine");
+      expect(sweeps.length).toBeGreaterThanOrEqual(2);
+      for (const sw of sweeps) expect(sw.frequency.calls.at(-1)!.value!).toBeCloseTo(startFreq(chime), 6);
+    });
+
+    it("voices the Resonator as a copper triad with ±2.5 Hz sympathetic beating", () => {
+      const { engine, getCtx } = createHarness();
+      engine.unlock();
+      const ctx = getCtx()!;
+      engine.playResonate(1);
+      const freqs = ctx.oscillators.map(startFreq);
+      const root = freqs[0];
+      expect(root).toBeCloseTo(261.63, 2);
+      const has = (hz: number) => freqs.some((f) => Math.abs(f - hz) < 0.01);
+      expect(has(root + 2.5)).toBe(true); // sympathetic twin above the fundamental
+      expect(has(root * 1.5)).toBe(true); // perfect fifth
+      expect(has(root * 1.5 - 2.5)).toBe(true); // its twin below
+      expect(has(root * 2)).toBe(true); // upper-octave shimmer
+      expect(has(root / 2)).toBe(true); // warm ring tail
+      // Rings long, and a bigger value raises the register.
+      expect(ctx.oscillators[0].stoppedAt! - ctx.oscillators[0].startedAt!).toBeGreaterThan(0.6);
+      const { engine: e2, getCtx: g2 } = createHarness();
+      e2.unlock();
+      e2.playResonate(32);
+      expect(startFreq(g2()!.oscillators[0])).toBeGreaterThan(root);
+    });
+
+    it("voices Momentum rails as an induction click + zip landing on a ladder rung that climbs with streak", () => {
+      const rungFor = (streak: number) => {
+        const { engine, getCtx } = createHarness();
+        engine.unlock();
+        engine.playMomentum(streak, 4);
+        const ctx = getCtx()!;
+        expect(ctx.bufferSources.length).toBeGreaterThan(0); // induction click
+        expect(ctx.oscillators.some((o) => o.type === "sawtooth")).toBe(true); // zip
+        return startFreq(ctx.oscillators[0]);
+      };
+      const ladder = [1, 2, 3, 4, 5].map(rungFor);
+      for (let i = 1; i < ladder.length; i++) expect(ladder[i]).toBeGreaterThan(ladder[i - 1]);
+      expect(ladder[0]).toBeCloseTo(392, 2);
+      expect(rungFor(9)).toBeCloseTo(ladder[4], 6); // 5+ caps
+      expect(rungFor(0)).toBeCloseTo(ladder[0], 6);
+      expect(() => rungFor(Number.NaN)).not.toThrow();
+    });
+
+    it("routes produce by source and transform by momentumStreak in playCueForEvent", () => {
+      const { engine } = createHarness();
+      const produce = vi.spyOn(engine, "playProduce");
+      const retaliate = vi.spyOn(engine, "playRetaliate");
+      const overflow = vi.spyOn(engine, "playOverflowRecycle");
+      const resonate = vi.spyOn(engine, "playResonate");
+      const transform = vi.spyOn(engine, "playTransform");
+      const momentum = vi.spyOn(engine, "playMomentum");
+      expect(engine.playCueForEvent({ type: "produce", value: 2 }, 0.01)).toBe(true);
+      expect(engine.playCueForEvent({ type: "produce", value: 2, source: "producer" }, 0.015)).toBe(true);
+      expect(engine.playCueForEvent({ type: "produce", value: 5, source: "retaliation" }, 0.02)).toBe(true);
+      expect(engine.playCueForEvent({ type: "produce", value: 3, source: "overflow" }, 0.03)).toBe(true);
+      expect(engine.playCueForEvent({ type: "produce", value: 8, source: "resonator" }, 0.04)).toBe(true);
+      expect(engine.playCueForEvent({ type: "transform", toValue: 8 }, 0.05)).toBe(true);
+      expect(engine.playCueForEvent({ type: "transform", toValue: 6, momentumStreak: 3 }, 0.06)).toBe(true);
+      expect(produce.mock.calls).toEqual([[0.01], [0.015]]);
+      expect(retaliate).toHaveBeenCalledWith(5, 0.02);
+      expect(overflow).toHaveBeenCalledWith(3, 0.03);
+      expect(resonate).toHaveBeenCalledWith(8, 0.04);
+      expect(transform.mock.calls).toEqual([[8, 0.05]]);
+      expect(momentum).toHaveBeenCalledWith(3, 6, 0.06);
+    });
+
+    it("schedules the special cues on the machine beat of playTickBatch, deduplicated", () => {
+      const { engine } = createHarness();
+      const produce = vi.spyOn(engine, "playProduce");
+      const retaliate = vi.spyOn(engine, "playRetaliate");
+      const overflow = vi.spyOn(engine, "playOverflowRecycle");
+      const resonate = vi.spyOn(engine, "playResonate");
+      const transform = vi.spyOn(engine, "playTransform");
+      const momentum = vi.spyOn(engine, "playMomentum");
+      engine.playTickBatch(
+        [
+          { type: "orb_move" },
+          { type: "produce", value: 2 },
+          { type: "produce", value: 4, source: "retaliation" },
+          { type: "produce", value: 9, source: "retaliation" },
+          { type: "produce", value: 3, source: "overflow" },
+          { type: "produce", value: 6, source: "resonator" },
+          { type: "transform", toValue: 4 },
+          { type: "transform", toValue: 7, momentumStreak: 4 },
+          { type: "transform", toValue: 2, momentumStreak: 1 },
+          { type: "transform", toValue: 5, momentumStreak: 2 },
+        ],
+        { durationMs: 470, phaseTimingsMs: { flow: 0, machine: 250 } },
+      );
+      expect(produce).toHaveBeenCalledTimes(1);
+      expect(retaliate).toHaveBeenCalledTimes(1);
+      expect(retaliate.mock.calls[0][0]).toBe(9);
+      expect(overflow.mock.calls[0][0]).toBe(3);
+      expect(resonate.mock.calls[0][0]).toBe(6);
+      expect(transform.mock.calls.map((c) => c[0])).toEqual([4]);
+      // Two momentum zips, lowest → highest streak so the ladder climbs.
+      expect(momentum.mock.calls.map((c) => [c[0], c[1]])).toEqual([
+        [1, 2],
+        [4, 7],
+      ]);
+      expect(momentum.mock.calls[1][2]!).toBeGreaterThan(momentum.mock.calls[0][2]!);
+      for (const spy of [retaliate, overflow, resonate]) {
+        expect(spy.mock.calls[0][1]!).toBeGreaterThanOrEqual(0.25);
+        expect(spy.mock.calls[0][1]!).toBeLessThan(0.47);
+      }
+      for (const c of momentum.mock.calls) expect(c[2]!).toBeGreaterThanOrEqual(0.25);
+    });
+
+    it("accepts pre-aggregated special-cue lists in a TickBatchSummary", () => {
+      const { engine } = createHarness();
+      const retaliate = vi.spyOn(engine, "playRetaliate");
+      const overflow = vi.spyOn(engine, "playOverflowRecycle");
+      const resonate = vi.spyOn(engine, "playResonate");
+      const momentum = vi.spyOn(engine, "playMomentum");
+      engine.playTickBatch({
+        includePulse: false,
+        retaliations: [2, 5],
+        overflowRecycles: [1],
+        resonances: [4],
+        momentumSteps: [{ streak: 2, toValue: 3 }],
+      });
+      expect(retaliate).toHaveBeenCalledWith(5, expect.any(Number));
+      expect(overflow).toHaveBeenCalledWith(1, expect.any(Number));
+      expect(resonate).toHaveBeenCalledWith(4, expect.any(Number));
+      expect(momentum).toHaveBeenCalledWith(2, 3, expect.any(Number));
+      expect(momentum.mock.calls[0][2]!).toBeGreaterThanOrEqual(SYNC_AUDIO_BEATS.machines * BASE_TICK_SEC);
+    });
+
+    it("routes the special cues through the reverb send and the distant-mode filter bus", () => {
+      const { engine, getCtx } = createHarness();
+      engine.unlock();
+      const ctx = getCtx()!;
+      const convolver = ctx.convolvers[0];
+      const wetIn = ctx.gains.find((g) =>
+        g.connections.some((c) => c instanceof MockBiquadFilterNode && c.connections.includes(convolver)),
+      )!;
+      for (const play of [
+        () => engine.playRetaliate(4),
+        () => engine.playOverflowRecycle(4),
+        () => engine.playResonate(4),
+        () => engine.playMomentum(3, 4),
+      ]) {
+        const before = ctx.gains.length;
+        play();
+        const sends = ctx.gains
+          .slice(before)
+          .filter((g) => g.connections.includes(wetIn))
+          .map((g) => g.gain.calls[0].value!);
+        expect(sends.length).toBeGreaterThan(0);
+        expect(Math.max(...sends)).toBeGreaterThanOrEqual(0.28);
+      }
+      // Distant mode still muffles the shared bus these voices feed.
+      expect(() => engine.setDistantMode(true)).not.toThrow();
+      expect(() => engine.playResonate(4, 0.01)).not.toThrow();
+    });
+
+    it("stays silent for the special cues when muted", () => {
+      const { engine, getCtx } = createHarness({ muted: true });
+      engine.playRetaliate(4);
+      engine.playOverflowRecycle(4);
+      engine.playResonate(4);
+      engine.playMomentum(3, 4);
       expect(getCtx()?.oscillators.length ?? 0).toBe(0);
     });
   });

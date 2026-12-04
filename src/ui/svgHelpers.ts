@@ -1588,6 +1588,233 @@ export function quadBezierPoint(from: Point, ctrl: Point, to: Point, t: number):
 }
 
 /**
+ * Builds a sweeping causal energy arc (Retaliation Core counter-arc / Overflow Core siphon)
+ * with a gentle outward bow even when `from` and `to` share the same column.
+ */
+export function buildCausalArcPath(
+  from: Point,
+  to: Point,
+  bowSign = 1,
+): { d: string; ctrl: Point; mid: Point } {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const dist = Math.hypot(dx, dy) || 1;
+  const bow = Math.min(58, Math.max(22, dist * 0.22)) * (bowSign >= 0 ? 1 : -1);
+  const nx = -dy / dist;
+  const ny = dx / dist;
+  const mx = (from.x + to.x) / 2;
+  const my = (from.y + to.y) / 2;
+  const ctrl = { x: mx + nx * bow, y: my + ny * bow };
+  const mid = quadBezierPoint(from, ctrl, to, 0.5);
+  const d = `M ${from.x.toFixed(1)} ${from.y.toFixed(1)} Q ${ctrl.x.toFixed(1)} ${ctrl.y.toFixed(1)} ${to.x.toFixed(1)} ${to.y.toFixed(1)}`;
+  return { d, ctrl, mid };
+}
+
+/**
+ * Builds a true sinusoidal standing-wave SVG path pinned at `from` and `to`,
+ * oscillating smoothly along the bridge perpendicular (used by the Resonator).
+ */
+export function buildStandingWavePath(
+  from: Point,
+  to: Point,
+  amplitude: number,
+  halfWaves = 3,
+  samples = 22,
+): string {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len;
+  const ny = dx / len;
+  const parts: string[] = [];
+  for (let i = 0; i <= samples; i++) {
+    const u = i / samples;
+    const envelope = Math.sin(u * Math.PI);
+    const wave = Math.sin(u * Math.PI * halfWaves);
+    const offset = amplitude * envelope * wave;
+    const px = from.x + dx * u + nx * offset;
+    const py = from.y + dy * u + ny * offset;
+    parts.push(`${i === 0 ? "M" : "L"} ${px.toFixed(1)} ${py.toFixed(1)}`);
+  }
+  return parts.join(" ");
+}
+
+/**
+ * Samples a jagged luminous energy bolt segment along a quadratic Bézier curve
+ * between parameters `uStart` and `uEnd` (used by Retaliation Core counter-bolts).
+ */
+export function buildEnergyBoltPath(
+  from: Point,
+  ctrl: Point,
+  to: Point,
+  uStart: number,
+  uEnd: number,
+  phase: number,
+  jitterAmp = 6.5,
+  steps = 12,
+): string {
+  const a = clamp01(uStart);
+  const b = clamp01(uEnd);
+  if (b - a < 0.01) return "";
+  const parts: string[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const frac = i / steps;
+    const u = lerp(a, b, frac);
+    const pt = quadBezierPoint(from, ctrl, to, u);
+    // Tangent along quadratic Bézier
+    const tx = 2 * (1 - u) * (ctrl.x - from.x) + 2 * u * (to.x - ctrl.x);
+    const ty = 2 * (1 - u) * (ctrl.y - from.y) + 2 * u * (to.y - ctrl.y);
+    const tLen = Math.hypot(tx, ty) || 1;
+    const nx = -ty / tLen;
+    const ny = tx / tLen;
+    // Pin ends smoothly, crisp alternating zigzag in middle
+    const env = Math.sin(frac * Math.PI);
+    const zig = (i % 2 === 0 ? 1 : -1) * Math.sin(u * 23 + phase * 18);
+    const off = jitterAmp * env * zig;
+    parts.push(`${i === 0 ? "M" : "L"} ${(pt.x + nx * off).toFixed(1)} ${(pt.y + ny * off).toFixed(1)}`);
+  }
+  return parts.join(" ");
+}
+
+// ---------------------------------------------------------------------------
+// Crossover Dual-Orb Overpass / Underpass Geometry (Zero Overlap!)
+// ---------------------------------------------------------------------------
+
+/** Elevated overpass orb (Lane A) offset along `laneA.out` and radius. */
+export const CROSSOVER_DUAL_A_OFFSET = 19;
+export const CROSSOVER_DUAL_A_R = 15;
+/** Underpass orb (Lane B) offset along `laneB.in` (opposite `laneB.out`) and radius. */
+export const CROSSOVER_DUAL_B_OFFSET = 23;
+export const CROSSOVER_DUAL_B_R = 13;
+
+/**
+ * Exact resting/arrival seat for an orb on a dual-occupied Crossover tile:
+ * - Lane A sits prominently ON TOP of the elevated bridge deck (+19px toward `laneA.out`, r = 15)
+ * - Lane B tucks cleanly at the underpass entrance (+23px toward `laneB.in`, r = 13)
+ * Euclidean center separation = hypot(19, 23) = 29.83px > 15 + 13 = 28px (zero overlap!).
+ */
+export function crossoverDualOrbSeat(
+  cx: number,
+  cy: number,
+  cellDef: PieceCellDef,
+  rotation: Rotation,
+  lane: CrossoverLaneId,
+): { x: number; y: number; radius: number } {
+  const cfg = getCrossoverConfig(cellDef);
+  if (lane === "A") {
+    const d = DIR_DELTA[rotateDir(cfg.laneA.out, rotation)];
+    return {
+      x: cx + d.dx * CROSSOVER_DUAL_A_OFFSET,
+      y: cy + d.dy * CROSSOVER_DUAL_A_OFFSET,
+      radius: CROSSOVER_DUAL_A_R,
+    };
+  }
+  const d = DIR_DELTA[rotateDir(cfg.laneB.in, rotation)];
+  return {
+    x: cx + d.dx * CROSSOVER_DUAL_B_OFFSET,
+    y: cy + d.dy * CROSSOVER_DUAL_B_OFFSET,
+    radius: CROSSOVER_DUAL_B_R,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Momentum Bend Sculpted Curved Busbar & Chevron Geometry
+// ---------------------------------------------------------------------------
+
+export interface MomentumChevronPose {
+  idx: number;
+  x: number;
+  y: number;
+  angle: number;
+}
+
+export interface MomentumElbowGeometry {
+  outerRail: string;
+  innerRail: string;
+  chevrons: MomentumChevronPose[];
+  inFin: { x: number; y: number; angle: number };
+  outFin: { x: number; y: number; angle: number };
+}
+
+/**
+ * Computes sculpted curved flanking busbar paths, 3 centerline chevrons (entry, 45° apex, exit),
+ * and entry/exit induction fins for a 90° Momentum Bend cell (`inDir` → `outDir`).
+ */
+export function buildMomentumElbowGeometry(
+  cx: number,
+  cy: number,
+  inDir: Direction,
+  outDir: Direction,
+  scale = 1,
+): MomentumElbowGeometry {
+  const dIn = DIR_DELTA[inDir];
+  const dOut = DIR_DELTA[outDir];
+  const half = 46 * scale;
+  const railOff = 14.5 * scale;
+
+  // Inner corner of the 90° bend lies in direction (dIn + dOut)
+  const pInCenter = { x: cx + dIn.dx * half, y: cy + dIn.dy * half };
+  const pOutCenter = { x: cx + dOut.dx * half, y: cy + dOut.dy * half };
+
+  const makeOffsetCurve = (sign: 1 | -1): string => {
+    // sign = +1 shifts toward inner corner (dOut on entry leg, dIn on exit leg); sign = -1 shifts outward
+    const p1 = { x: pInCenter.x + dOut.dx * railOff * sign, y: pInCenter.y + dOut.dy * railOff * sign };
+    const p2 = { x: pOutCenter.x + dIn.dx * railOff * sign, y: pOutCenter.y + dIn.dy * railOff * sign };
+    const bend = (sign === 1 ? 26 : 16) * scale;
+    const ctrl = {
+      x: cx + (dIn.dx + dOut.dx) * railOff * sign,
+      y: cy + (dIn.dy + dOut.dy) * railOff * sign,
+    };
+    const b1 = {
+      x: ctrl.x + dIn.dx * Math.max(4 * scale, bend - railOff * sign),
+      y: ctrl.y + dIn.dy * Math.max(4 * scale, bend - railOff * sign),
+    };
+    const b2 = {
+      x: ctrl.x + dOut.dx * Math.max(4 * scale, bend - railOff * sign),
+      y: ctrl.y + dOut.dy * Math.max(4 * scale, bend - railOff * sign),
+    };
+    return `M ${p1.x.toFixed(1)} ${p1.y.toFixed(1)} L ${b1.x.toFixed(1)} ${b1.y.toFixed(1)} Q ${ctrl.x.toFixed(1)} ${ctrl.y.toFixed(1)} ${b2.x.toFixed(1)} ${b2.y.toFixed(1)} L ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+  };
+
+  // Entry, 45° apex, and exit chevron poses along the curved track
+  const entryAngle = dirAngleDeg(opposite(inDir));
+  const exitAngle = dirAngleDeg(outDir);
+  const apexVecX = -dIn.dx + dOut.dx;
+  const apexVecY = -dIn.dy + dOut.dy;
+  const apexAngle = (Math.atan2(apexVecY, apexVecX) * 180) / Math.PI;
+  const apexOffset = 5.5 * scale;
+
+  const chevrons: MomentumChevronPose[] = [
+    {
+      idx: 0,
+      x: cx + dIn.dx * 25 * scale,
+      y: cy + dIn.dy * 25 * scale,
+      angle: entryAngle,
+    },
+    {
+      idx: 1,
+      x: cx + (dIn.dx + dOut.dx) * apexOffset,
+      y: cy + (dIn.dy + dOut.dy) * apexOffset,
+      angle: apexAngle,
+    },
+    {
+      idx: 2,
+      x: cx + dOut.dx * 25 * scale,
+      y: cy + dOut.dy * 25 * scale,
+      angle: exitAngle,
+    },
+  ];
+
+  return {
+    innerRail: makeOffsetCurve(1),
+    outerRail: makeOffsetCurve(-1),
+    chevrons,
+    inFin: { x: cx + dIn.dx * 37 * scale, y: cy + dIn.dy * 37 * scale, angle: entryAngle },
+    outFin: { x: cx + dOut.dx * 37 * scale, y: cy + dOut.dy * 37 * scale, angle: exitAngle },
+  };
+}
+
+/**
  * Builds a smooth rounded-corner SVG path connecting a sequence of grid cell coordinates
  * (used for `+2` / `+3` orb journey breadcrumb trails).
  */

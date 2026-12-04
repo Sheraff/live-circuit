@@ -956,7 +956,9 @@ describe("Workbench sandbox", () => {
     const evenTicks = [2, 4, 6, 8, 10, 12];
     expect(damageByTick(results, "enemy")).toEqual(Object.fromEntries(evenTicks.map((t) => [t, [[1, 2]]])));
     expect(shieldByTick(results, "enemy")).toEqual(Object.fromEntries(evenTicks.map((t) => [t, [[5, 2]]])));
-    expect(final.player.hp).toBe(120 - 12);
+    // Infinite HP: the 12 sparring damage is still reported, but the HP pools never drop.
+    expect(results.reduce((sum, r) => sum + r.delta.playerHpDelta, 0)).toBe(-12);
+    expect(final.player.hp).toBe(120);
     expect(final.enemy.hp).toBe(200);
     // The lone starter core fires into open floor: its orbs spill, the rival's never do.
     expect(ticksWith(results, (e) => e.type === "orb_clash")).toEqual([]);
@@ -965,6 +967,26 @@ describe("Workbench sandbox", () => {
     expect(ticksWith(results, (e) => e.type === "script_event")).toEqual([]);
     // Mana refreshes to the full 10 every turn.
     for (const r of results) expect(r.nextState.player.mana).toBe(10);
+  });
+
+  it("gives both fighters infinite HP (sandbox only) so the Workbench never ends", () => {
+    expect(WORKBENCH.infiniteHp).toBe(true);
+    const state = createCombatState(WORKBENCH, PIECE_DEFS);
+    expect(state.player.infiniteHp).toBe(true);
+    expect(state.enemy.infiniteHp).toBe(true);
+    expect(state.player.hp).toBe(state.player.maxHp);
+    expect(state.enemy.hp).toBe(state.enemy.maxHp);
+    for (const enc of CAMPAIGN_ENCOUNTERS) {
+      expect(enc.infiniteHp).toBeUndefined();
+      const s = createCombatState(enc, PIECE_DEFS);
+      expect("infiniteHp" in s.player).toBe(false);
+      expect("infiniteHp" in s.enemy).toBe(false);
+    }
+    // 2 dmg every even tick would drain 120 HP by tick 120 — 150 ticks later we are still playing.
+    const { results, final } = simulate(WORKBENCH, 150);
+    expect(results.every((r) => r.nextState.outcome === "ongoing")).toBe(true);
+    expect(final.player.hp).toBe(120);
+    expect(results.reduce((sum, r) => sum + r.delta.playerHpDelta, 0)).toBe(-150);
   });
 
   it("feeds a Retaliation Core from the sparring cannon: 2 HP lost → a 2-orb into a rail cannon", () => {

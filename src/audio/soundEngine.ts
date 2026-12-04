@@ -40,6 +40,16 @@ export interface AudioEventLike {
   applied?: boolean;
   outcome?: string;
   winner?: string;
+  /** `produce` origin: `"retaliation"` / `"overflow"` / `"resonator"` get bespoke cues. */
+  source?: string;
+  /** `transform` from a momentum rail: the orb's streak after the rail. */
+  momentumStreak?: number;
+}
+
+/** A momentum-rail step: the streak reached and the boosted value. */
+export interface MomentumCueInput {
+  streak: number;
+  toValue: number;
 }
 
 export interface DamageCueInput {
@@ -84,6 +94,14 @@ export interface TickBatchSummary {
   combines?: readonly number[];
   /** Sync-gate latch releases (flow beat). */
   syncReleases?: number;
+  /** Retaliation Core orb values (machine beat). */
+  retaliations?: readonly number[];
+  /** Overflow Core orb values (machine beat). */
+  overflowRecycles?: readonly number[];
+  /** Resonator orb values (machine beat). */
+  resonances?: readonly number[];
+  /** Momentum-rail steps (machine beat). */
+  momentumSteps?: readonly MomentumCueInput[];
 }
 
 export interface TickBatchOptions {
@@ -260,6 +278,9 @@ const TRANSFORM_LADDER_HZ = [
   1567.98, // G6
 ] as const;
 
+/** Momentum-rail streak ladder (semitones above G4): a bright major arpeggio, 1 → 5+. */
+const MOMENTUM_LADDER_SEMITONES = [0, 4, 7, 12, 16] as const;
+
 /** Length (seconds) of one tick phrase at `timeScale = 1`. */
 export const BASE_TICK_SEC = 0.4;
 
@@ -281,6 +302,10 @@ const INTRA = {
   slow: 0.018,
   // Machines beat.
   transform: 0,
+  momentum: 0,
+  resonate: 0.004,
+  retaliate: 0.012,
+  overflow: 0.016,
   charge: 0.006,
   release: 0.014,
   produce: 0.02,
@@ -499,6 +524,10 @@ interface SideBatch {
   skims: number;
   combines: number[];
   syncReleases: number;
+  retaliations: number[];
+  overflowRecycles: number[];
+  resonances: number[];
+  momentumSteps: MomentumCueInput[];
 }
 
 function emptySideBatch(): SideBatch {
@@ -521,6 +550,10 @@ function emptySideBatch(): SideBatch {
     skims: 0,
     combines: [],
     syncReleases: 0,
+    retaliations: [],
+    overflowRecycles: [],
+    resonances: [],
+    momentumSteps: [],
   };
 }
 
@@ -2465,16 +2498,18 @@ export class SoundEngine {
   }
 
   /**
-   * Skim pipe: a crisp light side-tap tick (the peeled 1-orb, panned off to the side) layered
-   * over a soft main pulse (the remainder carrying on).
+   * Skim pipe: a crisp metallic shear — a blade click (tight bandpassed noise + a short metal
+   * tongue) with a bright high ping — over a soft main pulse (the remainder carrying on), then
+   * ~35 ms later a delicate side-tap ping as the peeled 1-orb slides off to the side.
    */
   playSkim(offsetSec = 0): void {
     const ready = this.prepareCue(offsetSec);
     if (!ready) return;
     const { ctx, t } = ready;
     const pitch = this.vary();
+    const side = 0.42 + Math.abs(this.nudge(0.06));
 
-    // Soft main pulse (created first)
+    // Soft main pulse (created first): the remainder carries straight on
     this.tone(ctx, {
       type: "sine",
       freq: 392 * pitch,
@@ -2483,36 +2518,72 @@ export class SoundEngine {
       startTime: t,
       duration: 0.05,
       attack: 0.002,
-      gain: 0.05,
+      gain: 0.045,
       filterType: "lowpass",
       filterFreq: 2200,
       wet: WET.body,
       pan: -0.08,
     });
-    // Light side-tap tick, a hair later and off to the side
-    this.tone(ctx, {
-      type: "triangle",
-      freq: 2400 * pitch,
-      endFreq: 1900 * pitch,
-      pitchTime: 0.008,
-      startTime: t + 0.01,
-      duration: 0.014,
-      attack: 0.0004,
-      gain: 0.035,
-      filterType: "highpass",
-      filterFreq: 1400,
+    // Blade shear: tight bandpassed noise slice + a short metal tongue
+    this.noise(ctx, {
+      startTime: t,
+      duration: 0.007,
+      attack: 0.0003,
+      gain: 0.075,
+      filterType: "bandpass",
+      filterFreq: 7200 * pitch,
+      filterEndFreq: 4800 * pitch,
+      q: 2.4,
       wet: WET.click,
-      pan: 0.4,
+      pan: 0.1,
+    });
+    this.tone(ctx, {
+      type: "square",
+      freq: 2600 * pitch,
+      endFreq: 1800 * pitch,
+      pitchTime: 0.006,
+      startTime: t + 0.001,
+      duration: 0.01,
+      attack: 0.0004,
+      gain: 0.022,
+      filterType: "bandpass",
+      filterFreq: 3000,
+      q: 3,
+      wet: WET.click,
+      pan: 0.1,
+    });
+    // Bright high ping off the blade edge
+    this.tone(ctx, {
+      type: "sine",
+      freq: 3520 * pitch,
+      startTime: t + 0.002,
+      duration: 0.05,
+      attack: 0.0006,
+      gain: 0.028,
+      wet: WET.glass,
+      pan: 0.18,
+    });
+    // Delicate side-tap ping ~35 ms later: the 1-orb peeling off to the side
+    this.bell(ctx, {
+      freq: 1760 * pitch,
+      startTime: t + 0.035,
+      duration: 0.14,
+      gain: 0.04,
+      ratio: 3.5,
+      index: 0.6,
+      indexDecay: 0.02,
+      wet: WET.glass,
+      pan: side,
     });
     this.noise(ctx, {
-      startTime: t + 0.01,
+      startTime: t + 0.035,
       duration: 0.004,
       attack: 0.0003,
-      gain: 0.04,
+      gain: 0.035,
       filterType: "highpass",
       filterFreq: 6000,
       wet: WET.click,
-      pan: 0.4,
+      pan: side,
     });
   }
 
@@ -2590,17 +2661,19 @@ export class SoundEngine {
   }
 
   /**
-   * Sync gate release: a crisp double mechanical latch-unclamp snap — two high-passed clicks
-   * ~22 ms apart over short metal tongues, with a soft low release thunk.
+   * Sync gate release — the heavy dual-bolt pneumatic unclamp: a crisp twin mechanical
+   * latch-snap (two tight clicks 18 ms apart, panned to either bolt), a brief pressurized release
+   * breath with a low release thunk, then a bold unison fifth chime as both orbs fire together.
    */
   playSyncRelease(offsetSec = 0): void {
     const ready = this.prepareCue(offsetSec);
     if (!ready) return;
     const { ctx, t } = ready;
     const pitch = this.vary();
-    const spread = 0.2 + Math.abs(this.nudge(0.06));
+    const spread = 0.22 + Math.abs(this.nudge(0.06));
 
-    [0, 0.022].forEach((dt, idx) => {
+    // Twin latch snaps (bolt A left, bolt B right)
+    [0, 0.018].forEach((dt, idx) => {
       const pan = (idx === 0 ? -1 : 1) * spread;
       this.tone(ctx, {
         type: "square",
@@ -2610,7 +2683,7 @@ export class SoundEngine {
         startTime: t + dt,
         duration: 0.018,
         attack: 0.0005,
-        gain: 0.04,
+        gain: 0.05,
         filterType: "bandpass",
         filterFreq: 2000,
         q: 3,
@@ -2621,7 +2694,7 @@ export class SoundEngine {
         startTime: t + dt,
         duration: 0.005,
         attack: 0.0004,
-        gain: 0.09,
+        gain: 0.11,
         filterType: "highpass",
         filterFreq: 4600,
         q: 1,
@@ -2629,20 +2702,429 @@ export class SoundEngine {
         pan,
       });
     });
-    // Release thunk as both clamps open
+    // Pressurized release breath as both clamps open
+    this.noise(ctx, {
+      startTime: t + 0.02,
+      duration: 0.09,
+      attack: 0.008,
+      gain: 0.05,
+      filterType: "bandpass",
+      filterFreq: 2600,
+      filterEndFreq: 700,
+      q: 0.9,
+      wet: WET.body,
+    });
+    // Heavy release thunk
     this.tone(ctx, {
       type: "triangle",
-      freq: 260 * pitch,
-      endFreq: 140 * pitch,
-      pitchTime: 0.02,
-      startTime: t + 0.026,
-      duration: 0.04,
+      freq: 240 * pitch,
+      endFreq: 110 * pitch,
+      pitchTime: 0.025,
+      startTime: t + 0.022,
+      duration: 0.05,
       attack: 0.001,
-      gain: 0.08,
+      gain: 0.09,
       filterType: "lowpass",
-      filterFreq: 1400,
+      filterFreq: 1300,
       wet: WET.click,
     });
+    // Bold synchronized unison fifth (D5 + A5) as both orbs fire, with a soft octave-down body
+    const root = 587.33;
+    this.bell(ctx, {
+      freq: root,
+      startTime: t + 0.04,
+      duration: 0.38,
+      gain: 0.08,
+      ratio: 1,
+      index: 1.7,
+      indexDecay: 0.05,
+      harmonic: 0.3,
+      lowpass: 5200,
+      wet: WET.bell,
+      pan: -spread * 0.6,
+    });
+    this.bell(ctx, {
+      freq: root * 1.5,
+      startTime: t + 0.04,
+      duration: 0.34,
+      gain: 0.06,
+      ratio: 1,
+      index: 1.4,
+      indexDecay: 0.045,
+      harmonic: 0.22,
+      lowpass: 6000,
+      wet: WET.bell,
+      pan: spread * 0.6,
+    });
+    this.tone(ctx, {
+      type: "sine",
+      freq: root / 2,
+      startTime: t + 0.04,
+      duration: 0.22,
+      attack: 0.004,
+      gain: 0.03,
+      wet: WET.body,
+    });
+  }
+
+  /**
+   * Retaliation Core: a crimson counter-surge — a quick gritty metallic swell (saw through a
+   * rising bandpass + grit noise) snapping into a taut brass-bell strike. Intensity and register
+   * climb gently with `value` (log scale, capped).
+   */
+  playRetaliate(value: number, offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+    const safeVal = Number.isFinite(value) ? Math.max(1, value) : 1;
+    const energy = clamp(Math.log2(safeVal) / 5, 0, 1);
+    const pitch = this.vary(0.02);
+    const root = 349.23 * Math.pow(2, (energy * 5) / 12) * pitch; // F4 → up to A#4
+    const pan = 0.16 + this.nudge(0.05);
+    const snapAt = t + 0.07;
+
+    // Brass-bell snap (carrier created first): bright FM strike, ratio 1 = brassy
+    this.bell(ctx, {
+      freq: root,
+      startTime: snapAt,
+      duration: 0.32 + energy * 0.14,
+      gain: 0.095 + energy * 0.025,
+      ratio: 1,
+      index: 2.6 + energy * 1.6,
+      indexDecay: 0.04,
+      harmonic: 0.45,
+      lowpass: 4800 + energy * 1400,
+      wet: WET.bell,
+      pan,
+    });
+    // Gritty metallic swell rising into the snap
+    this.tone(ctx, {
+      type: "sawtooth",
+      freq: root * 0.5,
+      endFreq: root,
+      pitchTime: 0.07,
+      pitchCurve: "linear",
+      startTime: t,
+      duration: 0.075,
+      attack: 0.055,
+      gain: 0.03 + energy * 0.012,
+      filterType: "bandpass",
+      filterFreq: 800,
+      filterEndFreq: 2600 + energy * 1200,
+      q: 2.2,
+      wet: WET.body,
+      pan: -pan * 0.5,
+    });
+    this.noise(ctx, {
+      startTime: t,
+      duration: 0.072,
+      attack: 0.05,
+      gain: 0.026 + energy * 0.012,
+      filterType: "bandpass",
+      filterFreq: 1200,
+      filterEndFreq: 4200,
+      q: 1.6,
+      wet: WET.body,
+      pan: -pan * 0.5,
+    });
+    // Taut snap click on the strike
+    this.noise(ctx, {
+      startTime: snapAt,
+      duration: 0.005,
+      attack: 0.0003,
+      gain: 0.07,
+      filterType: "highpass",
+      filterFreq: 3600,
+      wet: WET.click,
+      pan,
+    });
+    // Short low counter-punch body
+    this.tone(ctx, {
+      type: "triangle",
+      freq: root / 2,
+      endFreq: (root / 2) * 0.82,
+      pitchTime: 0.05,
+      startTime: snapAt,
+      duration: 0.1,
+      attack: 0.001,
+      gain: 0.04 + energy * 0.015,
+      filterType: "lowpass",
+      filterFreq: 900,
+      wet: WET.body,
+    });
+    // High tiers: a fifth partial for extra bite
+    if (energy >= 0.5) {
+      this.bell(ctx, {
+        freq: root * 1.5,
+        startTime: snapAt + 0.012,
+        duration: 0.22,
+        gain: 0.03 * energy,
+        ratio: 1,
+        index: 1.8,
+        indexDecay: 0.03,
+        wet: WET.bell,
+        pan: -pan,
+      });
+    }
+  }
+
+  /**
+   * Overflow Core: a crystalline cobalt shield-reclaim — a liquid glass-shimmer sweep sliding
+   * upward (two slightly detuned sines + airy resonant noise) into a bright pure chime that echoes
+   * the shield's A5/E6 glass voicing. Lands gently higher with `value`.
+   */
+  playOverflowRecycle(value: number, offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+    const safeVal = Number.isFinite(value) ? Math.max(1, value) : 1;
+    const energy = clamp(Math.log2(safeVal) / 5, 0, 1);
+    const chime = 1318.51 * Math.pow(2, (energy * 4) / 12); // E6 → up to G#6
+    const chimeAt = t + 0.085;
+
+    // Bright pure glass chime (carrier created first) — same ratio as the shield bells
+    this.bell(ctx, {
+      freq: chime,
+      startTime: chimeAt,
+      duration: 0.48 + energy * 0.14,
+      gain: 0.07 + energy * 0.015,
+      ratio: 2.76,
+      index: 0.8,
+      indexDecay: 0.04,
+      harmonic: 0.12,
+      wet: WET.glass,
+      pan: 0.18,
+    });
+    // Its A5 shield-root partner a fourth below
+    this.bell(ctx, {
+      freq: chime * 0.6674,
+      startTime: chimeAt + 0.006,
+      duration: 0.4,
+      gain: 0.04,
+      ratio: 2.76,
+      index: 0.7,
+      indexDecay: 0.04,
+      wet: WET.glass,
+      pan: -0.18,
+    });
+    // Liquid glass sweep sliding upward (left → right pair, a hair detuned)
+    [-1, 1].forEach((dir) => {
+      this.tone(ctx, {
+        type: "sine",
+        freq: chime * 0.5,
+        endFreq: chime,
+        pitchTime: 0.085,
+        startTime: t,
+        duration: 0.095,
+        attack: 0.03,
+        gain: 0.024,
+        detune: dir * 9,
+        wet: WET.glass,
+        pan: dir * 0.3,
+      });
+    });
+    this.noise(ctx, {
+      startTime: t + 0.01,
+      duration: 0.085,
+      attack: 0.04,
+      gain: 0.018,
+      filterType: "bandpass",
+      filterFreq: 3000,
+      filterEndFreq: 9000,
+      q: 4,
+      wet: WET.bloom,
+    });
+    // Pure sine octave body under the chime
+    this.tone(ctx, {
+      type: "sine",
+      freq: chime / 2,
+      startTime: chimeAt,
+      duration: 0.32,
+      attack: 0.006,
+      gain: 0.026,
+      wet: WET.bell,
+    });
+  }
+
+  /**
+   * Resonator: a lush sympathetic harmonic bloom — a warm copper triad (fundamental + perfect
+   * fifth + upper-octave shimmer) where the fundamental and fifth each beat against a sympathetic
+   * twin ±2.5 Hz away, over a warm low ring tail. Register and bloom grow cleanly with `value`.
+   */
+  playResonate(value: number, offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+    const safeVal = Number.isFinite(value) ? Math.max(1, value) : 1;
+    const energy = clamp(Math.log2(safeVal) / 5, 0, 1);
+    const root = 261.63 * Math.pow(2, (energy * 7) / 12); // C4 → up to G4
+    const fifth = root * 1.5;
+    const beat = 2.5;
+    const ring = 0.7 + energy * 0.35;
+
+    // Warm copper fundamental (carrier created first), soft bloom attack
+    this.bell(ctx, {
+      freq: root,
+      startTime: t,
+      duration: ring,
+      gain: 0.075 + energy * 0.02,
+      attack: 0.012,
+      ratio: 1,
+      index: 1.3 + energy * 0.6,
+      indexDecay: 0.09,
+      harmonic: 0.25,
+      lowpass: 3600,
+      wet: WET.bloom,
+      pan: -0.14,
+    });
+    // Sympathetic twin +2.5 Hz → slow electromagnetic beating
+    this.tone(ctx, {
+      type: "sine",
+      freq: root + beat,
+      startTime: t + 0.008,
+      duration: ring,
+      attack: 0.04,
+      gain: 0.04 + energy * 0.01,
+      wet: WET.bloom,
+      pan: 0.14,
+    });
+    // Perfect fifth + its −2.5 Hz sympathetic twin
+    this.bell(ctx, {
+      freq: fifth,
+      startTime: t + 0.02,
+      duration: ring * 0.85,
+      gain: 0.05 + energy * 0.015,
+      attack: 0.014,
+      ratio: 1,
+      index: 1.1,
+      indexDecay: 0.08,
+      harmonic: 0.18,
+      lowpass: 4200,
+      wet: WET.bloom,
+      pan: 0.2,
+    });
+    this.tone(ctx, {
+      type: "sine",
+      freq: fifth - beat,
+      startTime: t + 0.026,
+      duration: ring * 0.85,
+      attack: 0.05,
+      gain: 0.024 + energy * 0.008,
+      wet: WET.bloom,
+      pan: -0.2,
+    });
+    // Upper-octave shimmer swelling in
+    this.tone(ctx, {
+      type: "sine",
+      freq: root * 2,
+      startTime: t + 0.04,
+      duration: 0.5 + energy * 0.3,
+      attack: 0.08,
+      gain: 0.018 + energy * 0.02,
+      wet: WET.glass,
+    });
+    // Warm low ring tail
+    this.tone(ctx, {
+      type: "triangle",
+      freq: root / 2,
+      startTime: t + 0.01,
+      duration: ring + 0.15,
+      attack: 0.03,
+      gain: 0.032,
+      filterType: "lowpass",
+      filterFreq: 700,
+      wet: WET.body,
+    });
+  }
+
+  /**
+   * Momentum rail: an accelerating railgun zip — a crisp induction click, then a pitched FM chirp
+   * that glides up onto a rung of a major ladder chosen by `streak` (1 → 2 → 3 → 4 → 5+), so
+   * chained rails play an exhilarating ascending arpeggio. `toValue` adds strike brightness.
+   */
+  playMomentum(streak: number, toValue: number, offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+    const rung = clamp(Math.round(Number.isFinite(streak) ? streak : 1), 1, MOMENTUM_LADDER_SEMITONES.length) - 1;
+    const target = 392.0 * Math.pow(2, MOMENTUM_LADDER_SEMITONES[rung] / 12); // G4 ladder
+    const safeVal = Number.isFinite(toValue) ? Math.max(1, toValue) : 1;
+    const bright = clamp(Math.log2(safeVal) / 5, 0, 1);
+    const climb = rung / (MOMENTUM_LADDER_SEMITONES.length - 1);
+    const pan = -0.3 + climb * 0.6;
+    const pitch = this.vary(0.015);
+    const landAt = t + 0.03;
+
+    // Rung strike (carrier created first): woody FM pluck on the ladder note
+    this.bell(ctx, {
+      freq: target,
+      startTime: landAt,
+      duration: 0.18 + climb * 0.14,
+      gain: 0.07 + climb * 0.015,
+      ratio: 2,
+      index: 1.2 + bright * 0.8 + climb * 0.6,
+      indexDecay: 0.03,
+      harmonic: 0.25 + climb * 0.15,
+      lowpass: Math.min(7500, target * 5),
+      wet: WET.bell,
+      pan,
+    });
+    // Induction click
+    this.noise(ctx, {
+      startTime: t,
+      duration: 0.004,
+      attack: 0.0003,
+      gain: 0.055,
+      filterType: "highpass",
+      filterFreq: 5200 * pitch,
+      wet: WET.click,
+      pan: pan * 0.5,
+    });
+    this.tone(ctx, {
+      type: "square",
+      freq: 3200 * pitch,
+      endFreq: 2400 * pitch,
+      pitchTime: 0.006,
+      startTime: t,
+      duration: 0.008,
+      attack: 0.0004,
+      gain: 0.018,
+      filterType: "bandpass",
+      filterFreq: 3000,
+      q: 4,
+      wet: WET.click,
+      pan: pan * 0.5,
+    });
+    // Ascending electromagnetic zip into the rung
+    this.tone(ctx, {
+      type: "sawtooth",
+      freq: target * 0.5,
+      endFreq: target,
+      pitchTime: 0.032,
+      startTime: t + 0.002,
+      duration: 0.045,
+      attack: 0.004,
+      gain: 0.026 + climb * 0.01,
+      filterType: "lowpass",
+      filterFreq: 1200,
+      filterEndFreq: 6000,
+      q: 3,
+      wet: WET.body,
+      pan,
+    });
+    // Top rungs: an octave sparkle for the "railgun at full charge" feel
+    if (rung >= 3) {
+      this.tone(ctx, {
+        type: "sine",
+        freq: target * 2,
+        startTime: landAt + 0.01,
+        duration: 0.12 + climb * 0.08,
+        attack: 0.003,
+        gain: 0.02 + climb * 0.012,
+        wet: WET.glass,
+        pan: -pan,
+      });
+    }
   }
 
   /**
@@ -2918,9 +3400,14 @@ export class SoundEngine {
       case "spawn":
       case "orb_produced":
       case "orb_spawned":
-      case "generate":
-        this.playProduce(offsetSec);
+      case "generate": {
+        const val = event.value ?? event.amount ?? 1;
+        if (event.source === "retaliation") this.playRetaliate(val, offsetSec);
+        else if (event.source === "overflow") this.playOverflowRecycle(val, offsetSec);
+        else if (event.source === "resonator") this.playResonate(val, offsetSec);
+        else this.playProduce(offsetSec);
         return true;
+      }
 
       case "transform":
       case "transformed":
@@ -2928,7 +3415,8 @@ export class SoundEngine {
       case "amplify":
       case "boost": {
         const toValue = event.toValue ?? event.value ?? event.amount ?? 1;
-        this.playTransform(toValue, offsetSec);
+        if (event.momentumStreak != null) this.playMomentum(event.momentumStreak, toValue, offsetSec);
+        else this.playTransform(toValue, offsetSec);
         return true;
       }
 
@@ -3113,7 +3601,8 @@ export class SoundEngine {
    *   - Offense:  damage impacts & cryo shots (player offense = hits on the rival and player-side
    *               cryo; rival offense = hits on the player and rival-side cryo). `Stag` adds a
    *               second soft pulse ("tock") on the rival offense beat.
-   *   - Machines: transforms, capacitor charges / releases, producers, combiner fusions, portal
+   *   - Machines: transforms, momentum-rail zips, capacitor charges / releases, producers
+   *               (bespoke resonator / retaliation / overflow cues), combiner fusions, portal
    *               warps, Dynamo mana gains
    *   - Shift:    scripted rival board change
    *   - Outcome:  victory / defeat (if the batch carries an outcome event), after the last beat
@@ -3171,6 +3660,10 @@ export class SoundEngine {
       skims: summary.skims ?? 0,
       combines: [...(summary.combines ?? [])],
       syncReleases: summary.syncReleases ?? 0,
+      retaliations: [...(summary.retaliations ?? [])],
+      overflowRecycles: [...(summary.overflowRecycles ?? [])],
+      resonances: [...(summary.resonances ?? [])],
+      momentumSteps: [...(summary.momentumSteps ?? [])],
     };
     /** Rival-offense impacts (hits on the player, rival-side cryo). */
     const rivalOffense = emptySideBatch();
@@ -3206,17 +3699,25 @@ export class SoundEngine {
           case "spawn":
           case "orb_produced":
           case "orb_spawned":
-          case "generate":
-            b.produced += 1;
+          case "generate": {
+            const val = ev.value ?? ev.amount ?? 1;
+            if (ev.source === "retaliation") b.retaliations.push(val);
+            else if (ev.source === "overflow") b.overflowRecycles.push(val);
+            else if (ev.source === "resonator") b.resonances.push(val);
+            else b.produced += 1;
             break;
+          }
 
           case "transform":
           case "transformed":
           case "orb_transformed":
           case "amplify":
-          case "boost":
-            b.transformedValues.push(ev.toValue ?? ev.value ?? ev.amount ?? 1);
+          case "boost": {
+            const toValue = ev.toValue ?? ev.value ?? ev.amount ?? 1;
+            if (ev.momentumStreak != null) b.momentumSteps.push({ streak: ev.momentumStreak, toValue });
+            else b.transformedValues.push(toValue);
             break;
+          }
 
           case "split":
           case "splitter":
@@ -3482,7 +3983,7 @@ export class SoundEngine {
     }
   }
 
-  /** Machines beat: transforms (ascending ladder), capacitor charges / releases, producers, fusions, warps, mana. */
+  /** Machines beat: transforms (ascending ladder), momentum zips, special producers, capacitor charges / releases, producers, fusions, warps, mana. */
   private scheduleMachineBeat(b: SideBatch, at: (intraSec: number) => number): void {
     if (b.transformedValues.length > 0) {
       const sorted = [...b.transformedValues].sort((x, y) => x - y);
@@ -3491,6 +3992,26 @@ export class SoundEngine {
           ? sorted
           : [sorted[0], sorted[Math.floor(sorted.length / 2)], sorted[sorted.length - 1]];
       picked.forEach((val, idx) => this.playTransform(val, at(INTRA.transform + idx * 0.026)));
+    }
+
+    // Momentum rails: up to two steps, ascending by streak so chained rails climb the ladder.
+    if (b.momentumSteps.length > 0) {
+      const sorted = [...b.momentumSteps]
+        .map((m) => ({ streak: finiteOr(m.streak, 1), toValue: finiteOr(m.toValue, 1) }))
+        .sort((x, y) => x.streak - y.streak || x.toValue - y.toValue);
+      const picked = sorted.length <= 2 ? sorted : [sorted[0], sorted[sorted.length - 1]];
+      picked.forEach((m, idx) => this.playMomentum(m.streak, m.toValue, at(INTRA.momentum + idx * 0.03)));
+    }
+
+    // Special producers: one bespoke cue each (the largest value), however many fired.
+    if (b.resonances.length > 0) {
+      this.playResonate(Math.max(...b.resonances.map((v) => finiteOr(v, 1))), at(INTRA.resonate));
+    }
+    if (b.retaliations.length > 0) {
+      this.playRetaliate(Math.max(...b.retaliations.map((v) => finiteOr(v, 1))), at(INTRA.retaliate));
+    }
+    if (b.overflowRecycles.length > 0) {
+      this.playOverflowRecycle(Math.max(...b.overflowRecycles.map((v) => finiteOr(v, 1))), at(INTRA.overflow));
     }
 
     const chargeCount = Math.min(2, Math.max(0, b.accumulateCharges));

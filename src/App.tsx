@@ -348,6 +348,8 @@ interface FighterStripProps {
   turnLabel?: string;
   hp: number;
   maxHp: number;
+  /** Sandbox immortality: readout shows `∞`, bar stays full, but `−N` badges still report hits. */
+  infiniteHp?: boolean;
   /** HP lost on the last resolved tick (>= 0), shown as a grey echo. */
   lastLoss: number;
   /** HP the next forecast tick would remove (>= 0). */
@@ -361,8 +363,10 @@ interface FighterStripProps {
 function FighterStrip(props: FighterStripProps) {
   const hp = () => Math.max(0, props.hp);
   const pct = (v: number) => `${(clamp01(v / Math.max(1, props.maxHp)) * 100).toFixed(2)}%`;
-  const preview = () => Math.min(hp(), Math.max(0, props.previewLoss));
-  const last = () => Math.max(0, Math.min(props.lastLoss, props.maxHp - hp()));
+  const infinite = () => props.infiniteHp === true;
+  const preview = () => (infinite() ? Math.max(0, props.previewLoss) : Math.min(hp(), Math.max(0, props.previewLoss)));
+  const last = () =>
+    infinite() ? Math.max(0, props.lastLoss) : Math.max(0, Math.min(props.lastLoss, props.maxHp - hp()));
   const row = () => (
     <div class="fighter-row">
       <span class="fighter-identity">
@@ -398,21 +402,23 @@ function FighterStrip(props: FighterStripProps) {
         </Show>
       </span>
       <span class="fighter-hp-readout">
-        <span class="fighter-hp-num">{hp()}</span>
-        <span class="fighter-hp-max">/{props.maxHp}</span>
+        <Show when={!infinite()} fallback={<span class="fighter-hp-num" title="Infinite HP">∞</span>}>
+          <span class="fighter-hp-num">{hp()}</span>
+          <span class="fighter-hp-max">/{props.maxHp}</span>
+        </Show>
       </span>
     </div>
   );
   const track = () => (
-    <div class="hp-track" title={`${hp()} / ${props.maxHp} HP`}>
+    <div class="hp-track" title={infinite() ? "Infinite HP" : `${hp()} / ${props.maxHp} HP`}>
       <div
         class={["hp-fill", `hp-fill--${props.variant}`, { "hp-fill--flash": props.flash }]}
-        style={{ width: pct(hp()) }}
+        style={{ width: infinite() ? "100%" : pct(hp()) }}
       />
-      <Show when={last() > 0}>
+      <Show when={!infinite() && last() > 0}>
         <div class="hp-last-loss" style={{ left: pct(hp()), width: pct(last()) }} />
       </Show>
-      <Show when={preview() > 0}>
+      <Show when={!infinite() && preview() > 0}>
         <div class="hp-preview-loss" style={{ left: pct(hp() - preview()), width: pct(preview()) }} />
       </Show>
     </div>
@@ -1890,6 +1896,7 @@ export function App() {
               turnLabel={rivalTurnLabel()}
               hp={viewState().enemy.hp}
               maxHp={viewState().enemy.maxHp}
+              infiniteHp={viewState().enemy.infiniteHp}
               lastLoss={lastLoss().enemy}
               previewLoss={previewLoss().enemy}
               shield={shieldBanners().enemy}
@@ -2007,6 +2014,7 @@ export function App() {
               name="You"
               hp={viewState().player.hp}
               maxHp={viewState().player.maxHp}
+              infiniteHp={viewState().player.infiniteHp}
               lastLoss={lastLoss().player}
               previewLoss={previewLoss().player}
               shield={shieldBanners().player}

@@ -2469,10 +2469,27 @@ button:focus-visible {
   }
 }
 
+@keyframes pcbSyncTension {
+  0%,
+  100% {
+    stroke-opacity: 0.95;
+    stroke-dashoffset: 12;
+  }
+  50% {
+    stroke-opacity: 0.45;
+    stroke-dashoffset: 0;
+  }
+}
+
 /* Subtle continuous inward vortex rotation inside Portal In chambers */
 .pcb-portal-swirl {
   transform-origin: 0px 0px;
   animation: pcbPortalSwirl 8s linear infinite;
+}
+
+/* Taut pulsing amber tension wire on waiting Sync Gate bridge */
+.pcb-sync-tension {
+  animation: pcbSyncTension 1.05s ease-in-out infinite;
 }
 
 /* Clear drifting luminous golden flow-beads along powered tracks */
@@ -2552,6 +2569,7 @@ button:focus-visible {
   .pcb-snap-bridge-glow,
   .pcb-plunger-armed,
   .pcb-portal-swirl,
+  .pcb-sync-tension,
   .pcb-cryo-ghost,
   .pcb-spill-pulse,
   .mana-seg--bonus,

@@ -254,6 +254,10 @@ export function createCombatState(encounter: EncounterDefinition, pieceDefs: Pie
     bonusManaNextTurn: 0,
     board: enemyBoard,
   };
+  if (encounter.infiniteHp) {
+    player.infiniteHp = true;
+    enemy.infiniteHp = true;
+  }
   const base = { player, enemy, tray, nextOrbId, nextInstanceId, turnEdits: {} };
   const state: CombatState = {
     encounterId: encounter.id,
@@ -498,8 +502,8 @@ function collectExits(
  * reach `0` HP on the same tick the player wins.
  */
 function resolveOutcome(player: FighterState, enemy: FighterState): CombatOutcome {
-  if (enemy.hp <= 0) return "victory";
-  if (player.hp <= 0) return "defeat";
+  if (!enemy.infiniteHp && enemy.hp <= 0) return "victory";
+  if (!player.infiniteHp && player.hp <= 0) return "defeat";
   return "ongoing";
 }
 
@@ -718,8 +722,16 @@ export function stepTick(
       const target = fighters[targetSide];
       const blocked = Math.min(target.shield, raw);
       target.shield -= blocked;
-      const hpLoss = Math.min(target.hp, raw - blocked);
-      target.hp -= hpLoss;
+      const unblocked = raw - blocked;
+      // Infinite-HP fighters (sandbox) still report the full unblocked hit so Retaliation Cores,
+      // impact beams, `-N` echoes and audio keep exact numbers — but their HP never drops.
+      let hpLoss: number;
+      if (target.infiniteHp) {
+        hpLoss = unblocked;
+      } else {
+        hpLoss = Math.min(target.hp, unblocked);
+        target.hp -= hpLoss;
+      }
       if (targetSide === "player") {
         delta.playerHpDelta -= hpLoss;
         delta.playerDamageBlocked += blocked;

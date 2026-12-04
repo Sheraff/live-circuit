@@ -62,6 +62,7 @@ interface Setup {
   height?: number;
   playerBlocked?: Array<{ x: number; y: number }>;
   enemyBlocked?: Array<{ x: number; y: number }>;
+  infiniteHp?: boolean;
 }
 
 function makeEncounter(setup: Setup): EncounterDefinition {
@@ -75,6 +76,7 @@ function makeEncounter(setup: Setup): EncounterDefinition {
     boardHeight: setup.height ?? 5,
     ...(setup.playerBlocked ? { playerBlockedCells: setup.playerBlocked } : {}),
     ...(setup.enemyBlocked ? { enemyBlockedCells: setup.enemyBlocked } : {}),
+    ...(setup.infiniteHp ? { infiniteHp: true } : {}),
     playerMaxHp: setup.playerHp ?? 100,
     enemyMaxHp: setup.enemyHp ?? 100,
     playerMaxMana: setup.mana ?? 3,
@@ -1603,5 +1605,72 @@ describe("combiner", () => {
     const r = stepTick(state, DEFS);
     expect(ofType(r.events, "combine")).toEqual([]);
     expect(ofType(r.events, "orb_clash")[0]).toMatchObject({ x: 2, y: 2, cancelledValues: [1, 3, 4] });
+  });
+});
+
+describe("infinite HP (sandbox)", () => {
+  const playerShot = (value: number): PiecePlacementSpec[] => [
+    primed("p-pipe", "straight_pipe", 0, 4, value),
+    at("p-cannon", "rail_cannon", 0, 3),
+  ];
+
+  it("marks both fighters only when the encounter opts in", () => {
+    const inf = makeState({ infiniteHp: true });
+    expect(inf.player.infiniteHp).toBe(true);
+    expect(inf.enemy.infiniteHp).toBe(true);
+    const plain = makeState({});
+    expect(plain.player).not.toHaveProperty("infiniteHp");
+    expect(plain.enemy).not.toHaveProperty("infiniteHp");
+  });
+
+  it("absorbs massive damage on both sides without losing HP or ending combat", () => {
+    const state = makeState({ infiniteHp: true, playerHp: 10, enemyHp: 10, player: playerShot(9999), enemy: rivalShot(2, 9999) });
+    const r = stepTick(state, DEFS);
+    expect(ofType(r.events, "damage")).toEqual([
+      expect.objectContaining({ sourceSide: "player", targetSide: "enemy", raw: 9999, blocked: 0, hpLoss: 9999 }),
+      expect.objectContaining({ sourceSide: "enemy", targetSide: "player", raw: 9999, blocked: 0, hpLoss: 9999 }),
+    ]);
+    expect(r.delta).toMatchObject({
+      playerHpDelta: -9999,
+      enemyHpDelta: -9999,
+      playerRawDamageDealt: 9999,
+      enemyRawDamageDealt: 9999,
+    });
+    expect(r.nextState.player.hp).toBe(10);
+    expect(r.nextState.enemy.hp).toBe(10);
+    expect(r.nextState.outcome).toBe("ongoing");
+    // Still playing next tick (no freeze).
+    expect(stepTick(r.nextState, DEFS).nextState.outcome).toBe("ongoing");
+  });
+
+  it("lets shields absorb cleanly and reports the exact unblocked hpLoss", () => {
+    const state = makeState({
+      infiniteHp: true,
+      player: [primed("feed", "straight_pipe", 4, 3, 4), at("clamp", "aegis_clamp", 4, 2)],
+      enemy: rivalShot(2, 7),
+    });
+    const r = stepTick(state, DEFS);
+    expect(ofType(r.events, "damage")[0]).toMatchObject({ raw: 7, blocked: 4, hpLoss: 3 });
+    expect(r.delta).toMatchObject({ playerHpDelta: -3, playerDamageBlocked: 4 });
+    expect(r.nextState.player.hp).toBe(r.nextState.player.maxHp);
+    expect(r.nextState.player.shield).toBe(0);
+  });
+
+  it("still feeds a Retaliation Core with the exact unblocked damage taken that tick", () => {
+    const state = makeState({
+      infiniteHp: true,
+      playerHp: 5,
+      player: [at("ret", "retaliation_core", 0, 3), primed("feed", "straight_pipe", 4, 3, 2), at("clamp", "aegis_clamp", 4, 2)],
+      enemy: rivalShot(2, 50),
+    });
+    const r = stepTick(state, DEFS);
+    // 50 raw − 2 shield = 48 unblocked, far more than the 5 HP pool — never clamped.
+    expect(ofType(r.events, "damage")[0]).toMatchObject({ raw: 50, blocked: 2, hpLoss: 48 });
+    expect(ofType(r.events, "produce")).toEqual([
+      expect.objectContaining({ side: "player", x: 0, y: 3, value: 48, source: "retaliation" }),
+    ]);
+    expect(orbValue(r.nextState, "player", 0, 3)).toBe(48);
+    expect(r.nextState.player.hp).toBe(5);
+    expect(r.nextState.outcome).toBe("ongoing");
   });
 });
