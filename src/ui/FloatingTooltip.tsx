@@ -29,6 +29,10 @@ export interface TooltipContent {
   /** 3–6 word functional hint. */
   desc: string;
   stats: TooltipStat[];
+  /** Optional calm one-line mechanic note (e.g. orb or switch persistence across edits). */
+  note?: string;
+  /** Render the footer hint as a crisp bolted-down tag instead of edit instructions. */
+  lockedTag?: boolean;
   hint: string;
 }
 
@@ -142,7 +146,6 @@ export function pieceStats(piece: PlacedPiece, def: PieceDefinition): TooltipSta
   });
   const frozen = frozenTurns(piece);
   if (frozen > 0) stats.push({ label: `Frozen ${frozen}t`, tone: "ice" });
-  if (piece.locked) stats.push({ label: "Locked", tone: "neutral" });
   const seen = new Set<string>();
   return stats.filter((s) => (seen.has(s.label) ? false : (seen.add(s.label), true)));
 }
@@ -170,14 +173,21 @@ export function boardPieceTooltip(
     stats: pieceStats(piece, def),
   };
   if (side !== "player") return { ...base, hint: "Rival part" };
-  if (piece.locked) return { ...base, hint: "Locked" };
+  if (piece.locked) return { ...base, hint: "🔒 Bolted down", lockedTag: true };
   if (frozenTurns(piece) > 0) return { ...base, hint: "Frozen · can't edit" };
   const stats = removeCost < 0 ? [...base.stats, { label: `Drop ${costLabel(removeCost)}`, tone: "neutral" as const }] : base.stats;
+  const hasOrb = piece.cellStates.some((c) => c.orb !== null || c.secondaryOrb !== null);
+  const hasSwitch = def.cells.some((c) => c.kind === "alternator" || c.kind === "rotary_producer");
+  let note: string | undefined;
+  if (hasOrb && hasSwitch) note = "Rotate/flip keeps orb & switch · move resets";
+  else if (hasOrb) note = "Rotate/flip keeps orb · move drops it";
+  else if (hasSwitch) note = "Switch survives rotate/flip · resets on move";
   return {
     ...base,
     stats,
     costLabel: costLabel(rotateCost),
     costTitle: rotateCost < 0 ? "Rotate back: refund" : "Rotate cost",
+    note,
     hint: rotateHint(rotateCost),
   };
 }
@@ -256,7 +266,14 @@ export function FloatingTooltip(props: FloatingTooltipProps) {
               </For>
             </div>
           </Show>
-          <div class="float-tip-hint">{c().hint}</div>
+          <Show when={c().note}>
+            {(n) => <div class="float-tip-note">{n()}</div>}
+          </Show>
+          <div class="float-tip-hint">
+            <Show when={c().lockedTag} fallback={c().hint}>
+              <span class="float-tip-locked-tag">{c().hint}</span>
+            </Show>
+          </div>
         </div>
       )}
     </Show>

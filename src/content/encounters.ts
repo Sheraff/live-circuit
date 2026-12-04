@@ -1,4 +1,7 @@
 import type { EncounterDefinition, PiecePlacementSpec } from "../engine/types";
+import { ARC1, ARC1_ENCOUNTERS, CAMPAIGN_ARCS } from "./campaign/arc1";
+export { ARC1, ARC1_ENCOUNTERS, CAMPAIGN_ARCS };
+export type { CampaignArc } from "./campaign/arc1";
 
 /*
  * Board sizes vary per encounter (both fighters share the same width × height so columns line up).
@@ -501,11 +504,21 @@ export const WORKBENCH: EncounterDefinition = {
 
 export const ENCOUNTERS: readonly EncounterDefinition[] = [METRONOME, BRIDGE, CRUCIBLE, FOUNDRY, WORKBENCH];
 
-/** The difficulty-ramped campaign (every non-sandbox encounter, in order). */
+/** The 4 original prototype test levels (preserved in Sandbox/Lab). */
+export const LEGACY_TEST_ENCOUNTERS: readonly EncounterDefinition[] = [METRONOME, BRIDGE, CRUCIBLE, FOUNDRY];
+
+/** Backward-compatible alias for the legacy 4 test encounters (used by `encounters.test.ts`). */
 export const CAMPAIGN_ENCOUNTERS: readonly EncounterDefinition[] = ENCOUNTERS.filter((e) => !e.isSandbox);
 
+/** Every playable encounter across Campaign arcs, Legacy Test Levels, and Sandbox. */
+export const ALL_ENCOUNTERS: readonly EncounterDefinition[] = [
+  ...ARC1_ENCOUNTERS,
+  ...LEGACY_TEST_ENCOUNTERS,
+  WORKBENCH,
+];
+
 export const ENCOUNTERS_BY_ID: Readonly<Record<string, EncounterDefinition>> = Object.fromEntries(
-  ENCOUNTERS.map((e) => [e.id, e]),
+  ALL_ENCOUNTERS.map((e) => [e.id, e]),
 );
 
 export function getEncounter(id: string): EncounterDefinition {

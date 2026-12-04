@@ -3,6 +3,7 @@ import {
   cellKey,
   DIRECTIONS,
   DIR_DELTA,
+  flipPose,
   getAccumulatorConfig,
   getAdderConfig,
   getAlternatorOutputs,
@@ -16,6 +17,7 @@ import {
   getResonatorWings,
   getSkimmerConfig,
   inBounds,
+  isPoseEquivalent,
   opposite,
   transformDir,
 } from "../engine/geometry";
@@ -291,9 +293,24 @@ interface ShiftFxItem {
   arcEndDeg?: number;
   arcCurrentDeg?: number;
   arcCcw?: boolean;
+  isFlip?: boolean;
+  hasRotation?: boolean;
   slabPath?: string;
   ringT: number;
   fadeOp: number;
+  rewireOp: number;
+  pulse: number;
+  showLabel?: boolean;
+}
+
+interface IntroElbowCue {
+  key: string;
+  instanceId: string;
+  label: string;
+  clickable: boolean;
+  x: number;
+  y: number;
+  width: number;
 }
 
 interface SnapBridge {
@@ -700,7 +717,7 @@ function CornerChip(props: { x: number; y: number; align: "left" | "right"; chip
   );
 }
 
-export function PcbBoard(props: PcbBoardProps) {
+export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: string) => void }) {
   const cols = () => props.board.width;
   const rows = () => props.board.height;
   const vb = createMemo(() => boardViewBox(cols(), rows()));
@@ -1297,12 +1314,26 @@ export function PcbBoard(props: PcbBoardProps) {
     const changes = activeShiftChanges();
     if (changes.length === 0) return [];
     const sp = shiftProgress();
+    const rewireIn = clamp01(sp / 0.14);
+    const rewireOut = sp > 0.8 ? clamp01((1 - sp) / 0.2) : 1;
+    const rewireOp = rewireIn * rewireOut;
+    const pulse = 0.5 + 0.5 * Math.sin(sp * Math.PI * 3.5);
+    let labeled = false;
     const out: ShiftFxItem[] = [];
     for (const ch of changes) {
       if (ch.kind === "rotate") {
-        const c = cellCenter(ch.x, ch.y);
         const def = props.pieceDefs[ch.defId];
         const fp = def ? getFootprint(def, ch.x, ch.y, ch.toRotation, Boolean(ch.toFlipped)) : [];
+        let sumX = 0;
+        let sumY = 0;
+        for (const cell of fp) {
+          const cc = cellCenter(cell.x, cell.y);
+          sumX += cc.x;
+          sumY += cc.y;
+        }
+        const cx = fp.length > 0 ? sumX / fp.length : cellCenter(ch.x, ch.y).x;
+        const cy = fp.length > 0 ? sumY / fp.length : cellCenter(ch.x, ch.y).y;
+        const slabPath = fp.length > 0 ? buildPolyominoSlabPath(fp, cellOrigin, CELL_SIZE, GUTTER, 7) : undefined;
         let endDir: Direction = "S";
         outer: for (const cell of fp) {
           for (const d of DIRECTIONS) {
@@ -1312,24 +1343,37 @@ export function PcbBoard(props: PcbBoardProps) {
             }
           }
         }
-        const deltaDeg = shortestRotationDeltaDeg(ch.fromRotation, ch.toRotation);
+        const isFlip = Boolean(ch.fromFlipped) !== Boolean(ch.toFlipped);
+        const pureMirror = flipPose(ch.fromRotation, Boolean(ch.fromFlipped));
+        const deltaDeg = isFlip
+          ? shortestRotationDeltaDeg(pureMirror.rotation, ch.toRotation)
+          : shortestRotationDeltaDeg(ch.fromRotation, ch.toRotation);
+        const hasRotation = Math.abs(deltaDeg) > 0;
         const endDeg = dirAngleDeg(endDir);
         const startDeg = endDeg - deltaDeg;
         const rotT = shiftRotationEase(clamp01((sp - 0.05) / 0.83));
         const curDeg = lerp(startDeg, endDeg, rotT);
         const fadeIn = clamp01(sp / 0.12);
         const fadeOut = sp > 0.82 ? clamp01((1 - sp) / 0.18) : 1;
+        const showLabel = !labeled;
+        labeled = true;
         out.push({
           id: `sh-rot-${ch.instanceId}`,
           kind: "rotate",
-          x: c.x,
-          y: c.y,
+          x: cx,
+          y: cy,
           arcStartDeg: startDeg,
           arcEndDeg: endDeg,
           arcCurrentDeg: curDeg,
           arcCcw: deltaDeg < 0,
+          isFlip,
+          hasRotation,
+          slabPath,
           ringT: rotT,
           fadeOp: fadeIn * fadeOut,
+          rewireOp,
+          pulse,
+          showLabel,
         });
       } else if (ch.kind === "place") {
         const def = props.pieceDefs[ch.defId];
@@ -1346,6 +1390,8 @@ export function PcbBoard(props: PcbBoardProps) {
         const slabPath = fp.length > 0 ? buildPolyominoSlabPath(fp, cellOrigin, CELL_SIZE, GUTTER, 7) : undefined;
         const settleT = clamp01((sp - 0.72) / 0.28);
         const isUpgrade = changes.some((other) => other.kind === "remove" && other.x === ch.x && other.y === ch.y);
+        const showLabel = !labeled;
+        labeled = true;
         out.push({
           id: `sh-pl-${ch.instanceId}`,
           kind: isUpgrade ? "upgrade" : "place",
@@ -1354,6 +1400,9 @@ export function PcbBoard(props: PcbBoardProps) {
           slabPath,
           ringT: settleT,
           fadeOp: sp >= 0.72 ? (1 - settleT) * 0.72 : 0,
+          rewireOp,
+          pulse,
+          showLabel,
         });
       } else if (ch.kind === "remove") {
         const replaced = changes.some((other) => {
@@ -1365,6 +1414,8 @@ export function PcbBoard(props: PcbBoardProps) {
         if (!replaced) {
           const c = cellCenter(ch.x, ch.y);
           const rmT = clamp01(sp / 0.56);
+          const showLabel = !labeled;
+          labeled = true;
           out.push({
             id: `sh-rm-${ch.instanceId}`,
             kind: "remove",
@@ -1372,6 +1423,9 @@ export function PcbBoard(props: PcbBoardProps) {
             y: c.y,
             ringT: rmT,
             fadeOp: (1 - rmT) * 0.6,
+            rewireOp,
+            pulse,
+            showLabel,
           });
         }
       }
@@ -1435,6 +1489,7 @@ export function PcbBoard(props: PcbBoardProps) {
   interface RenderedPieceEntry {
     key: string;
     grp: RenderPieceGroup;
+    preFlipGrp?: RenderPieceGroup;
     shiftRole: "static" | "remove" | "rotate" | "place";
     change?: ScriptedChange;
   }
@@ -1456,7 +1511,61 @@ export function PcbBoard(props: PcbBoardProps) {
     for (const grp of base) {
       const entry = shifting.get(grp.instanceId);
       if (entry && (entry.change.kind === "rotate" || entry.change.kind === "place")) {
-        animated.push({ key: grp.instanceId, grp, shiftRole: entry.change.kind, change: entry.change });
+        let preFlipGrp: RenderPieceGroup | undefined;
+        if (
+          entry.change.kind === "rotate" &&
+          Boolean(entry.change.fromFlipped) !== Boolean(entry.change.toFlipped)
+        ) {
+          const ch = entry.change;
+          const def = props.pieceDefs[grp.piece.defId];
+          if (def) {
+            const prePiece: PlacedPiece = {
+              ...grp.piece,
+              rotation: ch.fromRotation,
+              flipped: Boolean(ch.fromFlipped),
+            };
+            const footprint = getPieceCells(prePiece, def);
+            const preRefs: BoardCellRef[] = [];
+            let sumX = 0;
+            let sumY = 0;
+            const pieceIndex = grp.cells[0]?.pieceIndex ?? 0;
+            for (const fp of footprint) {
+              const state = prePiece.cellStates[fp.cellIndex];
+              if (!state) continue;
+              preRefs.push({
+                x: fp.x,
+                y: fp.y,
+                piece: prePiece,
+                pieceIndex,
+                def,
+                cellIndex: fp.cellIndex,
+                cellDef: fp.cellDef,
+                ports: fp.ports,
+                state,
+              });
+              const c = cellCenter(fp.x, fp.y);
+              sumX += c.x;
+              sumY += c.y;
+            }
+            if (preRefs.length > 0) {
+              preFlipGrp = {
+                ...grp,
+                piece: prePiece,
+                cells: preRefs,
+                slabPath: buildPolyominoSlabPath(preRefs, cellOrigin, CELL_SIZE, GUTTER, 7),
+                anchorCenter: cellCenter(prePiece.x, prePiece.y),
+                centroid: { x: sumX / preRefs.length, y: sumY / preRefs.length },
+              };
+            }
+          }
+        }
+        animated.push({
+          key: grp.instanceId,
+          grp,
+          preFlipGrp,
+          shiftRole: entry.change.kind,
+          change: entry.change,
+        });
       } else {
         statics.push({ key: grp.instanceId, grp, shiftRole: "static" });
       }
@@ -1500,6 +1609,58 @@ export function PcbBoard(props: PcbBoardProps) {
     const touched = shiftTouchedCellKeys();
     if (touched.size === 0) return seamAnalysis().openIns;
     return seamAnalysis().openIns.filter((s) => !touched.has(s.cellKey));
+  });
+
+  /** Contextual intro orientation chips for L2 (`arc1-02-right-turn`) and L3 (`arc1-03-left-hand`). */
+  const introElbowCues = createMemo<IntroElbowCue[]>(() => {
+    if (props.side !== "player" || animNow() || props.isForecastScrub || props.ghostFootprint) return [];
+    const encId = props.encounterId;
+    if (encId !== "arc1-02-right-turn" && encId !== "arc1-03-left-hand") return [];
+    const seams = seamAnalysis();
+    const bounds = vb();
+    const out: IntroElbowCue[] = [];
+
+    for (const piece of displayBoard().pieces) {
+      if (piece.defId !== "elbow_pipe" || piece.locked) continue;
+      if (piece.cellStates.some((c) => c.frozenTurns > 0)) continue;
+      const def = props.pieceDefs[piece.defId];
+      if (!def) continue;
+      const k = cellKey(piece.x, piece.y);
+      const openOuts = seams.openOutDirsByCell.get(k);
+      const openIns = seams.openInDirsByCell.get(k);
+      const hasOpenPort = Boolean((openOuts && openOuts.size > 0) || (openIns && openIns.size > 0));
+      if (!hasOpenPort) continue;
+
+      if (encId === "arc1-03-left-hand") {
+        // Once mirrored (`flipped: true`), don't nudge the player to un-flip it.
+        if (piece.flipped) continue;
+        const nextPose = flipPose(piece.rotation, Boolean(piece.flipped));
+        if (isPoseEquivalent(def, piece.rotation, Boolean(piece.flipped), nextPose.rotation, nextPose.flipped)) {
+          continue;
+        }
+      }
+
+      const c = cellCenter(piece.x, piece.y);
+      const clickable = encId === "arc1-03-left-hand";
+      const label = clickable ? "F ⇄" : "Click ↻ / R";
+      const width = clickable ? 48 : 84;
+      const halfW = width / 2;
+      const cx = Math.min(Math.max(halfW + 6, c.x), bounds.width - halfW - 6);
+      const hasNorthOut = Boolean(openOuts?.has("N"));
+      const placeBelow = hasNorthOut || c.y - 58 < 16;
+      const rawY = placeBelow ? c.y + 58 : c.y - 58;
+      const cy = Math.min(Math.max(15, rawY), bounds.height - 15);
+      out.push({
+        key: `cue-${piece.instanceId}`,
+        instanceId: piece.instanceId,
+        label,
+        clickable,
+        x: cx,
+        y: cy,
+        width,
+      });
+    }
+    return out;
   });
 
   /** Computes intra-piece seams, external nozzles/cups, and resting orbs for ONE unified shift-animated piece. */
@@ -3574,9 +3735,15 @@ export function PcbBoard(props: PcbBoardProps) {
       <g>
         <For each={renderedPieces()} keyed={(entry) => entry.key}>
           {(entry) => {
-            const grp = () => entry().grp;
             const shiftRole = () => entry().shiftRole;
             const isShiftAnimated = () => shiftRole() !== "static";
+            const isShiftFlip = () => {
+              const ch = entry().change;
+              return shiftRole() === "rotate" && ch?.kind === "rotate" && Boolean(ch.fromFlipped) !== Boolean(ch.toFlipped);
+            };
+            const shiftRotEased = () => shiftRotationEase(clamp01((shiftProgress() - 0.05) / 0.83));
+            const flipSwapped = () => shiftRotEased() >= 0.5;
+            const grp = () => (isShiftFlip() && !flipSwapped() && entry().preFlipGrp ? entry().preFlipGrp! : entry().grp);
             const piecePoweredSet = () =>
               shiftRole() === "remove" ? preShiftEnemyPowered() : poweredCells();
             const isHovered = () => !isShiftAnimated() && props.hoveredInstanceId === grp().instanceId;
@@ -3601,11 +3768,22 @@ export function PcbBoard(props: PcbBoardProps) {
               return `${grp().centroid.x.toFixed(1)}px ${grp().centroid.y.toFixed(1)}px`;
             };
 
+            const shiftFlipResidualDelta = () => {
+              const ch = entry().change;
+              if (!isShiftFlip() || !ch || ch.kind !== "rotate") return 0;
+              const pureMirror = flipPose(ch.fromRotation, Boolean(ch.fromFlipped));
+              return shortestRotationDeltaDeg(pureMirror.rotation, ch.toRotation);
+            };
+
             const shiftAngleDeg = () => {
               const ch = entry().change;
               if (shiftRole() !== "rotate" || !ch || ch.kind !== "rotate") return 0;
-              const sp = shiftProgress();
-              const t = shiftRotationEase(clamp01((sp - 0.05) / 0.83));
+              const t = shiftRotEased();
+              if (isShiftFlip()) {
+                const residual = shiftFlipResidualDelta();
+                if (residual === 0) return 0;
+                return flipSwapped() ? residual * (t - 1) : residual * t;
+              }
               const deltaDeg = shortestRotationDeltaDeg(ch.fromRotation, ch.toRotation);
               return lerp(-deltaDeg, 0, t);
             };
@@ -3621,8 +3799,21 @@ export function PcbBoard(props: PcbBoardProps) {
               if (role === "static") return undefined;
               const sp = shiftProgress();
               if (role === "rotate") {
-                const ax = grp().anchorCenter.x;
-                const ay = grp().anchorCenter.y;
+                const ax = entry().grp.anchorCenter.x;
+                const ay = entry().grp.anchorCenter.y;
+                if (isShiftFlip()) {
+                  const eased = shiftRotEased();
+                  const scaleX = Math.max(0.06, Math.abs(Math.cos(Math.PI * eased)));
+                  const residual = shiftFlipResidualDelta();
+                  if (residual === 0) {
+                    return `translate(${ax.toFixed(1)}, ${ay.toFixed(1)}) scale(${scaleX.toFixed(4)}, 1) translate(${(-ax).toFixed(1)}, ${(-ay).toFixed(1)})`;
+                  }
+                  const rot = residual * eased;
+                  if (!flipSwapped()) {
+                    return `translate(${ax.toFixed(1)}, ${ay.toFixed(1)}) rotate(${rot.toFixed(2)}) scale(${scaleX.toFixed(4)}, 1) translate(${(-ax).toFixed(1)}, ${(-ay).toFixed(1)})`;
+                  }
+                  return `translate(${ax.toFixed(1)}, ${ay.toFixed(1)}) rotate(${rot.toFixed(2)}) scale(${scaleX.toFixed(4)}, 1) rotate(${(-residual).toFixed(2)}) translate(${(-ax).toFixed(1)}, ${(-ay).toFixed(1)})`;
+                }
                 const angle = shiftAngleDeg();
                 return `translate(${ax.toFixed(1)}, ${ay.toFixed(1)}) rotate(${angle.toFixed(2)}) translate(${(-ax).toFixed(1)}, ${(-ay).toFixed(1)})`;
               }
@@ -3759,6 +3950,27 @@ export function PcbBoard(props: PcbBoardProps) {
               return out;
             };
 
+            const lockedBolts = () => {
+              if (props.side !== "player" || !grp().piece.locked) return [];
+              const owned = new Set(grp().cells.map((c) => cellKey(c.x, c.y)));
+              const out: Array<{ key: string; x: number; y: number }> = [];
+              for (const ref of grp().cells) {
+                const o = cellOrigin(ref.x, ref.y);
+                const corners: Array<{ k: string; dx: number; dy: number; x: number; y: number }> = [
+                  { k: "tl", dx: -1, dy: -1, x: o.x + 5.5, y: o.y + 5.5 },
+                  { k: "tr", dx: 1, dy: -1, x: o.x + CELL_SIZE - 5.5, y: o.y + 5.5 },
+                  { k: "bl", dx: -1, dy: 1, x: o.x + 5.5, y: o.y + CELL_SIZE - 5.5 },
+                  { k: "br", dx: 1, dy: 1, x: o.x + CELL_SIZE - 5.5, y: o.y + CELL_SIZE - 5.5 },
+                ];
+                for (const cn of corners) {
+                  if (!owned.has(cellKey(ref.x + cn.dx, ref.y)) && !owned.has(cellKey(ref.x, ref.y + cn.dy))) {
+                    out.push({ key: `bolt-${ref.x},${ref.y}-${cn.k}`, x: cn.x, y: cn.y });
+                  }
+                }
+              }
+              return out;
+            };
+
             return (
               <Show when={groupOpacity() > 0.005}>
               <g
@@ -3793,7 +4005,7 @@ export function PcbBoard(props: PcbBoardProps) {
                   d={grp().slabPath}
                   fill={PALETTE.slab}
                   stroke={PALETTE.ink}
-                  stroke-width={isShiftAnimated() ? 1.9 : grp().highlighted || isHovered() ? 2.2 : 1.5}
+                  stroke-width={isShiftAnimated() ? 1.9 : grp().highlighted || (isHovered() && !grp().piece.locked) ? 2.2 : 1.5}
                   stroke-linejoin="round"
                 />
 
@@ -4502,6 +4714,27 @@ export function PcbBoard(props: PcbBoardProps) {
                           </g>
                         );
                       }}
+                    </For>
+                  </g>
+                </Show>
+
+                {/* Bolted-down corner hardware for locked player pieces (4 machined dark-steel hex anchors) */}
+                <Show when={lockedBolts().length > 0}>
+                  <g pointer-events="none">
+                    <For each={lockedBolts()} keyed={(b) => b.key}>
+                      {(bolt) => (
+                        <g transform={`translate(${bolt().x.toFixed(1)}, ${bolt().y.toFixed(1)})`}>
+                          <circle cx={0} cy={0} r={3.25} fill="rgba(29, 28, 26, 0.1)" />
+                          <polygon
+                            points="0,-2.6 2.25,-1.3 2.25,1.3 0,2.6 -2.25,1.3 -2.25,-1.3"
+                            fill="#3B4047"
+                            stroke={PALETTE.ink}
+                            stroke-width={0.6}
+                            stroke-linejoin="round"
+                          />
+                          <circle cx={-0.65} cy={-0.65} r={0.8} fill="#D4DAE2" opacity={0.85} />
+                        </g>
+                      )}
                     </For>
                   </g>
                 </Show>
@@ -7938,119 +8171,220 @@ export function PcbBoard(props: PcbBoardProps) {
         </g>
       </Show>
 
-      {/* Shift FX: Subtle Curved Rotation Arc (`rotate`) & Crisp Mechanical Settle Halo (`place`/`upgrade`) */}
+      {/* Shift FX: Warm Amber/Violet "Rival rewired!" Highlight Ring, Flip Arrows, Rotation Arc & Settle Halo */}
       <Show when={shiftFxItems().length > 0}>
         <g pointer-events="none">
           <For each={shiftFxItems()} keyed={(fx) => fx.id}>
             {(fx) => {
+              const labelX = () => Math.min(Math.max(58, fx().x), vb().width - 58);
+              const labelY = () => (fx().y - 60 < 16 ? Math.min(vb().height - 15, fx().y + 60) : fx().y - 60);
               return (
-                <Switch>
-                  {/* Pure Tile Rotation: sleek curved directional rotation arc + crisp arrowhead (ZERO red replacement flash!) */}
-                  <Match when={fx().kind === "rotate"}>
-                    {(() => {
-                      const arcR = 72;
-                      const startDeg = () => fx().arcStartDeg ?? 180;
-                      const endDeg = () => fx().arcEndDeg ?? 90;
-                      const ccw = () => Boolean(fx().arcCcw);
-                      const headDeg = () => {
-                        const cur = fx().arcCurrentDeg ?? endDeg();
-                        const s = startDeg();
-                        // Ensure a crisp minimum 16° visible arc span even near start of turn
-                        if (Math.abs(cur - s) < 16) return s + (ccw() ? -16 : 16);
-                        return cur;
-                      };
-                      const guidePath = () => buildCircularArcPath(fx().x, fx().y, arcR, startDeg(), endDeg(), ccw());
-                      const activePath = () => buildCircularArcPath(fx().x, fx().y, arcR, startDeg(), headDeg(), ccw());
-                      const headPos = () => {
-                        const rad = (headDeg() * Math.PI) / 180;
-                        return {
-                          x: fx().x + arcR * Math.cos(rad),
-                          y: fx().y + arcR * Math.sin(rad),
-                          tangentDeg: headDeg() + (ccw() ? -90 : 90),
+                <g>
+                  {/* Warm amber + violet pulsing rewire highlight ring around any shifted/flipped/replaced rival slab */}
+                  <Show when={fx().rewireOp > 0.01 && fx().slabPath}>
+                    <g opacity={fx().rewireOp}>
+                      <path
+                        d={fx().slabPath!}
+                        fill="none"
+                        stroke="#F59E0B"
+                        stroke-width={lerp(5.2, 8.8, fx().pulse)}
+                        stroke-linejoin="round"
+                        opacity={lerp(0.32, 0.56, fx().pulse)}
+                      />
+                      <path
+                        d={fx().slabPath!}
+                        fill="none"
+                        stroke={PALETTE.slow}
+                        stroke-width={2.6}
+                        stroke-linejoin="round"
+                        opacity={0.92}
+                      />
+                    </g>
+                  </Show>
+
+                  <Switch>
+                    {/* Tile Rotation & Horizontal Mirror-Flip Cues */}
+                    <Match when={fx().kind === "rotate"}>
+                      {(() => {
+                        const arcR = 72;
+                        const startDeg = () => fx().arcStartDeg ?? 180;
+                        const endDeg = () => fx().arcEndDeg ?? 90;
+                        const ccw = () => Boolean(fx().arcCcw);
+                        const headDeg = () => {
+                          const cur = fx().arcCurrentDeg ?? endDeg();
+                          const s = startDeg();
+                          // Ensure a crisp minimum 16° visible arc span even near start of turn
+                          if (Math.abs(cur - s) < 16) return s + (ccw() ? -16 : 16);
+                          return cur;
                         };
-                      };
-                      return (
-                        <Show when={fx().fadeOp > 0.01}>
-                          <g opacity={fx().fadeOp}>
-                            {/* Subtle dashed full-sweep guide arc */}
+                        const guidePath = () => buildCircularArcPath(fx().x, fx().y, arcR, startDeg(), endDeg(), ccw());
+                        const activePath = () => buildCircularArcPath(fx().x, fx().y, arcR, startDeg(), headDeg(), ccw());
+                        const headPos = () => {
+                          const rad = (headDeg() * Math.PI) / 180;
+                          return {
+                            x: fx().x + arcR * Math.cos(rad),
+                            y: fx().y + arcR * Math.sin(rad),
+                            tangentDeg: headDeg() + (ccw() ? -90 : 90),
+                          };
+                        };
+                        return (
+                          <Show when={fx().fadeOp > 0.01}>
+                            <g opacity={fx().fadeOp}>
+                              {/* Pure / combined rotation sweep arc (only when rotation actually changed) */}
+                              <Show when={fx().hasRotation}>
+                                {/* Subtle dashed full-sweep guide arc */}
+                                <path
+                                  d={guidePath()}
+                                  fill="none"
+                                  stroke={PALETTE.ink2}
+                                  stroke-width={1.6}
+                                  stroke-dasharray="4 3.5"
+                                  stroke-linecap="round"
+                                  opacity={0.42}
+                                />
+                                {/* Crisp bone-white halo beneath directional sweep arc */}
+                                <path
+                                  d={activePath()}
+                                  fill="none"
+                                  stroke={PALETTE.slab}
+                                  stroke-width={5.4}
+                                  stroke-linecap="round"
+                                  opacity={0.85}
+                                />
+                                {/* Bold Braun ink directional rotation arc */}
+                                <path
+                                  d={activePath()}
+                                  fill="none"
+                                  stroke={PALETTE.ink}
+                                  stroke-width={2.6}
+                                  stroke-linecap="round"
+                                />
+                                {/* Razor-sharp directional arrowhead tangent to leading end of turn */}
+                                <polygon
+                                  points="-5.5,-4.4 6,0 -5.5,4.4 -2.8,0"
+                                  fill={PALETTE.ink}
+                                  stroke={PALETTE.slab}
+                                  stroke-width={1.1}
+                                  stroke-linejoin="round"
+                                  transform={`translate(${headPos().x.toFixed(1)}, ${headPos().y.toFixed(1)}) rotate(${headPos().tangentDeg.toFixed(1)})`}
+                                />
+                              </Show>
+
+                              {/* Crisp horizontal mirror-flip cue (`⇄`) when rival flips a tile */}
+                              <Show when={fx().isFlip}>
+                                <g transform={`translate(${fx().x.toFixed(1)}, ${fx().y.toFixed(1)})`}>
+                                  <line
+                                    x1={-22}
+                                    y1={0}
+                                    x2={22}
+                                    y2={0}
+                                    stroke={PALETTE.slab}
+                                    stroke-width={5.4}
+                                    stroke-linecap="round"
+                                    opacity={0.88}
+                                  />
+                                  <line
+                                    x1={-22}
+                                    y1={0}
+                                    x2={22}
+                                    y2={0}
+                                    stroke={PALETTE.slow}
+                                    stroke-width={2.6}
+                                    stroke-linecap="round"
+                                  />
+                                  <polygon
+                                    points="-28,0 -18,-5.2 -20.5,0 -18,5.2"
+                                    fill={PALETTE.slow}
+                                    stroke={PALETTE.slab}
+                                    stroke-width={1.1}
+                                    stroke-linejoin="round"
+                                  />
+                                  <polygon
+                                    points="28,0 18,-5.2 20.5,0 18,5.2"
+                                    fill={PALETTE.slow}
+                                    stroke={PALETTE.slab}
+                                    stroke-width={1.1}
+                                    stroke-linejoin="round"
+                                  />
+                                </g>
+                              </Show>
+                            </g>
+                          </Show>
+                        );
+                      })()}
+                    </Match>
+
+                    {/* Newly Placed / Upgraded Module: crisp subtle mechanical settle halo tracing its exact slab */}
+                    <Match when={fx().kind === "place" || fx().kind === "upgrade"}>
+                      {(() => {
+                        const s = () => lerp(1.0, 1.045, easeOutCubic(fx().ringT));
+                        const sw = () => lerp(4.2, 1.2, easeOutCubic(fx().ringT));
+                        return (
+                          <Show when={fx().fadeOp > 0.01 && fx().slabPath}>
                             <path
-                              d={guidePath()}
-                              fill="none"
-                              stroke={PALETTE.ink2}
-                              stroke-width={1.6}
-                              stroke-dasharray="4 3.5"
-                              stroke-linecap="round"
-                              opacity={0.42}
-                            />
-                            {/* Crisp bone-white halo beneath directional sweep arc */}
-                            <path
-                              d={activePath()}
-                              fill="none"
-                              stroke={PALETTE.slab}
-                              stroke-width={5.4}
-                              stroke-linecap="round"
-                              opacity={0.85}
-                            />
-                            {/* Bold Braun ink directional rotation arc */}
-                            <path
-                              d={activePath()}
+                              d={fx().slabPath!}
                               fill="none"
                               stroke={PALETTE.ink}
-                              stroke-width={2.6}
-                              stroke-linecap="round"
-                            />
-                            {/* Razor-sharp directional arrowhead tangent to leading end of turn */}
-                            <polygon
-                              points="-5.5,-4.4 6,0 -5.5,4.4 -2.8,0"
-                              fill={PALETTE.ink}
-                              stroke={PALETTE.slab}
-                              stroke-width={1.1}
+                              stroke-width={sw()}
                               stroke-linejoin="round"
-                              transform={`translate(${headPos().x.toFixed(1)}, ${headPos().y.toFixed(1)}) rotate(${headPos().tangentDeg.toFixed(1)})`}
+                              opacity={fx().fadeOp}
+                              transform={`translate(${fx().x.toFixed(1)}, ${fx().y.toFixed(1)}) scale(${s().toFixed(4)}) translate(${(-fx().x).toFixed(1)}, ${(-fx().y).toFixed(1)})`}
                             />
-                          </g>
-                        </Show>
-                      );
-                    })()}
-                  </Match>
+                          </Show>
+                        );
+                      })()}
+                    </Match>
 
-                  {/* Newly Placed / Upgraded Module: crisp subtle mechanical settle halo tracing its exact slab */}
-                  <Match when={fx().kind === "place" || fx().kind === "upgrade"}>
-                    {(() => {
-                      const s = () => lerp(1.0, 1.045, easeOutCubic(fx().ringT));
-                      const sw = () => lerp(4.2, 1.2, easeOutCubic(fx().ringT));
-                      return (
-                        <Show when={fx().fadeOp > 0.01 && fx().slabPath}>
-                          <path
-                            d={fx().slabPath!}
-                            fill="none"
-                            stroke={PALETTE.ink}
-                            stroke-width={sw()}
-                            stroke-linejoin="round"
-                            opacity={fx().fadeOp}
-                            transform={`translate(${fx().x.toFixed(1)}, ${fx().y.toFixed(1)}) scale(${s().toFixed(4)}) translate(${(-fx().x).toFixed(1)}, ${(-fx().y).toFixed(1)})`}
-                          />
-                        </Show>
-                      );
-                    })()}
-                  </Match>
+                    {/* Standalone removal: quiet fading ring */}
+                    <Match when={fx().kind === "remove"}>
+                      <Show when={fx().fadeOp > 0.01}>
+                        <circle
+                          cx={fx().x}
+                          cy={fx().y}
+                          r={lerp(24, 52, easeOutCubic(fx().ringT))}
+                          fill="none"
+                          stroke={PALETTE.ink2}
+                          stroke-width={2}
+                          stroke-dasharray="5 4"
+                          opacity={fx().fadeOp}
+                        />
+                      </Show>
+                    </Match>
+                  </Switch>
 
-                  {/* Standalone removal: quiet fading ring */}
-                  <Match when={fx().kind === "remove"}>
-                    <Show when={fx().fadeOp > 0.01}>
-                      <circle
-                        cx={fx().x}
-                        cy={fx().y}
-                        r={lerp(24, 52, easeOutCubic(fx().ringT))}
-                        fill="none"
-                        stroke={PALETTE.ink2}
-                        stroke-width={2}
-                        stroke-dasharray="5 4"
-                        opacity={fx().fadeOp}
+                  {/* Crisp "Rival rewired!" pill badge so players immediately catch the rival's edit */}
+                  <Show when={fx().showLabel && fx().rewireOp > 0.02}>
+                    <g
+                      transform={`translate(${labelX().toFixed(1)}, ${labelY().toFixed(1)})`}
+                      opacity={fx().rewireOp}
+                    >
+                      <rect
+                        x={-54}
+                        y={-10}
+                        width={108}
+                        height={20}
+                        rx={4}
+                        fill="#2A1F3D"
+                        stroke="#F59E0B"
+                        stroke-width={1.4}
                       />
-                    </Show>
-                  </Match>
-                </Switch>
+                      <circle cx={-43} cy={0} r={2.6} fill="#F59E0B" />
+                      <text
+                        x={5}
+                        y={0.6}
+                        text-anchor="middle"
+                        dominant-baseline="central"
+                        fill={PALETTE.slab}
+                        font-family="var(--font-mono)"
+                        font-size="9.5"
+                        font-weight={700}
+                        letter-spacing="0.02em"
+                      >
+                        Rival rewired!
+                      </text>
+                    </g>
+                  </Show>
+                </g>
               );
             }}
           </For>
@@ -8805,6 +9139,11 @@ export function PcbBoard(props: PcbBoardProps) {
               const ref = cellMap().get(cellKey(cell().x, cell().y));
               return Boolean(ref && !ref.piece.locked);
             };
+            const isLockedPiece = () => {
+              if (props.side !== "player" || props.ghostFootprint || props.isForecastScrub) return false;
+              const ref = cellMap().get(cellKey(cell().x, cell().y));
+              return Boolean(ref && ref.piece.locked);
+            };
             const isBlocked = () => blockedSet().has(cellKey(cell().x, cell().y));
             return (
               <rect
@@ -8812,6 +9151,7 @@ export function PcbBoard(props: PcbBoardProps) {
                   "pcb-hit-cell",
                   {
                     "pcb-hit-cell--grab": hasDraggablePiece(),
+                    "pcb-hit-cell--locked": isLockedPiece(),
                     "pcb-hit-cell--blocked": isBlocked(),
                   },
                 ]}
@@ -8831,6 +9171,69 @@ export function PcbBoard(props: PcbBoardProps) {
           }}
         </For>
       </g>
+
+      {/* =====================================================================
+          LAYER 9: Contextual Intro Orientation Key-Chips (L2 Rotate / L3 Flip)
+         ===================================================================== */}
+      <Show when={introElbowCues().length > 0}>
+        <g>
+          <For each={introElbowCues()} keyed={(cue) => cue.key}>
+            {(cue) => (
+              <g
+                class={["pcb-cue-chip", { "pcb-cue-chip--interactive": cue().clickable }]}
+                transform={`translate(${cue().x.toFixed(1)}, ${cue().y.toFixed(1)})`}
+                pointer-events={cue().clickable ? "auto" : "none"}
+                role={cue().clickable ? "button" : undefined}
+                tabindex={cue().clickable ? 0 : undefined}
+                aria-label={cue().clickable ? "Flip elbow pipe (F)" : undefined}
+                onPointerDown={(e) => {
+                  if (!cue().clickable) return;
+                  e.stopPropagation();
+                  e.preventDefault();
+                  props.onFlipPiece?.(cue().instanceId);
+                }}
+                onClick={(e) => {
+                  if (cue().clickable) e.stopPropagation();
+                }}
+                onKeyDown={(e) => {
+                  if (!cue().clickable) return;
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    props.onFlipPiece?.(cue().instanceId);
+                  }
+                }}
+              >
+                <rect
+                  class="pcb-cue-chip-shadow"
+                  x={-cue().width / 2}
+                  y={-9}
+                  width={cue().width}
+                  height={21}
+                  rx={4}
+                />
+                <rect
+                  class="pcb-cue-chip-bg"
+                  x={-cue().width / 2}
+                  y={-11}
+                  width={cue().width}
+                  height={21}
+                  rx={4}
+                />
+                <text
+                  class="pcb-cue-chip-text"
+                  x={0}
+                  y={0}
+                  text-anchor="middle"
+                  dominant-baseline="central"
+                >
+                  {cue().label}
+                </text>
+              </g>
+            )}
+          </For>
+        </g>
+      </Show>
     </svg>
   );
 }

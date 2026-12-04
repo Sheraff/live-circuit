@@ -559,7 +559,14 @@ export function scriptedChangeText(
       .filter((a) => a.kind === "place")
       .sort((a, b) => kindRank(pieceKind(a.defId, pieceDefs) ?? "spacer") - kindRank(pieceKind(b.defId, pieceDefs) ?? "spacer"));
     if (rotate) {
+      const isFlip = Boolean(rotate.fromFlipped) !== Boolean(rotate.toFlipped);
       const target = board ? aimTarget(rotate, board, pieceDefs) : null;
+      if (isFlip) {
+        if (target) {
+          return `Rival ${past ? "flipped" : "flips"} ${pieceNoun(rotate.defId, pieceDefs)} → ${target.noun} ${columnLabel(target.column)}`;
+        }
+        return `Rival ${past ? "flipped" : "flips"} ${pieceNoun(rotate.defId, pieceDefs)}`;
+      }
       if (target) return `Rival ${past ? "aimed" : "aims"} ${target.noun} ${columnLabel(target.column)}`;
       return `Rival ${past ? "turned" : "turns"} ${pieceNoun(rotate.defId, pieceDefs)}`;
     }
@@ -586,8 +593,10 @@ export function scriptedChangeIcon(
       .filter((a) => a.kind === "place")
       .sort((a, b) => kindRank(pieceKind(a.defId, pieceDefs) ?? "spacer") - kindRank(pieceKind(b.defId, pieceDefs) ?? "spacer"));
     if (rotate) {
+      const isFlip = Boolean(rotate.fromFlipped) !== Boolean(rotate.toFlipped);
+      const glyph = isFlip ? "⇄" : "↻";
       const target = board ? aimTarget(rotate, board, pieceDefs) : null;
-      return `↻ ${target ? columnLabel(target.column) : pieceIcon(rotate.defId, pieceDefs)}`;
+      return `${glyph} ${target ? columnLabel(target.column) : pieceIcon(rotate.defId, pieceDefs)}`;
     }
     if (placed.length > 0) return `+ ${pieceIcon(placed[0].defId, pieceDefs)}`;
     return `− ${pieceIcon(actions[0].defId, pieceDefs)}`;

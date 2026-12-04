@@ -1,0 +1,119 @@
+import type { EncounterDefinition } from "../../../engine/types";
+
+/**
+ * ARC 1 · LEVEL 8 — THE SWITCHYARD ★ (Mid-Arc Open Milestone, M 5×5, 16–24 ticks).
+ *
+ * Aha: "I can design my own machine — timing, defense, switching and boosting together — and adapt
+ * when the rival shifts gears."
+ *
+ * First open level: one unlocked, primed Pulse Core, an empty 5×5 yard (one central pylon) and a
+ * curated 9-card Bin. 4 mana per turn, and the rival does nothing that hurts for two ticks.
+ *
+ * Player board (flows North, y=0 = front row):
+ *
+ *        x=0   x=1   x=2   x=3   x=4
+ *   y=0    .     .     .     .     .
+ *   y=1    .     .     .     .     .
+ *   y=2    .     .     ##    .     .      ## = pylon (blocked)
+ *   y=3    .     .     .     .     .
+ *   y=4    .    PLS    .     .     .      PLS = Pulse Core (UNLOCKED, primed 2-orb: fires on tick 1)
+ *
+ * Bin (9 cards): Heavy Core, Corner Core, Shield Switch, Boost Cannon (the four new arrivals) plus
+ * Booster Coil, Rail Cannon, Aegis Clamp, Elbow Pipe, Straight Pipe.
+ *
+ * Rival — *The Switchyard* (flows South, y=4 = front row), all real `rivalTwin` hardware:
+ *
+ *        x=0   x=1   x=2   x=3   x=4
+ *   y=0    .     .     .     .    EMT      Guard (odd):  EMT → conduit → BAR  → 2 shield on ticks 3, 5, 7…
+ *   y=1    .     .     .     .     ║
+ *   y=2    .    HVY    .     .    BAR
+ *   y=3   DMG◀─ SW ─▶ 2×    spc   EMT      Guard (even): EMT → BAR → 2 shield on ticks 2, 4, 6…
+ *   y=4    .    DMG◀─ ◀┘     .    BAR      (together: a 2-point guard on EVERY tick)
+ *
+ *   HVY = enemy_heavy_emitter (3 every 3 ticks)   SW = enemy_elbow "the switch" (in N)
+ *   2× ◀┘ spc = enemy_overclock_arm (rot 0): 2× multiplier (in N/W) → elbow (out W), armor spacer East
+ *
+ * Phase 1 (ticks 1–10): the switch points West — the heavy line hits for 3 on ticks 3 and 6 (≡ 0 mod 3)
+ * behind a guard that eats 2 of every tick's damage. Plain 2-orbs do nothing; boosted or stacked hits
+ * (two cannons landing on the same tick share ONE guard) get through.
+ *
+ * THE SHIFT (turn 9, previewed at Spine `+3` from turn 6): the Switchyard FLIPS its loaded switch
+ * (`S → W ↔ S → E`) and the heavy line now runs through its real 3-cell Overclock Arm: 3 → 6, two
+ * tiles longer — the beat moves from ≡ 0 to ≡ 2 (mod 3): **6 damage on ticks 11, 14, 17, 20…**
+ * An unshielded machine dies on tick 14 (3 + 3 + 6 + 6 = 18 HP).
+ *
+ * Verified winning lines (see the test file), against 44 rival HP:
+ *   A · Static "twin-rail + aegis" (wins tick 17, 3 HP, zero edits once built):
+ *       Pulse → Booster Coil → Boost Cannon (6s on odd ticks), Corner Core → Rail Cannon synced onto the
+ *       same odd ticks (6 + 2 vs ONE 2-guard), Heavy Core → Aegis Clamp placed on turn 5 so its 3-shield
+ *       lands on every Overclock beat (8, 11, 14…).
+ *   A′ · Static "heavy aegis" (wins tick 24, 7 HP): Pulse → Boost Cannon and Corner Core → Rail Cannon
+ *       stacked on even ticks; Heavy Core → Booster Coil → Aegis Clamp = a 5-shield on every 6-hit.
+ *   C · Adaptive "race, then brace" (wins tick 17, 3 HP, ONE clutch turn): build the pure twin-cannon
+ *       race, then — once the Spine shows the shift — drop Heavy Core → Aegis Clamp on turn 8 so its
+ *       first orb shields the tick-11 6-hit (and every beat after). Off-beat drops (turns 6, 7, 9, 10) die.
+ * Losing lines: passive, naive Pulse → Rail Cannon, single Boost Cannon drop, every no-shield race
+ * (the twin-cannon race and a single Rail Cannon shuttled between two feeds both die on tick 14),
+ * the single-lane "own switchyard" elbow flip (its rail cannon idles after the flip: too little damage),
+ * toggling one elbow every turn.
+ */
+export const THE_SWITCHYARD: EncounterDefinition = {
+  id: "arc1-08-the-switchyard",
+  name: "The Switchyard",
+  subtitle: "Build your own machine",
+  difficulty: 3,
+  arcId: "arc-1",
+  levelIndex: 8,
+  levelKind: "mid",
+  description:
+    "An open yard, a full Bin and 4 mana a turn: build your own machine. The Switchyard's guard shields 2 on every tick, so stack or boost your hits. Watch the Time Spine: it will flip its switch and route its heavy line through an Overclock Arm — 6 damage every 3 ticks. Have a shield on that beat — build it in early, or drop one in the moment the Spine shows the flip. Pure offense dies to it.",
+  boardWidth: 5,
+  boardHeight: 5,
+  playerMaxHp: 18,
+  enemyMaxHp: 44,
+  playerMaxMana: 4,
+  playerBlockedCells: [{ x: 2, y: 2 }],
+  playerStarterPieces: [
+    {
+      instanceId: "l08-seed-core",
+      defId: "pulse_core",
+      x: 1,
+      y: 4,
+      rotation: 0,
+      initialOrbs: [{ cellIndex: 0, value: 2 }],
+    },
+  ],
+  playerTrayDefIds: [
+    "heavy_core",
+    "core_elbow",
+    "t_regulator",
+    "boost_cannon",
+    "booster_coil",
+    "rail_cannon",
+    "aegis_clamp",
+    "elbow_pipe",
+    "straight_pipe",
+  ],
+  enemyInitialPieces: [
+    // The heavy line and its switch.
+    { instanceId: "l08-sy-heavy", defId: "enemy_heavy_emitter", x: 1, y: 2, rotation: 0 },
+    { instanceId: "l08-sy-switch", defId: "enemy_elbow", x: 1, y: 3, rotation: 0 },
+    { instanceId: "l08-sy-gun", defId: "enemy_cannon", x: 0, y: 3, rotation: 1 },
+    // The Overclock track: 2× multiplier (2,3) fed from the switch, elbow (2,4) out West, spacer (3,3).
+    { instanceId: "l08-sy-overclock", defId: "enemy_overclock_arm", x: 2, y: 3, rotation: 0 },
+    { instanceId: "l08-sy-overclock-gun", defId: "enemy_cannon", x: 1, y: 4, rotation: 1 },
+    // The tick-tock guard: odd ticks (one conduit) + even ticks (direct).
+    { instanceId: "l08-sy-guard-odd-core", defId: "enemy_emitter", x: 4, y: 0, rotation: 0 },
+    { instanceId: "l08-sy-guard-odd-pipe", defId: "enemy_conduit", x: 4, y: 1, rotation: 0 },
+    { instanceId: "l08-sy-guard-odd", defId: "enemy_barrier", x: 4, y: 2, rotation: 0 },
+    { instanceId: "l08-sy-guard-even-core", defId: "enemy_emitter", x: 4, y: 3, rotation: 0 },
+    { instanceId: "l08-sy-guard-even", defId: "enemy_barrier", x: 4, y: 4, rotation: 0 },
+  ],
+  scriptedEvents: [
+    {
+      turn: 9,
+      announcement: "The Switchyard flips its switch ⇄ — the heavy line runs through the Overclock Arm (2×)!",
+      action: { type: "rotate_piece", instanceId: "l08-sy-switch", rotation: 0, flipped: true },
+    },
+  ],
+};

@@ -898,6 +898,30 @@ describe("flipPiece", () => {
     expect(canFlipPiece({ ...base, outcome: "victory" }, DEFS, "elbow")).toEqual({ ok: false, reason: "Combat is over" });
   });
 
+  it("a locked chiral piece refuses flipPiece without spending mana or touching the board", () => {
+    const base = setup();
+    const locked: CombatState = {
+      ...base,
+      player: {
+        ...base.player,
+        board: {
+          ...base.player.board,
+          pieces: base.player.board.pieces.map((p) => (p.instanceId === "elbow" ? { ...p, locked: true } : p)),
+        },
+      },
+    };
+    // The unlocked elbow is chiral and flippable: the refusal is purely the lock.
+    expect(canFlipPiece(base, DEFS, "elbow").ok).toBe(true);
+    expect(canFlipPiece(locked, DEFS, "elbow")).toEqual({ ok: false, reason: "Piece is locked" });
+    const attempt = flipPiece(locked, DEFS, "elbow");
+    expect(attempt.ok).toBe(false);
+    expect(attempt.state).toBe(locked);
+    expect(attempt.state.player.mana).toBe(locked.player.mana);
+    const elbow = attempt.state.player.board.pieces.find((p) => p.instanceId === "elbow")!;
+    expect(Boolean(elbow.flipped)).toBe(false);
+    expect(attempt.state.actionHistory).toHaveLength(locked.actionHistory.length);
+  });
+
   it("flips are undoable like any other action", () => {
     const s0 = setup();
     const s1 = ok(flipPiece(s0, DEFS, "elbow"));

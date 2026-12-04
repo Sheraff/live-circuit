@@ -32,7 +32,7 @@ export type TileKind =
   | "spacer"
   /** Switchgate: 1 input, 2 outputs, alternates between them on every orb it emits. */
   | "alternator"
-  /** Splits an orb `v >= 2` into `ceil(v/2)` (primary) + `floor(v/2)` (secondary) on emit. */
+  /** Symmetric round-up split on emit: `ceil(v/2)` out BOTH outputs (`3 → 2/2`, `1 → 1/1`). */
   | "splitter"
   /** Two independent orthogonal conduits on one cell (lane A & lane B never clash). */
   | "crossover"
@@ -108,7 +108,7 @@ export interface AlternatorConfig {
 }
 
 export interface SplitterConfig {
-  /** `[primary, secondary]`: primary receives `ceil(v/2)` (or the whole `1`), secondary `floor(v/2)`. */
+  /** The two output directions; both receive an identical `ceil(v/2)` orb (order is cosmetic). */
   outputs: DirectionPair;
 }
 
@@ -330,6 +330,14 @@ export interface EncounterDefinition {
   isSandbox?: boolean;
   /** Both fighters are immortal (see {@link FighterState.infiniteHp}): combat never ends. Defaults to `false`. */
   infiniteHp?: boolean;
+  /** Campaign arc this encounter belongs to (e.g. `"arc-1"`). Absent for non-campaign encounters. */
+  arcId?: string;
+  /** 1-based position of this encounter within its arc (e.g. `1..10`). */
+  levelIndex?: number;
+  /** Role of this encounter in its arc's pacing. */
+  levelKind?: "intro" | "mid" | "boss";
+  /** Legacy prototype encounter, grouped under Sandbox / Lab rather than the campaign. Defaults to `false`. */
+  isLegacyTest?: boolean;
   description: string;
   boardWidth: number;
   boardHeight: number;

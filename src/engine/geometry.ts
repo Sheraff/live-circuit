@@ -293,7 +293,7 @@ export function getAlternatorOutputs(cell: PieceCellDef): DirectionPair {
   return cell.alternator?.outputs ?? pairFromPorts(cell);
 }
 
-/** Local-frame `[primary, secondary]` outputs of a splitter cell. */
+/** Local-frame output pair of a splitter cell (both outputs receive the same `⌈v/2⌉` orb). */
 export function getSplitterOutputs(cell: PieceCellDef): DirectionPair {
   return cell.splitter?.outputs ?? pairFromPorts(cell);
 }
@@ -318,10 +318,14 @@ export function crossoverLaneForEntry(
   return null;
 }
 
-/** Splitter arithmetic: `v >= 2` → `[ceil(v/2), floor(v/2)]`; otherwise `[v, 0]` (no secondary orb). */
+/**
+ * Symmetric round-up splitter arithmetic: both outputs receive `⌈v/2⌉`
+ * (`1 → 1/1`, `2 → 1/1`, `3 → 2/2`, `4 → 2/2`); `v <= 0` → `[0, 0]`.
+ */
 export function splitValue(value: number): [number, number] {
-  if (value < 2) return [value, 0];
-  return [Math.ceil(value / 2), Math.floor(value / 2)];
+  if (value <= 0) return [0, 0];
+  const half = Math.ceil(value / 2);
+  return [half, half];
 }
 
 /** Freeze duration a slow sink applies for an orb of `value`. */
@@ -399,13 +403,23 @@ function withEffectiveRouting(cell: PieceCellDef): PieceCellDef {
 }
 
 function poseCellKeys(def: PieceDefinition, rotation: Rotation, flipped: boolean): string[] {
-  return def.cells.map((c) => JSON.stringify(transformCellDef(withEffectiveRouting(c), rotation, flipped))).sort();
+  return def.cells
+    .map((c) => {
+      const cell = transformCellDef(withEffectiveRouting(c), rotation, flipped);
+      // Both splitter outputs carry identical orbs, so their order is physically meaningless.
+      if (cell.splitter) {
+        const [a, b] = cell.splitter.outputs;
+        cell.splitter = { outputs: a <= b ? [a, b] : [b, a] };
+      }
+      return JSON.stringify(cell);
+    })
+    .sort();
 }
 
 /**
  * Whether two poses of `def` are physically indistinguishable: the same world-frame cell offsets,
- * kinds, ports and router configs (alternator / splitter output order, skimmer dirs, crossover
- * lanes). Cells are compared as a set, so mirror-symmetric multi-tile pieces (e.g. a Resonator,
+ * kinds, ports and router configs (alternator output order, splitter output set — unordered,
+ * since both outputs carry identical orbs — skimmer dirs, crossover lanes). Cells are compared as a set, so mirror-symmetric multi-tile pieces (e.g. a Resonator,
  * whose identical wings swap) count as equivalent.
  */
 export function isPoseEquivalent(

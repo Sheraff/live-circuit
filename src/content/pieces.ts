@@ -152,7 +152,7 @@ const splitterWedge: PieceDefinition = {
   name: "Splitter",
   shortLabel: "SPL",
   description:
-    "Splitter (in S). Divides an orb of value v ≥ 2 into ⌈v/2⌉ out West and ⌊v/2⌋ out East on the same tick. A 1-orb exits West whole.",
+    "Splitter (in S). Symmetric round-up split: every orb of value v sends ⌈v/2⌉ out BOTH West and East on the same tick (4 → 2 & 2, 3 → 2 & 2, 1 → 1 & 1).",
   cost: 2,
   owner: "player",
   cells: [
@@ -237,7 +237,7 @@ const twinBus: PieceDefinition = {
       dy: 0,
       kind: "producer",
       ports: ports({ N: "output" }),
-      producer: { cadence: 3, value: 2 },
+      producer: { cadence: 3, value: 2, initialCountdown: 3 },
     },
     { dx: 1, dy: 0, kind: "shield_sink", ports: ports({ S: "input" }) },
   ],
@@ -294,7 +294,7 @@ const splitGuard: PieceDefinition = {
   name: "Split Guard",
   shortLabel: "S-GRD",
   description:
-    "2-tile bar: a Splitter (in S) sends ⌈v/2⌉ on North and ⌊v/2⌋ East into a welded Aegis Clamp. Every orb ≥ 2 shields you AND keeps moving.",
+    "2-tile bar: a Splitter (in S) sends ⌈v/2⌉ out BOTH North and East (into a welded Aegis Clamp) — 4 → 2 & 2, 3 → 2 & 2, 1 → 1 & 1. Every orb shields you AND keeps moving.",
   cost: 3,
   owner: "player",
   cells: [
@@ -654,7 +654,7 @@ const enemyAlternator = rivalTwin(
   "enemy_alternator",
   "Rival switchgate (in N): alternates every orb between South and West.",
 );
-const enemySplitter = rivalTwin(splitterWedge, "enemy_splitter", "Rival splitter (in N): ⌈v/2⌉ out East, ⌊v/2⌋ out West.");
+const enemySplitter = rivalTwin(splitterWedge, "enemy_splitter", "Rival splitter (in N): symmetric round-up split, ⌈v/2⌉ out BOTH East and West (4 → 2 & 2, 3 → 2 & 2, 1 → 1 & 1).");
 const enemyAdder = rivalTwin(boosterCoil, "enemy_adder", "Rival adder (N → S): +2 to every orb.");
 const enemyCrossover = rivalTwin(
   crossoverBridge,
@@ -711,7 +711,7 @@ const enemyBoostCannon = rivalTwin(
 const enemySplitGuard = rivalTwin(
   splitGuard,
   "enemy_split_guard",
-  "Rival 2-tile bar: a Splitter (in N) sends ⌈v/2⌉ on South and ⌊v/2⌋ West into a welded Aegis Clamp.",
+  "Rival 2-tile bar: a Splitter (in N) sends ⌈v/2⌉ out BOTH South and West (into a welded Aegis Clamp) — 4 → 2 & 2, 3 → 2 & 2, 1 → 1 & 1.",
 );
 
 const enemyShieldSwitch = rivalTwin(

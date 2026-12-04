@@ -1,7 +1,14 @@
-import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { createMemo, createSignal, onSettled, Show } from "solid-js";
 import { soundEngine } from "./audio/soundEngine";
 import type { AudioEventLike } from "./audio/soundEngine";
-import { CAMPAIGN_ENCOUNTERS, ENCOUNTERS, PIECE_DEFS } from "./content";
+import {
+  ARC1_ENCOUNTERS,
+  CAMPAIGN_ARCS,
+  ENCOUNTERS_BY_ID,
+  LEGACY_TEST_ENCOUNTERS,
+  PIECE_DEFS,
+  WORKBENCH,
+} from "./content";
 import {
   addRotation,
   canMovePiece,
@@ -24,7 +31,19 @@ import {
   stepTick,
   undoAction,
 } from "./engine";
-import type { BoardState, CombatState, Rotation, ScriptedChange, Side, TickDelta, TickEvent, TickResult } from "./engine";
+import type {
+  BoardState,
+  CombatState,
+  EncounterDefinition,
+  PieceDefinition,
+  Rotation,
+  ScriptedChange,
+  Side,
+  TickDelta,
+  TickEvent,
+  TickResult,
+} from "./engine";
+import { CampaignModal } from "./ui/CampaignModal";
 import { EngagementBus } from "./ui/EngagementBus";
 import { boardPieceTooltip, dockPieceTooltip, FloatingTooltip } from "./ui/FloatingTooltip";
 import type { TooltipAnchor, TooltipContent } from "./ui/FloatingTooltip";
@@ -33,7 +52,7 @@ import { PcbBoard } from "./ui/PcbBoard";
 import { DOCK_HOTKEY_SLOTS, PieceDock } from "./ui/PieceDock";
 import type { DockHoverInfo } from "./ui/PieceDock";
 import { PieceMiniSvg } from "./ui/PieceMiniSvg";
-import { cellOrigin, CELL_SIZE, clamp01, svgPointToCell } from "./ui/svgHelpers";
+import { cellOrigin, CELL_SIZE, clamp01, computeBoardSeams, computePoweredCells, svgPointToCell } from "./ui/svgHelpers";
 import { computeScrubTrails, scriptColumn, scriptShortLabel, TimeSpine, turnTag } from "./ui/TimeSpine";
 import type { OutcomeChip, ScrubStep } from "./ui/TimeSpine";
 import { offensePhaseReached, phaseReached } from "./ui/uiTypes";
@@ -323,6 +342,11 @@ function shieldBannerFor(delta: TickDelta, side: Side, mode: ShieldBanner["mode"
   };
 }
 
+function poseChangesOnFlip(def: PieceDefinition, rotation: Rotation, flipped: boolean): boolean {
+  const next = flipPose(rotation, flipped);
+  return !isPoseEquivalent(def, rotation, flipped, next.rotation, next.flipped);
+}
+
 function sameCell(a: CellPos | null, b: CellPos | null): boolean {
   if (a === null || b === null) return a === b;
   return a.x === b.x && a.y === b.y;
@@ -455,6 +479,82 @@ function FighterStrip(props: FighterStripProps) {
   );
 }
 
+const COMPLETED_STORAGE_KEY = "live-circuit:completed-v1";
+
+function loadCompletedIds(): ReadonlySet<string> {
+  try {
+    const raw = window.localStorage.getItem(COMPLETED_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((v): v is string => typeof v === "string"));
+  } catch {
+    return new Set();
+  }
+}
+
+function saveCompletedIds(ids: ReadonlySet<string>): void {
+  try {
+    window.localStorage.setItem(COMPLETED_STORAGE_KEY, JSON.stringify([...ids]));
+  } catch {
+    // Ignore storage errors (private browsing, quota, etc.)
+  }
+}
+
+function resolveInitialEncounter(): EncounterDefinition {
+  try {
+    const param = new URLSearchParams(window.location.search).get("level");
+    if (param && Object.prototype.hasOwnProperty.call(ENCOUNTERS_BY_ID, param)) {
+      return ENCOUNTERS_BY_ID[param];
+    }
+  } catch {
+    // Fallback cleanly outside a browser URL context
+  }
+  return ARC1_ENCOUNTERS[0];
+}
+
+interface EncounterNav {
+  prevId: string | null;
+  nextId: string | null;
+  prefix: string;
+  title: string;
+  isSandbox: boolean;
+}
+
+function describeEncounterNav(enc: EncounterDefinition): EncounterNav {
+  for (const arc of CAMPAIGN_ARCS) {
+    const idx = arc.levels.findIndex((e) => e.id === enc.id);
+    if (idx !== -1) {
+      const num = String(idx + 1).padStart(2, "0");
+      const total = String(arc.levels.length).padStart(2, "0");
+      return {
+        prevId: idx > 0 ? arc.levels[idx - 1].id : null,
+        nextId: idx + 1 < arc.levels.length ? arc.levels[idx + 1].id : null,
+        prefix: `ARC ${arc.index} · ${num}/${total}`,
+        title: enc.name,
+        isSandbox: false,
+      };
+    }
+  }
+  const legacyIdx = LEGACY_TEST_ENCOUNTERS.findIndex((e) => e.id === enc.id);
+  if (legacyIdx !== -1) {
+    return {
+      prevId: legacyIdx > 0 ? LEGACY_TEST_ENCOUNTERS[legacyIdx - 1].id : null,
+      nextId: legacyIdx + 1 < LEGACY_TEST_ENCOUNTERS.length ? LEGACY_TEST_ENCOUNTERS[legacyIdx + 1].id : null,
+      prefix: "TEST LAB",
+      title: enc.name,
+      isSandbox: false,
+    };
+  }
+  return {
+    prevId: null,
+    nextId: null,
+    prefix: enc.name.toUpperCase(),
+    title: "",
+    isSandbox: true,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // App
 // ---------------------------------------------------------------------------
@@ -463,9 +563,15 @@ export function App() {
   // -------------------------------------------------------------------------
   // Core state
   // -------------------------------------------------------------------------
-  const [encounterIndex, setEncounterIndex] = createSignal(0);
-  const encounter = createMemo(() => ENCOUNTERS[encounterIndex()]);
-  const [combatState, stateNow, setState] = createMirror<CombatState>(createCombatState(ENCOUNTERS[0], PIECE_DEFS));
+  const initialEncounter = resolveInitialEncounter();
+  const [encounterId, encounterIdNow, setEncounterId] = createMirror<string>(initialEncounter.id);
+  const [lastNonSandboxId, lastNonSandboxIdNow, setLastNonSandboxId] = createMirror<string>(
+    initialEncounter.isSandbox ? ARC1_ENCOUNTERS[0].id : initialEncounter.id,
+  );
+  const encounter = createMemo<EncounterDefinition>(() => ENCOUNTERS_BY_ID[encounterId()] ?? ARC1_ENCOUNTERS[0]);
+  const encounterNav = createMemo<EncounterNav>(() => describeEncounterNav(encounter()));
+  const [completedIds, setCompletedIds] = createSignal<ReadonlySet<string>>(loadCompletedIds());
+  const [combatState, stateNow, setState] = createMirror<CombatState>(createCombatState(initialEncounter, PIECE_DEFS));
   const [animation, setAnimation] = createSignal<TickAnimationState | null>(null);
   const [lastTickRecord, lastTickNow, setLastTickRecord] = createMirror<LastTickRecord | null>(null);
   const [speed, speedNow, setSpeed] = createMirror<Speed>(1);
@@ -501,6 +607,7 @@ export function App() {
 
   // Chrome
   const [helpOpen, helpOpenNow, setHelpOpen] = createMirror(false);
+  const [campaignOpen, campaignOpenNow, setCampaignOpen] = createMirror(false);
   const [muted, setMuted] = createSignal(soundEngine.isMuted());
   const [toast, setToast] = createSignal<Toast | null>(null);
 
@@ -880,16 +987,6 @@ export function App() {
   const lapRunning = () => victoryLap() && !lapPaused();
   /** Ticks it took to decide the combat (stable through the victory lap). */
   const decidedTicks = () => lastTickRecord()?.turn ?? Math.max(0, combatState().turn - 1);
-  /**
-   * Next campaign rival after the current encounter, or `null` from the last campaign boss or a
-   * sandbox (the Workbench is never a "Next Rival").
-   */
-  const nextRivalIndex = (): number | null => {
-    if (encounter().isSandbox) return null;
-    const next = ENCOUNTERS[encounterIndex() + 1];
-    if (!next || next.isSandbox || !CAMPAIGN_ENCOUNTERS.includes(next)) return null;
-    return encounterIndex() + 1;
-  };
   const canReplay = () => lastTickRecord() !== null && !isAnimating();
 
   // -------------------------------------------------------------------------
@@ -930,7 +1027,7 @@ export function App() {
   }
 
   const tooltip = createMemo<{ content: TooltipContent; anchor: TooltipAnchor } | null>(() => {
-    if (helpOpen() || (isAnimating() && !isLapTick()) || isDragging()) return null;
+    if (helpOpen() || campaignOpen() || (isAnimating() && !isLapTick()) || isDragging()) return null;
     const h = hover();
     if (!h) return null;
     const state = combatState();
@@ -938,7 +1035,11 @@ export function App() {
       const def = PIECE_DEFS[h.defId];
       if (!def) return null;
       const tip = dockPieceTooltip(h.trayId, def, state.player.mana);
-      const hint = def.cost <= state.player.mana ? `${tip.hint} · F flip` : tip.hint;
+      const pick = pickedTray();
+      const rot: Rotation = pick && pick.trayId === h.trayId ? pick.rotation : 0;
+      const flipped = pick && pick.trayId === h.trayId ? pick.flipped : false;
+      const canFlipPose = poseChangesOnFlip(def, rot, flipped);
+      const hint = def.cost <= state.player.mana && canFlipPose ? `${tip.hint} · F flip` : tip.hint;
       return { content: { ...tip, hint }, anchor: h.rect };
     }
     if (pickedTray()) return null;
@@ -957,13 +1058,16 @@ export function App() {
       if (drop.ok) removeCost = drop.cost;
     }
     const tip = boardPieceTooltip(h.side, ref.piece, def, rotateCost, removeCost);
-    const canShowFlipHint =
+    const isEditablePlayerPiece =
       h.side === "player" &&
       !projectedState() &&
       !ref.piece.locked &&
       ref.piece.cellStates.every((c) => c.frozenTurns === 0);
+    const canShowFlipHint =
+      isEditablePlayerPiece && poseChangesOnFlip(def, ref.piece.rotation, Boolean(ref.piece.flipped));
     const hint = canShowFlipHint ? `${tip.hint} · F flip` : tip.hint;
-    return { content: { ...tip, hint }, anchor };
+    const note = isEditablePlayerPiece ? tip.note : undefined;
+    return { content: { ...tip, hint, note }, anchor };
   });
 
   const dragGhost = createMemo(() => {
@@ -1251,8 +1355,29 @@ export function App() {
     setAnimation(null);
   }
 
-  function loadEncounter(index: number) {
-    const enc = ENCOUNTERS[index];
+  function markCompleted(id: string) {
+    const current = completedIds();
+    if (current.has(id)) return;
+    const next = new Set(current);
+    next.add(id);
+    setCompletedIds(next);
+    saveCompletedIds(next);
+  }
+
+  function toggleHelp() {
+    const next = !helpOpenNow();
+    if (next) setCampaignOpen(false);
+    setHelpOpen(next);
+  }
+
+  function toggleCampaign() {
+    const next = !campaignOpenNow();
+    if (next) setHelpOpen(false);
+    setCampaignOpen(next);
+  }
+
+  function loadEncounter(id: string) {
+    const enc = ENCOUNTERS_BY_ID[id];
     if (!enc) return;
     stopAuto();
     stopVictoryLap();
@@ -1263,9 +1388,18 @@ export function App() {
     setLastTickRecord(null);
     setTabPeek(false);
     afterEdit();
-    setEncounterIndex(index);
+    setEncounterId(enc.id);
+    if (!enc.isSandbox) setLastNonSandboxId(enc.id);
     setState(createCombatState(enc, PIECE_DEFS));
     soundEngine.playUndo();
+  }
+
+  function toggleWorkbench() {
+    if (encounterIdNow() === WORKBENCH.id) {
+      loadEncounter(lastNonSandboxIdNow());
+    } else {
+      loadEncounter(WORKBENCH.id);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -1497,6 +1631,9 @@ export function App() {
         events: tick.events,
         delta: tick.delta,
       });
+      if (tick.nextState.outcome === "victory") {
+        markCompleted(encounterIdNow());
+      }
       scheduleAutoStep(tick.nextState.outcome);
       // Post-game Watch starts by itself on BOTH victory and defeat (after a short beat).
       if (tick.nextState.outcome !== "ongoing") startVictoryLap(VICTORY_LAP_DELAY_MS);
@@ -1605,7 +1742,7 @@ export function App() {
       return;
     }
     const piece = getBoardCellMap(stateNow().player.board, PIECE_DEFS).get(cellKey(x, y))?.piece;
-    if (!piece) return;
+    if (!piece || piece.locked) return;
     setPointer({ x: e.clientX, y: e.clientY });
     setDragTarget(NO_TARGET);
     setGesture({
@@ -1674,6 +1811,10 @@ export function App() {
     if (autoRunNow()) {
       stopAuto();
       soundEngine.playHover();
+      return;
+    }
+    if (campaignOpenNow()) {
+      setCampaignOpen(false);
       return;
     }
     if (helpOpenNow()) {
@@ -1763,7 +1904,7 @@ export function App() {
       const key = e.key;
       if (key === "?") {
         e.preventDefault();
-        setHelpOpen(!helpOpenNow());
+        toggleHelp();
         return;
       }
       if (key === "Escape") {
@@ -1772,7 +1913,7 @@ export function App() {
         return;
       }
       const isSpace = key === " " || e.code === "Space";
-      if (helpOpenNow()) {
+      if (helpOpenNow() || campaignOpenNow()) {
         if (isSpace || key === "Tab") e.preventDefault();
         return;
       }
@@ -1897,6 +2038,19 @@ export function App() {
     return pickedTray()?.flipped ?? false;
   });
 
+  /** Intro orientation cue for `arc1-01-first-light`: gentle breath on ▶ STEP once the pipe connects cleanly. */
+  const pulseStepCue = createMemo(() => {
+    if (encounter().id !== "arc1-01-first-light") return false;
+    if (isAnimating() || autoRun() || isDecided()) return false;
+    const state = combatState();
+    if (state.turn !== 1) return false;
+    const board = state.player.board;
+    if (!board.pieces.some((p) => !p.locked)) return false;
+    const powered = computePoweredCells(board, PIECE_DEFS, null);
+    const seams = computeBoardSeams(board, PIECE_DEFS, powered, null);
+    return seams.openOuts.length === 0;
+  });
+
   return (
     <div class="workbench">
       <header class="topbar">
@@ -1904,33 +2058,90 @@ export function App() {
           <span class="topbar-mark" aria-hidden="true" />
           <h1 class="topbar-title">Live Circuit</h1>
         </div>
-        <nav class="encounter-tabs" aria-label="Rivals">
-          <For each={ENCOUNTERS} keyed={(enc) => enc.id}>
-            {(enc, i) => (
-              <button
-                type="button"
-                class={[
-                  "encounter-tab",
-                  { "encounter-tab--active": encounterIndex() === i(), "encounter-tab--sandbox": enc().isSandbox === true },
-                ]}
-                title={enc().subtitle}
-                aria-current={encounterIndex() === i() ? "page" : undefined}
-                onClick={() => loadEncounter(i())}
-              >
-                {enc().name}
-              </button>
-            )}
-          </For>
+        <nav class="level-nav" aria-label="Level navigation">
+          <div class="level-switcher">
+            <button
+              type="button"
+              class="level-step-btn"
+              disabled={encounterNav().prevId === null}
+              title={
+                encounterNav().prevId
+                  ? `Previous: ${ENCOUNTERS_BY_ID[encounterNav().prevId!]?.name ?? ""}`
+                  : "First level in group"
+              }
+              aria-label="Previous level"
+              onClick={() => {
+                const id = encounterNav().prevId;
+                if (id) loadEncounter(id);
+              }}
+            >
+              ‹
+            </button>
+            <button
+              type="button"
+              class={[
+                "level-pill",
+                { "level-pill--open": campaignOpen(), "level-pill--sandbox": encounterNav().isSandbox },
+              ]}
+              aria-haspopup="dialog"
+              aria-expanded={campaignOpen() ? "true" : "false"}
+              title="Open campaign & level selector"
+              onClick={() => toggleCampaign()}
+            >
+              <span class="level-pill-prefix">{encounterNav().prefix}</span>
+              <Show when={encounterNav().title.length > 0}>
+                <span class="level-pill-title">{encounterNav().title}</span>
+              </Show>
+              <Show when={completedIds().has(encounter().id)}>
+                <span class="level-pill-check" aria-label="Completed" title="Completed">
+                  ✓
+                </span>
+              </Show>
+              <span class="level-pill-caret" aria-hidden="true">▾</span>
+            </button>
+            <button
+              type="button"
+              class="level-step-btn"
+              disabled={encounterNav().nextId === null}
+              title={
+                encounterNav().nextId
+                  ? `Next: ${ENCOUNTERS_BY_ID[encounterNav().nextId!]?.name ?? ""}`
+                  : "Last level in group"
+              }
+              aria-label="Next level"
+              onClick={() => {
+                const id = encounterNav().nextId;
+                if (id) loadEncounter(id);
+              }}
+            >
+              ›
+            </button>
+          </div>
+          <span class="level-nav-sep" aria-hidden="true" />
+          <button
+            type="button"
+            class={["workbench-toggle", { "workbench-toggle--active": encounter().id === WORKBENCH.id }]}
+            aria-pressed={encounter().id === WORKBENCH.id ? "true" : "false"}
+            title={
+              encounter().id === WORKBENCH.id
+                ? `Return to ${ENCOUNTERS_BY_ID[lastNonSandboxId()]?.name ?? "campaign"}`
+                : "Jump to Workbench sandbox"
+            }
+            onClick={() => toggleWorkbench()}
+          >
+            Workbench
+          </button>
         </nav>
         <div class="topbar-actions">
           <button
             type="button"
-            class="icon-btn"
-            title="Restart rival"
-            aria-label="Restart rival"
-            onClick={() => loadEncounter(encounterIndex())}
+            class="icon-btn icon-btn--restart"
+            title="Restart level"
+            aria-label="Restart level"
+            onClick={() => loadEncounter(encounter().id)}
           >
-            ↺
+            <span class="icon-btn-glyph" aria-hidden="true">↺</span>
+            <span>Restart</span>
           </button>
           <button
             type="button"
@@ -1961,7 +2172,7 @@ export function App() {
             class={["icon-btn", { "icon-btn--active": helpOpen() }]}
             title="Quick reference (?)"
             aria-label="Quick reference"
-            onClick={() => setHelpOpen(!helpOpenNow())}
+            onClick={() => toggleHelp()}
           >
             ?
           </button>
@@ -2120,6 +2331,9 @@ export function App() {
                   onCellPointerDown={(x, y, e) => onPlayerCellPointerDown(x, y, e)}
                   onCellPointerEnter={(x, y) => setHover({ kind: "cell", side: "player", x, y })}
                   onCellContextMenu={(x, y, e) => onPlayerCellContextMenu(x, y, e)}
+                  onFlipPiece={(instanceId) => {
+                    if (!busy()) tryFlip(instanceId);
+                  }}
                   onBoardLeave={() => {
                     const h = hoverNow();
                     if (h && h.kind === "cell" && h.side === "player") setHover(null);
@@ -2209,7 +2423,7 @@ export function App() {
                 <div class="transport-step-row">
                   <button
                     type="button"
-                    class="step-slab"
+                    class={["step-slab", { "step-slab--pulse": pulseStepCue() }]}
                     disabled={!isAnimating() && combatState().outcome !== "ongoing"}
                     title={autoRun() ? "Pause auto-run (Space)" : isAnimating() ? "Skip animation (Space)" : "Advance one tick (Space)"}
                     onClick={() => stepCommand()}
@@ -2259,17 +2473,28 @@ export function App() {
                 <kbd class="outcome-dock-kbd">Space</kbd>
               </button>
               <div class="outcome-dock-actions">
-                <button type="button" class="outcome-dock-btn" onClick={() => loadEncounter(encounterIndex())}>
+                <button type="button" class="outcome-dock-btn" onClick={() => loadEncounter(encounter().id)}>
                   ↺ Restart
                 </button>
-                <Show when={nextRivalIndex()}>
-                  {(next) => (
+                <Show
+                  when={encounterNav().nextId}
+                  fallback={
                     <button
                       type="button"
                       class={["outcome-dock-btn", "outcome-dock-btn--primary"]}
-                      onClick={() => loadEncounter(next())}
+                      onClick={() => toggleCampaign()}
                     >
-                      Next Rival →
+                      Levels
+                    </button>
+                  }
+                >
+                  {(nextId) => (
+                    <button
+                      type="button"
+                      class={["outcome-dock-btn", "outcome-dock-btn--primary"]}
+                      onClick={() => loadEncounter(nextId())}
+                    >
+                      Next →
                     </button>
                   )}
                 </Show>
@@ -2294,6 +2519,21 @@ export function App() {
       </Show>
 
       <FloatingTooltip content={tooltip()?.content ?? null} anchor={tooltip()?.anchor ?? null} placement="side" />
+
+      <Show when={campaignOpen()}>
+        <CampaignModal
+          arcs={CAMPAIGN_ARCS}
+          legacyLevels={LEGACY_TEST_ENCOUNTERS}
+          workbench={WORKBENCH}
+          currentEncounterId={encounter().id}
+          completedIds={completedIds()}
+          onSelect={(id) => {
+            loadEncounter(id);
+            setCampaignOpen(false);
+          }}
+          onClose={() => setCampaignOpen(false)}
+        />
+      </Show>
 
       <Show when={helpOpen()}>
         <HelpModal onClose={() => setHelpOpen(false)} />

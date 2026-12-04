@@ -894,7 +894,7 @@ describe("alternator", () => {
 });
 
 describe("splitter", () => {
-  // Splitter (primary W → cannon facing E, secondary E → clamp facing W).
+  // Splitter (out W → cannon facing E, out E → clamp facing W). Both outputs get ⌈v/2⌉.
   const setup = (rotation: 0 | 2 = 0): CombatState =>
     makeState({
       player: [
@@ -904,7 +904,7 @@ describe("splitter", () => {
       ],
     });
 
-  it("splits v >= 2 into ceil/floor halves with two distinct orb ids", () => {
+  it("splits v into ⌈v/2⌉ out BOTH outputs with two distinct orb ids", () => {
     const state = patchPlayerCell(setup(), "split", { orb: { id: 500, value: 5 } });
     const r = stepTick({ ...state, nextOrbId: 600 }, DEFS);
     const [split] = ofType(r.events, "split");
@@ -917,34 +917,49 @@ describe("splitter", () => {
       secondaryOrbId: 600,
       inputValue: 5,
       primaryValue: 3,
-      secondaryValue: 2,
+      secondaryValue: 3,
       primaryDir: "W",
       secondaryDir: "E",
     });
     const moves = ofType(r.events, "orb_move");
     expect(moves.map((m) => [m.orbId, m.value, m.dir])).toEqual([
       [500, 3, "W"],
-      [600, 2, "E"],
+      [600, 3, "E"],
     ]);
     expect(ofType(r.events, "damage")[0]).toMatchObject({ raw: 3 });
-    expect(ofType(r.events, "shield")[0]).toMatchObject({ value: 2 });
+    expect(ofType(r.events, "shield")[0]).toMatchObject({ value: 3 });
     expect(r.nextState.nextOrbId).toBe(601);
   });
 
   it.each([
+    [1, 1, 1],
     [2, 1, 1],
+    [3, 2, 2],
     [4, 2, 2],
-    [7, 4, 3],
-  ])("splits %i into %i + %i", (value, high, low) => {
+    [5, 3, 3],
+    [6, 3, 3],
+    [7, 4, 4],
+  ])("splits %i into %i + %i (symmetric round-up)", (value, high, low) => {
     const r = stepTick(patchPlayerCell(setup(), "split", { orb: { id: 500, value } }), DEFS);
     expect(ofType(r.events, "split")[0]).toMatchObject({ primaryValue: high, secondaryValue: low });
   });
 
-  it("sends a 1-orb out the primary port only (no 0-orb)", () => {
-    const r = stepTick(patchPlayerCell(setup(), "split", { orb: { id: 500, value: 1 } }), DEFS);
-    expect(ofType(r.events, "split")).toEqual([]);
-    expect(ofType(r.events, "orb_move").map((m) => [m.orbId, m.value, m.dir])).toEqual([[500, 1, "W"]]);
-    expect(ofType(r.events, "shield")).toEqual([]);
+  it("splits a 1-orb into 1 + 1 out both ports", () => {
+    const state = patchPlayerCell(setup(), "split", { orb: { id: 500, value: 1 } });
+    const r = stepTick({ ...state, nextOrbId: 600 }, DEFS);
+    expect(ofType(r.events, "split")[0]).toMatchObject({
+      inputValue: 1,
+      primaryValue: 1,
+      secondaryValue: 1,
+      orbId: 500,
+      secondaryOrbId: 600,
+    });
+    expect(ofType(r.events, "orb_move").map((m) => [m.orbId, m.value, m.dir])).toEqual([
+      [500, 1, "W"],
+      [600, 1, "E"],
+    ]);
+    expect(ofType(r.events, "damage")[0]).toMatchObject({ raw: 1 });
+    expect(ofType(r.events, "shield")[0]).toMatchObject({ value: 1 });
   });
 
   it("holds a single orb at rest and redirects both halves when rotated mid-flight", () => {
@@ -952,7 +967,7 @@ describe("splitter", () => {
     const r = stepTick(patchPlayerCell(setup(2), "split", { orb: { id: 500, value: 5 } }), DEFS);
     expect(ofType(r.events, "split")[0]).toMatchObject({ primaryDir: "E", secondaryDir: "W" });
     expect(ofType(r.events, "shield")[0]).toMatchObject({ value: 3 });
-    expect(ofType(r.events, "damage")[0]).toMatchObject({ raw: 2 });
+    expect(ofType(r.events, "damage")[0]).toMatchObject({ raw: 3 });
   });
 
   it("catches arriving orbs whole (the split happens on emit)", () => {
@@ -1784,6 +1799,8 @@ describe("flip geometry", () => {
     "boost_cannon",
     "overflow_cannon",
     "resonator",
+    // Both outputs carry identical ⌈v/2⌉ orbs, so an upright Splitter mirrors onto itself.
+    "splitter_wedge",
   ];
   const CHIRAL = [
     "elbow_pipe",
@@ -1792,7 +1809,6 @@ describe("flip geometry", () => {
     "combiner",
     "capacitor",
     "alternator_gate",
-    "splitter_wedge",
     "rotary_core",
     "crossover_bridge",
     "overclock_arm",
@@ -1844,6 +1860,19 @@ describe("flip geometry", () => {
     expect(isPoseEquivalent(DEFS.armor_block, 0, false, 3, true)).toBe(true);
     // A flipped elbow at rotation 1 (S → W rotated: W → N) differs from every unflipped pose.
     for (const r of ROTATIONS) expect(isPoseEquivalent(DEFS.elbow_pipe, 1, true, r, false)).toBe(false);
+  });
+
+  it("isPoseEquivalent compares splitter outputs as an unordered pair", () => {
+    // Upright Splitter (in S, out W & E): the flip swaps W/E, which is indistinguishable.
+    expect(isPoseEquivalent(DEFS.splitter_wedge, 0, false, 0, true)).toBe(true);
+    expect(isPoseEquivalent(DEFS.splitter_wedge, 2, false, 2, true)).toBe(true);
+    // Every pose is mirror-identical in its local frame (same rotation, either flip)...
+    for (const r of ROTATIONS) expect(isPoseEquivalent(DEFS.splitter_wedge, r, false, r, true)).toBe(true);
+    // ...but sideways (in W, out N & S) the screen mirror moves the input to E: a real change.
+    const m = flipPose(1, false);
+    expect(isPoseEquivalent(DEFS.splitter_wedge, 1, false, m.rotation, m.flipped)).toBe(false);
+    // Split Guard's welded clamp on E keeps it chiral.
+    expect(isPoseEquivalent(DEFS.split_guard, 0, false, 0, true)).toBe(false);
   });
 });
 
@@ -1923,7 +1952,7 @@ describe("flipped pieces in simulation", () => {
     expect(shdTicks).toEqual([4, 8]);
   });
 
-  it("a flipped Splitter sends the high half East and the low half West", () => {
+  it("a flipped Splitter sends ⌈v/2⌉ out both East and West", () => {
     const state = makeState({
       player: [
         primed("feed", "straight_pipe", 2, 3, 5),
@@ -1934,9 +1963,9 @@ describe("flipped pieces in simulation", () => {
     });
     const { results } = run(state, 2);
     expect(orbValue(results[0].nextState, "player", 2, 2)).toBe(5);
-    expect(ofType(results[1].events, "split")[0]).toMatchObject({ primaryDir: "E", secondaryDir: "W", primaryValue: 3, secondaryValue: 2 });
+    expect(ofType(results[1].events, "split")[0]).toMatchObject({ primaryDir: "E", secondaryDir: "W", primaryValue: 3, secondaryValue: 3 });
     expect(ofType(results[1].events, "shield").map((s) => s.value)).toEqual([3]);
-    expect(ofType(results[1].events, "damage").map((d) => d.raw)).toEqual([2]);
+    expect(ofType(results[1].events, "damage").map((d) => d.raw)).toEqual([3]);
   });
 
   it("a flipped Crossover runs lane B East → West", () => {
