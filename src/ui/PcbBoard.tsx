@@ -56,6 +56,7 @@ import {
   echoToneColors,
   GUTTER,
   hasTintedSurface,
+  isCellOutputPowered,
   isMachineTile,
   lerp,
   machineTintFill,
@@ -64,7 +65,7 @@ import {
   quadBezierPoint,
   tileAccentColor,
 } from "./svgHelpers";
-import type { JoinedSeam, OrbHeadingForecast, Point } from "./svgHelpers";
+import type { JoinedSeam, MismatchSeam, OrbHeadingForecast, Point, Rect } from "./svgHelpers";
 import {
   isOffensePhaseFor,
   offensePhasePassed,
@@ -289,6 +290,9 @@ interface ShiftFxItem {
   kind: "rotate" | "place" | "upgrade" | "remove";
   x: number;
   y: number;
+  bbox: Rect;
+  reticlePad: number;
+  badgeText: string;
   arcStartDeg?: number;
   arcEndDeg?: number;
   arcCurrentDeg?: number;
@@ -301,6 +305,14 @@ interface ShiftFxItem {
   rewireOp: number;
   pulse: number;
   showLabel?: boolean;
+}
+
+interface RecentShiftItem {
+  id: string;
+  slabPath: string;
+  bbox: Rect;
+  tag: string;
+  cellKeys: string[];
 }
 
 interface IntroElbowCue {
@@ -717,7 +729,192 @@ function CornerChip(props: { x: number; y: number; align: "left" | "right"; chip
   );
 }
 
-export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: string) => void }) {
+/** Exact SVG bounding box enclosing a set of grid cells. */
+function cellsBoundingBox(cells: ReadonlyArray<{ x: number; y: number }>, fallbackCell?: { x: number; y: number }): Rect {
+  if (cells.length === 0) {
+    const o = cellOrigin(fallbackCell?.x ?? 0, fallbackCell?.y ?? 0);
+    return { x: o.x, y: o.y, width: CELL_SIZE, height: CELL_SIZE };
+  }
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const c of cells) {
+    const o = cellOrigin(c.x, c.y);
+    if (o.x < minX) minX = o.x;
+    if (o.y < minY) minY = o.y;
+    if (o.x + CELL_SIZE > maxX) maxX = o.x + CELL_SIZE;
+    if (o.y + CELL_SIZE > maxY) maxY = o.y + CELL_SIZE;
+  }
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+}
+
+/**
+ * Unified polarity-mismatch seam warning glyph rendered identically on placed boards (Layer 5.5)
+ * and live placement ghosts (Layer 7):
+ * - `out_out` (`▶ ✕ ◀`): opposing vermilion stub nozzles + bold vermilion seam bar + circular `✕` badge.
+ * - `in_in` (`∪ ✕ ∩`): opposing blush socket arcs + amber-vermilion hatched bar + rounded diamond `✕` badge.
+ */
+function MismatchSeamGlyph(props: { seam: MismatchSeam; opacity?: number }) {
+  const angle = () => (props.seam.orientation === "vertical" ? 90 : 0);
+  const op = () => props.opacity ?? 1;
+
+  return (
+    <g
+      transform={`translate(${props.seam.x.toFixed(1)}, ${props.seam.y.toFixed(1)}) rotate(${angle()})`}
+      opacity={op()}
+      pointer-events="none"
+    >
+      <Show
+        when={props.seam.kind === "out_out"}
+        fallback={
+          <g>
+            {/* Facing tightened dead input socket rims (∪ ∩) flanking the gutter */}
+            <path
+              d="M -3.2,-9 A 7.6,7.6 0 0,0 -3.2,9"
+              fill="#FCEAE7"
+              stroke="#D9462F"
+              stroke-width={2}
+              stroke-linecap="round"
+            />
+            <path
+              d="M 3.2,-9 A 7.6,7.6 0 0,1 3.2,9"
+              fill="#FCEAE7"
+              stroke="#D9462F"
+              stroke-width={2}
+              stroke-linecap="round"
+            />
+            {/* Warm vermilion-amber hatched conflict seam bar along the gutter */}
+            <line
+              x1={0}
+              y1={-22}
+              x2={0}
+              y2={22}
+              stroke={PALETTE.slab}
+              stroke-width={6.2}
+              stroke-linecap="round"
+              opacity={0.94}
+            />
+            <line
+              x1={0}
+              y1={-21}
+              x2={0}
+              y2={21}
+              stroke="#E68A1E"
+              stroke-width={3.2}
+              stroke-linecap="round"
+            />
+            <line
+              x1={0}
+              y1={-21}
+              x2={0}
+              y2={21}
+              stroke="#D9462F"
+              stroke-width={3.2}
+              stroke-dasharray="4 4"
+              stroke-linecap="butt"
+            />
+            {/* Crisp rounded-diamond warning badge with razor-sharp vermilion ✕ */}
+            <rect
+              x={-8.2}
+              y={-8.2}
+              width={16.4}
+              height={16.4}
+              rx={3}
+              transform="rotate(45)"
+              fill={PALETTE.slab}
+            />
+            <rect
+              x={-6.8}
+              y={-6.8}
+              width={13.6}
+              height={13.6}
+              rx={2.5}
+              transform="rotate(45)"
+              fill="#FEF2F0"
+              stroke="#D9462F"
+              stroke-width={1.8}
+            />
+            <path
+              d="M -3.2,-3.2 L 3.2,3.2 M 3.2,-3.2 L -3.2,3.2"
+              fill="none"
+              stroke="#D9462F"
+              stroke-width={2.1}
+              stroke-linecap="round"
+            />
+          </g>
+        }
+      >
+        <g class={{ "pcb-mismatch-pulse": props.seam.powered }}>
+          {/* Two tightened opposing vermilion output stubs (▶ ◀) pointing head-on into the conflict */}
+          <polygon
+            points="-13,-5.8 -6,-4.4 -3.2,-2.2 -3.2,2.2 -6,4.4 -13,5.8"
+            fill={PALETTE.dmg}
+            stroke={PALETTE.slab}
+            stroke-width={1.1}
+            stroke-linejoin="round"
+          />
+          <polygon
+            points="13,-5.8 6,-4.4 3.2,-2.2 3.2,2.2 6,4.4 13,5.8"
+            fill={PALETTE.dmg}
+            stroke={PALETTE.slab}
+            stroke-width={1.1}
+            stroke-linejoin="round"
+          />
+          {/* Bold vermilion conflict seam bar across the gutter */}
+          <line
+            x1={0}
+            y1={-23}
+            x2={0}
+            y2={23}
+            stroke={PALETTE.slab}
+            stroke-width={6.8}
+            stroke-linecap="round"
+            opacity={0.94}
+          />
+          <line
+            x1={0}
+            y1={-22}
+            x2={0}
+            y2={22}
+            stroke={PALETTE.dmg}
+            stroke-width={3.6}
+            stroke-linecap="round"
+          />
+          {/* Subtle powered conflict halo ring */}
+          <Show when={props.seam.powered}>
+            <circle
+              cx={0}
+              cy={0}
+              r={12}
+              fill="none"
+              stroke={PALETTE.dmg}
+              stroke-width={1.8}
+              opacity={0.45}
+            />
+          </Show>
+          {/* Crisp circular vermilion ✕ warning badge (r = 8.5, white ✕) */}
+          <circle cx={0} cy={0} r={10.3} fill={PALETTE.slab} />
+          <circle cx={0} cy={0} r={8.5} fill={PALETTE.dmg} stroke="#9E2213" stroke-width={1.2} />
+          <path
+            d="M -3.5,-3.5 L 3.5,3.5 M 3.5,-3.5 L -3.5,3.5"
+            fill="none"
+            stroke="#FBFAF6"
+            stroke-width={2.2}
+            stroke-linecap="round"
+          />
+        </g>
+      </Show>
+    </g>
+  );
+}
+
+export function PcbBoard(
+  props: PcbBoardProps & {
+    onFlipPiece?: (instanceId: string) => void;
+    recentShiftById?: ReadonlyMap<string, "place" | "rotate" | "flip"> | null;
+  },
+) {
   const cols = () => props.board.width;
   const rows = () => props.board.height;
   const vb = createMemo(() => boardViewBox(cols(), rows()));
@@ -1227,6 +1424,15 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
     return anim && anim.phase === "shift" ? clamp01(anim.phaseProgress) : 0;
   };
 
+  /** Gently softens non-shifting rival hardware ONLY during the `shift` beat so shifting piece(s) pop! */
+  const shiftSpotlightDim = () => {
+    if (props.side !== "enemy" || activeShiftChanges().length === 0) return 1;
+    const sp = shiftProgress();
+    const fadeIn = clamp01(sp / 0.1);
+    const fadeOut = sp > 0.86 ? clamp01((1 - sp) / 0.14) : 1;
+    return lerp(1, 0.52, fadeIn * fadeOut);
+  };
+
   const shiftChangeById = createMemo(() => {
     const map = new Map<string, { change: ScriptedChange; isUpgrade: boolean }>();
     const changes = activeShiftChanges();
@@ -1314,10 +1520,12 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
     const changes = activeShiftChanges();
     if (changes.length === 0) return [];
     const sp = shiftProgress();
-    const rewireIn = clamp01(sp / 0.14);
-    const rewireOut = sp > 0.8 ? clamp01((1 - sp) / 0.2) : 1;
+    const rewireIn = clamp01(sp / 0.1);
+    const rewireOut = sp > 0.86 ? clamp01((1 - sp) / 0.14) : 1;
     const rewireOp = rewireIn * rewireOut;
-    const pulse = 0.5 + 0.5 * Math.sin(sp * Math.PI * 3.5);
+    const pulse = 0.5 + 0.5 * Math.sin(sp * Math.PI * 4.5);
+    const reticleLockT = easeOutBack(clamp01(sp / 0.24), 1.35);
+    const reticlePad = Math.max(3, lerp(18, 5.5, reticleLockT)) + pulse * 1.4;
     let labeled = false;
     const out: ShiftFxItem[] = [];
     for (const ch of changes) {
@@ -1334,6 +1542,7 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
         const cx = fp.length > 0 ? sumX / fp.length : cellCenter(ch.x, ch.y).x;
         const cy = fp.length > 0 ? sumY / fp.length : cellCenter(ch.x, ch.y).y;
         const slabPath = fp.length > 0 ? buildPolyominoSlabPath(fp, cellOrigin, CELL_SIZE, GUTTER, 7) : undefined;
+        const bbox = cellsBoundingBox(fp, { x: ch.x, y: ch.y });
         let endDir: Direction = "S";
         outer: for (const cell of fp) {
           for (const d of DIRECTIONS) {
@@ -1351,10 +1560,10 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
         const hasRotation = Math.abs(deltaDeg) > 0;
         const endDeg = dirAngleDeg(endDir);
         const startDeg = endDeg - deltaDeg;
-        const rotT = shiftRotationEase(clamp01((sp - 0.05) / 0.83));
+        const rotT = shiftRotationEase(clamp01((sp - 0.1) / 0.72));
         const curDeg = lerp(startDeg, endDeg, rotT);
-        const fadeIn = clamp01(sp / 0.12);
-        const fadeOut = sp > 0.82 ? clamp01((1 - sp) / 0.18) : 1;
+        const fadeIn = clamp01(sp / 0.1);
+        const fadeOut = sp > 0.86 ? clamp01((1 - sp) / 0.14) : 1;
         const showLabel = !labeled;
         labeled = true;
         out.push({
@@ -1362,6 +1571,9 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
           kind: "rotate",
           x: cx,
           y: cy,
+          bbox,
+          reticlePad,
+          badgeText: isFlip ? "⇄ FLIP" : "↻ TURN",
           arcStartDeg: startDeg,
           arcEndDeg: endDeg,
           arcCurrentDeg: curDeg,
@@ -1388,7 +1600,8 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
         const cx = fp.length > 0 ? sumX / fp.length : cellCenter(ch.x, ch.y).x;
         const cy = fp.length > 0 ? sumY / fp.length : cellCenter(ch.x, ch.y).y;
         const slabPath = fp.length > 0 ? buildPolyominoSlabPath(fp, cellOrigin, CELL_SIZE, GUTTER, 7) : undefined;
-        const settleT = clamp01((sp - 0.72) / 0.28);
+        const bbox = cellsBoundingBox(fp, { x: ch.x, y: ch.y });
+        const settleT = clamp01((sp - 0.74) / 0.26);
         const isUpgrade = changes.some((other) => other.kind === "remove" && other.x === ch.x && other.y === ch.y);
         const showLabel = !labeled;
         labeled = true;
@@ -1397,9 +1610,12 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
           kind: isUpgrade ? "upgrade" : "place",
           x: cx,
           y: cy,
+          bbox,
+          reticlePad,
+          badgeText: isUpgrade ? "＋ SWAP" : "＋ NEW",
           slabPath,
           ringT: settleT,
-          fadeOp: sp >= 0.72 ? (1 - settleT) * 0.72 : 0,
+          fadeOp: sp >= 0.74 ? (1 - settleT) * 0.78 : 0,
           rewireOp,
           pulse,
           showLabel,
@@ -1412,8 +1628,11 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
           return getFootprint(pDef, other.x, other.y, other.rotation, Boolean(other.flipped)).some((fc) => fc.x === ch.x && fc.y === ch.y);
         });
         if (!replaced) {
+          const def = props.pieceDefs[ch.defId];
+          const fp = def ? getFootprint(def, ch.x, ch.y, ch.rotation, Boolean(ch.flipped)) : [];
           const c = cellCenter(ch.x, ch.y);
-          const rmT = clamp01(sp / 0.56);
+          const bbox = cellsBoundingBox(fp, { x: ch.x, y: ch.y });
+          const rmT = clamp01((sp - 0.08) / 0.48);
           const showLabel = !labeled;
           labeled = true;
           out.push({
@@ -1421,8 +1640,11 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
             kind: "remove",
             x: c.x,
             y: c.y,
+            bbox,
+            reticlePad,
+            badgeText: "− OUT",
             ringT: rmT,
-            fadeOp: (1 - rmT) * 0.6,
+            fadeOp: (1 - rmT) * 0.65,
             rewireOp,
             pulse,
             showLabel,
@@ -1609,6 +1831,28 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
     const touched = shiftTouchedCellKeys();
     if (touched.size === 0) return seamAnalysis().openIns;
     return seamAnalysis().openIns.filter((s) => !touched.has(s.cellKey));
+  });
+
+  const staticMismatches = createMemo(() => seamAnalysis().mismatches);
+
+  /** Lingering subtle highlight on rival pieces just placed/rotated/flipped last tick (until next STEP). */
+  const recentShiftItems = createMemo<RecentShiftItem[]>(() => {
+    if (props.side !== "enemy" || animNow() || props.isForecastScrub) return [];
+    const map = props.recentShiftById;
+    if (!map || map.size === 0) return [];
+    const out: RecentShiftItem[] = [];
+    for (const grp of visiblePieceGroups()) {
+      const kind = map.get(grp.instanceId);
+      if (!kind) continue;
+      out.push({
+        id: `rs-${grp.instanceId}`,
+        slabPath: grp.slabPath,
+        bbox: cellsBoundingBox(grp.cells, { x: grp.piece.x, y: grp.piece.y }),
+        tag: kind === "place" ? "NEW" : kind === "flip" ? "⇄" : "↻",
+        cellKeys: grp.cells.map((c) => cellKey(c.x, c.y)),
+      });
+    }
+    return out;
   });
 
   /** Contextual intro orientation chips for L2 (`arc1-02-right-turn`) and L3 (`arc1-03-left-hand`). */
@@ -2294,13 +2538,14 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
 
     const activeMap = cellMap();
     const excludeShiftCells = anim.phase === "shift" ? shiftTouchedCellKeys() : null;
+    const shiftOrbDim = anim.phase === "shift" ? shiftSpotlightDim() : 1;
     const orbs: RenderOrb[] = [];
     for (const ref of activeMap.values()) {
       if (!ref.state.orb && !ref.state.secondaryOrb) continue;
       const k = cellKey(ref.x, ref.y);
       if (excludeShiftCells?.has(k)) continue;
       pushRefOrbs(orbs, ref, "nx", {
-        opacity: cellDimOpacity(k),
+        opacity: cellDimOpacity(k) * shiftOrbDim,
         skipIds: skipBeforeMachine,
         radiusForId,
         scaleForId,
@@ -3179,7 +3424,9 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
     const ghostCellKeys = new Set(cells.map((c) => cellKey(c.x, c.y)));
 
     const snapBridges: SnapBridge[] = [];
+    const ghostMismatches: MismatchSeam[] = [];
     const matedPorts = new Set<string>();
+    const powered = poweredCells();
 
     for (const c of cells) {
       if (!inBounds(displayBoard(), c.x, c.y)) continue;
@@ -3206,6 +3453,20 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
             midX: (p1.x + p2.x) / 2,
             midY: (p1.y + p2.y) / 2,
           });
+        } else if ((mode === "output" && oppMode === "output") || (mode === "input" && oppMode === "input")) {
+          const p1 = cellBorderPoint(c.x, c.y, dir);
+          const p2 = cellBorderPoint(nx, ny, opposite(dir));
+          matedPorts.add(`${c.x},${c.y}-${dir}`);
+          ghostMismatches.push({
+            kind: mode === "output" ? "out_out" : "in_in",
+            key: `gm-${c.x},${c.y}-${dir}`,
+            cellKeyA: cellKey(c.x, c.y),
+            cellKeyB: cellKey(nx, ny),
+            x: (p1.x + p2.x) / 2,
+            y: (p1.y + p2.y) / 2,
+            orientation: dir === "E" || dir === "W" ? "horizontal" : "vertical",
+            powered: mode === "output" ? isCellOutputPowered(neighbor, opposite(dir), powered) : false,
+          });
         }
       }
     }
@@ -3216,6 +3477,7 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
       cells,
       slabPath,
       snapBridges,
+      ghostMismatches,
       matedPorts,
       tooltipX: Math.max(88, Math.min(vb().width - 88, anchorCenter.x)),
       tooltipY: Math.max(24, anchorCenter.y - 54),
@@ -3227,7 +3489,7 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
   const boardEdgeY = () => (props.side === "player" ? 0 : vb().height);
   const shieldBarrierY = () => (props.side === "player" ? BOARD_PAD - 5 : vb().height - BOARD_PAD + 5);
   const shiftSeamFactor = (k: string) =>
-    shiftTouchedCellKeys().has(k) ? clamp01((shiftProgress() - 0.8) / 0.15) : 1;
+    shiftTouchedCellKeys().has(k) ? clamp01((shiftProgress() - 0.78) / 0.14) : 1;
   const allowRotateBadge = () =>
     (props.showRotateAffordance ?? true) &&
     props.side === "player" &&
@@ -3741,7 +4003,7 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
               const ch = entry().change;
               return shiftRole() === "rotate" && ch?.kind === "rotate" && Boolean(ch.fromFlipped) !== Boolean(ch.toFlipped);
             };
-            const shiftRotEased = () => shiftRotationEase(clamp01((shiftProgress() - 0.05) / 0.83));
+            const shiftRotEased = () => shiftRotationEase(clamp01((shiftProgress() - 0.1) / 0.72));
             const flipSwapped = () => shiftRotEased() >= 0.5;
             const grp = () => (isShiftFlip() && !flipSwapped() && entry().preFlipGrp ? entry().preFlipGrp! : entry().grp);
             const piecePoweredSet = () =>
@@ -3820,7 +4082,7 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
               if (role === "remove") {
                 const cx = grp().centroid.x;
                 const cy = grp().centroid.y;
-                const t = easeInOutQuad(clamp01(sp / 0.46));
+                const t = easeInOutQuad(clamp01((sp - 0.08) / 0.36));
                 const dy = lerp(0, -10, t);
                 const s = lerp(1, 0.82, t);
                 return `translate(${cx.toFixed(1)}, ${(cy + dy).toFixed(2)}) scale(${s.toFixed(4)}) translate(${(-cx).toFixed(1)}, ${(-cy).toFixed(1)})`;
@@ -3828,7 +4090,7 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
               if (role === "place") {
                 const cx = grp().centroid.x;
                 const cy = grp().centroid.y;
-                const t = easeOutCubic(clamp01((sp - 0.34) / 0.58));
+                const t = easeOutCubic(clamp01((sp - 0.32) / 0.48));
                 const dy = lerp(-14, 0, t);
                 const s = lerp(1.08, 1.0, t);
                 return `translate(${cx.toFixed(1)}, ${(cy + dy).toFixed(2)}) scale(${s.toFixed(4)}) translate(${(-cx).toFixed(1)}, ${(-cy).toFixed(1)})`;
@@ -3839,8 +4101,8 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
             const shadowOffsetY = () => {
               const role = shiftRole();
               const sp = shiftProgress();
-              if (role === "remove") return lerp(3, 7, easeInOutQuad(clamp01(sp / 0.46)));
-              if (role === "place") return lerp(7, 3, easeOutCubic(clamp01((sp - 0.34) / 0.58)));
+              if (role === "remove") return lerp(3, 7, easeInOutQuad(clamp01((sp - 0.08) / 0.36)));
+              if (role === "place") return lerp(7, 3, easeOutCubic(clamp01((sp - 0.32) / 0.48)));
               return 3;
             };
 
@@ -3848,15 +4110,15 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
               const role = shiftRole();
               const sp = shiftProgress();
               if (role === "remove") {
-                if (sp >= 0.46) return 0;
-                return lerp(1, 0, clamp01((sp - 0.06) / 0.4));
+                if (sp >= 0.44) return 0;
+                return lerp(1, 0, clamp01((sp - 0.08) / 0.36));
               }
               if (role === "place") {
-                if (sp < 0.34) return 0;
-                return clamp01((sp - 0.34) / 0.16);
+                if (sp < 0.32) return 0;
+                return clamp01((sp - 0.32) / 0.14);
               }
               if (role === "rotate") return 1;
-              return grp().opacity;
+              return grp().opacity * shiftSpotlightDim();
             };
 
             const shiftExtras = () => {
@@ -3867,8 +4129,8 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
                 role === "remove"
                   ? 1
                   : role === "rotate"
-                    ? 1 - clamp01((sp - 0.78) / 0.14)
-                    : 1 - clamp01((sp - 0.8) / 0.14);
+                    ? 1 - clamp01((sp - 0.76) / 0.14)
+                    : 1 - clamp01((sp - 0.76) / 0.14);
               return buildShiftPieceExtras(grp().cells, role, piecePoweredSet(), dockFade);
             };
 
@@ -6340,6 +6602,10 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
             const dimFactor = () => Math.max(cellDimOpacity(seam().fromKey), cellDimOpacity(seam().toKey));
             const shiftFactor = () =>
               Math.min(shiftSeamFactor(seam().fromKey), shiftSeamFactor(seam().toKey));
+            const spotDim = () =>
+              shiftTouchedCellKeys().has(seam().fromKey) || shiftTouchedCellKeys().has(seam().toKey)
+                ? 1
+                : shiftSpotlightDim();
             const baseOp = () => (seam().powered ? 1 : 0.48);
             return (
               <g>
@@ -6351,7 +6617,7 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
                   stroke={seam().powered ? PALETTE.ink : PALETTE.ink3}
                   stroke-width={seam().powered ? 6.5 : 5}
                   stroke-linecap="butt"
-                  opacity={baseOp() * dimFactor() * shiftFactor()}
+                  opacity={baseOp() * dimFactor() * shiftFactor() * spotDim()}
                 />
                 <Show when={seam().flowActive}>
                   <line
@@ -6360,7 +6626,7 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
                     x2={seam().x2}
                     y2={seam().y2}
                     class="pcb-track-flow"
-                    opacity={dimFactor() * shiftFactor()}
+                    opacity={dimFactor() * shiftFactor() * spotDim()}
                   />
                 </Show>
               </g>
@@ -6379,7 +6645,7 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
             return (
               <g
                 transform={`translate(${seam().cx.toFixed(1)}, ${seam().cy.toFixed(1)}) rotate(${angle()})`}
-                opacity={dimFactor() * shiftSeamFactor(seam().cellKey)}
+                opacity={dimFactor() * shiftSeamFactor(seam().cellKey) * shiftSpotlightDim()}
               >
                 <g class={{ "pcb-spill-pulse": isSpillingNext() }}>
                   {/* Protruding tapered mechanical spout extending neatly into the gutter */}
@@ -6414,7 +6680,7 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
             return (
               <g
                 transform={`translate(${seam().cx.toFixed(1)}, ${seam().cy.toFixed(1)}) rotate(${angle()})`}
-                opacity={dimFactor() * shiftSeamFactor(seam().cellKey)}
+                opacity={dimFactor() * shiftSeamFactor(seam().cellKey) * shiftSpotlightDim()}
               >
                 {/* Warm recessed cutout breaking the outer slab border cleanly */}
                 <path
@@ -6714,6 +6980,115 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
           )}
         </For>
       </g>
+
+      {/* =====================================================================
+          LAYER 5.5: Obvious Port Polarity Mismatch Seams (▶✕◀ & ∪✕∩)
+         ===================================================================== */}
+      <Show when={staticMismatches().length > 0}>
+        <g pointer-events="none">
+          <For each={staticMismatches()} keyed={(m) => m.key}>
+            {(m) => {
+              const dimFactor = () => Math.max(cellDimOpacity(m().cellKeyA), cellDimOpacity(m().cellKeyB));
+              const shiftFactor = () =>
+                Math.min(shiftSeamFactor(m().cellKeyA), shiftSeamFactor(m().cellKeyB));
+              const spotDim = () =>
+                shiftTouchedCellKeys().has(m().cellKeyA) || shiftTouchedCellKeys().has(m().cellKeyB)
+                  ? 1
+                  : shiftSpotlightDim();
+              const sideScale = () => (props.side === "player" ? 1 : 0.82);
+              return (
+                <MismatchSeamGlyph
+                  seam={m()}
+                  opacity={dimFactor() * shiftFactor() * spotDim() * sideScale()}
+                />
+              );
+            }}
+          </For>
+        </g>
+      </Show>
+
+      {/* =====================================================================
+          LAYER 5.6: Lingering "SHIFTED / NEW" Highlight on Recently Changed Rival Pieces
+         ===================================================================== */}
+      <Show when={recentShiftItems().length > 0}>
+        <g pointer-events="none">
+          <For each={recentShiftItems()} keyed={(item) => item.id}>
+            {(item) => {
+              const dimFactor = () => {
+                let best = 0;
+                for (const ck of item().cellKeys) {
+                  const op = cellDimOpacity(ck);
+                  if (op > best) best = op;
+                }
+                return best || 1;
+              };
+              const x0 = () => item().bbox.x - 2.5;
+              const y0 = () => item().bbox.y - 2.5;
+              const x1 = () => item().bbox.x + item().bbox.width + 2.5;
+              const y1 = () => item().bbox.y + item().bbox.height + 2.5;
+              const arm = 13;
+              const tagW = () => (item().tag.length > 2 ? 32 : 22);
+              const tagX = () => Math.min(vb().width - tagW() - 2, x1() - tagW() + 1);
+              const tagY = () => Math.max(2, y0() - 6);
+              return (
+                <g opacity={dimFactor()}>
+                  {/* Subtle calm violet-amber shimmer outline around the changed rival slab */}
+                  <path
+                    d={item().slabPath}
+                    fill="none"
+                    stroke="#F59E0B"
+                    stroke-width={4}
+                    stroke-linejoin="round"
+                    class="pcb-recent-shift-glow"
+                  />
+                  <path
+                    d={item().slabPath}
+                    fill="none"
+                    stroke={PALETTE.slow}
+                    stroke-width={1.6}
+                    stroke-dasharray="5 3"
+                    stroke-linejoin="round"
+                    opacity={0.78}
+                  />
+                  {/* Crisp 4-corner delicate violet-amber brackets */}
+                  <g fill="none" stroke={PALETTE.slow} stroke-width={2.2} stroke-linecap="round" stroke-linejoin="round" opacity={0.9}>
+                    <path d={`M ${x0().toFixed(1)} ${(y0() + arm).toFixed(1)} L ${x0().toFixed(1)} ${y0().toFixed(1)} L ${(x0() + arm).toFixed(1)} ${y0().toFixed(1)}`} />
+                    <path d={`M ${(x1() - arm).toFixed(1)} ${y0().toFixed(1)} L ${x1().toFixed(1)} ${y0().toFixed(1)} L ${x1().toFixed(1)} ${(y0() + arm).toFixed(1)}`} />
+                    <path d={`M ${x1().toFixed(1)} ${(y1() - arm).toFixed(1)} L ${x1().toFixed(1)} ${y1().toFixed(1)} L ${(x1() - arm).toFixed(1)} ${y1().toFixed(1)}`} />
+                    <path d={`M ${(x0() + arm).toFixed(1)} ${y1().toFixed(1)} L ${x0().toFixed(1)} ${y1().toFixed(1)} L ${x0().toFixed(1)} ${(y1() - arm).toFixed(1)}`} />
+                  </g>
+                  {/* Crisp compact NEW / ⇄ / ↻ tag */}
+                  <g>
+                    <rect
+                      x={tagX()}
+                      y={tagY()}
+                      width={tagW()}
+                      height={14}
+                      rx={3}
+                      fill="#231F2C"
+                      stroke="#F59E0B"
+                      stroke-width={1.2}
+                    />
+                    <text
+                      x={tagX() + tagW() / 2}
+                      y={tagY() + 7.4}
+                      text-anchor="middle"
+                      dominant-baseline="central"
+                      fill="#FBFAF6"
+                      font-family="var(--font-mono)"
+                      font-size="8.5"
+                      font-weight={800}
+                      letter-spacing="0.04em"
+                    >
+                      {item().tag}
+                    </text>
+                  </g>
+                </g>
+              );
+            }}
+          </For>
+        </g>
+      </Show>
 
       {/* =====================================================================
           LAYER 5B: Forecast Spotlight Dashed Causal Preview Beams (+1/+2/+3)
@@ -8171,34 +8546,80 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
         </g>
       </Show>
 
-      {/* Shift FX: Warm Amber/Violet "Rival rewired!" Highlight Ring, Flip Arrows, Rotation Arc & Settle Halo */}
+      {/* Shift FX: Expanding Corner Reticle Brackets, Violet-Amber Schematic Halo, Flip Arrows & Rotation Arc */}
       <Show when={shiftFxItems().length > 0}>
         <g pointer-events="none">
           <For each={shiftFxItems()} keyed={(fx) => fx.id}>
             {(fx) => {
-              const labelX = () => Math.min(Math.max(58, fx().x), vb().width - 58);
-              const labelY = () => (fx().y - 60 < 16 ? Math.min(vb().height - 15, fx().y + 60) : fx().y - 60);
+              const pad = () => fx().reticlePad;
+              const rx0 = () => Math.max(2, fx().bbox.x - pad());
+              const ry0 = () => Math.max(2, fx().bbox.y - pad());
+              const rx1 = () => Math.min(vb().width - 2, fx().bbox.x + fx().bbox.width + pad());
+              const ry1 = () => Math.min(vb().height - 2, fx().bbox.y + fx().bbox.height + pad());
+              const arm = 18;
+              const badgeW = () => Math.max(48, fx().badgeText.length * 6.4 + 14);
+              const badgeX = () => Math.min(Math.max(4, rx1() - badgeW()), vb().width - badgeW() - 4);
+              const badgeY = () => (ry0() - 10 < 4 ? Math.min(vb().height - 20, ry1() - 8) : ry0() - 10);
               return (
                 <g>
-                  {/* Warm amber + violet pulsing rewire highlight ring around any shifted/flipped/replaced rival slab */}
+                  {/* Pulsing violet-amber schematic halo around the shifting rival polyomino */}
                   <Show when={fx().rewireOp > 0.01 && fx().slabPath}>
                     <g opacity={fx().rewireOp}>
                       <path
                         d={fx().slabPath!}
-                        fill="none"
+                        fill="#F59E0B"
+                        fill-opacity={lerp(0.05, 0.14, fx().pulse)}
                         stroke="#F59E0B"
-                        stroke-width={lerp(5.2, 8.8, fx().pulse)}
+                        stroke-width={lerp(6, 10.5, fx().pulse)}
                         stroke-linejoin="round"
-                        opacity={lerp(0.32, 0.56, fx().pulse)}
+                        stroke-opacity={lerp(0.36, 0.68, fx().pulse)}
                       />
                       <path
                         d={fx().slabPath!}
                         fill="none"
                         stroke={PALETTE.slow}
-                        stroke-width={2.6}
+                        stroke-width={3}
                         stroke-linejoin="round"
-                        opacity={0.92}
+                        opacity={0.95}
                       />
+                    </g>
+                  </Show>
+
+                  {/* Expanding / Locking 4-Corner Reticle Brackets (┏ ┓ ┗ ┛) around full polyomino bbox */}
+                  <Show when={fx().rewireOp > 0.01}>
+                    <g opacity={fx().rewireOp}>
+                      {/* Bone-white cutout backing for razor-sharp figure-ground contrast */}
+                      <g
+                        fill="none"
+                        stroke={PALETTE.slab}
+                        stroke-width={6}
+                        stroke-linecap="square"
+                        stroke-linejoin="miter"
+                        opacity={0.9}
+                      >
+                        <path d={`M ${rx0().toFixed(1)} ${(ry0() + arm).toFixed(1)} L ${rx0().toFixed(1)} ${ry0().toFixed(1)} L ${(rx0() + arm).toFixed(1)} ${ry0().toFixed(1)}`} />
+                        <path d={`M ${(rx1() - arm).toFixed(1)} ${ry0().toFixed(1)} L ${rx1().toFixed(1)} ${ry0().toFixed(1)} L ${rx1().toFixed(1)} ${(ry0() + arm).toFixed(1)}`} />
+                        <path d={`M ${rx1().toFixed(1)} ${(ry1() - arm).toFixed(1)} L ${rx1().toFixed(1)} ${ry1().toFixed(1)} L ${(rx1() - arm).toFixed(1)} ${ry1().toFixed(1)}`} />
+                        <path d={`M ${(rx0() + arm).toFixed(1)} ${ry1().toFixed(1)} L ${rx0().toFixed(1)} ${ry1().toFixed(1)} L ${rx0().toFixed(1)} ${(ry1() - arm).toFixed(1)}`} />
+                      </g>
+                      {/* Bold Braun violet + amber locking reticle brackets */}
+                      <g
+                        fill="none"
+                        stroke={PALETTE.slow}
+                        stroke-width={3.2}
+                        stroke-linecap="square"
+                        stroke-linejoin="miter"
+                      >
+                        <path d={`M ${rx0().toFixed(1)} ${(ry0() + arm).toFixed(1)} L ${rx0().toFixed(1)} ${ry0().toFixed(1)} L ${(rx0() + arm).toFixed(1)} ${ry0().toFixed(1)}`} />
+                        <path d={`M ${(rx1() - arm).toFixed(1)} ${ry0().toFixed(1)} L ${rx1().toFixed(1)} ${ry0().toFixed(1)} L ${rx1().toFixed(1)} ${(ry0() + arm).toFixed(1)}`} />
+                        <path d={`M ${rx1().toFixed(1)} ${(ry1() - arm).toFixed(1)} L ${rx1().toFixed(1)} ${ry1().toFixed(1)} L ${(rx1() - arm).toFixed(1)} ${ry1().toFixed(1)}`} />
+                        <path d={`M ${(rx0() + arm).toFixed(1)} ${ry1().toFixed(1)} L ${rx0().toFixed(1)} ${ry1().toFixed(1)} L ${rx0().toFixed(1)} ${(ry1() - arm).toFixed(1)}`} />
+                      </g>
+                      {/* Warm amber corner detent nodes */}
+                      <circle cx={rx0()} cy={ry0()} r={2.8} fill="#F59E0B" stroke="#231F2C" stroke-width={0.9} />
+                      <circle cx={rx1()} cy={ry0()} r={2.8} fill="#F59E0B" stroke="#231F2C" stroke-width={0.9} />
+                      <circle cx={rx1()} cy={ry1()} r={2.8} fill="#F59E0B" stroke="#231F2C" stroke-width={0.9} />
+                      <circle cx={rx0()} cy={ry1()} r={2.8} fill="#F59E0B" stroke="#231F2C" stroke-width={0.9} />
                     </g>
                   </Show>
 
@@ -8317,8 +8738,8 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
                     {/* Newly Placed / Upgraded Module: crisp subtle mechanical settle halo tracing its exact slab */}
                     <Match when={fx().kind === "place" || fx().kind === "upgrade"}>
                       {(() => {
-                        const s = () => lerp(1.0, 1.045, easeOutCubic(fx().ringT));
-                        const sw = () => lerp(4.2, 1.2, easeOutCubic(fx().ringT));
+                        const s = () => lerp(1.0, 1.055, easeOutCubic(fx().ringT));
+                        const sw = () => lerp(4.6, 1.2, easeOutCubic(fx().ringT));
                         return (
                           <Show when={fx().fadeOp > 0.01 && fx().slabPath}>
                             <path
@@ -8352,35 +8773,31 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
                     </Match>
                   </Switch>
 
-                  {/* Crisp "Rival rewired!" pill badge so players immediately catch the rival's edit */}
-                  <Show when={fx().showLabel && fx().rewireOp > 0.02}>
-                    <g
-                      transform={`translate(${labelX().toFixed(1)}, ${labelY().toFixed(1)})`}
-                      opacity={fx().rewireOp}
-                    >
+                  {/* Crisp compact reticle action tag (＋ NEW / ＋ SWAP / ⇄ FLIP / ↻ TURN) */}
+                  <Show when={fx().rewireOp > 0.02}>
+                    <g opacity={fx().rewireOp}>
                       <rect
-                        x={-54}
-                        y={-10}
-                        width={108}
-                        height={20}
-                        rx={4}
-                        fill="#2A1F3D"
+                        x={badgeX()}
+                        y={badgeY()}
+                        width={badgeW()}
+                        height={18}
+                        rx={3.5}
+                        fill="#231F2C"
                         stroke="#F59E0B"
                         stroke-width={1.4}
                       />
-                      <circle cx={-43} cy={0} r={2.6} fill="#F59E0B" />
                       <text
-                        x={5}
-                        y={0.6}
+                        x={badgeX() + badgeW() / 2}
+                        y={badgeY() + 9.4}
                         text-anchor="middle"
                         dominant-baseline="central"
                         fill={PALETTE.slab}
                         font-family="var(--font-mono)"
-                        font-size="9.5"
-                        font-weight={700}
-                        letter-spacing="0.02em"
+                        font-size="9"
+                        font-weight={800}
+                        letter-spacing="0.04em"
                       >
-                        Rival rewired!
+                        {fx().badgeText}
                       </text>
                     </g>
                   </Show>
@@ -9092,6 +9509,13 @@ export function PcbBoard(props: PcbBoardProps & { onFlipPiece?: (instanceId: str
                       />
                     </g>
                   )}
+                </For>
+              </Show>
+
+              {/* Live Polarity Mismatch Warnings (▶✕◀ / ∪✕∩) right on the Ghost seam before drop! */}
+              <Show when={valid() && gd().ghostMismatches.length > 0}>
+                <For each={gd().ghostMismatches} keyed={(m) => m.key}>
+                  {(m) => <MismatchSeamGlyph seam={m()} />}
                 </For>
               </Show>
 

@@ -6,6 +6,10 @@ import {
   DISTANT_Q,
   DISTANT_VOLUME_SCALE,
   DISTANT_WET_SCALE,
+  ENEMY_SHIFT_CHIME_RATIO,
+  ENEMY_SHIFT_MOTIF,
+  ENEMY_SHIFT_RATCHET_AT,
+  ENEMY_SHIFT_THUNK_AT,
   HIGHPASS_Q,
   NORMAL_CUTOFF_HZ,
   NORMAL_HIGHPASS_HZ,
@@ -1051,29 +1055,193 @@ describe("SoundEngine", () => {
     expect(blockedSpy.mock.calls[0][0]!).toBeLessThan(SYNC_AUDIO_BEATS.shields * BASE_TICK_SEC);
   });
 
-  it("voices the rival shift as a servo whir landing on a low metallic latch clunk", () => {
-    const { engine, getCtx } = createHarness();
-    engine.playEnemyShift(0.04);
-    const ctx = getCtx()!;
-    const oscs = ctx.oscillators;
-    // Whir: rising saws starting exactly on the offset
-    const saws = oscs.filter((o) => o.type === "sawtooth");
-    expect(saws.length).toBeGreaterThanOrEqual(2);
-    for (const saw of saws) {
-      expect(saw.startedAt).toBeCloseTo(ctx.currentTime + 0.04);
-      const glide = saw.frequency.calls.find((c) => c.method !== "setValueAtTime")!;
-      expect(glide.value!).toBeGreaterThan(startFreq(saw));
+  describe("rival shift fanfare (playEnemyShift)", () => {
+    const OFFSET = 0.04;
+
+    /** FM pairs: bell() creates the carrier immediately followed by its modulator. */
+    function fmPairs(oscs: MockOscillatorNode[]): { carrier: MockOscillatorNode; ratio: number }[] {
+      const pairs: { carrier: MockOscillatorNode; ratio: number }[] = [];
+      for (let i = 0; i + 1 < oscs.length; i++) {
+        const [a, b] = [oscs[i], oscs[i + 1]];
+        if (a.type !== "sine" || b.type !== "sine") continue;
+        if (!a.connections.length || !b.connections.length) continue;
+        // Modulator feeds the carrier's frequency param via its depth gain.
+        const depth = b.connections[0];
+        if (depth instanceof MockGainNode && depth.connections.includes(a.frequency)) {
+          pairs.push({ carrier: a, ratio: startFreq(b) / startFreq(a) });
+        }
+      }
+      return pairs;
     }
-    // Latch clunk: a low sine body dropping below 60 Hz, after the whir
-    const clunk = oscs.find((o) => o.type === "sine" && startFreq(o) < 150)!;
-    expect(clunk).toBeDefined();
-    expect(clunk.startedAt!).toBeGreaterThan(saws[0].startedAt! + 0.05);
-    const drop = clunk.frequency.calls.find((c) => c.method === "exponentialRampToValueAtTime")!;
-    expect(drop.value!).toBeLessThan(60);
-    // Distinct from the player's own rotate click (no saw voices there)
-    const { engine: other, getCtx: otherCtx } = createHarness();
-    other.playRotate();
-    expect(otherCtx()!.oscillators.some((o) => o.type === "sawtooth")).toBe(false);
+
+    function playShift() {
+      const harness = createHarness();
+      harness.engine.playEnemyShift(OFFSET);
+      const ctx = harness.getCtx()!;
+      return { ...harness, ctx, t0: ctx.currentTime + OFFSET };
+    }
+
+    it("opens with a servo whir, a crisp double bolt-ratchet and a low chassis thunk inside 110 ms", () => {
+      const { ctx, t0 } = playShift();
+      // Servo whir: rising saw starting exactly on the offset
+      const whir = ctx.oscillators.find((o) => o.type === "sawtooth" && o.startedAt === t0)!;
+      expect(whir).toBeDefined();
+      const glide = whir.frequency.calls.find((c) => c.method !== "setValueAtTime")!;
+      expect(glide.value!).toBeGreaterThan(startFreq(whir));
+
+      // Double ratchet: two distinct high bandpassed noise ticks within the attack window
+      const ticks = ctx.bufferSources.filter((src) => {
+        const filter = src.connections[0] as MockBiquadFilterNode;
+        return filter.type === "bandpass" && filter.frequency.calls[0].value! > 2000;
+      });
+      expect(ticks.length).toBe(ENEMY_SHIFT_RATCHET_AT.length);
+      ticks.forEach((tick, idx) => {
+        expect(tick.startedAt!).toBeCloseTo(t0 + ENEMY_SHIFT_RATCHET_AT[idx], 6);
+        expect(tick.stoppedAt! - tick.startedAt!).toBeLessThan(0.03);
+      });
+      expect(ticks[1].startedAt! - ticks[0].startedAt!).toBeGreaterThan(0.02);
+
+      // Chassis thunk: low sine body dropping below 60 Hz, landing before the call
+      const thunk = ctx.oscillators.find((o) => o.type === "sine" && startFreq(o) < 150)!;
+      expect(thunk).toBeDefined();
+      expect(thunk.startedAt!).toBeCloseTo(t0 + ENEMY_SHIFT_THUNK_AT, 6);
+      expect(thunk.startedAt! - t0).toBeLessThan(0.11);
+      const drop = thunk.frequency.calls.find((c) => c.method === "exponentialRampToValueAtTime")!;
+      expect(drop.value!).toBeLessThan(60);
+      // A midrange knock rides the thunk so it survives the distant-mode highpass
+      const knock = ctx.oscillators.find((o) => o.type === "triangle" && o.startedAt === thunk.startedAt)!;
+      expect(startFreq(knock)).toBeGreaterThan(DISTANT_HIGHPASS_HZ * 1.5);
+    });
+
+    it("sounds a rising minor-third → fifth brass/FM call between 80 and 500 ms", () => {
+      const { ctx, t0 } = playShift();
+      const brass = ctx.oscillators.filter((o) => o.type === "sawtooth" && o.startedAt! > t0 + 0.05);
+      expect(brass.length).toBe(ENEMY_SHIFT_MOTIF.length * 2);
+      const onsets = [...new Set(brass.map((o) => +(o.startedAt! - t0).toFixed(6)))];
+      expect(onsets).toEqual(ENEMY_SHIFT_MOTIF.map((n) => n.at));
+      for (const at of onsets) {
+        expect(at).toBeGreaterThanOrEqual(0.08);
+        expect(at).toBeLessThan(0.48);
+      }
+      // Pitch: root → minor third → fifth (equal-tempered), steady (no glide), detuned in pairs
+      const notes = onsets.map((at) => brass.filter((o) => Math.abs(o.startedAt! - t0 - at) < 1e-6));
+      const roots = notes.map((pair) => startFreq(pair[0]));
+      expect(roots[1] / roots[0]).toBeCloseTo(2 ** (3 / 12), 3);
+      expect(roots[2] / roots[0]).toBeCloseTo(2 ** (7 / 12), 3);
+      for (const pair of notes) {
+        expect(pair.map((o) => o.detune.calls[0].value)).toEqual([-7, 7]);
+        for (const o of pair) expect(o.frequency.calls.length).toBe(1);
+      }
+      // Rhythm: short-short-long, with the landing note ringing longest
+      const lengths = notes.map((pair) => pair[0].stoppedAt! - pair[0].startedAt!);
+      expect(lengths[2]).toBeGreaterThan(lengths[0] * 1.5);
+      expect(lengths[2]).toBeGreaterThan(lengths[1] * 1.5);
+      // Brass voices sit under a mellowing lowpass (never a raw, siren-y saw)
+      for (const o of brass) {
+        const lp = o.connections[0] as MockBiquadFilterNode;
+        expect(lp).toBeInstanceOf(MockBiquadFilterNode);
+        expect(lp.type).toBe("lowpass");
+        const open = lp.frequency.calls[0].value!;
+        const settle = lp.frequency.calls.find((c) => c.method === "exponentialRampToValueAtTime")!.value!;
+        expect(open).toBeLessThanOrEqual(2600);
+        expect(settle).toBeLessThan(open);
+      }
+
+      // Whole fanfare stays inside ~550 ms
+      const lastStop = Math.max(
+        ...ctx.oscillators.map((o) => o.stoppedAt!),
+        ...ctx.bufferSources.map((s) => s.stoppedAt!),
+      );
+      expect(lastStop - t0).toBeGreaterThan(0.45);
+      expect(lastStop - t0).toBeLessThan(0.65);
+      const lastOnset = Math.max(...ctx.oscillators.map((o) => o.startedAt!));
+      expect(lastOnset - t0).toBeLessThan(0.48);
+    });
+
+    it("doubles the call with a √2 FM chime timbre no player orb bell uses", () => {
+      const { ctx, t0 } = playShift();
+      const pairs = fmPairs(ctx.oscillators);
+      const chimes = pairs.filter((p) => p.carrier.startedAt! > t0 + 0.08);
+      expect(chimes.length).toBe(ENEMY_SHIFT_MOTIF.length);
+      for (const chime of chimes) expect(chime.ratio).toBeCloseTo(ENEMY_SHIFT_CHIME_RATIO, 3);
+      // Each chime sits an octave above its brass note
+      ENEMY_SHIFT_MOTIF.forEach((note, idx) => {
+        expect(startFreq(chimes[idx].carrier) / note.freq).toBeCloseTo(2, 1);
+      });
+
+      // Player orb cues only ever use the 1 / 2 / 2.76 / 3.5 bell ratios.
+      const { engine: player, getCtx: playerCtx } = createHarness();
+      player.playProduce();
+      player.playTransform(4);
+      player.playTransform(64);
+      player.playCombine(5);
+      player.playManaGain();
+      player.playSplit();
+      player.playPortalWarp();
+      player.playSkim();
+      const playerRatios = fmPairs(playerCtx()!.oscillators).map((p) => p.ratio);
+      expect(playerRatios.length).toBeGreaterThan(0);
+      for (const r of playerRatios) expect(Math.abs(r - ENEMY_SHIFT_CHIME_RATIO)).toBeGreaterThan(0.05);
+    });
+
+    it("blooms the call into the velvet room while the mechanics stay mostly dry", () => {
+      const { engine, getCtx } = createHarness();
+      engine.unlock();
+      const ctx = getCtx()!;
+      const convolver = ctx.convolvers[0];
+      const wetIn = ctx.gains.find((g) =>
+        g.connections.some((c) => c instanceof MockBiquadFilterNode && c.connections.includes(convolver)),
+      )!;
+      const before = ctx.gains.length;
+      engine.playEnemyShift(OFFSET);
+      const t0 = ctx.currentTime + OFFSET;
+      const sends = ctx.gains
+        .slice(before)
+        .filter((g) => g.connections.includes(wetIn))
+        .map((g) => ({ at: g.gain.calls[0].time - t0, level: g.gain.calls[0].value! }));
+      const mech = sends.filter((s) => s.at < 0.08).map((s) => s.level);
+      const call = sends.filter((s) => s.at >= 0.08).map((s) => s.level);
+      expect(mech.length).toBeGreaterThan(0);
+      expect(call.length).toBeGreaterThanOrEqual(ENEMY_SHIFT_MOTIF.length * 3);
+      expect(Math.max(...mech)).toBeLessThanOrEqual(0.12);
+      expect(Math.min(...call)).toBeGreaterThanOrEqual(0.28);
+    });
+
+    it("respects mute, master volume and distant mode", () => {
+      const muted = createHarness({ muted: true });
+      muted.engine.playEnemyShift(OFFSET);
+      expect(muted.getCtx()?.oscillators.length ?? 0).toBe(0);
+      expect(muted.getCtx()?.bufferSources.length ?? 0).toBe(0);
+
+      const silent = createHarness({ volume: 0 });
+      silent.engine.playEnemyShift(OFFSET);
+      expect(silent.getCtx()?.oscillators.length ?? 0).toBe(0);
+
+      // Every voice lands on the shared dry bus (→ master gain → distant-mode filters).
+      const { engine, getCtx } = createHarness();
+      engine.unlock();
+      const ctx = getCtx()!;
+      const masterGain = ctx.gains[0];
+      const dryBus = ctx.gains.find((g) => g.connections.includes(masterGain))!;
+      const before = ctx.gains.length;
+      engine.setVolume(0.5);
+      engine.setDistantMode(true);
+      expect(() => engine.playEnemyShift(OFFSET)).not.toThrow();
+      const voiceOuts = ctx.gains.slice(before).filter((g) => {
+        const path = followChain(g);
+        return path.includes(dryBus);
+      });
+      expect(voiceOuts.length).toBeGreaterThan(10);
+      // Every audible source reaches the destination only through the master gain chain
+      // (FM modulators terminate on their carrier's frequency param instead).
+      for (const src of [...ctx.oscillators, ...ctx.bufferSources]) {
+        const path = followChain(src);
+        const end = path[path.length - 1];
+        if (end instanceof MockAudioParam) continue;
+        expect(path).toContain(masterGain);
+        expect(end).toBe(ctx.destination);
+      }
+    });
   });
 
   it("dispatches script_event via playCueForEvent and schedules it on the shift beat of playTickBatch", () => {

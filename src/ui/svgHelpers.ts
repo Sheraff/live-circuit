@@ -531,20 +531,34 @@ export interface OpenInSeam {
   cy: number;
 }
 
-export type BoardSeam = JoinedSeam | OpenOutSeam | OpenInSeam;
+export interface MismatchSeam {
+  kind: "out_out" | "in_in";
+  key: string;
+  cellKeyA: string;
+  cellKeyB: string;
+  /** Exact midpoint of the 6px gutter between the two cells. */
+  x: number;
+  y: number;
+  /** `horizontal` = E/W neighbors facing left↔right; `vertical` = N/S neighbors facing top↕bottom. */
+  orientation: "horizontal" | "vertical";
+  powered: boolean;
+}
+
+export type BoardSeam = JoinedSeam | OpenOutSeam | OpenInSeam | MismatchSeam;
 
 export interface BoardSeamAnalysis {
   joined: JoinedSeam[];
   openOuts: OpenOutSeam[];
   openIns: OpenInSeam[];
+  mismatches: MismatchSeam[];
   openOutDirsByCell: Map<string, Set<Direction>>;
   openInDirsByCell: Map<string, Set<Direction>>;
 }
 
 /**
  * Classifies every unique horizontal/vertical cell seam and outer perimeter edge
- * ONCE into `'joined'`, `'open_out'`, `'open_in'`, or nothing — guaranteeing zero
- * overlapping port triangles, plugs, or doubled seam glyphs.
+ * ONCE into `'joined'`, `'open_out'`, `'open_in'`, `'out_out'`, `'in_in'`, or nothing —
+ * guaranteeing zero overlapping port triangles, plugs, or doubled seam glyphs.
  */
 export function computeBoardSeams(
   board: BoardState,
@@ -562,6 +576,7 @@ export function computeBoardSeams(
   const joined: JoinedSeam[] = [];
   const openOuts: OpenOutSeam[] = [];
   const openIns: OpenInSeam[] = [];
+  const mismatches: MismatchSeam[] = [];
   const openOutDirsByCell = new Map<string, Set<Direction>>();
   const openInDirsByCell = new Map<string, Set<Direction>>();
 
@@ -583,7 +598,7 @@ export function computeBoardSeams(
     return dir !== activeDir;
   };
 
-  const markOpenOut = (ref: BoardCellRef, dir: Direction) => {
+  const recordOpenOutDir = (ref: BoardCellRef, dir: Direction): string => {
     const k = cellKey(ref.x, ref.y);
     let s = openOutDirsByCell.get(k);
     if (!s) {
@@ -591,6 +606,22 @@ export function computeBoardSeams(
       openOutDirsByCell.set(k, s);
     }
     s.add(dir);
+    return k;
+  };
+
+  const recordOpenInDir = (ref: BoardCellRef, dir: Direction): string => {
+    const k = cellKey(ref.x, ref.y);
+    let s = openInDirsByCell.get(k);
+    if (!s) {
+      s = new Set();
+      openInDirsByCell.set(k, s);
+    }
+    s.add(dir);
+    return k;
+  };
+
+  const markOpenOut = (ref: BoardCellRef, dir: Direction) => {
+    const k = recordOpenOutDir(ref, dir);
     const c = cellCenter(ref.x, ref.y);
     openOuts.push({
       kind: "open_out",
@@ -607,13 +638,7 @@ export function computeBoardSeams(
   };
 
   const markOpenIn = (ref: BoardCellRef, dir: Direction) => {
-    const k = cellKey(ref.x, ref.y);
-    let s = openInDirsByCell.get(k);
-    if (!s) {
-      s = new Set();
-      openInDirsByCell.set(k, s);
-    }
-    s.add(dir);
+    const k = recordOpenInDir(ref, dir);
     const c = cellCenter(ref.x, ref.y);
     openIns.push({
       kind: "open_in",
@@ -624,6 +649,33 @@ export function computeBoardSeams(
       dir,
       cx: c.x,
       cy: c.y,
+    });
+  };
+
+  const emitMismatch = (
+    a: BoardCellRef,
+    b: BoardCellRef,
+    dirFromA: "E" | "S",
+    kind: "out_out" | "in_in",
+  ) => {
+    const dirFromB = opposite(dirFromA);
+    const ka = kind === "out_out" ? recordOpenOutDir(a, dirFromA) : recordOpenInDir(a, dirFromA);
+    const kb = kind === "out_out" ? recordOpenOutDir(b, dirFromB) : recordOpenInDir(b, dirFromB);
+    const p1 = cellBorderPoint(a.x, a.y, dirFromA);
+    const p2 = cellBorderPoint(b.x, b.y, dirFromB);
+    const powered =
+      kind === "out_out"
+        ? isCellOutputPowered(a, dirFromA, poweredCells) || isCellOutputPowered(b, dirFromB, poweredCells)
+        : poweredCells.has(ka) || poweredCells.has(kb);
+    mismatches.push({
+      kind,
+      key: `mm-${kind}-${ka}-${dirFromA}`,
+      cellKeyA: ka,
+      cellKeyB: kb,
+      x: (p1.x + p2.x) / 2,
+      y: (p1.y + p2.y) / 2,
+      orientation: dirFromA === "E" ? "horizontal" : "vertical",
+      powered,
     });
   };
 
@@ -669,6 +721,10 @@ export function computeBoardSeams(
           emitJoined(a, b, "E");
         } else if (a && b && portB === "output" && portA === "input") {
           emitJoined(b, a, "W");
+        } else if (a && b && portA === "output" && portB === "output") {
+          emitMismatch(a, b, "E", "out_out");
+        } else if (a && b && portA === "input" && portB === "input") {
+          emitMismatch(a, b, "E", "in_in");
         } else {
           if (a && portA === "output") markOpenOut(a, "E");
           else if (a && portA === "input") markOpenIn(a, "E");
@@ -686,6 +742,10 @@ export function computeBoardSeams(
           emitJoined(a, b, "S");
         } else if (a && b && portB === "output" && portA === "input") {
           emitJoined(b, a, "N");
+        } else if (a && b && portA === "output" && portB === "output") {
+          emitMismatch(a, b, "S", "out_out");
+        } else if (a && b && portA === "input" && portB === "input") {
+          emitMismatch(a, b, "S", "in_in");
         } else {
           if (a && portA === "output") markOpenOut(a, "S");
           else if (a && portA === "input") markOpenIn(a, "S");
@@ -723,7 +783,7 @@ export function computeBoardSeams(
     }
   }
 
-  return { joined, openOuts, openIns, openOutDirsByCell, openInDirsByCell };
+  return { joined, openOuts, openIns, mismatches, openOutDirsByCell, openInDirsByCell };
 }
 
 // ---------------------------------------------------------------------------

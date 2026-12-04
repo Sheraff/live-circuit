@@ -1,53 +1,68 @@
 import type { EncounterDefinition } from "../../../engine/types";
 
 /**
- * ARC 1 · LEVEL 6 — TICK-TOCK (Intro, S 4×4, 8–15 ticks).
+ * ARC 1 · LEVEL 6 — TICK-TOCK (Intro, S 5×4, 8–15 ticks).
  *
- * Aha: "the split I just made by hand (L5's clutch flip) comes back on a rhythm, and an
- * `Alternator Gate` makes it for me: straight, side, straight, side…"
+ * Aha: "an `Alternator Gate` sends its orbs straight, side, straight, side… — straight FIRST. So
+ * WHICH sink sits on which branch, and HOW FAR down each branch, decides what lands on which tick."
  *
- * Player board (flows North, y=0 = front row):
+ * Playtest fix: the old L6 locked the core, cannon and clamp around a 2-cell lane, so the gate and
+ * pipe had exactly one place to go and the level was beatable without reading the gate. Now only the
+ * Pulse Core is placed; the whole machine comes from the Bin, on an open board, and the two "obvious"
+ * clean wirings both lose.
  *
- *        x=0   x=1   x=2   x=3
- *   y=0    .    DMG    .     .      DMG = Rail Cannon (locked, in S): the starter attack lane
- *   y=1    .    [J2]   .     .      PLS = Pulse Core (locked, primed 2-orb): orbs leave on ticks 1, 3, 5, 7…
- *   y=2    .    [J1]  SHD    .      SHD = Aegis Clamp (locked, rot 1 = in W): fed ONLY from [J1]
- *   y=3    .    PLS    .     .      [J1] / [J2] = the two lane cells between core and cannon
+ * Player board (flows North, y=0 = front row). Only the core is placed:
  *
- * Bin: `Alternator Gate` + `Straight Pipe`, 3 mana = exactly both on turn 1. No `Elbow Pipe` (no
- * hand switch) and no `Shield Switch` weld (saved for L8). The lane needs TWO fillers, and only an
- * upright gate on [J1] (`S → N / E`) reaches both the cannon (N, via the pipe on [J2]) and the clamp
- * (E). A fresh gate always fires its straight (`N`) output first.
+ *        x=0   x=1   x=2   x=3   x=4
+ *   y=0    .     .     .     .     .
+ *   y=1    .     .     .     .     .
+ *   y=2    .     .     .     .     .
+ *   y=3    .     .    PLS    .     .      PLS = Pulse Core (locked, primed 2-orb): orb k leaves on tick 2k+1
  *
- * The clamp is a locked starter, not a Bin piece (playtest fix): with a loose clamp, a player could
- * park the gate on [J2] and swap the clamp onto the rail on hit turns (moving the gate resets its
- * switch each time), beating the level without ever letting the gate alternate.
+ * Bin: `Alternator Gate` (2), `Aegis Clamp` (2), `Rail Cannon` (2), `Straight Pipe` ×2 (1 each) — no
+ * Elbow, no Shield Switch weld. 3 mana a turn (no carry-over) = one 2-cost module per turn, so the
+ * machine takes three turns to build and the build order matters. Orb k reaches a tile `d` steps up
+ * its path on tick 2k + d (one step per tick).
  *
- * The intended wiring mirrors the rival's own machine: **gate on [J1], pipe on [J2]**, left alone.
- *   - Orb 0 (leaves the core on tick 1): gate → N → pipe → cannon on tick 3.
- *   - Orb 1: gate → E → clamp on tick 4.  Orb 2: cannon on tick 7.  Orb 3: clamp on tick 8 …
- * Each branch fires every 4 ticks (Pulse period 2 × 2 branches): cannon 3, 7, 11 · clamp 4, 8, 12.
+ * Rival (*The Relay*, static, 100% real `rivalTwin` hardware):
  *
- * Rival (*The Relay*, static, all real `rivalTwin` hardware) runs the same machine flowing South:
+ *        x=0   x=1   x=2   x=3   x=4
+ *   y=0    .     .    PLS    .     .      x=2: PLS → Shield Switch (S first, then W → SHD) → BST (+2) → DMG
+ *   y=1    .    SHD ══ ALT   .     .          = heavy 4-hits on ticks 4, 8, 12 · Switch barrier on 5, 9, 13
+ *   y=2    .     .    BST    .    PLS*    x=4: primed PLS* straight onto SHD = barrier on ticks 1, 2, 4, 6, 8…
+ *   y=3    .     .    DMG    .    SHD
  *
- *        x=0   x=1   x=2   x=3
- *   y=0    .     .    PLS    .      PLS = enemy_emitter (2 every 2 ticks, fires tick 1)
- *   y=1    .    SHD ══ ALT   .      ALT+SHD = enemy_t_shield (Shield Switch: S first, then W → barrier)
- *   y=2    .     .    BST    .      BST = enemy_adder (Booster Coil, +2): 2 → 4
- *   y=3    .     .    DMG    .      DMG = enemy_cannon
+ * Together: The Relay's 2-barrier is up on EVERY tick except ONE per beat — 3, 7, 11, 15, the tick right
+ * before each heavy hit. Shots must land in those gaps (a plain 2 bounces off a 2-barrier), shields
+ * must land ON the hits (4, 8, 12).
  *
- *   Heavy 4-hits on ticks 4, 8, 12, 16 · barrier shields 2 on ticks 5, 9, 13 — a steady 4-tick beat.
+ * The answer (gate on turn 1; mirror it with a flipped gate for the West side):
  *
- * In phase, the player's clamp catches 2 of every 4-hit and the cannon slips between the rival's
- * barrier beats: Relay (6 HP) falls on tick 11, the player (6 HP) ends on 2 HP.
- *   - Passive: every orb spills, 4-hits land → defeat on tick 8.
- *   - Wrong slot (pipe on [J1], gate on [J2]) or a flipped gate: the side output misses the clamp → defeat t8.
- *   - Late gate (placed after orb 0 has spilled): the cannon falls onto the barrier beat → defeat t8.
- *   - Re-placing / re-seating the gate every beat (switch always N): no shields, extra shots hit the
- *     barrier, and re-seating a loaded gate drops its orb → defeat t8.
- *   - Hand-steering (re-seat the empty gate, rotate the loaded one to aim N at the clamp on hit
- *     turns) can at best TIE tick 11 / 2 HP, paying mana every hit turn. An exhaustive multi-turn
- *     search (tests) shows nothing beats the hands-off gate: tick 11 / 2 HP is the ceiling.
+ *        x=0   x=1   x=2   x=3   x=4
+ *   y=0    .     .    DMG    .     .      orb 0 → gate → N (straight, first) → pipe → cannon: tick 3 ✓ gap
+ *   y=1    .     .     ║     .     .      orb 1 → gate → E (side, second)  → clamp:          tick 4 ✓ hit
+ *   y=2    .     .    ALT   SHD    .      … cannon 3, 7, 11 · clamp 4, 8, 12 (each branch fires every 4 ticks)
+ *   y=3    .     .    PLS    .     .
+ *
+ *   Relay (6 HP) falls on tick 11; the player (6 HP) ends on 2 HP. Any build order works as long as
+ *   the gate is down on turn 1 (it must catch orb 0), the pipe by turn 2, the cannon by turn 3 and
+ *   the clamp by turn 4.
+ *
+ * Why every OTHER clean (zero-spill) wiring loses — the player has to read the gate:
+ *   - Swapped jobs (clamp straight, cannon on the side): the clamp shields empty ticks 2, 6 and the
+ *     cannon fires into the barrier on 4, 8 → defeat on tick 8.
+ *   - Cannon straight but too close (no pipe): it fires on 2, 6 — barrier ticks → no damage.
+ *   - Clamp one pipe out on the side: shields on 5, 9 — one tick late, every heavy hit lands.
+ *   - Pipe under the gate (whole machine one row up): every beat slides 1 tick → defeat.
+ *   - Gate placed after turn 1: orb 0 spills, the gap at 3 is lost, the switch is out of step.
+ *   - Pure cannon (no gate): 3, 7, 11 slip through, but the unshielded 4-hits kill on tick 8.
+ * An exhaustive search over every connected wiring × every build schedule (tests) finds only the
+ * East/West mirror pair winning.
+ *
+ * Hand-steering can't beat it: the Relay's board can't be touched (no Cryo in the Bin) and every
+ * player orb stays a 2, so tick 11 is the earliest any line can land its third shot, and one clamp
+ * can only soak 2 of each heavy hit — every win, steered or not, is exactly tick 11 at 2 HP. Swap-micro
+ * (clamp onto the rail on hit turns) at best ties the hands-off gate while paying mana every beat.
  */
 export const TICK_TOCK: EncounterDefinition = {
   id: "arc1-06-tick-tock",
@@ -58,8 +73,8 @@ export const TICK_TOCK: EncounterDefinition = {
   levelIndex: 6,
   levelKind: "intro",
   description:
-    "The Relay swings a heavy 4-hit every fourth tick and raises its barrier in between — its Shield Switch alternates for it. Do the same: an Alternator Gate sends one orb straight, the next to its side, and so on. It always fires straight first. Feed your Rail Cannon on one branch and the Aegis Clamp on the other, and line the beats up on the Time Spine (Tab).",
-  boardWidth: 4,
+    "The Relay's barrier is up on every tick but one per beat: the tick right before each heavy 4-hit. Your shots must slip through those gaps, and your Aegis Clamp must fire on the hits themselves. Build the machine on your Pulse Core: an Alternator Gate sends one orb straight, the next to its side, and so on — always straight first. Which branch feeds the Rail Cannon, which feeds the Clamp, and how long should each branch be? Count the ticks on the Time Spine (Tab) — every orb counts, starting with the first.",
+  boardWidth: 5,
   boardHeight: 4,
   playerMaxHp: 6,
   enemyMaxHp: 6,
@@ -68,23 +83,30 @@ export const TICK_TOCK: EncounterDefinition = {
     {
       instanceId: "l06-core",
       defId: "pulse_core",
-      x: 1,
+      x: 2,
       y: 3,
       rotation: 0,
       locked: true,
       initialOrbs: [{ cellIndex: 0, value: 2 }],
     },
-    { instanceId: "l06-cannon", defId: "rail_cannon", x: 1, y: 0, rotation: 0, locked: true },
-    // Locked beside [J1], fed from the West: only a gate on [J1] can reach it. Locking it keeps it
-    // off the lane, so it can never be swapped onto the main rail on hit ticks.
-    { instanceId: "l06-clamp", defId: "aegis_clamp", x: 2, y: 2, rotation: 1, locked: true },
   ],
-  playerTrayDefIds: ["alternator_gate", "straight_pipe"],
+  playerTrayDefIds: ["alternator_gate", "aegis_clamp", "rail_cannon", "straight_pipe", "straight_pipe"],
   enemyInitialPieces: [
+    // The heavy beat: its own Shield Switch alternates hit (S, via the +2 coil) and barrier (W).
     { instanceId: "l06-relay-core", defId: "enemy_emitter", x: 2, y: 0, rotation: 0 },
     { instanceId: "l06-relay-switch", defId: "enemy_t_shield", x: 2, y: 1, rotation: 0 },
     { instanceId: "l06-relay-booster", defId: "enemy_adder", x: 2, y: 2, rotation: 0 },
     { instanceId: "l06-relay-cannon", defId: "enemy_cannon", x: 2, y: 3, rotation: 0 },
+    // The guard: a primed core straight onto a clamp = barrier on tick 1 and every even tick.
+    {
+      instanceId: "l06-relay-guard-core",
+      defId: "enemy_emitter",
+      x: 4,
+      y: 2,
+      rotation: 0,
+      initialOrbs: [{ cellIndex: 0, value: 2 }],
+    },
+    { instanceId: "l06-relay-guard", defId: "enemy_barrier", x: 4, y: 3, rotation: 0 },
   ],
   scriptedEvents: [],
 };

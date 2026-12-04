@@ -79,7 +79,7 @@ const PHASE_MS: Record<TickAnimationPhase, number> = {
   offense_player: 290,
   offense_rival: 290,
   machine: 220,
-  shift: 460,
+  shift: 920,
 };
 /** Lone `flow` beat used when a tick has nothing at all to animate. */
 const EMPTY_TICK_MS = 180;
@@ -597,6 +597,10 @@ export function App() {
   const [justFlippedSeq, setJustFlippedSeq] = createSignal(0);
   const [rotatingHint, setRotatingHint] = createSignal<RotatingHint | null>(null);
   const [impactFx, setImpactFx] = createSignal<ImpactFx | null>(null);
+  /** Rival pieces placed/rotated/flipped on the previous resolved tick (lingering highlight until next STEP). */
+  const [recentShiftById, setRecentShiftById] = createSignal<ReadonlyMap<string, "place" | "rotate" | "flip">>(
+    new Map(),
+  );
 
   // Time Spine: scrubbing & provenance
   const [pinnedScrub, pinnedScrubNow, setPinnedScrub] = createMirror<ScrubStep>(0);
@@ -1386,6 +1390,7 @@ export function App() {
     cancelInteraction();
     setHover(null);
     setLastTickRecord(null);
+    setRecentShiftById(new Map());
     setTabPeek(false);
     afterEdit();
     setEncounterId(enc.id);
@@ -1631,6 +1636,15 @@ export function App() {
         events: tick.events,
         delta: tick.delta,
       });
+      const nextShifted = new Map<string, "place" | "rotate" | "flip">();
+      for (const ch of scriptedChanges) {
+        if (ch.kind === "place") {
+          nextShifted.set(ch.instanceId, "place");
+        } else if (ch.kind === "rotate") {
+          nextShifted.set(ch.instanceId, Boolean(ch.fromFlipped) !== Boolean(ch.toFlipped) ? "flip" : "rotate");
+        }
+      }
+      setRecentShiftById(nextShifted);
       if (tick.nextState.outcome === "victory") {
         markCompleted(encounterIdNow());
       }
@@ -1671,6 +1685,7 @@ export function App() {
     const prevState = stateNow();
     if (prevState.outcome !== "ongoing") return;
     cancelInteraction();
+    setRecentShiftById(new Map());
     setTabPeek(false);
     afterEdit();
     const result = stepTick(prevState, PIECE_DEFS, encounter());
@@ -2048,7 +2063,7 @@ export function App() {
     if (!board.pieces.some((p) => !p.locked)) return false;
     const powered = computePoweredCells(board, PIECE_DEFS, null);
     const seams = computeBoardSeams(board, PIECE_DEFS, powered, null);
-    return seams.openOuts.length === 0;
+    return seams.openOuts.length === 0 && seams.mismatches.length === 0;
   });
 
   return (
@@ -2254,6 +2269,7 @@ export function App() {
                   spotlightForecast={spotlightForecast()}
                   scrubTrails={enemyTrails()}
                   animation={animation()}
+                  recentShiftById={isScrubbing() || victoryLap() ? null : recentShiftById()}
                   shieldBanner={shieldBanners().enemy}
                   encounterId={encounter().id}
                   turn={combatState().turn}
@@ -2279,6 +2295,7 @@ export function App() {
             <div class="bus-strip">
               <EngagementBus
                 width={combatState().player.board.width}
+                pieceDefs={PIECE_DEFS}
                 nextTickPreview={previewTick()}
                 animation={animation()}
                 hoveredColumn={busHoverColumn()}

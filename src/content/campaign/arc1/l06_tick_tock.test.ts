@@ -1,22 +1,24 @@
 import { describe, expect, it } from "vitest";
 import { flipPiece, movePiece, placePiece, removePiece, rotatePiece } from "../../../engine/actions";
-import { createCombatState, getBoardCellMap, simulateAhead, stepTick } from "../../../engine/simulation";
-import type { CombatState, Rotation, TickEvent } from "../../../engine/types";
+import { DIRECTIONS, DIR_DELTA, OPPOSITE, transformPorts } from "../../../engine/geometry";
+import { createCombatState, simulateAhead, stepTick } from "../../../engine/simulation";
+import type { CombatState, Direction, EncounterDefinition, Rotation, TickEvent } from "../../../engine/types";
 import { PIECE_DEFS } from "../../pieces";
 import { TICK_TOCK } from "./l06_tick_tock";
 
 const ROTATIONS: Rotation[] = [0, 1, 2, 3];
 /** Generous horizon: every line here is decided by tick 12. */
 const HORIZON = 30;
-
-/** The two lane cells between the locked Pulse Core (1,3) and the locked Rail Cannon (1,0). */
-const J1 = { x: 1, y: 2 };
-const J2 = { x: 1, y: 1 };
+const CORE = { x: 2, y: 3 };
+/** The Relay's gaps (no barrier) and heavy-hit ticks, through tick 16. */
+const GAPS = [3, 7, 11, 15];
+const HITS = [4, 8, 12, 16];
 
 type DamageEvent = Extract<TickEvent, { type: "damage" }>;
+type Act = (s: CombatState) => CombatState;
 
-function freshState(): CombatState {
-  return createCombatState(TICK_TOCK, PIECE_DEFS);
+function freshState(encounter: EncounterDefinition = TICK_TOCK): CombatState {
+  return createCombatState(encounter, PIECE_DEFS);
 }
 
 function trayId(state: CombatState, defId: string): string {
@@ -37,6 +39,12 @@ function pieceAt(state: CombatState, x: number, y: number) {
   return piece;
 }
 
+function move(state: CombatState, from: { x: number; y: number }, to: { x: number; y: number }, rotation?: Rotation): CombatState {
+  const res = movePiece(state, PIECE_DEFS, pieceAt(state, from.x, from.y).instanceId, to.x, to.y, rotation);
+  if (!res.ok) throw new Error(`Move (${from.x},${from.y}) → (${to.x},${to.y}) refused on turn ${state.turn}: ${res.reason}`);
+  return res.state;
+}
+
 interface RunLog {
   final: CombatState;
   ticks: number;
@@ -45,19 +53,26 @@ interface RunLog {
   playerShots: Array<{ tick: number; blocked: number; hpLoss: number }>;
   playerShields: number[];
   rivalShields: number[];
+  spills: number;
+  /** Mana spent per turn. */
+  spent: Record<number, number>;
 }
 
 /**
  * Runs the fight; `actions[turn]` is applied during that turn's action phase (before its tick).
  * Turn `n` is followed by tick `n`.
  */
-function play(actions: Record<number, (s: CombatState) => CombatState> = {}, horizon = HORIZON): RunLog {
-  let state = freshState();
-  const log: RunLog = { final: state, ticks: 0, rivalHits: [], playerShots: [], playerShields: [], rivalShields: [] };
+function play(actions: Record<number, Act> = {}, horizon = HORIZON, encounter: EncounterDefinition = TICK_TOCK): RunLog {
+  let state = freshState(encounter);
+  const log: RunLog = { final: state, ticks: 0, rivalHits: [], playerShots: [], playerShields: [], rivalShields: [], spills: 0, spent: {} };
   while (state.outcome === "ongoing" && log.ticks < horizon) {
     const act = actions[state.turn];
-    if (act) state = act(state);
-    const r = stepTick(state, PIECE_DEFS, TICK_TOCK);
+    if (act) {
+      const before = state.player.mana;
+      state = act(state);
+      log.spent[state.turn] = before - state.player.mana;
+    }
+    const r = stepTick(state, PIECE_DEFS, encounter);
     log.ticks++;
     for (const e of r.events) {
       if (e.type === "damage") {
@@ -66,6 +81,7 @@ function play(actions: Record<number, (s: CombatState) => CombatState> = {}, hor
         else log.playerShots.push({ tick: log.ticks, blocked: d.blocked, hpLoss: d.hpLoss });
       }
       if (e.type === "shield") (e.side === "player" ? log.playerShields : log.rivalShields).push(log.ticks);
+      if (e.type === "orb_spill" && e.side === "player") log.spills++;
     }
     state = r.nextState;
   }
@@ -73,74 +89,64 @@ function play(actions: Record<number, (s: CombatState) => CombatState> = {}, hor
   return log;
 }
 
-/** The locked Aegis Clamp beside [J1], fed from the West (i.e. from [J1] only). */
-const CLAMP = { x: 2, y: 2 };
+const ticksOf = (shots: RunLog["playerShots"]) => shots.map((s) => s.tick);
+const landed = (shots: RunLog["playerShots"]) => shots.filter((s) => s.hpLoss > 0).map((s) => s.tick);
 
-/** The intended build: gate on [J1] (fires N first, then E into the locked clamp), pipe on [J2]. */
-const uprightBuild = (s: CombatState) => place(place(s, "alternator_gate", J1.x, J1.y), "straight_pipe", J2.x, J2.y);
-/** Mirrored gate `S → N / W`: its side output points away from the locked clamp. */
-const flippedBuild = (s: CombatState) => place(place(s, "alternator_gate", J1.x, J1.y, 0, true), "straight_pipe", J2.x, J2.y);
-/** Wrong phase: pipe first, gate one cell higher — its side output misses the clamp entirely. */
-const highGateBuild = (s: CombatState) => place(place(s, "straight_pipe", J1.x, J1.y), "alternator_gate", J2.x, J2.y);
+// --- Builds ------------------------------------------------------------------------------------
 
-/** Free "reset in place": move a piece away and back (the switch resets, resting orbs drop). */
-function reseatInPlace(s: CombatState, instanceId: string, rotation: Rotation = 0): CombatState {
-  const piece = s.player.board.pieces.find((p) => p.instanceId === instanceId)!;
-  const away = movePiece(s, PIECE_DEFS, instanceId, 3, 3);
-  if (!away.ok) throw new Error(away.reason);
-  const back = movePiece(away.state, PIECE_DEFS, instanceId, piece.x, piece.y, rotation, false);
-  if (!back.ok) throw new Error(back.reason);
-  return back.state;
-}
-
-function rotateTo(s: CombatState, instanceId: string, rotation: Rotation): CombatState {
-  let cur = s;
-  for (let i = 0; i < 4 && cur.player.board.pieces.find((p) => p.instanceId === instanceId)!.rotation !== rotation; i++) {
-    const r = rotatePiece(cur, PIECE_DEFS, instanceId, 1);
-    if (!r.ok) throw new Error(r.reason);
-    cur = r.state;
-  }
-  return cur;
-}
+/** The answer, East: gate on the core, pipe + cannon straight (N, first), clamp on the side (E). */
+const eastBuild: Record<number, Act> = {
+  1: (s) => place(place(s, "alternator_gate", 2, 2), "straight_pipe", 2, 1),
+  2: (s) => place(s, "rail_cannon", 2, 0),
+  3: (s) => place(s, "aegis_clamp", 3, 2, 1),
+};
+/** The mirror: flipped gate (`S → N / W`), clamp on the West side. */
+const westBuild: Record<number, Act> = {
+  1: (s) => place(place(s, "alternator_gate", 2, 2, 0, true), "straight_pipe", 2, 1),
+  2: (s) => place(s, "rail_cannon", 2, 0),
+  3: (s) => place(s, "aegis_clamp", 1, 2, 3),
+};
 
 describe("Arc 1 · L6 Tick-Tock", () => {
-  it("is tagged as the sixth Arc 1 intro level on an S board", () => {
+  it("is tagged as the sixth Arc 1 intro level on an open S board", () => {
     expect(TICK_TOCK).toMatchObject({
       id: "arc1-06-tick-tock",
       arcId: "arc-1",
       levelIndex: 6,
       levelKind: "intro",
       difficulty: 2,
-      subtitle: "Automate the rhythm",
-      boardWidth: 4,
+      boardWidth: 5,
       boardHeight: 4,
+      playerMaxHp: 6,
+      enemyMaxHp: 6,
+      playerMaxMana: 3,
     });
-    // The Relay is static: its rhythm comes from its own Shield Switch, not from scripts.
+    // The Relay is static: its rhythm comes from its own hardware, not from scripts.
     expect(TICK_TOCK.scriptedEvents).toEqual([]);
   });
 
   describe("legality", () => {
-    it("builds a legal state with a locked, primed Pulse Core, a locked Rail Cannon and a locked Aegis Clamp", () => {
-      expect(() => freshState()).not.toThrow();
+    it("starts with ONLY the locked, primed Pulse Core on an otherwise empty board", () => {
       const s = freshState();
-      expect(s.player.board.pieces).toHaveLength(TICK_TOCK.playerStarterPieces.length);
-      expect(s.enemy.board.pieces).toHaveLength(TICK_TOCK.enemyInitialPieces.length);
-      for (const spec of TICK_TOCK.playerStarterPieces) expect(spec.locked).toBe(true);
-      expect(TICK_TOCK.playerStarterPieces.map((p) => p.defId).sort()).toEqual(["aegis_clamp", "pulse_core", "rail_cannon"]);
-      expect(pieceAt(s, 1, 3).cellStates[0].orb?.value).toBe(2);
-      // The clamp sits beside [J1], fed from the West: only [J1] can ever feed it.
-      expect(pieceAt(s, CLAMP.x, CLAMP.y)).toMatchObject({ defId: "aegis_clamp", rotation: 1, locked: true });
-      const clampPorts = getBoardCellMap(s.player.board, PIECE_DEFS).get(`${CLAMP.x},${CLAMP.y}`)!.ports;
-      expect(Object.entries(clampPorts).filter(([, p]) => p !== "closed")).toEqual([["W", "input"]]);
+      expect(s.player.board.pieces).toHaveLength(1);
+      expect(s.player.board.pieces[0]).toMatchObject({ defId: "pulse_core", ...CORE, rotation: 0, locked: true });
+      expect(s.player.board.pieces[0].cellStates[0].orb?.value).toBe(2);
+      expect(TICK_TOCK.playerBlockedCells ?? []).toEqual([]);
+      for (const action of [
+        rotatePiece(s, PIECE_DEFS, "l06-core", 1),
+        flipPiece(s, PIECE_DEFS, "l06-core"),
+        movePiece(s, PIECE_DEFS, "l06-core", 0, 3),
+        removePiece(s, PIECE_DEFS, "l06-core"),
+      ]) {
+        expect(action.ok).toBe(false);
+      }
     });
 
-    it("has a primitive-first Bin: base Alternator Gate + Straight Pipe, no loose Elbow, no Shield Switch weld", () => {
-      expect([...TICK_TOCK.playerTrayDefIds].sort()).toEqual(["alternator_gate", "straight_pipe"]);
-      // The clamp is a locked starter, never a Bin piece: it can't be dropped onto the main rail.
-      expect(TICK_TOCK.playerTrayDefIds).not.toContain("aegis_clamp");
+    it("the whole machine comes from the Bin: gate, clamp, cannon and two pipes — no Elbow, no Shield Switch weld", () => {
+      expect([...TICK_TOCK.playerTrayDefIds].sort()).toEqual(["aegis_clamp", "alternator_gate", "rail_cannon", "straight_pipe", "straight_pipe"]);
       expect(TICK_TOCK.playerTrayDefIds).not.toContain("elbow_pipe");
       expect(TICK_TOCK.playerTrayDefIds).not.toContain("t_regulator");
-      // No piece in the Bin can turn a flow except the gate itself.
+      // No Bin piece can turn a flow except the gate itself.
       for (const id of TICK_TOCK.playerTrayDefIds) {
         if (id === "alternator_gate") continue;
         for (const cell of PIECE_DEFS[id].cells) {
@@ -149,25 +155,24 @@ describe("Arc 1 · L6 Tick-Tock", () => {
           if (outs.length && ins.length) expect([ins[0][0], outs[0][0]].sort()).toEqual(["N", "S"]);
         }
       }
-      // 3 mana = gate (2) + pipe (1): the whole machine on turn 1.
-      const cost = TICK_TOCK.playerTrayDefIds.reduce((sum, id) => sum + PIECE_DEFS[id].cost, 0);
-      expect(TICK_TOCK.playerMaxMana).toBe(cost);
-      expect(uprightBuild(freshState()).player.mana).toBe(0);
     });
 
-    it("locked starters refuse rotate / flip / move / remove", () => {
-      const s = freshState();
-      for (const id of ["l06-core", "l06-cannon", "l06-clamp"]) {
-        expect(rotatePiece(s, PIECE_DEFS, id, 1).ok).toBe(false);
-        expect(flipPiece(s, PIECE_DEFS, id).ok).toBe(false);
-        expect(movePiece(s, PIECE_DEFS, id, 3, 1, 0, false).ok).toBe(false);
-        expect(removePiece(s, PIECE_DEFS, id).ok).toBe(false);
-      }
+    it("3 mana a turn fits only ONE 2-cost module per turn: the build takes three turns", () => {
+      const twoCost = TICK_TOCK.playerTrayDefIds.filter((id) => PIECE_DEFS[id].cost === 2);
+      expect(twoCost.sort()).toEqual(["aegis_clamp", "alternator_gate", "rail_cannon"]);
+      expect(TICK_TOCK.playerMaxMana).toBeLessThan(2 * 2);
+      const s = place(freshState(), "alternator_gate", 2, 2);
+      expect(s.player.mana).toBe(1);
+      expect(placePiece(s, PIECE_DEFS, trayId(s, "rail_cannon"), 2, 0, 0, false).ok).toBe(false);
+      // Mana refreshes to the cap each turn; nothing carries over.
+      const next = stepTick(freshState(), PIECE_DEFS, TICK_TOCK).nextState;
+      expect(next.player.mana).toBe(3);
     });
 
     it("The Relay is built only from real rivalTwin hardware, including its own Shield Switch", () => {
       const defIds = TICK_TOCK.enemyInitialPieces.map((p) => p.defId);
       expect(defIds).toContain("enemy_t_shield");
+      expect(defIds).toContain("enemy_adder");
       for (const id of defIds) {
         const def = PIECE_DEFS[id];
         expect(def?.owner).toBe("enemy");
@@ -177,55 +182,119 @@ describe("Arc 1 · L6 Tick-Tock", () => {
         expect(twin!.shortLabel).toBe(def.shortLabel);
         expect(twin!.cells).toHaveLength(def.cells.length);
       }
-      expect(PIECE_DEFS.enemy_t_shield.name).toBe(PIECE_DEFS.t_regulator.name);
       expect(PIECE_DEFS.enemy_t_shield.name).toBe("Shield Switch");
     });
   });
 
-  describe("The Relay's 4-tick beat", () => {
-    it("heavy 4-hits land every 4 ticks (4, 8, 12, 16) with barrier beats in between (5, 9, 13)", () => {
-      const r = play({}, 16);
-      // Nothing is built: the player is defeated on tick 8, so look at the rival board alone.
-      expect(r.rivalHits.map((h) => h.tick)).toEqual([4, 8]);
+  describe("The Relay's beat: one gap per 4 ticks, right before each heavy hit", () => {
+    /** The rival board alone (the player can't touch it): an immortal, passive player. */
+    const rivalOnly = () => play({}, 16, { ...TICK_TOCK, playerMaxHp: 999 });
+
+    it("heavy 4-hits land on 4, 8, 12, 16", () => {
+      const r = rivalOnly();
+      expect(r.rivalHits.map((h) => h.tick)).toEqual(HITS);
       expect(r.rivalHits.every((h) => h.raw === 4)).toBe(true);
-      expect(r.rivalShields).toEqual([5]);
     });
 
-    it("the rival period matches a Pulse-fed Alternator Gate's per-branch period (2 × 2 = 4)", () => {
-      const pulse = PIECE_DEFS.pulse_core.cells[0].producer!;
-      const emitter = PIECE_DEFS.enemy_emitter.cells[0].producer!;
-      expect(pulse.cadence * 2).toBe(4);
-      expect(emitter.cadence * 2).toBe(4);
-      const r = play({ 1: uprightBuild });
-      const hitTicks = r.rivalHits.map((h) => h.tick);
-      for (let i = 1; i < hitTicks.length; i++) expect(hitTicks[i] - hitTicks[i - 1]).toBe(4);
-      for (let i = 1; i < r.rivalShields.length; i++) expect(r.rivalShields[i] - r.rivalShields[i - 1]).toBe(4);
-      // And the player's own branches share that beat.
-      const shots = r.playerShots.map((s) => s.tick);
-      for (let i = 1; i < shots.length; i++) expect(shots[i] - shots[i - 1]).toBe(4);
-      for (let i = 1; i < r.playerShields.length; i++) expect(r.playerShields[i] - r.playerShields[i - 1]).toBe(4);
+    it("its 2-barrier is up on EVERY tick except 3, 7, 11, 15 (Shield Switch on 5, 9, 13 + guard on 1 and the even ticks)", () => {
+      let s = freshState({ ...TICK_TOCK, playerMaxHp: 999 });
+      const open: number[] = [];
+      for (let tick = 1; tick <= 16; tick++) {
+        const r = stepTick(s, PIECE_DEFS, TICK_TOCK);
+        const barrier = r.events
+          .filter((e): e is Extract<TickEvent, { type: "shield" }> => e.type === "shield" && e.side === "enemy")
+          .reduce((sum, e) => sum + e.value, 0);
+        if (barrier < 2) open.push(tick);
+        s = r.nextState;
+      }
+      expect(open).toEqual(GAPS);
+      expect(GAPS.map((g) => g + 1)).toEqual(HITS);
     });
 
-    it("each heavy hit appears in the Time Spine's +1..+3 window, shielded live by the in-phase clamp", () => {
-      let s = uprightBuild(freshState());
-      for (const hitTick of [4, 8]) {
-        while (s.turn < hitTick - 2) s = stepTick(s, PIECE_DEFS, TICK_TOCK).nextState;
-        const ahead = simulateAhead(s, PIECE_DEFS, TICK_TOCK, 3);
-        expect(ahead).toHaveLength(3);
-        // `+3` from turn hitTick-2 is tick hitTick (turn n is followed by tick n).
-        const hit = ahead[2].events.find((e): e is DamageEvent => e.type === "damage" && e.sourceSide === "enemy");
-        expect(hit).toMatchObject({ raw: 4, blocked: 2, hpLoss: 2 });
-        expect(ahead[2].events.some((e) => e.type === "shield" && e.side === "player")).toBe(true);
-        // The other two forecast ticks carry no rival hit.
-        for (const r of ahead.slice(0, 2)) {
-          expect(r.events.some((e) => e.type === "damage" && e.sourceSide === "enemy")).toBe(false);
+    it("the Time Spine shows the next gap and the next heavy hit before the player commits", () => {
+      const s = eastBuild[1](freshState());
+      const ahead = simulateAhead(s, PIECE_DEFS, TICK_TOCK, 3);
+      expect(ahead).toHaveLength(3);
+      // +1, +2: barrier up · +3: the gap (no rival shield) and the cannon's first shot.
+      expect(ahead[0].events.some((e) => e.type === "shield" && e.side === "enemy")).toBe(true);
+      expect(ahead[1].events.some((e) => e.type === "shield" && e.side === "enemy")).toBe(true);
+      expect(ahead[2].events.some((e) => e.type === "shield" && e.side === "enemy")).toBe(false);
+    });
+  });
+
+  describe("winning lines", () => {
+    it.each([
+      ["East", eastBuild],
+      ["West (flipped gate)", westBuild],
+    ])("%s: cannon straight via one pipe, clamp right beside the gate — wins on tick 11 at 2 HP with zero spills", (_, build) => {
+      const r = play(build);
+      expect(r.final.outcome).toBe("victory");
+      expect(r.ticks).toBe(11);
+      expect(r.ticks).toBeGreaterThanOrEqual(10);
+      expect(r.ticks).toBeLessThanOrEqual(15);
+      // Straight first: the cannon fires in every gap.
+      expect(r.playerShots).toEqual([
+        { tick: 3, blocked: 0, hpLoss: 2 },
+        { tick: 7, blocked: 0, hpLoss: 2 },
+        { tick: 11, blocked: 0, hpLoss: 2 },
+      ]);
+      // Side second: the clamp lands on each heavy hit.
+      expect(r.playerShields).toEqual([4, 8]);
+      expect(r.rivalHits).toEqual([
+        { tick: 4, raw: 4, blocked: 2, hpLoss: 2 },
+        { tick: 8, raw: 4, blocked: 2, hpLoss: 2 },
+      ]);
+      expect(r.final.player.hp).toBe(2);
+      expect(r.final.enemy.hp).toBe(0);
+      // Only orbs that left before the machine was finished spill (none here: it's sealed in time).
+      expect(r.spills).toBe(0);
+    });
+
+    it("the build order is free as long as the gate is down on turn 1 (cannon by turn 3, clamp by turn 4)", () => {
+      const orders: Array<Record<number, Act>> = [
+        {
+          1: (s) => place(s, "alternator_gate", 2, 2),
+          2: (s) => place(place(s, "straight_pipe", 2, 1), "rail_cannon", 2, 0),
+          3: (s) => place(s, "aegis_clamp", 3, 2, 1),
+        },
+        {
+          1: (s) => place(place(s, "alternator_gate", 2, 2), "straight_pipe", 2, 1),
+          2: (s) => place(s, "aegis_clamp", 3, 2, 1),
+          3: (s) => place(s, "rail_cannon", 2, 0),
+        },
+        {
+          1: (s) => place(place(s, "alternator_gate", 2, 2), "straight_pipe", 2, 1),
+          2: (s) => place(s, "rail_cannon", 2, 0),
+          4: (s) => place(s, "aegis_clamp", 3, 2, 1),
+        },
+      ];
+      for (const order of orders) {
+        const r = play(order);
+        expect(r.final.outcome).toBe("victory");
+        expect([r.ticks, r.final.player.hp]).toEqual([11, 2]);
+      }
+    });
+
+    it("the gate fires straight first (even when flipped), then alternates N / side every orb", () => {
+      for (const [build, side] of [
+        [eastBuild, "E"],
+        [westBuild, "W"],
+      ] as const) {
+        let s = freshState();
+        const fired: string[] = [];
+        for (let t = 1; t <= 8; t++) {
+          if (build[s.turn]) s = build[s.turn](s);
+          const r = stepTick(s, PIECE_DEFS, TICK_TOCK);
+          for (const e of r.events) if (e.type === "alt_flip" && e.side === "player") fired.push(e.firedDir);
+          s = r.nextState;
         }
+        expect(fired).toEqual(["N", side, "N", side]);
       }
     });
   });
 
   describe("losing lines", () => {
-    it("passive play loses on tick 8: every orb spills, both heavy hits land", () => {
+    it("passive play loses on tick 8: both heavy hits land", () => {
       const r = play();
       expect(r.playerShots).toEqual([]);
       expect(r.rivalHits.map((h) => h.hpLoss)).toEqual([4, 2]);
@@ -233,392 +302,499 @@ describe("Arc 1 · L6 Tick-Tock", () => {
       expect(r.ticks).toBe(8);
     });
 
-    it("a straight pipe can never reach the clamp: pipe-only lanes deal no shield", () => {
-      const r = play({ 1: (s) => place(s, "straight_pipe", J1.x, J1.y) });
-      expect(r.playerShots).toEqual([]);
-      expect(r.playerShields).toEqual([]);
-      expect(r.final.outcome).toBe("defeat");
-    });
-
-    it("pure cannon (flipped gate, side aimed away from the clamp) loses: half the orbs spill", () => {
-      const r = play({ 1: flippedBuild });
-      expect(r.playerShields).toEqual([]);
-      expect(r.playerShots.map((s) => s.tick)).toEqual([3, 7]);
-      expect(r.final.outcome).toBe("defeat");
-      expect(r.ticks).toBe(8);
-    });
-
-    it("forcing 'all cannon' by re-placing the gate every beat loses: extra shots hit the barrier", () => {
-      // The gate is re-seated right after each orb passes, so every orb goes straight (N) to the cannon.
-      const reseat = (s: CombatState) => {
-        const gate = pieceAt(s, J1.x, J1.y);
-        const res = removePiece(s, PIECE_DEFS, gate.instanceId);
-        if (!res.ok) throw new Error(res.reason);
-        return place(res.state, "alternator_gate", J1.x, J1.y);
-      };
-      const actions: Record<number, (s: CombatState) => CombatState> = { 1: uprightBuild };
-      for (let t = 3; t <= HORIZON; t += 2) actions[t] = reseat;
+    it.each([
+      ["cannon on the core", { 1: (s: CombatState) => place(s, "rail_cannon", 2, 2) }],
+      [
+        "cannon at the top of two pipes",
+        { 1: (s: CombatState) => place(place(s, "straight_pipe", 2, 2), "straight_pipe", 2, 1), 2: (s: CombatState) => place(s, "rail_cannon", 2, 0) },
+      ],
+    ])("pure cannon (%s) slips 3 and 7 through the gaps, but the unshielded 4-hits kill on tick 8", (_, actions) => {
       const r = play(actions);
+      expect(landed(r.playerShots)).toEqual([3, 7]);
       expect(r.playerShields).toEqual([]);
-      expect(r.playerShots.map((s) => s.tick)).toEqual([3, 5, 7]);
-      expect(r.playerShots.find((s) => s.tick === 5)).toMatchObject({ blocked: 2, hpLoss: 0 });
-      expect(r.final.outcome).toBe("defeat");
-    });
-
-    it("wrong slot (pipe low, gate high) loses on tick 8: the gate's side misses the clamp", () => {
-      const r = play({ 1: highGateBuild });
-      expect(r.playerShields).toEqual([]);
-      expect(r.rivalHits).toEqual([
-        { tick: 4, raw: 4, blocked: 0, hpLoss: 4 },
-        { tick: 8, raw: 4, blocked: 0, hpLoss: 2 },
-      ]);
       expect(r.final.outcome).toBe("defeat");
       expect(r.ticks).toBe(8);
+      expect(r.final.enemy.hp).toBe(2);
     });
 
-    it.each([2, 3])("a late gate (turn %i, after orb 0 spilled) puts the cannon on the barrier beat and loses", (turn) => {
-      const r = play({
-        1: (s) => place(s, "straight_pipe", J2.x, J2.y),
-        [turn]: (s) => place(s, "alternator_gate", J1.x, J1.y),
-      });
-      expect(r.playerShots[0]).toMatchObject({ tick: 5, blocked: 2, hpLoss: 0 });
-      expect(r.final.outcome).toBe("defeat");
-    });
-
-    it("every legal turn-1 build that skips the gate, or wires it out of phase, loses", () => {
-      const results = exhaustiveTurnOneBuilds();
-      // 10 free cells × (gate: 8 poses + none) × (pipe: 4 rotations + none), minus overlaps.
-      expect(results.total).toBe(3001);
-      expect(results.total - results.deadLanes).toBe(147);
-      // Exactly one wiring wins: upright gate on [J1] (side → locked clamp), pipe on [J2].
-      expect(results.winners.map((w) => w.label)).toEqual(["gate(1,2)r0 pipe(1,1)r0"]);
-    }, 60_000);
-
-    it("a dead lane (nothing accepting the core's orb at [J1]) spills every orb and deals no damage", () => {
-      // Backs the exhaustive search's shortcut with the worst case: the whole Bin placed, gate turned away.
-      const r = play({
-        1: (s) => place(place(s, "alternator_gate", J1.x, J1.y, 1), "straight_pipe", J2.x, J2.y),
-      });
-      expect(r.playerShots).toEqual([]);
-      expect(r.playerShields).toEqual([]);
-      expect(r.final.outcome).toBe("defeat");
-    });
-  });
-
-  describe("winning lines", () => {
-    it("gate on [J1] + pipe on [J2], left alone, wins cleanly on tick 11 at 2 HP (8–15 tick budget)", () => {
-      const r = play({ 1: uprightBuild });
-      expect(r.final.outcome).toBe("victory");
-      expect(r.ticks).toBe(11);
-      expect(r.ticks).toBeGreaterThanOrEqual(8);
-      expect(r.ticks).toBeLessThanOrEqual(15);
-      // Straight first: the cannon fires on 3, 7, 11 — every shot slips between barrier beats.
-      expect(r.playerShots).toEqual([
-        { tick: 3, blocked: 0, hpLoss: 2 },
-        { tick: 7, blocked: 0, hpLoss: 2 },
-        { tick: 11, blocked: 0, hpLoss: 2 },
-      ]);
-      // Side second: the clamp lands exactly on each heavy hit.
-      expect(r.playerShields).toEqual([4, 8]);
-      expect(r.rivalHits).toEqual([
-        { tick: 4, raw: 4, blocked: 2, hpLoss: 2 },
-        { tick: 8, raw: 4, blocked: 2, hpLoss: 2 },
-      ]);
-      expect(r.rivalShields).toEqual([5, 9]);
-      expect(r.final.player.hp).toBe(2);
-      expect(r.final.enemy.hp).toBe(0);
-    });
-
-    it("the gate fires straight first (even when flipped), and its switch alternates N / side", () => {
-      for (const [build, side] of [
-        [uprightBuild, "E"],
-        [flippedBuild, "W"],
-      ] as const) {
-        let s = build(freshState());
-        const fired: string[] = [];
-        for (let t = 0; t < 6; t++) {
-          const r = stepTick(s, PIECE_DEFS, TICK_TOCK);
-          for (const e of r.events) if (e.type === "alt_flip" && e.side === "player") fired.push(e.firedDir);
-          s = r.nextState;
-        }
-        expect(fired).toEqual(["N", side, "N"]);
+    it("pure shield never wins: no damage, ever", () => {
+      for (const y of [2, 1]) {
+        const actions: Record<number, Act> =
+          y === 2 ? { 1: (s) => place(s, "aegis_clamp", 2, 2) } : { 1: (s) => place(place(s, "straight_pipe", 2, 2), "aegis_clamp", 2, 1) };
+        const r = play(actions);
+        expect(r.playerShots).toEqual([]);
+        expect(r.final.outcome).toBe("defeat");
       }
+    });
+
+    describe("connected-but-wrong gate wirings: zero spills, and still a loss", () => {
+      /** Turn-1 gate, then the rest in path order — every orb after the build reaches a sink. */
+      const sealed = (
+        gateFlip: boolean,
+        rest: Array<[defId: string, x: number, y: number, rotation: Rotation]>,
+      ): Record<number, Act> => {
+        const steps: Act[] = rest.map(([defId, x, y, rotation]) => (s) => place(s, defId, x, y, rotation));
+        const actions: Record<number, Act> = { 1: (s) => place(s, "alternator_gate", 2, 2, 0, gateFlip) };
+        // Spend mana greedily from turn 1 on, keeping path order.
+        let turn = 1;
+        let mana = TICK_TOCK.playerMaxMana - PIECE_DEFS.alternator_gate.cost;
+        const plan: Record<number, Act[]> = {};
+        rest.forEach(([defId], i) => {
+          const cost = PIECE_DEFS[defId].cost;
+          if (cost > mana) {
+            turn++;
+            mana = TICK_TOCK.playerMaxMana;
+          }
+          mana -= cost;
+          (plan[turn] ??= []).push(steps[i]);
+        });
+        for (const [t, list] of Object.entries(plan)) {
+          const prev = actions[Number(t)];
+          actions[Number(t)] = (s) => list.reduce((acc, f) => f(acc), prev ? prev(s) : s);
+        }
+        return actions;
+      };
+
+      const cases: Array<[string, Record<number, Act>, { shots: number[]; shields: number[] }]> = [
+        [
+          "swapped jobs: clamp straight (N), cannon on the side",
+          sealed(false, [
+            ["aegis_clamp", 2, 1, 0],
+            ["rail_cannon", 3, 2, 1],
+          ]),
+          { shots: [], shields: [2, 6] },
+        ],
+        [
+          "swapped jobs with the pipe: clamp straight two up, cannon on the side",
+          sealed(false, [
+            ["straight_pipe", 2, 1, 0],
+            ["rail_cannon", 3, 2, 1],
+            ["aegis_clamp", 2, 0, 0],
+          ]),
+          { shots: [], shields: [3, 7] },
+        ],
+        [
+          "swapped + flipped: clamp straight, cannon one pipe out on the West",
+          sealed(true, [
+            ["aegis_clamp", 2, 1, 0],
+            ["straight_pipe", 1, 2, 3],
+            ["rail_cannon", 0, 2, 3],
+          ]),
+          { shots: [], shields: [2, 6] },
+        ],
+        [
+          "right jobs, no pipe: the cannon fires on barrier ticks 2, 6",
+          sealed(false, [
+            ["rail_cannon", 2, 1, 0],
+            ["aegis_clamp", 3, 2, 1],
+          ]),
+          { shots: [], shields: [4, 8, 12] },
+        ],
+        [
+          "right jobs, clamp one pipe out: every shield is one tick late",
+          sealed(false, [
+            ["straight_pipe", 2, 1, 0],
+            ["straight_pipe", 3, 2, 1],
+            ["rail_cannon", 2, 0, 0],
+            ["aegis_clamp", 4, 2, 1],
+          ]),
+          { shots: [3, 7], shields: [5] },
+        ],
+      ];
+
+      it.each(cases)("%s", (_, actions, expected) => {
+        const r = play(actions);
+        expect(r.final.outcome).toBe("defeat");
+        expect(landed(r.playerShots)).toEqual(expected.shots);
+        expect(r.playerShields.slice(0, expected.shields.length)).toEqual(expected.shields);
+        // Clean wiring: every piece goes down before its first orb arrives, so not a single orb
+        // spills — even over a long fight between immortal fighters.
+        expect(play(actions, 16, { ...TICK_TOCK, playerMaxHp: 999, enemyMaxHp: 999 }).spills).toBe(0);
+      });
+
+      it("the whole machine one row up (pipe UNDER the gate) shifts every beat by a tick and loses", () => {
+        const r = play({
+          1: (s) => place(place(s, "straight_pipe", 2, 2), "alternator_gate", 2, 1),
+          2: (s) => place(s, "rail_cannon", 2, 0),
+          3: (s) => place(s, "aegis_clamp", 3, 1, 1),
+        });
+        // The cannon still finds the gaps, but every shield lands a tick after the hit.
+        expect(landed(r.playerShots)).toEqual([3, 7]);
+        expect(r.playerShields).toEqual([5]);
+        expect(r.spills).toBe(0);
+        expect(r.final.outcome).toBe("defeat");
+        expect(r.ticks).toBe(8);
+      });
+    });
+
+    it.each([2, 3])("the right wiring with a late gate (turn %i) loses: orb 0 spills and the switch is out of step", (turn) => {
+      const r = play({
+        1: (s) => place(place(s, "rail_cannon", 2, 0), "straight_pipe", 2, 1),
+        [turn]: (s) => place(s, "alternator_gate", 2, 2),
+        4: (s) => place(s, "aegis_clamp", 3, 2, 1),
+      });
+      expect(r.final.outcome).toBe("defeat");
+      // Orb 0 spilled before the gate; orb 1 goes straight and hits the barrier on 5, orb 2 shields 6.
+      expect(landed(r.playerShots)).toEqual([]);
+      expect(r.playerShots[0]).toMatchObject({ tick: 5, blocked: 2, hpLoss: 0 });
+      expect(r.playerShields.filter((t) => HITS.includes(t))).toEqual([]);
     });
   });
 });
 
-describe("Arc 1 · L6 Tick-Tock · hand-steering can't skip the alternation", () => {
-  const gateId = (s: CombatState) => pieceAt(s, J1.x, J1.y).instanceId;
+// -----------------------------------------------------------------------------------------------
+// Exhaustive build search: every connected wiring of the Bin × every build schedule
+// -----------------------------------------------------------------------------------------------
 
-  it("Astra's swap line is gone: no clamp in the Bin, and the locked clamp can't reach the lane", () => {
-    // Playtest exploit: gate (1,1) + clamp swapped onto the rail on hit turns, gate reset each swap.
-    let s = place(freshState(), "straight_pipe", J1.x, J1.y);
-    expect(s.tray.some((t) => t.defId === "aegis_clamp")).toBe(false);
-    s = place(s, "alternator_gate", J2.x, J2.y);
-    expect(s.player.mana).toBe(0);
-    // Next turn (fresh 3 mana): the clamp refuses every edit, so it can never sit on [J1] / [J2].
-    s = stepTick(s, PIECE_DEFS, TICK_TOCK).nextState;
-    expect(s.player.mana).toBe(3);
-    const gate = pieceAt(s, J2.x, J2.y);
-    const moved = movePiece(s, PIECE_DEFS, gate.instanceId, 0, 1);
-    expect(moved.ok).toBe(true);
-    for (const cell of [J1, J2]) {
-      expect(movePiece(moved.state, PIECE_DEFS, "l06-clamp", cell.x, cell.y, 0, false).ok).toBe(false);
+interface Pose {
+  defId: string;
+  x: number;
+  y: number;
+  rotation: Rotation;
+  flipped: boolean;
+}
+
+const fmtPose = (p: Pose) => `${p.defId}(${p.x},${p.y})r${p.rotation}${p.flipped ? "F" : ""}`;
+
+/** Every distinct pose of a single-tile Bin piece that takes an orb in through `entry`. */
+function posesAccepting(defId: string, entry: Direction) {
+  const out: Array<{ rotation: Rotation; flipped: boolean; outs: Direction[] }> = [];
+  const seen = new Set<string>();
+  for (const rotation of ROTATIONS) {
+    for (const flipped of [false, true]) {
+      const ports = transformPorts(PIECE_DEFS[defId].cells[0].ports, rotation, flipped);
+      if (ports[entry] !== "input") continue;
+      const outs = DIRECTIONS.filter((d) => ports[d] === "output");
+      // Pipes and sinks look the same flipped; the gate's mirror changes which side fires second.
+      const key = defId === "alternator_gate" ? `${rotation}${flipped}` : outs.join();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ rotation, flipped: defId === "alternator_gate" ? flipped : false, outs });
     }
-    expect(removePiece(s, PIECE_DEFS, "l06-clamp").ok).toBe(false);
-  });
+  }
+  return out;
+}
 
-  it("only an upright gate on [J1] takes the core's orb from the South AND outputs into the clamp", () => {
-    const s = freshState();
-    for (const rotation of ROTATIONS) {
-      for (const flipped of [false, true]) {
-        const built = place(s, "alternator_gate", J1.x, J1.y, rotation, flipped);
-        const ports = getBoardCellMap(built.player.board, PIECE_DEFS).get(`${J1.x},${J1.y}`)!.ports;
-        const feedsBoth = ports.S === "input" && ports.N === "output" && ports.E === "output";
-        expect(feedsBoth, `r${rotation}${flipped ? "F" : ""}`).toBe(rotation === 0 && !flipped);
+/**
+ * Every network the Bin can grow from the core: follow each open output and either leave it open
+ * (a leak) or plug any remaining Bin piece into it, in every pose that accepts the orb there.
+ * Pieces off the flow can never touch an orb, so they're left out (they only cost mana).
+ */
+function enumerateWirings(): Array<{ pieces: Pose[]; leaks: number }> {
+  const out: Array<{ pieces: Pose[]; leaks: number }> = [];
+  const { boardWidth: w, boardHeight: h } = TICK_TOCK;
+  const rec = (pieces: Pose[], left: Record<string, number>, queue: Array<{ x: number; y: number; dir: Direction }>, leaks: number) => {
+    if (queue.length === 0) {
+      out.push({ pieces, leaks });
+      return;
+    }
+    const [edge, ...rest] = queue;
+    const nx = edge.x + DIR_DELTA[edge.dir].dx;
+    const ny = edge.y + DIR_DELTA[edge.dir].dy;
+    const taken = (nx === CORE.x && ny === CORE.y) || pieces.some((p) => p.x === nx && p.y === ny);
+    if (nx < 0 || ny < 0 || nx >= w || ny >= h || taken) {
+      rec(pieces, left, rest, leaks + 1);
+      return;
+    }
+    rec(pieces, left, rest, leaks + 1);
+    for (const defId of Object.keys(left)) {
+      if (left[defId] === 0) continue;
+      for (const pose of posesAccepting(defId, OPPOSITE[edge.dir])) {
+        rec(
+          [...pieces, { defId, x: nx, y: ny, rotation: pose.rotation, flipped: pose.flipped }],
+          { ...left, [defId]: left[defId] - 1 },
+          [...rest, ...pose.outs.map((dir) => ({ x: nx, y: ny, dir }))],
+          leaks,
+        );
       }
     }
+  };
+  const bin: Record<string, number> = {};
+  for (const id of TICK_TOCK.playerTrayDefIds) bin[id] = (bin[id] ?? 0) + 1;
+  rec([], bin, [{ ...CORE, dir: "N" }], 0);
+  return out;
+}
+
+/**
+ * Plays one wiring under EVERY build schedule: each turn up to `lastTurn`, any affordable subset of
+ * the still-unplaced pieces goes down, then the fight runs hands-off. Returns every winning schedule.
+ */
+function everySchedule(pieces: Pose[], lastTurn = 5): Array<{ schedule: string; tick: number; hp: number }> {
+  const wins: Array<{ schedule: string; tick: number; hp: number }> = [];
+  const rec = (s: CombatState, left: number[], schedule: string) => {
+    if (s.outcome !== "ongoing") return;
+    if (left.length === 0 || s.turn > lastTurn) {
+      let x = s;
+      while (x.outcome === "ongoing" && x.turn <= 16) x = stepTick(x, PIECE_DEFS, TICK_TOCK).nextState;
+      if (x.outcome === "victory") wins.push({ schedule, tick: x.turn - 1, hp: x.player.hp });
+      return;
+    }
+    for (let mask = 0; mask < 1 << left.length; mask++) {
+      const chosen = left.filter((_, i) => mask & (1 << i));
+      if (chosen.reduce((sum, i) => sum + PIECE_DEFS[pieces[i].defId].cost, 0) > s.player.mana) continue;
+      const built = chosen.reduce((acc, i) => place(acc, pieces[i].defId, pieces[i].x, pieces[i].y, pieces[i].rotation, pieces[i].flipped), s);
+      rec(
+        stepTick(built, PIECE_DEFS, TICK_TOCK).nextState,
+        left.filter((i) => !chosen.includes(i)),
+        `${schedule} T${s.turn}:${chosen.map((i) => pieces[i].defId).join("+") || "-"}`,
+      );
+    }
+  };
+  rec(freshState(), pieces.map((_, i) => i), "");
+  return wins;
+}
+
+describe("Arc 1 · L6 Tick-Tock · exhaustive build search", () => {
+  const wirings = enumerateWirings();
+  const sealedWirings = wirings.filter((w) => w.leaks === 0);
+  const winning = (w: { pieces: Pose[] }) => w.pieces.map(fmtPose).sort().join(" ");
+  const EAST = ["alternator_gate(2,2)r0", "straight_pipe(2,1)r0", "rail_cannon(2,0)r0", "aegis_clamp(3,2)r1"].sort().join(" ");
+  const WEST = ["alternator_gate(2,2)r0F", "straight_pipe(2,1)r0", "rail_cannon(2,0)r0", "aegis_clamp(1,2)r3"].sort().join(" ");
+
+  it("finds 117 wirings, 30 of them leak-free (every branch ends in a sink)", () => {
+    expect(wirings).toHaveLength(117);
+    expect(sealedWirings).toHaveLength(30);
+    // Leak-free gate wirings come in both jobs-per-branch assignments and several pipe lengths.
+    const gated = sealedWirings.filter((w) => w.pieces.some((p) => p.defId === "alternator_gate"));
+    expect(gated.length).toBe(24);
   });
 
-  it("re-seating the gate every turn (switch always N) loses even with a rotate on hit turns: the move drops the resting orb", () => {
-    // The brief's literal adversary: move the gate every turn (reset → N), and on hit turns 4 / 8
-    // also rotate it to r1 so its N output points East at the clamp.
-    const actions: Record<number, (s: CombatState) => CombatState> = { 1: uprightBuild };
-    for (let t = 2; t <= HORIZON; t++) {
-      actions[t] = (s) => reseatInPlace(s, gateId(s), t === 4 || t === 8 ? 1 : 0);
+  it("every schedule of every wiring: ONLY the East/West mirror pair ever wins, always on tick 11 at 2 HP, gate on turn 1", () => {
+    const winners = new Map<string, Array<{ schedule: string; tick: number; hp: number }>>();
+    for (const w of sealedWirings) {
+      const wins = everySchedule(w.pieces);
+      if (wins.length) winners.set(winning(w), wins);
+    }
+    expect([...winners.keys()].sort()).toEqual([EAST, WEST].sort());
+    for (const wins of winners.values()) {
+      expect(wins.length).toBe(8);
+      for (const win of wins) {
+        expect([win.tick, win.hp], win.schedule).toEqual([11, 2]);
+        expect(win.schedule.startsWith(" T1:alternator_gate"), win.schedule).toBe(true);
+      }
+    }
+  }, 20_000);
+
+  it("leaky wirings never win either (built as early as mana allows, in flow order)", () => {
+    for (const w of wirings.filter((x) => x.leaks > 0)) {
+      let s = freshState();
+      let next = 0;
+      while (s.outcome === "ongoing" && s.turn <= 16) {
+        while (next < w.pieces.length && PIECE_DEFS[w.pieces[next].defId].cost <= s.player.mana) {
+          const p = w.pieces[next++];
+          s = place(s, p.defId, p.x, p.y, p.rotation, p.flipped);
+        }
+        s = stepTick(s, PIECE_DEFS, TICK_TOCK).nextState;
+      }
+      expect(s.outcome, w.pieces.map(fmtPose).join(" ")).not.toBe("victory");
+    }
+  });
+});
+
+// -----------------------------------------------------------------------------------------------
+// Hand-steering: swap-micro and loaded-gate steering can at best TIE the hands-off gate
+// -----------------------------------------------------------------------------------------------
+
+describe("Arc 1 · L6 Tick-Tock · hand-steering can't beat the gate", () => {
+  it("hard ceiling for ANY line: a win is exactly tick 11 at 2 HP (from the Relay's schedule and the Bin)", () => {
+    // 1. Nothing in the Bin changes an orb's value: every player orb is the core's 2.
+    const kinds = new Set(TICK_TOCK.playerTrayDefIds.flatMap((id) => PIECE_DEFS[id].cells.map((c) => c.kind)));
+    expect([...kinds].sort()).toEqual(["alternator", "conduit", "damage_sink", "shield_sink"]);
+    expect(PIECE_DEFS.pulse_core.cells[0].producer!.value).toBe(2);
+    // 2. Nothing in the Bin reaches the Relay's board (no Cryo): its schedule is fixed (see above).
+    expect(kinds.has("slow_sink")).toBe(false);
+    // 3. One cannon / one clamp, one input each: at most one 2-shot and one 2-shield per tick.
+    expect(TICK_TOCK.playerTrayDefIds.filter((id) => id === "rail_cannon")).toHaveLength(1);
+    expect(TICK_TOCK.playerTrayDefIds.filter((id) => id === "aegis_clamp")).toHaveLength(1);
+    // So a 2-shot only lands in a gap, the 3rd one at the earliest on tick 11…
+    const shotsNeeded = Math.ceil(TICK_TOCK.enemyMaxHp / 2);
+    expect(GAPS[shotsNeeded - 1]).toBe(11);
+    // …while each 4-hit before it costs at least 4 − 2 = 2 HP, and the hit on 12 would be lethal.
+    const hpAt11 = TICK_TOCK.playerMaxHp - HITS.filter((t) => t < 11).length * (4 - 2);
+    expect(hpAt11).toBe(2);
+    expect(hpAt11 - (4 - 2)).toBeLessThanOrEqual(0);
+    // The hands-off gate already reaches that ceiling.
+    const r = play(eastBuild);
+    expect([r.final.outcome, r.ticks, r.final.player.hp]).toEqual(["victory", 11, 2]);
+  });
+
+  it("swap-micro without a gate (clamp swapped onto the rail on every hit turn) only TIES — for 2 mana every turn of the beat", () => {
+    const PARK_CLAMP = { x: 0, y: 0 };
+    const PARK_PIPE = { x: 4, y: 0 };
+    const RAIL = { x: 2, y: 1 };
+    const clampIn: Act = (s) => move(move(s, RAIL, PARK_PIPE), PARK_CLAMP, RAIL);
+    const clampOut: Act = (s) => move(move(s, RAIL, PARK_CLAMP), PARK_PIPE, RAIL);
+    const r = play({
+      1: (s) => place(place(s, "straight_pipe", 2, 2), "straight_pipe", 2, 1),
+      2: (s) => place(s, "rail_cannon", 2, 0),
+      3: (s) => place(s, "aegis_clamp", PARK_CLAMP.x, PARK_CLAMP.y),
+      4: clampIn,
+      5: clampOut,
+      8: clampIn,
+      9: clampOut,
+    });
+    expect(ticksOf(r.playerShots)).toEqual([3, 7, 11]);
+    expect(r.playerShields).toEqual([4, 8]);
+    expect([r.final.outcome, r.ticks, r.final.player.hp]).toEqual(["victory", 11, 2]);
+    for (const t of [4, 5, 8, 9]) expect(r.spent[t]).toBe(2);
+    // The hands-off gate gets the same result for nothing after the build.
+    const auto = play(eastBuild);
+    expect([auto.ticks, auto.final.player.hp]).toEqual([r.ticks, r.final.player.hp]);
+  });
+
+  it("Astra's old Gate↔Clamp swap (gate high, clamp swapped onto its tile on hit turns) only TIES, paying mana every beat", () => {
+    const PARK_CLAMP = { x: 0, y: 0 };
+    const PARK_GATE = { x: 4, y: 0 };
+    const RAIL = { x: 2, y: 1 };
+    const clampIn: Act = (s) => move(move(s, RAIL, PARK_GATE), PARK_CLAMP, RAIL);
+    // Moving the gate back resets its switch: it fires straight (at the cannon) again.
+    const clampOut: Act = (s) => move(move(s, RAIL, PARK_CLAMP), PARK_GATE, RAIL);
+    const r = play({
+      1: (s) => place(place(s, "straight_pipe", 2, 2), "alternator_gate", 2, 1),
+      2: (s) => place(s, "rail_cannon", 2, 0),
+      3: (s) => place(s, "aegis_clamp", PARK_CLAMP.x, PARK_CLAMP.y),
+      4: clampIn,
+      5: clampOut,
+      8: clampIn,
+      9: clampOut,
+    });
+    expect([r.final.outcome, r.ticks, r.final.player.hp]).toEqual(["victory", 11, 2]);
+    for (const t of [4, 5, 8, 9]) expect(r.spent[t]).toBe(2);
+    // Left alone, the high gate just shifts the side beat one tick late and loses.
+    const lazy = play({
+      1: (s) => place(place(s, "straight_pipe", 2, 2), "alternator_gate", 2, 1),
+      2: (s) => place(s, "rail_cannon", 2, 0),
+      3: (s) => place(s, "aegis_clamp", 3, 1, 1),
+    });
+    expect(lazy.final.outcome).toBe("defeat");
+  });
+
+  /**
+   * Loaded-gate steering: the cannon and clamp stay put, but every turn the gate may be kept,
+   * re-oriented in place (any of its 8 poses — keeps its resting orb and switch) or re-seated
+   * (moved away and back in any pose — free, resets the switch, drops a resting orb).
+   * Identical states are merged. Returns every win through tick 12 and how many lines are still alive.
+   */
+  function steerGate(sinks: Act): { wins: Array<{ tick: number; hp: number; path: string }>; survivors: number } {
+    const poses = ROTATIONS.flatMap((rotation) => [false, true].map((flipped) => ({ rotation, flipped })));
+    const gateOf = (s: CombatState) => pieceAt(s, 2, 2);
+    const orient = (s: CombatState, rotation: Rotation, flipped: boolean): CombatState | null => {
+      let cur = s;
+      if (Boolean(gateOf(cur).flipped) !== flipped) {
+        const f = flipPiece(cur, PIECE_DEFS, gateOf(cur).instanceId);
+        if (!f.ok) return null;
+        cur = f.state;
+      }
+      for (let i = 0; i < 4 && gateOf(cur).rotation !== rotation; i++) {
+        const r = rotatePiece(cur, PIECE_DEFS, gateOf(cur).instanceId, 1);
+        if (!r.ok) return null;
+        cur = r.state;
+      }
+      return cur;
+    };
+    const reseat = (s: CombatState, rotation: Rotation, flipped: boolean): CombatState | null => {
+      const id = gateOf(s).instanceId;
+      const away = movePiece(s, PIECE_DEFS, id, 4, 3);
+      if (!away.ok) return null;
+      const back = movePiece(away.state, PIECE_DEFS, id, 2, 2, rotation, flipped);
+      return back.ok ? back.state : null;
+    };
+    const key = (s: CombatState) =>
+      [
+        s.player.hp,
+        s.enemy.hp,
+        s.player.board.pieces
+          .map((p) => `${p.defId}@${p.x},${p.y}r${p.rotation}${p.flipped ? "F" : ""}[${p.cellStates.map((c) => `${c.orb?.value ?? "-"}/${c.altIndex}`).join(";")}]`)
+          .sort()
+          .join(" "),
+        s.enemy.board.pieces.map((p) => p.cellStates.map((c) => `${c.orb?.value ?? "-"}/${c.altIndex}`).join(";")).join(" "),
+      ].join("|");
+
+    // Build turns 1–3 (gate first), then steer from turn 2 on.
+    let frontier = new Map<string, { s: CombatState; path: string }>();
+    let s0 = place(freshState(), "alternator_gate", 2, 2);
+    s0 = stepTick(s0, PIECE_DEFS, TICK_TOCK).nextState;
+    frontier.set(key(s0), { s: s0, path: "" });
+    const wins: Array<{ tick: number; hp: number; path: string }> = [];
+    for (let tick = 2; tick <= 12 && frontier.size; tick++) {
+      const next = new Map<string, { s: CombatState; path: string }>();
+      for (const node of frontier.values()) {
+        const base = tick <= 3 ? sinks({ ...node.s, actionHistory: [] }) : { ...node.s, actionHistory: [] };
+        const options: Array<[string, CombatState | null]> = [["keep", base]];
+        for (const p of poses) {
+          options.push([`orient r${p.rotation}${p.flipped ? "F" : ""}`, orient(base, p.rotation, p.flipped)]);
+          options.push([`reseat r${p.rotation}${p.flipped ? "F" : ""}`, reseat(base, p.rotation, p.flipped)]);
+        }
+        for (const [label, built] of options) {
+          if (!built) continue;
+          const ns = stepTick(built, PIECE_DEFS, TICK_TOCK).nextState;
+          const path = `${node.path} T${tick}:${label}`;
+          if (ns.outcome === "victory") wins.push({ tick, hp: ns.player.hp, path });
+          if (ns.outcome !== "ongoing") continue;
+          const k = key(ns);
+          if (!next.has(k)) next.set(k, { s: ns, path });
+        }
+      }
+      frontier = next;
+    }
+    return { wins, survivors: frontier.size };
+  }
+
+  it("steering the loaded gate on the RIGHT wiring never beats leaving it alone (best: tick 11, 2 HP)", () => {
+    const sinks: Act = (s) => {
+      let cur = s;
+      if (!cur.player.board.pieces.some((p) => p.defId === "straight_pipe")) cur = place(cur, "straight_pipe", 2, 1);
+      if (cur.turn === 2) cur = place(cur, "rail_cannon", 2, 0);
+      if (cur.turn === 3) cur = place(cur, "aegis_clamp", 3, 2, 1);
+      return cur;
+    };
+    const r = steerGate(sinks);
+    expect(r.wins.length).toBeGreaterThan(0);
+    for (const w of r.wins) expect([w.tick, w.hp], w.path).toEqual([11, 2]);
+    // Every line that didn't win on 11 is dead on 12: the 4-hit there is lethal at ≤ 2 HP.
+    expect(r.survivors).toBe(0);
+  }, 20_000);
+
+  it("steering the loaded gate can't rescue the SWAPPED wiring (clamp straight, cannon on the side): every line loses", () => {
+    const sinks: Act = (s) => {
+      if (s.turn === 2) return place(s, "aegis_clamp", 2, 1);
+      if (s.turn === 3) return place(s, "rail_cannon", 3, 2, 1);
+      return s;
+    };
+    const r = steerGate(sinks);
+    // Both sinks sit 2 steps from the core: whatever the gate does, orbs reach them on EVEN ticks,
+    // so the cannon can only ever fire into the barrier.
+    expect(r.wins).toEqual([]);
+    expect(r.survivors).toBe(0);
+  }, 20_000);
+
+  it("the free gate re-seat (switch always straight) starves the clamp: forcing 'all cannon' loses", () => {
+    const actions: Record<number, Act> = { ...eastBuild };
+    // Orb k rests in the gate after tick 2k+1, so the gate is empty on odd turns: re-seating it then
+    // (away and back — free) drops nothing and resets its switch, so every orb goes straight.
+    for (let t = 3; t <= HORIZON; t += 2) {
+      const prev = actions[t];
+      actions[t] = (s) => {
+        const cur = prev ? prev(s) : s;
+        const gate = pieceAt(cur, 2, 2);
+        expect(gate.cellStates[0].orb).toBeNull();
+        const away = movePiece(cur, PIECE_DEFS, gate.instanceId, 4, 3);
+        if (!away.ok) throw new Error(away.reason);
+        const back = movePiece(away.state, PIECE_DEFS, gate.instanceId, 2, 2);
+        if (!back.ok) throw new Error(back.reason);
+        expect(back.state.player.mana).toBe(cur.player.mana);
+        return back.state;
+      };
     }
     const r = play(actions);
     expect(r.playerShields).toEqual([]);
+    // Extra shots go straight into the barrier (5), and both heavy hits land in full.
+    expect(r.playerShots.map((x) => [x.tick, x.hpLoss])).toEqual([
+      [3, 2],
+      [5, 0],
+      [7, 2],
+    ]);
     expect(r.final.outcome).toBe("defeat");
     expect(r.ticks).toBe(8);
   });
-
-  it("steering by hand (reset on empty turns, rotate the loaded gate on hit turns) never beats the gate", () => {
-    // The sharpest hand-steer: reset the switch only while the gate is empty (odd turns), rotate the
-    // loaded gate to r1 on hit turns 4 / 8 so its N output fires East, rotate back on 5 / 9.
-    const actions: Record<number, (s: CombatState) => CombatState> = { 1: uprightBuild };
-    const spent: Record<number, number> = {};
-    for (let t = 2; t <= HORIZON; t++) {
-      actions[t] = (s) => {
-        let next = s;
-        if (t === 4 || t === 8) next = rotateTo(s, gateId(s), 1);
-        else if (t % 2 === 1) next = reseatInPlace(s, gateId(s), 0);
-        spent[t] = s.player.mana - next.player.mana;
-        return next;
-      };
-    }
-    const r = play(actions);
-    // At best it ties the hands-off line (same beat, same tick, same HP) — for mana on every hit turn.
-    expect(r.final.outcome).toBe("victory");
-    expect(r.ticks).toBe(11);
-    expect(r.final.player.hp).toBe(2);
-    expect(spent[4]).toBeGreaterThan(0);
-    expect(spent[8]).toBeGreaterThan(0);
-  });
-
-  it("exhaustive multi-turn adversary: nothing beats tick 11 / 2 HP, and every non-alternating win pays on both hit turns", () => {
-    // Every move / rotate / flip / remove / place of the Bin, every turn, through tick 11.
-    const r = adversarialSearch();
-    expect(r.wins.length).toBeGreaterThan(0);
-    for (const w of r.wins) {
-      expect(w.tick, w.path).toBe(11);
-      expect(w.hp, w.path).toBe(2);
-      if (!w.alternates) expect(w.freeHitTurns, w.path).toBe(false);
-    }
-    // Hands-off natural alternation is among the winners…
-    expect(r.wins.some((w) => w.alternates && w.freeHitTurns)).toBe(true);
-    // …and hand-steered lines (rotating a loaded piece on [J1] at the clamp) exist, but only tie it.
-    expect(r.wins.some((w) => !w.alternates)).toBe(true);
-    // Lines still alive after tick 11 hold at most 2 HP: any later win is slower AND no healthier.
-    expect(r.survivorsAfter11).toBeGreaterThan(0);
-    expect(r.bestSurvivorHp).toBeLessThanOrEqual(2);
-  }, 300_000);
 });
-
-interface BuildResult {
-  label: string;
-}
-
-/**
- * Every turn-1 build with any subset of the Bin (gate in all 8 poses, pipe in all 4 rotations) on
- * the lane and its flanks (rows 0–2). Orbs can only enter the machine at [J1] from the South, so a
- * build whose [J1] tile has no South input spills every orb and can never deal damage: those are
- * counted as dead lanes (and proven to be inert) instead of simulated in full.
- */
-function exhaustiveTurnOneBuilds(): { total: number; deadLanes: number; winners: BuildResult[] } {
-  const cells: Array<{ x: number; y: number }> = [];
-  for (let y = 0; y <= 2; y++) for (let x = 0; x < TICK_TOCK.boardWidth; x++) cells.push({ x, y });
-  const gatePoses = [undefined, ...cells.flatMap((c) => ROTATIONS.flatMap((rotation) => [false, true].map((flipped) => ({ ...c, rotation, flipped }))))];
-  const pipePoses = [undefined, ...cells.flatMap((c) => ROTATIONS.map((rotation) => ({ ...c, rotation })))];
-  let total = 0;
-  let deadLanes = 0;
-  const winners: BuildResult[] = [];
-  const base = freshState();
-  const tryPlace = (s: CombatState, defId: string, p: { x: number; y: number; rotation: Rotation; flipped?: boolean } | undefined) => {
-    if (!p) return s;
-    const res = placePiece(s, PIECE_DEFS, trayId(s, defId), p.x, p.y, p.rotation, Boolean(p.flipped));
-    return res.ok ? res.state : null;
-  };
-  for (const gate of gatePoses) {
-    const s1 = tryPlace(base, "alternator_gate", gate);
-    if (!s1) continue;
-    for (const pipe of pipePoses) {
-      const s2 = tryPlace(s1, "straight_pipe", pipe);
-      if (!s2) continue;
-      total++;
-      const entry = getBoardCellMap(s2.player.board, PIECE_DEFS).get(`${J1.x},${J1.y}`);
-      if (!entry || entry.ports.S !== "input") {
-        deadLanes++;
-        continue;
-      }
-      let s = s2;
-      for (let t = 0; t < 16 && s.outcome === "ongoing"; t++) s = stepTick(s, PIECE_DEFS, TICK_TOCK).nextState;
-      if (s.outcome !== "victory") continue;
-      const fmt = (n: string, p?: { x: number; y: number; rotation: Rotation; flipped?: boolean }) =>
-        p ? `${n}(${p.x},${p.y})r${p.rotation}${p.flipped ? "F" : ""}` : `${n}-`;
-      winners.push({ label: [fmt("gate", gate), fmt("pipe", pipe)].join(" ") });
-    }
-  }
-  return { total, deadLanes, winners };
-}
-
-interface SearchWin {
-  tick: number;
-  hp: number;
-  /** Every gate firing so far followed the hands-off rhythm: switch 0 → N, 1 → E, 0 → N, … */
-  alternates: boolean;
-  /** No mana was spent on hit turns 4 and 8. */
-  freeHitTurns: boolean;
-  path: string;
-}
-
-type BinId = "alternator_gate" | "straight_pipe";
-
-/**
- * Exhaustive multi-turn adversary over the whole Bin, using the real action API every turn:
- * keep / re-orient in place (keeps the switch and resting orb) / move or re-seat (any pose on [J1]
- * or [J2]; resets the switch, drops the orb) / remove / place. Off-lane tiles can't be reached by
- * any orb (a 2-piece Bin can't bridge back to the cannon or the clamp), so an off-lane piece is the
- * same as one in the Bin: removing is free and re-placing both pieces costs 3 = the full mana bar,
- * so parking never saves a line. Identical states are merged.
- */
-function adversarialSearch(): { wins: SearchWin[]; survivorsAfter11: number; bestSurvivorHp: number } {
-  type Opt = { label: string; apply: (s: CombatState) => CombatState | null };
-  type Node = { s: CombatState; alternates: boolean; fired: number; freeHitTurns: boolean; path: string };
-  const ok = (r: { ok: boolean; state: CombatState }) => (r.ok ? r.state : null);
-  const find = (s: CombatState, defId: BinId) => s.player.board.pieces.find((p) => p.defId === defId);
-  const poses = (defId: BinId) =>
-    ROTATIONS.flatMap((rotation) => (defId === "alternator_gate" ? [false, true] : [false]).map((flipped) => ({ rotation, flipped })));
-  const tag = (p: { x: number; y: number; rotation: Rotation; flipped: boolean }) => `(${p.x},${p.y})r${p.rotation}${p.flipped ? "F" : ""}`;
-
-  const optionsFor = (s: CombatState, defId: BinId): Opt[] => {
-    const opts: Opt[] = [{ label: "keep", apply: (x) => x }];
-    const targets = [J1, J2].flatMap((c) => poses(defId).map((q) => ({ ...c, ...q })));
-    const piece = find(s, defId);
-    if (!piece) {
-      for (const t of targets) {
-        opts.push({
-          label: `place${tag(t)}`,
-          apply: (x) => (find(x, defId) ? null : ok(placePiece(x, PIECE_DEFS, trayId(x, defId), t.x, t.y, t.rotation, t.flipped))),
-        });
-      }
-      return opts;
-    }
-    opts.push({ label: "remove", apply: (x) => ok(removePiece(x, PIECE_DEFS, find(x, defId)!.instanceId)) });
-    for (const q of poses(defId)) {
-      if (q.rotation === piece.rotation && q.flipped === Boolean(piece.flipped)) continue;
-      opts.push({
-        label: `orient r${q.rotation}${q.flipped ? "F" : ""}`,
-        apply: (x) => {
-          const id = find(x, defId)!.instanceId;
-          let cur: CombatState | null = x;
-          if (q.flipped !== Boolean(find(x, defId)!.flipped)) cur = ok(flipPiece(x, PIECE_DEFS, id));
-          for (let i = 0; i < 4 && cur && find(cur, defId)!.rotation !== q.rotation; i++) cur = ok(rotatePiece(cur, PIECE_DEFS, id, 1));
-          return cur;
-        },
-      });
-    }
-    for (const t of targets) {
-      opts.push({
-        label: `move${tag(t)}`,
-        apply: (x) => {
-          const cur = find(x, defId)!;
-          const same = cur.x === t.x && cur.y === t.y && cur.rotation === t.rotation && Boolean(cur.flipped) === t.flipped;
-          if (!same) return ok(movePiece(x, PIECE_DEFS, cur.instanceId, t.x, t.y, t.rotation, t.flipped));
-          // Re-seat in place: away and back (resets the switch, drops a resting orb).
-          const away = ok(movePiece(x, PIECE_DEFS, cur.instanceId, 3, 0));
-          return away && ok(movePiece(away, PIECE_DEFS, cur.instanceId, t.x, t.y, t.rotation, t.flipped));
-        },
-      });
-    }
-    return opts;
-  };
-
-  // Orb ids are bookkeeping only: two boards with equal orb values behave identically.
-  const orbKey = (o: { value: number; momentumStreak?: number } | null) => (o ? `${o.value}.${o.momentumStreak ?? 0}` : "-");
-  const cellKey = (c: CombatState["player"]["board"]["pieces"][number]["cellStates"][number]) =>
-    `${orbKey(c.orb)}/${orbKey(c.secondaryOrb)}/${c.frozenTurns}/${c.overheatTurns}/${c.countdown}/${c.storedValue}/${c.altIndex}`;
-  const pieceKey = (p: CombatState["player"]["board"]["pieces"][number]) =>
-    `${p.defId}@${p.x},${p.y}r${p.rotation}${p.flipped ? "F" : ""}[${p.cellStates.map(cellKey).join(";")}]`;
-  const stateKey = (s: CombatState) =>
-    [
-      s.player.hp,
-      s.player.shield,
-      s.enemy.hp,
-      s.enemy.shield,
-      s.player.board.pieces.map(pieceKey).sort().join(" "),
-      s.enemy.board.pieces.map(pieceKey).join(" "),
-    ].join("|");
-
-  const wins: SearchWin[] = [];
-  let frontier = new Map<string, Node>([["start", { s: freshState(), alternates: true, fired: 0, freeHitTurns: true, path: "" }]]);
-  const LAST_TICK = 11;
-  for (let tick = 1; tick <= LAST_TICK && frontier.size; tick++) {
-    const next = new Map<string, Node>();
-    // Different frontier states often build the very same board (moves reset everything): step once.
-    const stepCache = new Map<string, { ns: CombatState; flips: Array<{ fromIndex: 0 | 1; firedDir: string }> }>();
-    for (const node of frontier.values()) {
-      const base: CombatState = { ...node.s, actionHistory: [] };
-      const seen = new Set<string>();
-      for (const gOpt of optionsFor(base, "alternator_gate")) {
-        const afterGate = gOpt.apply(base);
-        for (const pOpt of optionsFor(afterGate ?? base, "straight_pipe")) {
-          // Gate edit first; if that order is blocked (a swap), try the pipe edit first.
-          let built = afterGate && pOpt.apply(afterGate);
-          if (!built) {
-            const afterPipe = pOpt.apply(base);
-            const g2 = afterPipe && optionsFor(afterPipe, "alternator_gate").find((o) => o.label === gOpt.label);
-            built = g2 ? g2.apply(afterPipe!) : null;
-          }
-          if (!built) continue;
-          const k = stateKey(built);
-          if (seen.has(k)) continue;
-          seen.add(k);
-          const spent = base.player.mana - built.player.mana;
-          let stepped = stepCache.get(k);
-          if (!stepped) {
-            const r = stepTick(built, PIECE_DEFS, TICK_TOCK);
-            const flips = r.events.flatMap((e) => (e.type === "alt_flip" && e.side === "player" ? [{ fromIndex: e.fromIndex, firedDir: e.firedDir }] : []));
-            stepped = { ns: r.nextState, flips };
-            stepCache.set(k, stepped);
-          }
-          let { alternates, fired } = node;
-          for (const e of stepped.flips) {
-            const want = fired % 2;
-            if (e.fromIndex !== want || e.firedDir !== (want ? "E" : "N")) alternates = false;
-            fired++;
-          }
-          const freeHitTurns = node.freeHitTurns && !((tick === 4 || tick === 8) && spent > 0);
-          const path = `${node.path} T${tick}:${gOpt.label}/${pOpt.label}`;
-          const ns = stepped.ns;
-          if (ns.outcome === "victory") wins.push({ tick, hp: ns.player.hp, alternates, freeHitTurns, path });
-          if (ns.outcome !== "ongoing") continue;
-          const nk = `${stateKey(ns)}|${alternates}|${fired % 2}|${freeHitTurns}`;
-          if (!next.has(nk)) next.set(nk, { s: ns, alternates, fired, freeHitTurns, path });
-        }
-      }
-    }
-    frontier = next;
-  }
-  return { wins, survivorsAfter11: frontier.size, bestSurvivorHp: Math.max(0, ...[...frontier.values()].map((n) => n.s.player.hp)) };
-}

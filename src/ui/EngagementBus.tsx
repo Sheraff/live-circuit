@@ -1,5 +1,5 @@
 import { createMemo, For, Show } from "solid-js";
-import type { Side } from "../engine/types";
+import type { PieceDefinition, PieceDefs, ScriptedChange, Side } from "../engine/types";
 import {
   BOARD_PAD,
   BUS_HEIGHT,
@@ -11,7 +11,7 @@ import {
   PALETTE,
 } from "./svgHelpers";
 import { offensePhaseProgress } from "./uiTypes";
-import type { EngagementBusProps } from "./uiTypes";
+import type { EngagementBusProps, TickAnimationState } from "./uiTypes";
 
 interface CryoBeamItem {
   id: string;
@@ -28,7 +28,106 @@ interface DamageBeamItem {
   raw: number;
 }
 
-export function EngagementBus(props: EngagementBusProps) {
+interface ShiftBannerInfo {
+  icon: string;
+  headline: string;
+  opacity: number;
+}
+
+function pickPrimaryPlacedDef(changes: readonly ScriptedChange[], pieceDefs?: PieceDefs): PieceDefinition | null {
+  if (!pieceDefs) return null;
+  let fallback: PieceDefinition | null = null;
+  for (const ch of changes) {
+    if (ch.kind !== "place") continue;
+    const def = pieceDefs[ch.defId];
+    if (!def) continue;
+    if (!fallback) fallback = def;
+    const isPlain =
+      def.cells.length === 1 && (def.cells[0].kind === "conduit" || def.cells[0].kind === "damage_sink");
+    if (!isPlain) return def;
+  }
+  return fallback;
+}
+
+function formatShiftHeadline(
+  announcement: string,
+  changes: readonly ScriptedChange[],
+  pieceDefs?: PieceDefs,
+): string {
+  const clean = announcement.trim();
+
+  // 1. Classic ALL-CAPS colon header (e.g. "METRONOME OVERCLOCK: Left rail boosted")
+  const capsColon = /^([A-Z0-9][A-Z0-9\s\-]{2,28}):/.exec(clean);
+  if (capsColon) {
+    return capsColon[1].trim();
+  }
+
+  // 2. Placed / upgraded hardware (e.g. "RESONATOR ONLINE", "BOOSTER COIL ONLINE")
+  const placedDef = pickPrimaryPlacedDef(changes, pieceDefs);
+  if (placedDef) {
+    return `${placedDef.name.toUpperCase()} ONLINE`;
+  }
+
+  // 3. Rotated / flipped hardware
+  const rotChange = changes.find((c): c is Extract<ScriptedChange, { kind: "rotate" }> => c.kind === "rotate");
+  if (rotChange) {
+    const isFlip = Boolean(rotChange.fromFlipped) !== Boolean(rotChange.toFlipped);
+    const dashParts = clean.split(/[—–]/);
+    if (dashParts.length >= 2) {
+      const rhs = dashParts[dashParts.length - 1].replace(/[!.]+$/, "").trim();
+      if (rhs.length > 0 && rhs.length <= 30) {
+        return rhs.toUpperCase();
+      }
+    }
+    const def = pieceDefs?.[rotChange.defId];
+    if (def) {
+      return `${def.name.toUpperCase()} ${isFlip ? "FLIPPED" : "ROTATED"}`;
+    }
+    return isFlip ? "CIRCUIT FLIPPED" : "CIRCUIT ROTATED";
+  }
+
+  // 4. Concise fallback from announcement text
+  if (clean.length > 0) {
+    const stripped = clean.replace(/[!.]+$/, "").trim();
+    return (stripped.length > 34 ? `${stripped.slice(0, 33).trimEnd()}…` : stripped).toUpperCase();
+  }
+
+  return "BOARD REWIRED";
+}
+
+function buildShiftBanner(anim: TickAnimationState | null | undefined, pieceDefs?: PieceDefs): ShiftBannerInfo | null {
+  if (!anim || !anim.hasShift || anim.phase !== "shift") return null;
+  const changes = anim.scriptedChanges ?? [];
+  let icon = "⇄";
+  if (changes.some((c) => c.kind === "rotate" && Boolean(c.fromFlipped) !== Boolean(c.toFlipped))) {
+    icon = "⇄";
+  } else if (changes.some((c) => c.kind === "rotate")) {
+    icon = "↻";
+  } else if (changes.some((c) => c.kind === "place")) {
+    icon = "＋";
+  } else if (changes.some((c) => c.kind === "remove")) {
+    icon = "−";
+  }
+
+  let announcement = "";
+  for (const ev of anim.events) {
+    if (ev.type === "script_event" && ev.announcement.trim().length > 0) {
+      announcement = ev.announcement;
+      break;
+    }
+  }
+
+  const sp = clamp01(anim.phaseProgress);
+  const opacity = sp > 0.88 ? clamp01((1 - sp) / 0.12) : 1;
+
+  return {
+    icon,
+    headline: formatShiftHeadline(announcement, changes, pieceDefs),
+    opacity,
+  };
+}
+
+export function EngagementBus(props: EngagementBusProps & { pieceDefs?: PieceDefs }) {
   const cols = () => Math.max(1, props.width || 5);
   const colIndices = createMemo(() => Array.from({ length: cols() }, (_, i) => i));
   const vb = createMemo(() => busViewBox(cols()));
@@ -131,6 +230,7 @@ export function EngagementBus(props: EngagementBusProps) {
   };
   const anyBeam = () => beamOpacity("player") > 0 || beamOpacity("enemy") > 0;
   const anyDmgBeam = () => dmgBeamOpacity("player") > 0 || dmgBeamOpacity("enemy") > 0;
+  const shiftBanner = createMemo(() => buildShiftBanner(props.animation, props.pieceDefs));
 
   return (
     <div class="engagement-bus" role="presentation">
@@ -157,6 +257,33 @@ export function EngagementBus(props: EngagementBusProps) {
           stroke={PALETTE.hairline}
           stroke-width={1.2}
         />
+
+        {/* Active Rival Shift schematic rail glow spanning the bus centerline */}
+        <Show when={shiftBanner()}>
+          {(banner) => (
+            <g opacity={banner().opacity} pointer-events="none">
+              <line
+                x1={BOARD_PAD}
+                y1={BUS_HEIGHT / 2}
+                x2={vb().width - BOARD_PAD}
+                y2={BUS_HEIGHT / 2}
+                stroke="#F59E0B"
+                stroke-width={6}
+                stroke-opacity={0.28}
+                stroke-linecap="round"
+              />
+              <line
+                x1={BOARD_PAD}
+                y1={BUS_HEIGHT / 2}
+                x2={vb().width - BOARD_PAD}
+                y2={BUS_HEIGHT / 2}
+                stroke={PALETTE.slow}
+                stroke-width={2.2}
+                stroke-linecap="round"
+              />
+            </g>
+          )}
+        </Show>
 
         {/* Column alignment ticks & labels C1..C5 */}
         <For each={colIndices()} keyed={false}>
@@ -416,6 +543,30 @@ export function EngagementBus(props: EngagementBusProps) {
           </For>
         </Show>
       </svg>
+
+      {/* Center-gap Braun Schematic Shift Alert Banner (zero layout shift!) */}
+      <Show when={shiftBanner()}>
+        {(banner) => (
+          <div
+            class="bus-shift-banner-wrap"
+            style={{ opacity: String(banner().opacity) }}
+            role="status"
+            aria-live="polite"
+          >
+            <div class="bus-shift-banner">
+              <span class="bus-shift-led" aria-hidden="true" />
+              <span class="bus-shift-icon" aria-hidden="true">
+                {banner().icon}
+              </span>
+              <span class="bus-shift-tag">RIVAL SHIFT</span>
+              <span class="bus-shift-sep" aria-hidden="true">
+                ·
+              </span>
+              <span class="bus-shift-text">{banner().headline}</span>
+            </div>
+          </div>
+        )}
+      </Show>
     </div>
   );
 }

@@ -374,6 +374,19 @@ const RESONATOR_ZAPS = [
   { at: 0.031, freq: 2900, dur: 0.011, gain: 0.01 },
 ] as const;
 
+/** Rival-shift fanfare: onsets (s) of the double bolt-ratchet ticks. */
+export const ENEMY_SHIFT_RATCHET_AT = [0, 0.034] as const;
+/** Rival-shift fanfare: onset (s) of the chassis thunk that ends the servo whir. */
+export const ENEMY_SHIFT_THUNK_AT = 0.068;
+/** Rival-shift fanfare call: D4 → F4 → A4 (minor third → fifth), short-short-long. */
+export const ENEMY_SHIFT_MOTIF = [
+  { at: 0.09, freq: 293.66, dur: 0.12 },
+  { at: 0.185, freq: 349.23, dur: 0.12 },
+  { at: 0.28, freq: 440.0, dur: 0.22 },
+] as const;
+/** √2 FM ratio: an inharmonic electromechanical clang no player orb bell uses. */
+export const ENEMY_SHIFT_CHIME_RATIO = 1.414;
+
 /** ±3.5 % organic jitter on mechanical clicks. */
 const MECH_JITTER = 0.035;
 
@@ -3280,100 +3293,161 @@ export class SoundEngine {
   }
 
   /**
-   * Rival rewires its board: a crisp servo whir (detuned saw glide through a sweeping
-   * bandpass) that lands on a solid metallic latch clunk with a dry ratchet tick and a
-   * short ringing plate partial. Lower and heavier than the player's own rotate/place clicks,
-   * drier and more mechanical than combat impacts.
+   * Rival rewires its board — a ~500 ms Braun industrial fanfare built to pull the player's
+   * eyes up to the rival board:
+   *
+   * 1. **Servo-ratchet / relay clunk** (0–110 ms): a short servo whir, a crisp double metallic
+   *    bolt-ratchet (bandpassed ticks + inharmonic √2 pings, panned apart), then a low machined
+   *    chassis thunk with a midrange knock that still reads through the distant-mode highpass.
+   * 2. **Rising minor-third → fifth call** (80–500 ms): D4 → F4 → A4, short-short-long, each
+   *    note a warm detuned-saw "brass" voice under a lowpass that mellows as it decays, doubled
+   *    an octave up by an FM chime at the √2 ratio — a bright electromechanical clang no player
+   *    orb cue uses (those sit on 1, 2, 2.76, 3.5). A soft D3 root anchors the final note. The
+   *    call is sent generously to the velvet room so it blooms rather than barks.
+   *
+   * Everything rides the shared dry/wet buses, so mute, master volume and distant mode apply.
    */
   playEnemyShift(offsetSec = 0): void {
     const ready = this.prepareCue(offsetSec);
     if (!ready) return;
     const { ctx, t } = ready;
-    const pitch = this.vary(0.02);
-    const whir = 0.085;
+    const mech = this.vary(0.02);
+    // Tiny shared detune for the call: intervals stay exact, the instrument never sounds sampled.
+    const tune = this.vary(0.006);
 
-    // Servo whir: two detuned saws gliding up under a sweeping bandpass
+    // --- 1. Servo-ratchet / relay clunk -----------------------------------------------------
+    const thunkAt = t + ENEMY_SHIFT_THUNK_AT;
+    // Servo whir spinning up into the latch
     this.tone(ctx, {
       type: "sawtooth",
-      freq: 92 * pitch,
-      endFreq: 176 * pitch,
+      freq: 96 * mech,
+      endFreq: 168 * mech,
       pitchCurve: "linear",
       startTime: t,
-      duration: whir,
-      attack: 0.012,
-      gain: 0.05,
+      duration: ENEMY_SHIFT_THUNK_AT,
+      attack: 0.01,
+      gain: 0.04,
       filterType: "bandpass",
-      filterFreq: 620,
+      filterFreq: 700,
       filterEndFreq: 1500,
       q: 2.4,
       wet: WET.body,
-      pan: -0.18,
     });
-    this.tone(ctx, {
-      type: "sawtooth",
-      freq: 92 * pitch,
-      endFreq: 176 * pitch,
-      pitchCurve: "linear",
-      startTime: t,
-      duration: whir,
-      attack: 0.012,
-      gain: 0.04,
-      filterType: "bandpass",
-      filterFreq: 640,
-      filterEndFreq: 1560,
-      q: 2.4,
-      detune: 14,
-      wet: WET.body,
-      pan: 0.18,
+    // Double bolt-ratchet: two crisp metallic ticks, panned apart like a pawl walking a gear
+    ENEMY_SHIFT_RATCHET_AT.forEach((at, idx) => {
+      const pan = idx === 0 ? -0.16 : 0.16;
+      this.noise(ctx, {
+        startTime: t + at,
+        duration: 0.007,
+        attack: 0.0004,
+        gain: 0.12,
+        filterType: "bandpass",
+        filterFreq: (idx === 0 ? 3300 : 2700) * mech,
+        q: 6,
+        wet: WET.click,
+        pan,
+      });
+      this.bell(ctx, {
+        freq: (idx === 0 ? 1900 : 1650) * mech,
+        startTime: t + at + 0.001,
+        duration: 0.035,
+        gain: 0.03,
+        ratio: ENEMY_SHIFT_CHIME_RATIO,
+        index: 2.5,
+        indexDecay: 0.008,
+        lowpass: 5000,
+        wet: WET.click,
+        pan,
+      });
     });
-    // Gear-train hiss riding the whir
-    this.noise(ctx, {
-      startTime: t,
-      duration: whir,
-      attack: 0.01,
-      gain: 0.03,
-      filterType: "bandpass",
-      filterFreq: 2400,
-      filterEndFreq: 3800,
-      q: 3,
-      wet: WET.click,
-    });
-    // Ratchet tick right before the latch seats
-    this.noise(ctx, {
-      startTime: t + whir - 0.006,
-      duration: 0.006,
-      attack: 0.0004,
-      gain: 0.1,
-      filterType: "bandpass",
-      filterFreq: 3100,
-      q: 5,
-      wet: WET.click,
-    });
-    // Latch clunk: heavy body drop
+    // Machined chassis thunk: heavy body drop …
     this.tone(ctx, {
       type: "sine",
-      freq: 132 * pitch,
-      endFreq: 52 * pitch,
-      pitchTime: 0.045,
-      startTime: t + whir,
-      duration: 0.11,
+      freq: 128 * mech,
+      endFreq: 46 * mech,
+      pitchTime: 0.05,
+      startTime: thunkAt,
+      duration: 0.13,
       attack: 0.0012,
-      gain: 0.24,
+      gain: 0.26,
       filterType: "lowpass",
       filterFreq: 900,
       wet: WET.body,
     });
-    // Metallic plate ring on the latch
-    this.bell(ctx, {
-      freq: 412 * pitch,
-      startTime: t + whir + 0.002,
-      duration: 0.16,
-      gain: 0.045,
-      ratio: 2.76,
-      index: 2.2,
-      indexDecay: 0.025,
-      lowpass: 3600,
-      wet: 0.16,
+    // … a midrange knock so the clunk survives the distant-mode highpass …
+    this.tone(ctx, {
+      type: "triangle",
+      freq: 280 * mech,
+      endFreq: 150 * mech,
+      pitchTime: 0.03,
+      startTime: thunkAt,
+      duration: 0.05,
+      attack: 0.001,
+      gain: 0.08,
+      filterType: "lowpass",
+      filterFreq: 1400,
+      wet: WET.body,
+    });
+    // … and a short muffled impact puff.
+    this.noise(ctx, {
+      startTime: thunkAt,
+      duration: 0.03,
+      attack: 0.0008,
+      gain: 0.09,
+      filterType: "lowpass",
+      filterFreq: 420,
+      wet: WET.body,
+    });
+
+    // --- 2. Rising minor-third → fifth brass/FM call ----------------------------------------
+    ENEMY_SHIFT_MOTIF.forEach((note, idx) => {
+      const start = t + note.at;
+      const freq = note.freq * tune;
+      const pan = (idx - 1) * 0.12;
+      // Warm "brass": two detuned saws, lowpass opening bright then mellowing as it decays
+      for (const detune of [-7, 7]) {
+        this.tone(ctx, {
+          type: "sawtooth",
+          freq,
+          startTime: start,
+          duration: note.dur,
+          attack: 0.014,
+          gain: 0.045,
+          filterType: "lowpass",
+          filterFreq: Math.min(2600, freq * 6),
+          filterEndFreq: freq * 2,
+          q: 1.2,
+          detune,
+          wet: WET.bell,
+          pan: pan + detune * 0.012,
+        });
+      }
+      // Electromechanical FM chime an octave up at the √2 ratio
+      this.bell(ctx, {
+        freq: freq * 2,
+        startTime: start + 0.002,
+        duration: note.dur + 0.12,
+        gain: 0.05,
+        ratio: ENEMY_SHIFT_CHIME_RATIO,
+        index: 1.4,
+        indexDecay: 0.05,
+        lowpass: 4200,
+        wet: WET.glass,
+        pan,
+      });
+    });
+    // Soft D3 root under the landing fifth: bold, never strident
+    const landing = ENEMY_SHIFT_MOTIF[ENEMY_SHIFT_MOTIF.length - 1];
+    this.tone(ctx, {
+      type: "triangle",
+      freq: ENEMY_SHIFT_MOTIF[0].freq * 0.5 * tune,
+      startTime: t + landing.at,
+      duration: landing.dur,
+      attack: 0.02,
+      gain: 0.07,
+      filterType: "lowpass",
+      filterFreq: 900,
+      wet: WET.bell,
     });
   }
 

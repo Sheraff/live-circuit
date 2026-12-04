@@ -1,15 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { canFlipPiece, flipPiece, placePiece, removePiece } from "../../../engine/actions";
+import { canFlipPiece, flipPiece, movePiece, placePiece, removePiece } from "../../../engine/actions";
 import { rotateCellDef } from "../../../engine/geometry";
 import { createCombatState, simulateAhead, stepTick } from "../../../engine/simulation";
 import type { CombatState, EncounterDefinition, Rotation, TickEvent } from "../../../engine/types";
 import { ENEMY_PIECES, PIECE_DEFS, PLAYER_PIECES } from "../../pieces";
-import { THE_FOREMAN, THE_FOREMAN_PHASE_2_TURN, THE_FOREMAN_PHASE_3_TURN } from "./l10_the_foreman";
+import {
+  THE_FOREMAN,
+  THE_FOREMAN_PHASE_2_TURN,
+  THE_FOREMAN_PHASE_3_TURN,
+  THE_FOREMAN_PHASE_4_TURN,
+  THE_FOREMAN_SPIN_UP_TURN,
+} from "./l10_the_foreman";
 
-/** Generous horizon: every line here is decided by tick 36. */
+/** Generous horizon: every line here is decided by tick 31. */
 const HORIZON = 45;
+const P0 = THE_FOREMAN_SPIN_UP_TURN;
 const P2 = THE_FOREMAN_PHASE_2_TURN;
 const P3 = THE_FOREMAN_PHASE_3_TURN;
+const P4 = THE_FOREMAN_PHASE_4_TURN;
+const SEED_HEAVY = "fm-seed-heavy";
+const SEED_BUS = "fm-seed-bus";
 
 type ScriptEvent = Extract<TickEvent, { type: "script_event" }>;
 type DamageEvent = Extract<TickEvent, { type: "damage" }>;
@@ -42,6 +52,7 @@ const ARC1_KIT = new Set([
 type Act =
   | { op: "place"; label: string; defId: string; x: number; y: number; rot: Rotation; flipped: boolean }
   | { op: "flip"; label: string }
+  | { op: "move"; label: string; x: number; y: number }
   | { op: "remove"; label: string };
 
 const place = (label: string, defId: string, x: number, y: number, rot: Rotation = 0, flipped = false): Act => ({
@@ -54,6 +65,7 @@ const place = (label: string, defId: string, x: number, y: number, rot: Rotation
   flipped,
 });
 const flip = (label: string): Act => ({ op: "flip", label });
+const move = (label: string, x: number, y: number): Act => ({ op: "move", label, x, y });
 const remove = (label: string): Act => ({ op: "remove", label });
 
 /** `plan[turn]` is applied during that turn's action phase (turn `n` is followed by tick `n`). */
@@ -75,6 +87,13 @@ function freshState(enc: EncounterDefinition = THE_FOREMAN): CombatState {
   return createCombatState(enc, PIECE_DEFS);
 }
 
+/** Plan labels of the two starter seeds. */
+const seedIds = () =>
+  new Map<string, string>([
+    ["heavy", SEED_HEAVY],
+    ["bus", SEED_BUS],
+  ]);
+
 /** Applies one turn's actions; `ids` maps plan labels to the placed pieces' instance ids. */
 function applyActs(state: CombatState, acts: Act[], ids: Map<string, string>): CombatState {
   let s = state;
@@ -88,6 +107,8 @@ function applyActs(state: CombatState, acts: Act[], ids: Map<string, string>): C
       if (res.ok) ids.set(a.label, instanceId);
     } else if (a.op === "flip") {
       res = flipPiece(s, PIECE_DEFS, ids.get(a.label) ?? a.label);
+    } else if (a.op === "move") {
+      res = movePiece(s, PIECE_DEFS, ids.get(a.label) ?? a.label, a.x, a.y);
     } else {
       res = removePiece(s, PIECE_DEFS, ids.get(a.label) ?? a.label);
     }
@@ -97,9 +118,9 @@ function applyActs(state: CombatState, acts: Act[], ids: Map<string, string>): C
   return s;
 }
 
-function play(plan: Plan = {}): RunLog {
-  let s = freshState();
-  const ids = new Map<string, string>();
+function play(plan: Plan = {}, enc: EncounterDefinition = THE_FOREMAN): RunLog {
+  let s = freshState(enc);
+  const ids = seedIds();
   const events: TickEvent[][] = [[]];
   const editTurns: number[] = [];
   let ticks = 0;
@@ -107,7 +128,7 @@ function play(plan: Plan = {}): RunLog {
     const acts = plan[s.turn] ?? [];
     if (acts.length > 0) editTurns.push(s.turn);
     s = applyActs(s, acts, ids);
-    const r = stepTick(s, PIECE_DEFS, THE_FOREMAN);
+    const r = stepTick(s, PIECE_DEFS, enc);
     ticks++;
     events.push(r.events);
     s = r.nextState;
@@ -123,6 +144,14 @@ const shieldOn = (log: RunLog, tick: number, side: "player" | "enemy") =>
     .reduce((sum, e) => sum + e.value, 0);
 const rawRivalDamage = (log: RunLog, tick: number) => damageOn(log, tick, "enemy").reduce((sum, e) => sum + e.raw, 0);
 const allTicks = (log: RunLog) => Array.from({ length: log.ticks }, (_, i) => i + 1);
+const resonantEchoes = (log: RunLog) =>
+  log.events.flatMap((evs, tick) =>
+    evs
+      .filter((e): e is ProduceEvent => e.type === "produce" && e.source === "resonator")
+      .map((e) => ({ tick, value: e.value, x: e.x, y: e.y })),
+  );
+
+const actCost = (a: Act) => (a.op === "place" ? PIECE_DEFS[a.defId].cost : a.op === "remove" ? 0 : 1);
 
 /** Greedy build order: places pieces in order, as many per turn as the mana cap allows. */
 function greedy(order: Act[]): Plan {
@@ -130,7 +159,7 @@ function greedy(order: Act[]): Plan {
   let turn = 1;
   let mana = THE_FOREMAN.playerMaxMana;
   for (const a of order) {
-    const cost = a.op === "place" ? PIECE_DEFS[a.defId].cost : a.op === "flip" ? 1 : 0;
+    const cost = actCost(a);
     if (cost > mana) {
       turn++;
       mana = THE_FOREMAN.playerMaxMana;
@@ -141,6 +170,18 @@ function greedy(order: Act[]): Plan {
   return plan;
 }
 
+/** The same plan with every action from turn `from` on pushed back one turn (a hesitant player). */
+function delayedFrom(plan: Plan, from: number): Plan {
+  const out: Plan = {};
+  for (const [t, acts] of Object.entries(plan)) {
+    const turn = Number(t) >= from ? Number(t) + 1 : Number(t);
+    out[turn] = [...(out[turn] ?? []), ...acts];
+  }
+  return out;
+}
+
+const withActs = (plan: Plan, turn: number, acts: Act[]): Plan => ({ ...plan, [turn]: [...(plan[turn] ?? []), ...acts] });
+
 function permutations<T>(xs: T[]): T[][] {
   if (xs.length <= 1) return [xs];
   return xs.flatMap((x, i) => permutations([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p]));
@@ -148,158 +189,11 @@ function permutations<T>(xs: T[]): T[][] {
 
 const labelsOf = (order: Act[]) => order.map((a) => a.label).join(",");
 
-// ---------------------------------------------------------------------------
-// The intended machines (player board, flows North, y=0 = front row)
-// ---------------------------------------------------------------------------
-
-/**
- * Line 1 — ROBUST STATIC: Heavy → Booster (5) → Split Guard (3 shield, 3 on) → Boost Cannon (5),
- * plus Twin Bus → Boost Elbow (4) → Rail Cannon. Fully built on turn 5, never touched again.
- * (Twin Bus lands on turn 4 so it has warmed up — first orb on tick 6 — when its elbow arrives.)
- *
- *        x=0   x=1   x=2   x=3   x=4   x=5
- *   y=0    .   B-DMG  ███   ███    .     .
- *   y=1    .   B-DMG   .     .     .     .
- *   y=2    .   S-GRD S-GRD   .    DMG    .
- *   y=3    .    +2     .   B-ELB B-ELB   .
- *   y=4    .    HVY    .    BUS   BUS    .
- */
-const ROBUST: Plan = {
-  1: [place("guard", "split_guard", 1, 2)],
-  2: [place("hammer", "boost_cannon", 1, 1)],
-  3: [place("coil", "booster_coil", 1, 3), place("heavy", "heavy_core", 1, 4)],
-  4: [place("cannon", "rail_cannon", 4, 2), place("bus", "twin_bus", 3, 4)],
-  5: [place("bend", "boost_elbow", 3, 3)],
-};
-
-/**
- * Line 2 — HAMMER + CLUTCH FLIP: Heavy → Booster → Boost Cannon (7) and Twin Bus → Boost Elbow →
- * Rail Cannon (4), with an Aegis Clamp parked on the elbow's mirror side. One live `F` on the
- * Boost Elbow — ideally the moment the Time Spine telegraphs Phase 3 (turn 7) — swings the Twin
- * Bus lane into the clamp (4-shield on the 6-beats).
- *
- *        x=0   x=1   x=2   x=3   x=4   x=5
- *   y=0    .     .    ███   ███    .     .
- *   y=1    .   B-DMG   .     .     .     .
- *   y=2    .   B-DMG  SHD    .    DMG    .        unflipped: B-ELB (3,3) → (4,3) ↑ DMG (4,2)
- *   y=3    .    +2   (↑)   B-ELB B-ELB   .        flipped:   B-ELB (3,3) → (2,3) ↑ SHD (2,2)
- *   y=4    .    HVY    .    BUS   BUS    .
- */
-const HAMMER_BUILD: Plan = {
-  1: [place("coil", "booster_coil", 1, 3), place("heavy", "heavy_core", 1, 4)],
-  2: [place("hammer", "boost_cannon", 1, 2)],
-  3: [place("cannon", "rail_cannon", 4, 2), place("bus", "twin_bus", 3, 4)],
-  4: [place("bend", "boost_elbow", 3, 3), place("clamp", "aegis_clamp", 2, 2)],
-};
-/** The same machine built hammer-first (Heavy Core only on turn 4): a turn too slow — it loses whatever the flip turn. */
-const SLOW_HAMMER_BUILD: Plan = {
-  1: [place("hammer", "boost_cannon", 1, 2)],
-  2: [place("coil", "booster_coil", 1, 3), place("cannon", "rail_cannon", 4, 2)],
-  3: [place("bend", "boost_elbow", 3, 3), place("bus", "twin_bus", 3, 4)],
-  4: [place("heavy", "heavy_core", 1, 4), place("clamp", "aegis_clamp", 2, 2)],
-};
-const flipOn = (build: Plan, turn: number): Plan => ({ ...build, [turn]: [...(build[turn] ?? []), flip("bend")] });
-const withFlip = (turn: number): Plan => flipOn(HAMMER_BUILD, turn);
-
-/**
- * Line 3 — SPLITTER BURST + BULWARK: Heavy → Booster (5) → Splitter 3/3 → Elbow → Rail Cannon (3)
- * & Boost Cannon (5) on the same tick (one shared rival shield pool), plus a static Twin Bus →
- * Boost Elbow → Aegis Clamp (4-shield) wing.
- *
- *        x=0   x=1   x=2   x=3   x=4   x=5
- *   y=0    .     .    ███   ███    .     .
- *   y=1    .    DMG    .     .     .     .
- *   y=2    .    ELB   SPL  B-DMG B-DMG  SHD
- *   y=3    .     .    +2     .   B-ELB B-ELB
- *   y=4    .     .    HVY    .    BUS   BUS
- */
-const BURST: Plan = {
-  1: [place("split", "splitter_wedge", 2, 2), place("elbow", "elbow_pipe", 1, 2, 3)],
-  2: [place("hammer", "boost_cannon", 3, 2, 1)],
-  3: [place("heavy", "heavy_core", 2, 4), place("bus", "twin_bus", 4, 4)],
-  4: [place("cannon", "rail_cannon", 1, 1), place("coil", "booster_coil", 2, 3)],
-  5: [place("clamp", "aegis_clamp", 5, 2), place("bend", "boost_elbow", 4, 3)],
-};
-
-/**
- * Astra's pure-offense race (zero shields): Heavy → Booster → Boost Cannon (7) and Twin Bus →
- * Boost Elbow → Rail Cannon (4), the fastest build order of the two lanes. Before the retune it
- * won on tick 18 at 6 HP.
- */
-const PURE_RACE_ORDER: Act[] = [
-  place("coil", "booster_coil", 1, 3),
-  place("heavy", "heavy_core", 1, 4),
-  place("hammer", "boost_cannon", 1, 2),
-  place("cannon", "rail_cannon", 4, 2),
-  place("bend", "boost_elbow", 3, 3),
-  place("bus", "twin_bus", 3, 4),
-];
-
-/**
- * Astra's Twin Bus reseat spam: the pure race's Twin Bus is pulled and immediately re-placed on
- * every odd turn (T5, T7, … T29), hoping to restart it on a fresh countdown each time. With the
- * old `initialCountdown: 1` that turned a cadence-3 producer into a cadence-2 machine gun.
- */
-const RESEAT_SPAM: Plan = {
-  1: [place("coil", "booster_coil", 1, 3), place("heavy", "heavy_core", 1, 4)],
-  2: [place("hammer", "boost_cannon", 1, 2)],
-  3: [place("bend", "boost_elbow", 3, 3), place("bus", "twin_bus", 3, 4)],
-  4: [place("cannon", "rail_cannon", 4, 2)],
-};
-for (let t = 5; t <= 29; t += 2) RESEAT_SPAM[t] = [remove("bus"), place("bus", "twin_bus", 3, 4)];
-
-/**
- * Astra's 0-shield allocation (GPT-6.2 playtest): Heavy → Boost Cannon (5) on the West edge and
- * Twin Bus → Booster Coil → Boost Elbow → Rail Cannon (6) on the East edge — 11 every 3 ticks on
- * ticks 8, 11, 14, 17, 20. At 56 HP it squeaked a 0–0 tie-win on tick 20.
- */
-const ASTRA_ZERO_SHIELD: Plan = {
-  1: [place("heavy", "heavy_core", 0, 4), place("coil", "booster_coil", 4, 3)],
-  2: [place("bus", "twin_bus", 4, 4), place("bend", "boost_elbow", 4, 2)],
-  3: [place("hammer", "boost_cannon", 0, 3)],
-  4: [place("cannon", "rail_cannon", 5, 1)],
-};
-
-/**
- * One zero-shield lane running North from `(x0, 4)`: core → [Booster Coil] → [Boost Elbow, which
- * shifts the lane one column East] → cannon.
- */
-function zeroShieldLane(core: string, x0: number, coil: boolean, bend: boolean, cannon: string, tag: string): Act[] {
-  const acts = [place(`${tag}-core`, core, x0, 4)];
-  let x = x0;
-  let y = 3;
-  if (coil) acts.push(place(`${tag}-coil`, "booster_coil", x, y--));
-  if (bend) acts.push(place(`${tag}-bend`, "boost_elbow", x++, y--));
-  acts.push(place(`${tag}-gun`, cannon, x, y));
-  return acts;
-}
-
-/**
- * Every zero-shield allocation of the same 6 parts across the two cores: Booster Coil, Boost Elbow
- * and Boost Cannon each go to the Heavy Core or the Twin Bus lane (Rail Cannon takes the other
- * lane), and the Heavy Core sits on the West or East edge — 16 machines, Astra's among them.
- */
-const ZERO_SHIELD_ALLOCATIONS: { name: string; acts: Act[] }[] = [];
-for (const coilOnHeavy of [true, false])
-  for (const bendOnHeavy of [true, false])
-    for (const hammerOnHeavy of [true, false])
-      for (const heavyWest of [true, false]) {
-        const [hx, bx] = heavyWest ? [0, 4] : [4, 0];
-        const [hGun, bGun] = hammerOnHeavy ? ["boost_cannon", "rail_cannon"] : ["rail_cannon", "boost_cannon"];
-        ZERO_SHIELD_ALLOCATIONS.push({
-          name: `coil→${coilOnHeavy ? "Heavy" : "Bus"} bend→${bendOnHeavy ? "Heavy" : "Bus"} hammer→${hammerOnHeavy ? "Heavy" : "Bus"} Heavy ${heavyWest ? "West" : "East"}`,
-          acts: [
-            ...zeroShieldLane("heavy_core", hx, coilOnHeavy, bendOnHeavy, hGun, "h"),
-            ...zeroShieldLane("twin_bus", bx, !coilOnHeavy, !bendOnHeavy, bGun, "b"),
-          ],
-        });
-      }
-
 /** Every distinct greedy build schedule of `acts` (permutations that land the same parts on the same turns collapse). */
-function distinctSchedules(acts: Act[]): Plan[] {
+function distinctSchedules(acts: Act[], prefix: Act[] = []): Plan[] {
   const seen = new Map<string, Plan>();
   for (const order of permutations(acts)) {
-    const plan = greedy(order);
+    const plan = greedy([...prefix, ...order]);
     const key = Object.entries(plan)
       .map(([turn, as]) => `${turn}:${as.map((a) => a.label).sort().join("+")}`)
       .join("|");
@@ -308,14 +202,171 @@ function distinctSchedules(acts: Act[]): Plan[] {
   return [...seen.values()];
 }
 
+/**
+ * How a human actually builds: one lane at a time, lanes in either order, each lane core-side
+ * first or cannon-side first — every one of those orders, PLUS each of them with a one-turn
+ * hesitation inserted before turn 2, 3, 4 or 5.
+ */
+function humanSchedules(lanes: Act[][]): Array<{ name: string; plan: Plan }> {
+  const orders: Act[][] = [];
+  for (const laneOrder of permutations(lanes.map((_, i) => i))) {
+    const rec = (i: number, acc: Act[]) => {
+      if (i === laneOrder.length) return void orders.push(acc);
+      const lane = lanes[laneOrder[i]];
+      rec(i + 1, [...acc, ...lane]);
+      if (lane.length > 1) rec(i + 1, [...acc, ...[...lane].reverse()]);
+    };
+    rec(0, []);
+  }
+  const out: Array<{ name: string; plan: Plan }> = [];
+  for (const order of orders) {
+    const plan = greedy(order);
+    out.push({ name: labelsOf(order), plan });
+    for (const from of [2, 3, 4, 5]) out.push({ name: `${labelsOf(order)} (hesitating on turn ${from})`, plan: delayedFrom(plan, from) });
+  }
+  return out;
+}
+
 function expectCleanWin(log: RunLog) {
   expect(log.outcome).toBe("victory");
   expect(log.enemyHp).toBe(0);
-  expect(log.ticks).toBeGreaterThanOrEqual(22);
-  expect(log.ticks).toBeLessThanOrEqual(34);
-  expect(log.playerHp).toBeGreaterThanOrEqual(2);
-  expect(log.playerHp).toBeLessThanOrEqual(10);
+  expect(log.ticks).toBeGreaterThanOrEqual(18);
+  expect(log.ticks).toBeLessThanOrEqual(28);
+  expect(log.playerHp).toBeGreaterThanOrEqual(4);
+  expect(log.playerHp).toBeLessThanOrEqual(14);
 }
+
+// ---------------------------------------------------------------------------
+// The intended machines (player board, flows North, y=0 = front row). Both cores are the
+// unlocked starter seeds: Heavy Core (1,4) and Twin Bus (3,4)/(4,4).
+// ---------------------------------------------------------------------------
+
+/** Twin Bus wing: Boost Elbow (3,3)/(4,3) shifts the bus lane one column East and adds 2. */
+const BUS_BEND = place("bend", "boost_elbow", 3, 3);
+
+/**
+ * Line 1 — SPLIT GUARD MACHINE: Heavy → Booster (5) → Split Guard (3 shield, 3 on) → Boost Cannon
+ * (5), plus Twin Bus → Boost Elbow (4) → Rail Cannon.
+ *
+ *        x=0   x=1   x=2   x=3   x=4   x=5
+ *   y=0    .   B-DMG  ███   ███    .     .
+ *   y=1    .   B-DMG   .     .     .     .
+ *   y=2    .   S-GRD S-GRD   .    DMG    .
+ *   y=3    .    +2     .   B-ELB B-ELB   .
+ *   y=4    .    HVY    .    BUS   BUS    .
+ */
+const GUARD_LANES: Act[][] = [
+  [place("coil", "booster_coil", 1, 3), place("guard", "split_guard", 1, 2), place("hammer", "boost_cannon", 1, 1)],
+  [BUS_BEND, place("cannon", "rail_cannon", 4, 2)],
+];
+
+/**
+ * Line 2 — HAMMER + CLUTCH FLIP: Heavy → Booster → Boost Cannon (7) and Twin Bus → Boost Elbow →
+ * Rail Cannon (4), with an Aegis Clamp parked on the elbow's mirror side. One live `F` on the
+ * Boost Elbow — ideally the moment the Time Spine telegraphs the storm (turn 7) — swings the Twin
+ * Bus lane into the clamp (4-shield on the storm's beats).
+ *
+ *        x=0   x=1   x=2   x=3   x=4   x=5
+ *   y=0    .     .    ███   ███    .     .
+ *   y=1    .   B-DMG   .     .     .     .
+ *   y=2    .   B-DMG  SHD    .    DMG    .        unflipped: B-ELB (3,3) → (4,3) ↑ DMG (4,2)
+ *   y=3    .    +2   (↑)   B-ELB B-ELB   .        flipped:   B-ELB (3,3) → (2,3) ↑ SHD (2,2)
+ *   y=4    .    HVY    .    BUS   BUS    .
+ */
+const HAMMER_LANES: Act[][] = [
+  [place("coil", "booster_coil", 1, 3), place("hammer", "boost_cannon", 1, 2)],
+  [BUS_BEND, place("cannon", "rail_cannon", 4, 2), place("clamp", "aegis_clamp", 2, 2)],
+];
+const HAMMER_BUILD: Plan = greedy(HAMMER_LANES.flat());
+const withFlip = (turn: number, build: Plan = HAMMER_BUILD): Plan => withActs(build, turn, [flip("bend")]);
+const FLIP_TURN = P3 - 3;
+
+/**
+ * Line 3 — SPLITTER BURST + BULWARK: Heavy → Booster (5) → Splitter 3/3 → Elbow → Rail Cannon (3)
+ * & Boost Cannon (5) on the same tick (one shared rival shield pool), plus a static Twin Bus →
+ * Boost Elbow → Aegis Clamp (4-shield) wing.
+ *
+ *        x=0   x=1   x=2   x=3   x=4   x=5
+ *   y=0    .     .    ███   ███    .     .
+ *   y=1   DMG    .     .     .     .     .
+ *   y=2   ELB   SPL  B-DMG B-DMG  SHD    .
+ *   y=3    .    +2     .   B-ELB B-ELB   .
+ *   y=4    .    HVY    .    BUS   BUS    .
+ */
+const BURST_LANES: Act[][] = [
+  [
+    place("coil", "booster_coil", 1, 3),
+    place("split", "splitter_wedge", 1, 2),
+    place("elbow", "elbow_pipe", 0, 2, 3),
+    place("cannon", "rail_cannon", 0, 1),
+    place("hammer", "boost_cannon", 2, 2, 1),
+  ],
+  [BUS_BEND, place("clamp", "aegis_clamp", 4, 2)],
+];
+
+/** Bonus — the hammer with a STATIC Twin Bus bulwark (Boost Elbow → Aegis Clamp), never flipped. */
+const STATIC_BULWARK_LANES: Act[][] = [
+  [place("coil", "booster_coil", 1, 3), place("hammer", "boost_cannon", 1, 2)],
+  [BUS_BEND, place("clamp", "aegis_clamp", 4, 2)],
+];
+
+/**
+ * The pure-offense race (zero shields): Heavy → Booster → Boost Cannon (7) and Twin Bus → Boost
+ * Elbow → Rail Cannon (4) — 11 damage stacked on every beat. The strongest zero-shield machine.
+ */
+const PURE_RACE: Act[] = [
+  place("coil", "booster_coil", 1, 3),
+  place("hammer", "boost_cannon", 1, 2),
+  BUS_BEND,
+  place("cannon", "rail_cannon", 4, 2),
+];
+
+/**
+ * Twin Bus reseat spam: the pure race's seed Twin Bus is pulled and immediately re-placed on every
+ * odd turn (T5, T7, … T29), hoping to restart it on a fresh countdown each time.
+ */
+const RESEAT_SPAM: Plan = greedy(PURE_RACE);
+for (let t = 5; t <= 29; t += 2) RESEAT_SPAM[t] = [...(RESEAT_SPAM[t] ?? []), remove("bus"), place("bus", "twin_bus", 3, 4)];
+
+/**
+ * One zero-shield lane running North from a seed at `(x0, 4)`: [Booster Coil] → [Boost Elbow,
+ * shifting the lane one column toward `dir` (−1 = West via `F`)] → cannon.
+ */
+function zeroShieldLane(x0: number, coil: boolean, bend: boolean, cannon: string, tag: string, dir: 1 | -1): Act[] {
+  const acts: Act[] = [];
+  let x = x0;
+  let y = 3;
+  if (coil) acts.push(place(`${tag}-coil`, "booster_coil", x, y--));
+  if (bend) {
+    acts.push(place(`${tag}-bend`, "boost_elbow", x, y--, 0, dir === -1));
+    x += dir;
+  }
+  acts.push(place(`${tag}-gun`, cannon, x, y));
+  return acts;
+}
+
+/**
+ * Every zero-shield allocation of the boost parts across the two seeds: Booster Coil, Boost Elbow
+ * and Boost Cannon each go to the Heavy or the Twin Bus lane (Rail Cannon takes the other lane),
+ * with the seeds where they start or swapped (two 1-mana moves on turn 1: Heavy → (5,4), Twin Bus
+ * → (0,4)) — 16 machines. Lanes bend away from the pylons.
+ */
+const ZERO_SHIELD_ALLOCATIONS: { name: string; acts: Act[]; prefix: Act[] }[] = [];
+for (const swapped of [false, true])
+  for (const coilOnHeavy of [true, false])
+    for (const bendOnHeavy of [true, false])
+      for (const hammerOnHeavy of [true, false]) {
+        const [hx, hDir, bx, bDir] = swapped ? ([5, -1, 0, 1] as const) : ([1, -1, 3, 1] as const);
+        const [hGun, bGun] = hammerOnHeavy ? ["boost_cannon", "rail_cannon"] : ["rail_cannon", "boost_cannon"];
+        ZERO_SHIELD_ALLOCATIONS.push({
+          name: `coil→${coilOnHeavy ? "Heavy" : "Bus"} bend→${bendOnHeavy ? "Heavy" : "Bus"} hammer→${hammerOnHeavy ? "Heavy" : "Bus"}${swapped ? " (seeds swapped)" : ""}`,
+          prefix: swapped ? [move("heavy", 5, 4), move("bus", 0, 4)] : [],
+          acts: [
+            ...zeroShieldLane(hx, coilOnHeavy, bendOnHeavy, hGun, "h", hDir),
+            ...zeroShieldLane(bx, !coilOnHeavy, !bendOnHeavy, bGun, "b", bDir),
+          ],
+        });
+      }
 
 // ---------------------------------------------------------------------------
 
@@ -332,30 +383,32 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
   });
 
   describe("legality", () => {
-    it("builds both boards: an empty player board framed by two front-centre pylons", () => {
+    it("builds both boards: two unlocked starter seeds (Heavy Core + Twin Bus) framed by two front-centre pylons", () => {
       const s = freshState();
-      expect(s.player.board.pieces).toEqual([]);
+      expect(s.player.board.pieces.map((p) => ({ id: p.instanceId, defId: p.defId, x: p.x, y: p.y, locked: Boolean(p.locked) }))).toEqual([
+        { id: SEED_HEAVY, defId: "heavy_core", x: 1, y: 4, locked: false },
+        { id: SEED_BUS, defId: "twin_bus", x: 3, y: 4, locked: false },
+      ]);
       expect(s.player.board.blockedCells).toEqual([
         { x: 2, y: 0 },
         { x: 3, y: 0 },
       ]);
       expect(s.enemy.board.pieces).toHaveLength(THE_FOREMAN.enemyInitialPieces.length);
       expect(s.player.mana).toBe(4);
+      expect([s.player.hp, s.enemy.hp]).toEqual([28, 48]);
     });
 
-    it("offers a curated 12-card Bin of Arc 1 parts only, introducing Twin Bus, Boost Elbow & Split Guard", () => {
+    it("offers a curated 10-card Bin of Arc 1 parts only (the two cores are already on the board)", () => {
       const bin = THE_FOREMAN.playerTrayDefIds;
-      expect(bin).toHaveLength(12);
-      expect(new Set(bin).size).toBe(12);
+      expect(bin).toHaveLength(10);
+      expect(new Set(bin).size).toBe(10);
       for (const id of bin) {
         expect(ARC1_KIT.has(id), id).toBe(true);
         expect(PIECE_DEFS[id].owner).not.toBe("enemy");
       }
       for (const part of [
-        "twin_bus",
         "boost_elbow",
         "split_guard",
-        "heavy_core",
         "boost_cannon",
         "t_regulator",
         "booster_coil",
@@ -367,27 +420,29 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
       ]) {
         expect(bin).toContain(part);
       }
+      // The seeds are the cores: no third producer in the Bin.
+      expect(bin).not.toContain("heavy_core");
+      expect(bin).not.toContain("twin_bus");
       // The rival-only spectacle never reaches the player's hands.
       expect(bin).not.toContain("resonator");
       expect(bin).not.toContain("overclock_arm");
     });
 
-    it("Twin Bus warms up like any core: its first orb lands on its third tick (initialCountdown = cadence = 3)", () => {
+    it("both seeds warm up like any core: first orbs on tick 3, then every 3 ticks — and a re-placed Twin Bus restarts its warm-up", () => {
       const producer = PIECE_DEFS.twin_bus.cells.find((c) => c.kind === "producer")!.producer!;
       expect(producer.initialCountdown).toBe(producer.cadence);
       expect(producer.cadence).toBe(3);
-      const s = freshState();
-      const item = s.tray.find((t) => t.defId === "twin_bus")!;
-      const res = placePiece(s, PIECE_DEFS, item.trayId, 3, 4, 0);
-      if (!res.ok) throw new Error(res.reason);
-      let state = res.state;
-      const fired: boolean[] = [];
-      for (let i = 0; i < 3; i++) {
-        const r = stepTick(state, PIECE_DEFS, THE_FOREMAN);
-        fired.push(r.events.some((e) => e.type === "produce" && e.side === "player" && e.x === 3 && e.y === 4));
-        state = r.nextState;
-      }
-      expect(fired).toEqual([false, false, true]);
+      const log = play();
+      const firedAt = (x: number) =>
+        allTicks(log).filter((t) => log.events[t].some((e) => e.type === "produce" && e.side === "player" && e.x === x && e.y === 4));
+      expect(firedAt(1).slice(0, 3)).toEqual([3, 6, 9]);
+      expect(firedAt(3).slice(0, 3)).toEqual([3, 6, 9]);
+      // Pull the seed bus on turn 4 and re-place it: it fires on its third tick again (tick 6).
+      const reseated = play({ 4: [remove("bus"), place("bus", "twin_bus", 3, 4)] });
+      const busShots = allTicks(reseated).filter((t) =>
+        reseated.events[t].some((e) => e.type === "produce" && e.side === "player" && e.x === 3 && e.y === 4),
+      );
+      expect(busShots.slice(0, 2)).toEqual([3, 6]);
     });
 
     it("builds the Foreman strictly from real rivalTwin hardware (the player's module, rotated 180°)", () => {
@@ -397,6 +452,7 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
         ...THE_FOREMAN.scriptedEvents.flatMap((e) => (e.action.type === "place_piece" ? [e.action.piece.defId] : [])),
       ]);
       expect(used).toContain("enemy_resonator");
+      expect(used).toContain("enemy_heavy_emitter");
       for (const id of used) {
         expect(rivalIds.has(id), id).toBe(true);
         const def = PIECE_DEFS[id];
@@ -419,77 +475,89 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
     });
   });
 
-  describe("the three phases", () => {
+  describe("the spin-up and the three phases", () => {
     const scriptsOf = (log: RunLog) =>
       log.events.flatMap((evs) => evs.filter((e): e is ScriptEvent => e.type === "script_event"));
 
-    it("has exactly two scripted shifts (turns 7 and 10), each applying every change cleanly", () => {
-      expect([P2, P3]).toEqual([7, 10]);
-      expect(new Set(THE_FOREMAN.scriptedEvents.map((e) => e.turn))).toEqual(new Set([P2, P3]));
-      const fired = scriptsOf(play());
-      expect(fired.map((e) => e.turn)).toEqual([P2, P3]);
-      expect(fired[0].actions).toEqual([
+    it("has exactly four scripted shifts (turns 2, 8, 10 and 17), each applying every change cleanly", () => {
+      expect([P0, P2, P3, P4]).toEqual([2, 8, 10, 17]);
+      expect(new Set(THE_FOREMAN.scriptedEvents.map((e) => e.turn))).toEqual(new Set([P0, P2, P3, P4]));
+      const fired = scriptsOf(play({}, { ...THE_FOREMAN, playerMaxHp: 999 }));
+      expect(fired.map((e) => e.turn)).toEqual([P0, P2, P3, P4]);
+      expect(fired[0].actions).toEqual([{ kind: "place", instanceId: "fm-e-core", defId: "enemy_heavy_emitter", x: 3, y: 0, rotation: 0 }]);
+      expect(fired[1].actions).toEqual([
         { kind: "remove", instanceId: "fm-e-feed", defId: "enemy_conduit", x: 3, y: 1, rotation: 0 },
         { kind: "place", instanceId: "fm-e-boost", defId: "enemy_adder", x: 3, y: 1, rotation: 0 },
       ]);
-      expect(fired[1].actions).toEqual([
+      expect(fired[2].actions).toEqual([
         { kind: "remove", instanceId: "fm-w-pipe", defId: "enemy_conduit", x: 1, y: 3, rotation: 0 },
         { kind: "remove", instanceId: "fm-e-pipe", defId: "enemy_conduit", x: 3, y: 3, rotation: 0 },
         { kind: "place", instanceId: "fm-resonator", defId: "enemy_resonator", x: 2, y: 3, rotation: 0 },
         { kind: "place", instanceId: "fm-res-cannon", defId: "enemy_cannon", x: 2, y: 4, rotation: 0 },
       ]);
+      expect(fired[3].actions).toEqual([
+        { kind: "remove", instanceId: "fm-resonator", defId: "enemy_resonator", x: 2, y: 3, rotation: 0 },
+        { kind: "remove", instanceId: "fm-res-cannon", defId: "enemy_cannon", x: 2, y: 4, rotation: 0 },
+        { kind: "place", instanceId: "fm-w-patch", defId: "enemy_conduit", x: 1, y: 3, rotation: 0 },
+        { kind: "place", instanceId: "fm-e-patch", defId: "enemy_conduit", x: 3, y: 3, rotation: 0 },
+      ]);
     });
 
-    it("never rips out a loaded pipe: every removed piece is empty when the Foreman pulls it", () => {
+    it("never rips out a loaded piece: everything the Foreman removes is empty when it pulls it", () => {
+      const enc = { ...THE_FOREMAN, playerMaxHp: 999 };
       for (const [turn, ids] of [
         [P2, ["fm-e-feed"]],
         [P3, ["fm-w-pipe", "fm-e-pipe"]],
+        [P4, ["fm-resonator", "fm-res-cannon"]],
       ] as const) {
-        let s = freshState();
-        while (s.turn < turn - 1) s = stepTick(s, PIECE_DEFS, THE_FOREMAN).nextState;
+        let s = freshState(enc);
+        while (s.turn < turn - 1) s = stepTick(s, PIECE_DEFS, enc).nextState;
         // Step the last tick without scripts to see the very board the Foreman edits.
         const before = stepTick(s, PIECE_DEFS).nextState;
         for (const id of ids) {
           const piece = before.enemy.board.pieces.find((p) => p.instanceId === id)!;
+          expect(piece, `${id} on turn ${turn}`).toBeDefined();
           expect(piece.cellStates.every((c) => c.orb === null), `${id} on turn ${turn}`).toBe(true);
         }
       }
     });
 
-    it("telegraphs each shift on the Time Spine (+3) three turns ahead", () => {
-      for (const turn of [P2, P3]) {
+    it("telegraphs each phase on the Time Spine (+3) three turns ahead, and the spin-up from turn 1", () => {
+      const enc = { ...THE_FOREMAN, playerMaxHp: 999 };
+      const first = simulateAhead(freshState(enc), PIECE_DEFS, enc, 3);
+      expect(first[0].events.find((e): e is ScriptEvent => e.type === "script_event")?.turn).toBe(P0);
+      for (const turn of [P2, P3, P4]) {
         // The shift sits in the `+3` slot (and not earlier) of the forecast made three turns out.
-        let early = freshState();
-        while (early.turn < turn - 3) early = stepTick(early, PIECE_DEFS, THE_FOREMAN).nextState;
-        const ahead3 = simulateAhead(early, PIECE_DEFS, THE_FOREMAN, 3);
-        expect(ahead3.slice(0, 2).some((r) => r.events.some((e) => e.type === "script_event"))).toBe(false);
-        const shift = ahead3[2].events.find((e): e is ScriptEvent => e.type === "script_event");
-        expect(shift?.turn).toBe(turn);
+        let early = freshState(enc);
+        while (early.turn < turn - 3) early = stepTick(early, PIECE_DEFS, enc).nextState;
+        const ahead3 = simulateAhead(early, PIECE_DEFS, enc, 3);
+        const isThisShift = (e: TickEvent) => e.type === "script_event" && e.turn === turn;
+        expect(ahead3.slice(0, 2).some((r) => r.events.some(isThisShift)), `turn ${turn}`).toBe(false);
+        expect(ahead3[2].events.some(isThisShift), `turn ${turn}`).toBe(true);
       }
     });
 
     it("Phase 1: West Shield Switch and East Split Guard trade 2-hits and 2-shields in rhythm", () => {
       const log = play();
-      expect([4, 5].map((t) => rawRivalDamage(log, t))).toEqual([2, 2]);
-      expect([4, 5].map((t) => shieldOn(log, t, "enemy"))).toEqual([2, 2]);
-      expect(rawRivalDamage(log, 6)).toBe(0);
+      expect([4, 5, 6].map((t) => rawRivalDamage(log, t))).toEqual([2, 0, 2]);
+      expect([4, 5, 6].map((t) => shieldOn(log, t, "enemy"))).toEqual([0, 4, 0]);
+      expect([8, 9].map((t) => [rawRivalDamage(log, t), shieldOn(log, t, "enemy")])).toEqual([
+        [2, 2],
+        [2, 2],
+      ]);
     });
 
     it("Phase 2: the boosted East wing raises a 3-shield and hits for 3", () => {
       const log = play();
-      expect(shieldOn(log, 10, "enemy")).toBeGreaterThanOrEqual(3);
-      expect(damageOn(log, 11, "enemy").map((e) => e.raw)).toContain(3);
+      expect(shieldOn(log, 11, "enemy")).toBeGreaterThanOrEqual(3);
+      expect(damageOn(log, 12, "enemy").map((e) => e.raw)).toContain(3);
     });
 
-    it("Phase 3: the Resonator really fires, copying wing orbs into extra centre-cannon shots", () => {
-      const log = play();
-      const resonant = log.events.flatMap((evs, tick) =>
-        evs
-          .filter((e): e is ProduceEvent => e.type === "produce" && e.source === "resonator")
-          .map((e) => ({ tick, value: e.value, x: e.x, y: e.y })),
-      );
+    it("Phase 3: the Resonance Storm really fires, copying wing orbs into extra centre-cannon shots", () => {
+      const log = play({}, { ...THE_FOREMAN, playerMaxHp: 999 });
+      const resonant = resonantEchoes(log);
       expect(resonant.length).toBeGreaterThanOrEqual(3);
-      expect(resonant.every((r) => r.tick >= P3 && r.x === 2 && r.y === 3)).toBe(true);
+      expect(resonant.every((r) => r.tick >= P3 && r.tick < P4 && r.x === 2 && r.y === 3)).toBe(true);
       // Single-wing echoes (East 3, West 2) and a double-wing echo worth the sum (3 + 2 = 5).
       const values = new Set(resonant.map((r) => r.value));
       expect(values).toContain(3);
@@ -497,10 +565,11 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
       expect(values).toContain(5);
       // Every echo becomes an ordinary hit from the centre cannon on the next tick.
       for (const r of resonant) {
-        if (r.tick + 1 > log.ticks) continue;
         const shot = damageOn(log, r.tick + 1, "enemy").filter((e) => e.x === 2 && e.y === 4);
         expect(shot.map((e) => e.raw), `echo of tick ${r.tick}`).toEqual([r.value]);
       }
+      // The storm's big beat: East 3 + West 2 + their summed echo 5 = 10 on tick 12.
+      expect(rawRivalDamage(log, 12)).toBe(10);
     });
 
     it("Phase 3 echoes read as plain damage in the ordinary forecast", () => {
@@ -512,24 +581,40 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
       );
       expect(forecast.length).toBeGreaterThanOrEqual(1);
     });
+
+    it("Phase 4: the Resonator burns out on turn 17 — no more echoes, the wings run plain again", () => {
+      const log = play({}, { ...THE_FOREMAN, playerMaxHp: 999 });
+      const lateTicks = allTicks(log).filter((t) => t >= P4);
+      expect(lateTicks.every((t) => damageOn(log, t, "enemy").every((e) => !(e.x === 2 && e.y === 4)))).toBe(true);
+      expect(resonantEchoes(log).filter((r) => r.tick >= P4)).toEqual([]);
+      // The wings still fire through their patched pipes, at Phase 2 strength.
+      expect(lateTicks.some((t) => damageOn(log, t, "enemy").some((e) => e.x === 1 && e.raw === 2))).toBe(true);
+      expect(lateTicks.some((t) => damageOn(log, t, "enemy").some((e) => e.x === 3 && e.raw === 3))).toBe(true);
+      expect(Math.max(...lateTicks.map((t) => rawRivalDamage(log, t)))).toBeLessThanOrEqual(5);
+      // The storm (turns 10–16) hits far harder than the burnt-out Foreman does over the same span.
+      const sum = (from: number, to: number) => allTicks(log).filter((t) => t >= from && t <= to).reduce((a, t) => a + rawRivalDamage(log, t), 0);
+      expect(sum(P3, P4 - 1)).toBeGreaterThan(sum(P4, P4 + 6) + 8);
+    });
   });
 
   describe("losing lines", () => {
-    it("passive play loses hard", () => {
+    it("passive play loses hard, inside the storm", () => {
       const log = play();
       expect(log.outcome).toBe("defeat");
       expect(log.enemyHp).toBe(THE_FOREMAN.enemyMaxHp);
-      expect(log.ticks).toBeLessThanOrEqual(22);
+      expect(log.ticks).toBe(16);
     });
 
     const RUSHES: Record<string, Act[]> = {
-      "Heavy Core → Rail Cannon": [place("h", "heavy_core", 1, 1), place("c", "rail_cannon", 1, 0)],
-      "Heavy Core → Boost Cannon": [place("h", "heavy_core", 1, 2), place("bc", "boost_cannon", 1, 1)],
-      "Twin Bus → Boost Cannon": [place("tb", "twin_bus", 1, 2), place("bc", "boost_cannon", 1, 1)],
-      "Twin Bus → Rail Cannon": [place("tb", "twin_bus", 1, 1), place("c", "rail_cannon", 1, 0)],
+      "Heavy → Rail Cannon": [place("c", "rail_cannon", 1, 3)],
+      "Heavy → Boost Cannon": [place("c", "boost_cannon", 1, 3)],
+      "Twin Bus → Rail Cannon": [place("c", "rail_cannon", 3, 3)],
+      "Twin Bus → Boost Cannon": [place("c", "boost_cannon", 3, 3)],
+      "Heavy → Boost Cannon + Twin Bus → Rail Cannon": [place("a", "boost_cannon", 1, 3), place("b", "rail_cannon", 3, 3)],
+      "Heavy → Rail Cannon + Twin Bus → Boost Cannon": [place("a", "rail_cannon", 1, 3), place("b", "boost_cannon", 3, 3)],
     };
 
-    it.each(Object.keys(RUSHES))("a naive 2-piece rush (%s) loses hard in every build order", (name) => {
+    it.each(Object.keys(RUSHES))("a naive cannon-on-a-seed rush (%s) loses hard in every build order", (name) => {
       for (const order of permutations(RUSHES[name])) {
         const log = play(greedy(order));
         expect(log.outcome, labelsOf(order)).toBe("defeat");
@@ -537,174 +622,191 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
       }
     });
 
-    it("even a fully boosted single lane (Heavy → +2 → Boost Elbow → Boost Cannon = 9) loses in every order", () => {
-      const lane = [
-        place("h", "heavy_core", 4, 4),
-        place("b", "booster_coil", 4, 3),
-        place("be", "boost_elbow", 4, 2),
-        place("bc", "boost_cannon", 5, 1),
+    it("even a fully boosted single lane (Seed → +2 → Boost Elbow → Boost Cannon = 9) loses in every order, on either seed", () => {
+      const lanes = [
+        [place("b", "booster_coil", 1, 3), place("be", "boost_elbow", 1, 2, 0, true), place("bc", "boost_cannon", 0, 1)],
+        [place("b", "booster_coil", 3, 3), place("be", "boost_elbow", 3, 2), place("bc", "boost_cannon", 4, 1)],
       ];
-      for (const order of permutations(lane)) expect(play(greedy(order)).outcome, labelsOf(order)).toBe("defeat");
-    });
-
-    it("the hammer build WITHOUT the clutch flip loses the race once the Resonator spikes", () => {
-      for (const build of [HAMMER_BUILD, SLOW_HAMMER_BUILD]) {
-        const log = play(build);
-        expect(log.outcome).toBe("defeat");
-        expect(log.ticks).toBeLessThanOrEqual(21);
-        expect(log.enemyHp).toBeGreaterThan(0);
+      for (const lane of lanes) {
+        for (const order of permutations(lane)) {
+          const log = play(greedy(order));
+          expect(log.outcome, labelsOf(order)).toBe("defeat");
+          expect(log.enemyHp, labelsOf(order)).toBeGreaterThanOrEqual(15);
+        }
       }
     });
 
-    it("the slower hammer-first build loses whatever turn it flips on", () => {
-      for (let turn = 5; turn <= 16; turn++) {
-        expect(play(flipOn(SLOW_HAMMER_BUILD, turn)).outcome, `flip on turn ${turn}`).toBe("defeat");
-      }
+    it("the hammer build WITHOUT the clutch flip loses — the storm kills it on tick 16", () => {
+      const log = play(HAMMER_BUILD);
+      expect(log.outcome).toBe("defeat");
+      expect(log.ticks).toBe(16);
+      expect(log.enemyHp).toBeGreaterThan(0);
     });
 
     it("the splitter burst without its Twin Bus bulwark loses", () => {
-      const noBulwark: Plan = Object.fromEntries(
-        Object.entries(BURST).map(([turn, acts]) => [turn, acts.filter((a) => a.label !== "bus")]),
-      );
+      const noBulwark = greedy(BURST_LANES[0]);
       expect(play(noBulwark).outcome).toBe("defeat");
+      expect(play(greedy([...BURST_LANES[0], BUS_BEND])).outcome).toBe("defeat");
     });
 
-    it("Astra's pure-offense race (Hammer + Twin Bus rail, zero shields) loses in every build order, tightly", () => {
-      const fastest = play(greedy(PURE_RACE_ORDER));
+    it("the pure-offense race (Hammer + Twin Bus rail, zero shields) loses in every build order, tightly", () => {
+      const fastest = play(greedy(PURE_RACE));
       expect(fastest.outcome).toBe("defeat");
-      expect(fastest.ticks).toBe(20);
+      expect(fastest.ticks).toBe(16);
       // A genuine race: the Foreman survives by a sliver, not by a mile.
       expect(fastest.enemyHp).toBeGreaterThan(0);
       expect(fastest.enemyHp).toBeLessThanOrEqual(10);
-      for (const order of permutations(PURE_RACE_ORDER)) {
+      for (const order of permutations(PURE_RACE)) {
         expect(play(greedy(order)).outcome, labelsOf(order)).toBe("defeat");
       }
     });
 
-    it("MUST LOSE — Astra's 0-shield allocation (Heavy → Boost Cannon, Twin Bus → Booster → Boost Elbow → Rail) no longer ties 0–0", () => {
-      const log = play(ASTRA_ZERO_SHIELD);
-      // Same full 11-damage volleys on ticks 8, 11, 14, 17 and 20 as in the playtest…
-      const volleys = allTicks(log).filter((t) => damageOn(log, t, "player").reduce((sum, e) => sum + e.raw, 0) === 11);
-      expect(volleys).toEqual([8, 11, 14, 17, 20]);
-      // …but the Phase 3 beat on tick 20 kills the player while the Foreman is still standing.
+    it("MUST LOSE — Astra's 0-shield allocation (Heavy → Boost Cannon, Twin Bus → Booster → Boost Elbow → Rail)", () => {
+      const log = play(
+        greedy([
+          place("hammer", "boost_cannon", 1, 3),
+          place("coil", "booster_coil", 3, 3),
+          place("bend", "boost_elbow", 3, 2),
+          place("cannon", "rail_cannon", 4, 1),
+        ]),
+      );
       expect(log.outcome).toBe("defeat");
-      expect(log.ticks).toBe(20);
       expect(log.playerHp).toBe(0);
-      expect(log.enemyHp).toBe(2);
+      expect(log.enemyHp).toBeGreaterThan(0);
     });
 
-    it("MUST LOSE — every 0-shield allocation of the 6 parts between Heavy Core & Twin Bus, in every build order", () => {
+    it("MUST LOSE — every 0-shield allocation of the boost parts between Heavy Core & Twin Bus, in every build order", () => {
       expect(ZERO_SHIELD_ALLOCATIONS).toHaveLength(16);
       let closest = Infinity;
-      for (const { name, acts } of ZERO_SHIELD_ALLOCATIONS) {
-        for (const plan of distinctSchedules(acts)) {
+      let runs = 0;
+      for (const { name, acts, prefix } of ZERO_SHIELD_ALLOCATIONS) {
+        for (const plan of distinctSchedules(acts, prefix)) {
           const log = play(plan);
+          runs++;
+          const shields = allTicks(log).reduce((sum, t) => sum + shieldOn(log, t, "player"), 0);
+          expect(shields, name).toBe(0);
           expect(log.outcome, `${name} ${JSON.stringify(plan)}`).toBe("defeat");
           expect(log.enemyHp, name).toBeGreaterThan(0);
           closest = Math.min(closest, log.enemyHp);
         }
       }
-      // The best of them is a genuine race lost by a sliver.
-      expect(closest).toBe(2);
+      expect(runs).toBeGreaterThanOrEqual(150);
+      // The best of them is a genuine race lost inside the storm.
+      expect(closest).toBe(6);
     }, 60_000);
 
-    it("MUST LOSE — Astra's Twin Bus reseat spam (pull & re-place every odd turn) never fires the bus at all", () => {
+    it("MUST LOSE — Twin Bus reseat spam (pull & re-place every odd turn) never fires the bus at all", () => {
       const log = play(RESEAT_SPAM);
       expect(log.outcome).toBe("defeat");
       expect(log.enemyHp).toBeGreaterThanOrEqual(15);
-      // Every reseat restarts the full 3-tick warm-up, so a bus reseated every 2 turns never fires.
-      const busShots = allTicks(log).filter((t) =>
-        log.events[t].some((e) => e.type === "produce" && e.side === "player" && e.x === 3 && e.y === 4),
+      // Every reseat restarts the full 3-tick warm-up, so a bus reseated every 2 turns stops firing.
+      const busShots = allTicks(log).filter(
+        (t) => t >= 5 && log.events[t].some((e) => e.type === "produce" && e.side === "player" && e.x === 3 && e.y === 4),
       );
       expect(busShots).toEqual([]);
       // Reseating is strictly worse than leaving the same bus alone.
-      const statik: Plan = { ...RESEAT_SPAM };
-      for (let t = 5; t <= 29; t += 2) delete statik[t];
-      expect(log.enemyHp).toBeGreaterThan(play(statik).enemyHp);
+      expect(log.enemyHp).toBeGreaterThan(play(greedy(PURE_RACE)).enemyHp);
+    });
+
+    it("a flip that only comes after the storm has started killing (turn 16+) is too late", () => {
+      for (const turn of [16, 17, 18]) expect(play(withFlip(turn)).outcome, `flip on turn ${turn}`).toBe("defeat");
     });
   });
 
-  describe("winning lines", () => {
-    it("Line 1 — robust static Split Guard machine: built by turn 5, never touched, wins on tick 27", () => {
-      const log = play(ROBUST);
+  describe("winning lines (human-forgiving: every lane order, every one-turn hesitation)", () => {
+    it("Line 1 — Split Guard machine: wins on tick 22 at 8 HP, its 3-shield landing on the storm's beats", () => {
+      const log = play(greedy(GUARD_LANES.flat()));
       expectCleanWin(log);
-      expect(log.ticks).toBe(27);
-      expect(log.playerHp).toBe(5);
-      expect(Math.max(...log.editTurns)).toBe(5);
-      // Its Split Guard shield lands on the Foreman's big East + echo beats in Phase 3.
-      const covered = allTicks(log).filter(
-        (t) => t > P3 && shieldOn(log, t, "player") >= 3 && rawRivalDamage(log, t) >= 6,
-      );
-      expect(covered.length).toBeGreaterThanOrEqual(3);
+      expect(log.ticks).toBe(22);
+      expect(log.playerHp).toBe(8);
+      const covered = allTicks(log).filter((t) => t >= P3 && shieldOn(log, t, "player") >= 3 && rawRivalDamage(log, t) >= 6);
+      expect(covered.length).toBeGreaterThanOrEqual(2);
     });
 
-    it("Line 2 — hammer + ONE clutch Boost Elbow flip (1M) as the Spine telegraphs Phase 3 wins on tick 30 at 6 HP", () => {
-      // Replay the build up to the shift turn to inspect the flip itself.
+    it("Line 2 — hammer + ONE clutch Boost Elbow flip (1M) as the Spine telegraphs the storm wins on tick 24 at 7 HP", () => {
+      // Replay the build up to the telegraph turn to inspect the flip itself.
       let s = freshState();
-      const ids = new Map<string, string>();
-      while (s.turn < P3) {
+      const ids = seedIds();
+      while (s.turn < FLIP_TURN) {
         s = applyActs(s, HAMMER_BUILD[s.turn] ?? [], ids);
         s = stepTick(s, PIECE_DEFS, THE_FOREMAN).nextState;
       }
-      const bendId = ids.get("bend")!;
-      const check = canFlipPiece(s, PIECE_DEFS, bendId);
+      const check = canFlipPiece(s, PIECE_DEFS, ids.get("bend")!);
       expect(check.ok && check.cost).toBe(1);
       const flipped = applyActs(s, [flip("bend")], ids);
       expect(flipped.player.mana).toBe(s.player.mana - 1);
 
-      const log = play(withFlip(P2));
+      const log = play(withFlip(FLIP_TURN));
       expectCleanWin(log);
-      expect(log.ticks).toBe(30);
-      expect(log.playerHp).toBe(6);
-      expect(log.editTurns.filter((t) => t > 5)).toEqual([P2]);
-      // After the flip, Twin Bus orbs land as 4-shields right on the big Phase 3 beats.
+      expect(log.ticks).toBe(24);
+      expect(log.playerHp).toBe(7);
+      expect(Math.max(...log.editTurns)).toBe(FLIP_TURN);
+      // After the flip, Twin Bus orbs land as 4-shields right on the storm's big beats.
       const shielded = allTicks(log).filter((t) => shieldOn(log, t, "player") === 4 && rawRivalDamage(log, t) >= 6);
-      expect(shielded.length).toBeGreaterThanOrEqual(4);
+      expect(shielded.length).toBeGreaterThanOrEqual(2);
     });
 
-    it.each([9, 10, 11])("Line 2 — a flip on turn %i, as Phase 3 lands, still wins cleanly (photo finish)", (turn) => {
-      const log = play(withFlip(turn));
-      expectCleanWin(log);
-      expect(log.ticks).toBe(30);
-      expect(log.playerHp).toBe(2);
-    });
-
-    it("Line 2 — the flip must land by turn 14: reading the Spine early is safest, hesitating too long loses", () => {
+    it("Line 2 — the flip has a wide window: reading the Spine early is safest, but any flip by turn 15 wins", () => {
       const run = (turn: number) => {
         const log = play(withFlip(turn));
         return `${log.outcome}@${log.ticks}:${log.playerHp}`;
       };
-      // By the Spine telegraph (turn ≤ 8): 6 HP. As Phase 3 lands (9–11): 2 HP. After the first echoes
-      // (12–14) the extra rail volleys close it out a beat sooner at 4 HP. Turn 15+: too late.
-      expect([4, 5, 6, 7, 8].map(run)).toEqual(Array(5).fill("victory@30:6"));
-      expect([9, 10, 11].map(run)).toEqual(Array(3).fill("victory@30:2"));
-      expect([12, 13, 14].map(run)).toEqual(Array(3).fill("victory@27:4"));
-      expect([15, 16].map(run)).toEqual(Array(2).fill("defeat@26:0"));
+      expect([4, 5, 6].map(run)).toEqual(Array(3).fill("victory@27:9"));
+      expect([7, 8, 9].map(run)).toEqual(Array(3).fill("victory@24:7"));
+      expect([10, 11, 12].map(run)).toEqual(Array(3).fill("victory@24:5"));
+      expect([13, 14, 15].map(run)).toEqual(Array(3).fill("victory@21:2"));
     });
 
-    it("Line 3 — splitter burst (5 → 3/3 into one shared shield pool) + Twin Bus bulwark wins on tick 30", () => {
-      const log = play(BURST);
+    it("Line 3 — splitter burst (5 → 3/3 into one shared shield pool) + Twin Bus bulwark wins on tick 25 at 9 HP", () => {
+      const log = play(greedy(BURST_LANES.flat()));
       expectCleanWin(log);
-      expect(log.ticks).toBe(30);
-      expect(log.playerHp).toBe(6);
+      expect(log.ticks).toBe(25);
+      expect(log.playerHp).toBe(9);
       // Both split halves land together as one volley.
       const volleys = allTicks(log).filter((t) => damageOn(log, t, "player").length === 2);
       expect(volleys.length).toBeGreaterThanOrEqual(5);
     });
 
+    it("Bonus — the hammer with a STATIC Twin Bus bulwark (no flip at all) also wins: tick 27 at 9 HP", () => {
+      const log = play(greedy(STATIC_BULWARK_LANES.flat()));
+      expect(log.outcome).toBe("victory");
+      expect(log.ticks).toBe(27);
+      expect(log.playerHp).toBe(9);
+    });
+
+    const FORGIVING: Array<[string, Act[][], (plan: Plan) => Plan]> = [
+      ["Split Guard machine", GUARD_LANES, (p) => p],
+      ["hammer + clutch flip on turn 7", HAMMER_LANES, (p) => withFlip(FLIP_TURN, p)],
+      ["splitter burst + bulwark", BURST_LANES, (p) => p],
+    ];
+
+    it.each(FORGIVING)("%s wins cleanly in EVERY natural build order and with ANY one-turn hesitation", (_, lanes, finish) => {
+      const schedules = humanSchedules(lanes);
+      expect(schedules.length).toBeGreaterThanOrEqual(30);
+      for (const { name, plan } of schedules) {
+        const log = play(finish(plan));
+        expect(log.outcome, name).toBe("victory");
+        expect(log.ticks, name).toBeGreaterThanOrEqual(18);
+        expect(log.ticks, name).toBeLessThanOrEqual(28);
+        expect(log.playerHp, name).toBeGreaterThanOrEqual(4);
+        expect(log.playerHp, name).toBeLessThanOrEqual(14);
+      }
+    });
+
     it("the three lines are genuinely distinct machines", () => {
-      const defsOf = (plan: Plan) =>
-        new Set(Object.values(plan).flatMap((acts) => acts.flatMap((a) => (a.op === "place" ? [a.defId] : []))));
-      const robust = defsOf(ROBUST);
-      const hammer = defsOf(HAMMER_BUILD);
-      const burst = defsOf(BURST);
-      expect(robust.has("split_guard")).toBe(true);
+      const defsOf = (lanes: Act[][]) => new Set(lanes.flat().flatMap((a) => (a.op === "place" ? [a.defId] : [])));
+      const guard = defsOf(GUARD_LANES);
+      const hammer = defsOf(HAMMER_LANES);
+      const burst = defsOf(BURST_LANES);
+      expect(guard.has("split_guard")).toBe(true);
       expect(hammer.has("split_guard") || burst.has("split_guard")).toBe(false);
       expect(burst.has("splitter_wedge")).toBe(true);
-      expect(robust.has("splitter_wedge") || hammer.has("splitter_wedge")).toBe(false);
-      expect(play(ROBUST).editTurns.every((t) => t <= 5)).toBe(true);
-      expect(play(BURST).editTurns.every((t) => t <= 5)).toBe(true);
-      expect(play(withFlip(P3)).editTurns).toContain(P3);
+      expect(guard.has("splitter_wedge") || hammer.has("splitter_wedge")).toBe(false);
+      expect(hammer.has("aegis_clamp") && burst.has("aegis_clamp")).toBe(true);
+      // Only the hammer needs a live edit once built.
+      expect(play(withFlip(FLIP_TURN)).editTurns).toContain(FLIP_TURN);
+      expect(Math.max(...play(greedy(GUARD_LANES.flat())).editTurns)).toBeLessThan(FLIP_TURN);
+      expect(Math.max(...play(greedy(BURST_LANES.flat())).editTurns)).toBeLessThan(FLIP_TURN);
     });
   });
 });
