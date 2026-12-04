@@ -11,8 +11,19 @@ import {
 import { movePiece, placePiece, removePiece, rotatePiece } from "../engine/actions";
 import { createCombatState, stepTick } from "../engine/simulation";
 import type { BoardState, CombatState, EncounterDefinition, Rotation, TickEvent, TickResult } from "../engine/types";
-import { BRIDGE, CRUCIBLE, ENCOUNTERS, FOUNDRY, METRONOME, PLAYER_STARTER_PIECES, PLAYER_TRAY_DEF_IDS } from "./encounters";
-import { ENEMY_PIECES, MULTI_TILE_PIECE_IDS, PIECE_DEFS, PLAYER_PIECES } from "./pieces";
+import {
+  BRIDGE,
+  CAMPAIGN_ENCOUNTERS,
+  CRUCIBLE,
+  ENCOUNTERS,
+  FOUNDRY,
+  METRONOME,
+  PLAYER_STARTER_PIECES,
+  PLAYER_TRAY_DEF_IDS,
+  WORKBENCH,
+  getEncounter,
+} from "./encounters";
+import { AUTOMATION_PIECE_IDS, ENEMY_PIECES, MULTI_TILE_PIECE_IDS, PIECE_DEFS, PLAYER_PIECES } from "./pieces";
 
 function simulate(encounter: EncounterDefinition, ticks: number): { results: TickResult[]; final: CombatState } {
   let state = createCombatState(encounter, PIECE_DEFS);
@@ -238,7 +249,7 @@ describe("piece kit", () => {
         "cryo_rail",
       ],
     };
-    for (const e of ENCOUNTERS) {
+    for (const e of CAMPAIGN_ENCOUNTERS) {
       for (const id of kits[e.id]) expect(e.playerTrayDefIds).toContain(id);
       const multi = e.playerTrayDefIds.filter((id) => PIECE_DEFS[id].cells.length > 1);
       expect(multi.length).toBeGreaterThanOrEqual(3);
@@ -294,15 +305,16 @@ describe("piece kit", () => {
 
 describe("encounter roster", () => {
   it("ramps difficulty 1 → 4 across four distinct board shapes", () => {
-    expect(ENCOUNTERS.map((e) => e.id)).toEqual(["metronome", "bridge", "crucible", "foundry"]);
-    expect(ENCOUNTERS.map((e) => e.difficulty)).toEqual([1, 2, 3, 4]);
-    expect(ENCOUNTERS.map((e) => [e.boardWidth, e.boardHeight])).toEqual([
+    expect(ENCOUNTERS).toEqual([...CAMPAIGN_ENCOUNTERS, WORKBENCH]);
+    expect(CAMPAIGN_ENCOUNTERS.map((e) => e.id)).toEqual(["metronome", "bridge", "crucible", "foundry"]);
+    expect(CAMPAIGN_ENCOUNTERS.map((e) => e.difficulty)).toEqual([1, 2, 3, 4]);
+    expect(CAMPAIGN_ENCOUNTERS.map((e) => [e.boardWidth, e.boardHeight])).toEqual([
       [5, 5],
       [6, 4],
       [4, 6],
       [6, 5],
     ]);
-    expect(ENCOUNTERS.map((e) => [e.playerMaxHp, e.enemyMaxHp, e.playerMaxMana])).toEqual([
+    expect(CAMPAIGN_ENCOUNTERS.map((e) => [e.playerMaxHp, e.enemyMaxHp, e.playerMaxMana])).toEqual([
       [26, 22, 3],
       [24, 30, 4],
       [24, 24, 3],
@@ -336,7 +348,7 @@ describe("encounter roster", () => {
   });
 });
 
-describe.each(ENCOUNTERS.map((e) => [e.id, e] as const))("encounter %s integrity", (_id, encounter) => {
+describe.each(CAMPAIGN_ENCOUNTERS.map((e) => [e.id, e] as const))("encounter %s integrity", (_id, encounter) => {
   it("has valid geometry and references", () => {
     for (const c of [...(encounter.playerBlockedCells ?? []), ...(encounter.enemyBlockedCells ?? [])]) {
       expect(inBounds({ width: encounter.boardWidth, height: encounter.boardHeight }, c.x, c.y)).toBe(true);
@@ -835,5 +847,145 @@ describe("winning lines", () => {
       21: [["rot", "D", 3]],
     });
     expect(result(end)).toEqual({ outcome: "victory", tick: 22, playerHp: 3, enemyHp: 0 });
+  });
+});
+
+describe("Workbench sandbox", () => {
+  it("is the 5th encounter: an open 7×6 sandbox with deep pools and 10 mana", () => {
+    expect(ENCOUNTERS[4]).toBe(WORKBENCH);
+    expect(getEncounter("workbench")).toBe(WORKBENCH);
+    expect(WORKBENCH).toMatchObject({
+      id: "workbench",
+      name: "Workbench",
+      isSandbox: true,
+      difficulty: 0,
+      boardWidth: 7,
+      boardHeight: 6,
+      playerMaxHp: 120,
+      enemyMaxHp: 200,
+      playerMaxMana: 10,
+    });
+    expect(WORKBENCH.playerBlockedCells ?? []).toEqual([]);
+    expect(WORKBENCH.enemyBlockedCells ?? []).toEqual([]);
+    expect(WORKBENCH.scriptedEvents).toEqual([]);
+    expect(CAMPAIGN_ENCOUNTERS.some((e) => e.isSandbox)).toBe(false);
+  });
+
+  it("starts with a single primed Pulse Core at (3,5) and builds valid boards", () => {
+    expect(WORKBENCH.playerStarterPieces).toEqual([
+      { instanceId: "starter-core", defId: "pulse_core", x: 3, y: 5, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 2 }] },
+    ]);
+    const state = createCombatState(WORKBENCH, PIECE_DEFS);
+    expect(state.player.board).toMatchObject({ width: 7, height: 6 });
+    expect(state.enemy.board).toMatchObject({ width: 7, height: 6 });
+    expect(state.player).toMatchObject({ hp: 120, mana: 10, maxMana: 10, bonusManaNextTurn: 0 });
+    expect(state.enemy.hp).toBe(200);
+    expect(state.tray).toHaveLength(WORKBENCH.playerTrayDefIds.length);
+    expect(state.player.board.pieces[0].cellStates[0].orb).toMatchObject({ value: 2 });
+    for (const p of WORKBENCH.enemyInitialPieces) expect(PIECE_DEFS[p.defId].owner).toBe("enemy");
+    for (const id of WORKBENCH.playerTrayDefIds) expect(PIECE_DEFS[id]?.owner).not.toBe("enemy");
+  });
+
+  it("showcases every automation primitive plus the classic kit in its tray", () => {
+    const tray = WORKBENCH.playerTrayDefIds;
+    for (const id of AUTOMATION_PIECE_IDS) expect(tray).toContain(id);
+    expect(count(tray, "momentum_straight")).toBe(3);
+    expect(count(tray, "momentum_elbow")).toBe(3);
+    expect(count(tray, "combiner")).toBe(2);
+    expect(count(tray, "elbow_pipe")).toBe(3);
+    expect(count(tray, "straight_pipe")).toBe(2);
+    expect(count(tray, "rail_cannon")).toBe(2);
+    expect(count(tray, "aegis_clamp")).toBe(2);
+    for (const id of [
+      "overclock_arm",
+      "split_guard",
+      "t_regulator",
+      "boost_cannon",
+      "boost_elbow",
+      "crossover_bridge",
+      "cryo_rail",
+      "capacitor",
+      "pulse_core",
+    ]) {
+      expect(tray).toContain(id);
+    }
+  });
+
+  it("ships the automation pieces with their documented shapes, costs and labels", () => {
+    const spec: Record<string, [string, string, number, string[]]> = {
+      armor_block: ["Armor Block", "BLK", 1, ["spacer"]],
+      combiner: ["Combiner", "CMB", 2, ["combiner"]],
+      mana_sink: ["Dynamo", "MNA", 2, ["mana_sink"]],
+      sync_gate: ["Sync Gate", "SNC", 2, ["sync_gate", "sync_gate"]],
+      resonator: ["Resonator", "RES", 4, ["resonator", "conduit", "conduit"]],
+      retaliation_core: ["Retaliation Core", "RET", 3, ["reactive_producer"]],
+      overflow_core: ["Overflow Core", "OVF", 3, ["reactive_producer"]],
+      skim_pipe: ["Skim Pipe", "SKM", 2, ["skimmer"]],
+      portal_in: ["Portal In", "P-IN", 1, ["portal_in"]],
+      portal_out: ["Portal Out", "P-OUT", 1, ["portal_out"]],
+      rotary_core: ["Rotary Core", "ROT", 3, ["rotary_producer"]],
+      momentum_straight: ["Momentum Rail", "MOM", 1, ["momentum"]],
+      momentum_elbow: ["Momentum Bend", "MBN", 1, ["momentum"]],
+    };
+    for (const [id, [name, shortLabel, cost, kinds]] of Object.entries(spec)) {
+      expect(PIECE_DEFS[id]).toMatchObject({ name, shortLabel, cost });
+      expect(PIECE_DEFS[id].cells.map((c) => c.kind)).toEqual(kinds);
+    }
+    expect(PIECE_DEFS.armor_block.owner).toBe("both");
+    expect(PIECE_DEFS.resonator.cells.map((c) => [c.dx, c.dy])).toEqual([
+      [0, 0],
+      [-1, 0],
+      [1, 0],
+    ]);
+    expect(PIECE_DEFS.resonator.cells[0].resonator?.wingCellIndices).toEqual([1, 2]);
+    expect(PIECE_DEFS.sync_gate.cells.map((c) => [c.dx, c.dy])).toEqual([
+      [0, 0],
+      [1, 0],
+    ]);
+    expect(PIECE_DEFS.retaliation_core.cells[0].reactiveProducer?.trigger).toBe("damage_taken");
+    expect(PIECE_DEFS.overflow_core.cells[0].reactiveProducer?.trigger).toBe("shield_wasted");
+    expect(PIECE_DEFS.rotary_core.cells[0]).toMatchObject({ producer: { cadence: 2, value: 2 }, alternator: { outputs: ["N", "E"] } });
+    expect(MULTI_TILE_PIECE_IDS).toEqual(expect.arrayContaining(["sync_gate", "resonator"]));
+  });
+
+  it("runs a 12-tick dry run: sparring pings on even ticks, shields on even ticks, clean rival machine", () => {
+    const { results, final } = simulate(WORKBENCH, 12);
+    expect(results).toHaveLength(12);
+    expect(final.outcome).toBe("ongoing");
+    for (const r of results) expect(r.events.some((e) => e.type === "orb_move" || e.type === "orb_spill")).toBe(true);
+    const evenTicks = [2, 4, 6, 8, 10, 12];
+    expect(damageByTick(results, "enemy")).toEqual(Object.fromEntries(evenTicks.map((t) => [t, [[1, 2]]])));
+    expect(shieldByTick(results, "enemy")).toEqual(Object.fromEntries(evenTicks.map((t) => [t, [[5, 2]]])));
+    expect(final.player.hp).toBe(120 - 12);
+    expect(final.enemy.hp).toBe(200);
+    // The lone starter core fires into open floor: its orbs spill, the rival's never do.
+    expect(ticksWith(results, (e) => e.type === "orb_clash")).toEqual([]);
+    expect(ticksWith(results, (e) => e.type === "orb_spill" && e.side === "enemy")).toEqual([]);
+    expect(ticksWith(results, (e) => e.type === "orb_spill" && e.side === "player")).toEqual([1, 3, 5, 7, 9, 11]);
+    expect(ticksWith(results, (e) => e.type === "script_event")).toEqual([]);
+    // Mana refreshes to the full 10 every turn.
+    for (const r of results) expect(r.nextState.player.mana).toBe(10);
+  });
+
+  it("feeds a Retaliation Core from the sparring cannon: 2 HP lost → a 2-orb into a rail cannon", () => {
+    let state = createCombatState(WORKBENCH, PIECE_DEFS);
+    const place = (defId: string, x: number, y: number, rotation: Rotation = 0) => {
+      const item = state.tray.find((t) => t.defId === defId)!;
+      const res = placePiece(state, PIECE_DEFS, item.trayId, x, y, rotation);
+      if (!res.ok) throw new Error(res.reason);
+      state = res.state;
+    };
+    place("retaliation_core", 0, 5);
+    place("rail_cannon", 0, 4);
+    const results: TickResult[] = [];
+    for (let i = 0; i < 4; i++) {
+      const r = stepTick(state, PIECE_DEFS, WORKBENCH);
+      results.push(r);
+      state = r.nextState;
+    }
+    // Tick 2: hit for 2 → retaliation orb produced; tick 3: it lands for 2 on the rival.
+    const produced = results.map((r) => r.events.filter((e) => e.type === "produce" && e.side === "player" && e.x === 0));
+    expect(produced[1]).toEqual([expect.objectContaining({ value: 2, source: "retaliation" })]);
+    expect(damageByTick(results, "player")).toEqual({ 3: [[0, 2]] });
   });
 });

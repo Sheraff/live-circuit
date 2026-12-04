@@ -125,6 +125,16 @@ function addCell(lineage: Lineage, orbId: number, side: Side, x: number, y: numb
   else lineage.set(orbId, [cell]);
 }
 
+/** Appends `fromId`'s whole lineage to `toId` (a child orb inherits its parent's provenance). */
+function inheritLineage(lineage: Lineage, fromId: number, toId: number) {
+  if (fromId === toId) return;
+  const parent = lineage.get(fromId);
+  if (!parent || parent.length === 0) return;
+  const list = lineage.get(toId);
+  if (list) list.push(...parent);
+  else lineage.set(toId, [...parent]);
+}
+
 /** `orbId → every (side, cell)` the orb touched in the given events. */
 function buildLineage(events: readonly TickEvent[], into: Lineage = new Map()): Lineage {
   for (const ev of events) {
@@ -143,8 +153,42 @@ function buildLineage(events: readonly TickEvent[], into: Lineage = new Map()): 
       case "orb_spill":
         addCell(into, ev.orbId, ev.side, ev.fromX, ev.fromY);
         break;
+      case "portal_warp":
+        // The orb jumps straight through the wormhole: both mouths join its trail.
+        addCell(into, ev.orbId, ev.side, ev.fromX, ev.fromY);
+        addCell(into, ev.orbId, ev.side, ev.toX, ev.toY);
+        break;
+      case "skim":
+        // The peeled orb is born from the main orb: it inherits its whole provenance.
+        addCell(into, ev.orbId, ev.side, ev.x, ev.y);
+        inheritLineage(into, ev.orbId, ev.skimOrbId);
+        addCell(into, ev.skimOrbId, ev.side, ev.x, ev.y);
+        break;
+      case "split":
+        addCell(into, ev.orbId, ev.side, ev.x, ev.y);
+        inheritLineage(into, ev.orbId, ev.secondaryOrbId);
+        addCell(into, ev.secondaryOrbId, ev.side, ev.x, ev.y);
+        break;
+      case "combine":
+        // Every orb that fused into the combiner feeds the surviving orb's provenance.
+        addCell(into, ev.orbId, ev.side, ev.x, ev.y);
+        for (const m of events) {
+          if (m.type === "orb_move" && m.side === ev.side && m.toX === ev.x && m.toY === ev.y) {
+            inheritLineage(into, m.orbId, ev.orbId);
+          }
+        }
+        break;
       default:
         break;
+    }
+  }
+  // Sync gates fire as one: an orb released by one gate lights up every sibling gate of its piece.
+  for (const ev of events) {
+    if (ev.type !== "sync_release") continue;
+    const gateKeys = new Set(ev.cells.map((c) => cellKey(c.x, c.y)));
+    for (const m of events) {
+      if (m.type !== "orb_move" || m.side !== ev.side || !gateKeys.has(cellKey(m.fromX, m.fromY))) continue;
+      for (const c of ev.cells) addCell(into, m.orbId, ev.side, c.x, c.y);
     }
   }
   return into;
@@ -294,6 +338,61 @@ function spillBadge(side: Side, count: number, value: number): BadgeText {
   };
 }
 
+/** Dynamo mana banked for the next turn. */
+export function manaGainBadge(side: Side, amount: number): BadgeText {
+  return {
+    label: side === "player" ? `+${amount}M` : `↑ +${amount}M`,
+    tone: side === "player" ? "mult" : "shd",
+    title: `${side === "player" ? "Dynamo" : "Rival Dynamo"} generated +${amount} mana for next turn`,
+  };
+}
+
+/** Combiner fusion: `⊕ 5` (`2+3 → 5`). */
+export function combineBadge(side: Side, inputValues: readonly number[], outputValue: number): BadgeText {
+  return {
+    label: `⊕ ${outputValue}`,
+    tone: "mult",
+    title: `${side === "player" ? "Combiner" : "Rival combiner"} fused ${inputValues.join("+")} → ${outputValue}`,
+  };
+}
+
+/** Non-classic orb sources that deserve their own chip. */
+export type SpecialProduceSource = "retaliation" | "overflow" | "resonator";
+
+export function isSpecialProduceSource(source: string | undefined): source is SpecialProduceSource {
+  return source === "retaliation" || source === "overflow" || source === "resonator";
+}
+
+/**
+ * Orb conjured by a reactive core or a resonator. The arrow points where the new orb is headed:
+ * the player's orbs fly up at the rival (`↑`), the rival's down at you (`↓`).
+ */
+export function produceSourceBadge(side: Side, source: SpecialProduceSource, value: number, count = 1): BadgeText {
+  const arrow = side === "player" ? "↑" : "↓";
+  const who = side === "player" ? "" : "Rival ";
+  const many = count > 1 ? ` (${count} orbs)` : "";
+  switch (source) {
+    case "retaliation":
+      return {
+        label: `${arrow} ⚡${value}`,
+        tone: "out",
+        title: `${who}Retaliation Core fired a ${value}-orb from HP lost${many}`,
+      };
+    case "overflow":
+      return {
+        label: `${arrow} ⛨→${value}`,
+        tone: "shd",
+        title: `${who}Overflow Core recycled ${value} unused shield into an orb${many}`,
+      };
+    case "resonator":
+      return {
+        label: `${arrow} ◎${value}`,
+        tone: "mult",
+        title: `${who}Resonator emitted a ${value}-orb from its wings${many}`,
+      };
+  }
+}
+
 const CLASH_BADGE: BadgeText = { label: "⚡", tone: "warn", title: "Orbs clashed and cancelled" };
 
 /** Outcome tags: `★` win, `✕` loss, `=` draw. */
@@ -318,6 +417,16 @@ const KIND_NOUN: Record<TileKind, string> = {
   producer: "emitter",
   conduit: "pipe",
   spacer: "block",
+  mana_sink: "Dynamo",
+  sync_gate: "sync gate",
+  resonator: "resonator",
+  reactive_producer: "reactive core",
+  skimmer: "skim pipe",
+  portal_in: "portal",
+  portal_out: "portal exit",
+  rotary_producer: "rotary core",
+  momentum: "momentum rail",
+  combiner: "combiner",
 };
 
 /** Glyph for a tile kind, for the iconic rival-shift badges (`+ ×2`, `+ ⛨`, `− +2`). */
@@ -334,19 +443,39 @@ const KIND_ICON: Record<TileKind, string> = {
   producer: "◉",
   conduit: "│",
   spacer: "▪",
+  mana_sink: "M",
+  sync_gate: "⇉",
+  resonator: "◎",
+  reactive_producer: "⚡",
+  skimmer: "⤚",
+  portal_in: "◌",
+  portal_out: "◍",
+  rotary_producer: "↻",
+  momentum: "»",
+  combiner: "⊕",
 };
 
 /** Most meaningful kinds first: a piece is named after its highest-signal cell. */
 const KIND_PRIORITY: readonly TileKind[] = [
   "multiplier",
   "adder",
+  "momentum",
   "shield_sink",
   "damage_sink",
   "slow_sink",
+  "mana_sink",
+  "resonator",
+  "reactive_producer",
+  "combiner",
   "splitter",
+  "skimmer",
   "alternator",
+  "sync_gate",
   "accumulator",
+  "portal_in",
+  "portal_out",
   "crossover",
+  "rotary_producer",
   "producer",
   "conduit",
   "spacer",
@@ -371,6 +500,18 @@ function pieceNoun(defId: string, pieceDefs: PieceDefs): string {
 function pieceIcon(defId: string, pieceDefs: PieceDefs): string {
   const kind = pieceKind(defId, pieceDefs);
   return kind ? KIND_ICON[kind] : "▪";
+}
+
+/** Every cell of the piece covering `(x, y)` on `board` (empty when nothing is there). */
+function pieceCellsAt(board: BoardState, pieceDefs: PieceDefs, x: number, y: number): Array<{ x: number; y: number }> {
+  const map = getBoardCellMap(board, pieceDefs);
+  const ref = map.get(cellKey(x, y));
+  if (!ref) return [];
+  const out: Array<{ x: number; y: number }> = [];
+  for (const other of map.values()) {
+    if (other.piece.instanceId === ref.piece.instanceId) out.push({ x: other.x, y: other.y });
+  }
+  return out;
 }
 
 /** First tile a rotated piece now feeds into on `board` (what the rival "aimed"). */
@@ -548,6 +689,51 @@ export function deriveOutcomeChips(
     push(`mult-${side}`, badge, fb);
   }
 
+  // Dynamo mana banked for next turn (per side).
+  for (const side of ["player", "enemy"] as const) {
+    const gains = ofSide("mana_gain", side, (e) => e.side);
+    if (gains.length === 0) continue;
+    const fb = new FocusBuilder(lineage, events);
+    for (const e of gains) fb.arrivalsAt(side, e.x, e.y);
+    const amount = gains.reduce((sum, e) => sum + e.amount, 0);
+    push(`mana-${side}`, manaGainBadge(side, amount), fb, side);
+  }
+
+  // Combiner fusions (per side, biggest fusion named).
+  for (const side of ["player", "enemy"] as const) {
+    const fused = ofSide("combine", side, (e) => e.side);
+    if (fused.length === 0) continue;
+    const fb = new FocusBuilder(lineage, events);
+    for (const e of fused) fb.cell(side, e.x, e.y).orb(e.orbId);
+    const top = fused.reduce((a, b) => (b.outputValue > a.outputValue ? b : a));
+    const badge = combineBadge(side, top.inputValues, top.outputValue);
+    if (fused.length > 1) badge.title += ` (${fused.length} fusions)`;
+    push(`cmb-${side}`, badge, fb);
+  }
+
+  // Reactive cores & resonators (per side and source).
+  for (const side of ["player", "enemy"] as const) {
+    for (const source of ["retaliation", "overflow", "resonator"] as const) {
+      const made = ofSide("produce", side, (e) => e.side).filter((e) => e.source === source);
+      if (made.length === 0) continue;
+      const fb = new FocusBuilder(lineage, events);
+      for (const e of made) {
+        for (const k of pieceCellsAt(record.nextState[side].board, pieceDefs, e.x, e.y)) fb.cell(side, k.x, k.y);
+        fb.cell(side, e.x, e.y).orb(e.orbId);
+      }
+      // What triggered it: the hits it retaliates, or the shield that idled.
+      if (source === "retaliation") {
+        for (const h of events) {
+          if (h.type === "damage" && h.targetSide === side && h.hpLoss > 0) fb.arrivalsAt(h.sourceSide, h.x, h.y).column(h.x);
+        }
+      } else if (source === "overflow") {
+        for (const sh of events) if (sh.type === "shield" && sh.side === side) fb.arrivalsAt(side, sh.x, sh.y);
+      }
+      const value = made.reduce((m, e) => Math.max(m, e.value), 0);
+      push(`src-${source}-${side}`, produceSourceBadge(side, source, value, made.length), fb);
+    }
+  }
+
   // Freezes.
   for (const e of events) {
     if (e.type !== "slow_hit") continue;
@@ -641,6 +827,25 @@ export function deriveForecastTags(tick: TickResult | undefined, pieceDefs?: Pie
     if (transforms.length > 0) {
       const top = transforms.reduce((a, b) => (b.toValue > a.toValue ? b : a));
       add(`mult-${side}`, transformBadge(side, top.fromValue, top.toValue));
+    }
+  }
+
+  if (delta.playerManaGained > 0) add("mana-player", manaGainBadge("player", delta.playerManaGained));
+  if (delta.enemyManaGained > 0) add("mana-enemy", manaGainBadge("enemy", delta.enemyManaGained));
+
+  for (const side of ["player", "enemy"] as const) {
+    const fused = events.filter((e): e is Extract<TickEvent, { type: "combine" }> => e.type === "combine" && e.side === side);
+    if (fused.length > 0) {
+      const top = fused.reduce((a, b) => (b.outputValue > a.outputValue ? b : a));
+      add(`cmb-${side}`, combineBadge(side, top.inputValues, top.outputValue));
+    }
+    for (const source of ["retaliation", "overflow", "resonator"] as const) {
+      const made = events.filter(
+        (e): e is Extract<TickEvent, { type: "produce" }> => e.type === "produce" && e.side === side && e.source === source,
+      );
+      if (made.length === 0) continue;
+      const value = made.reduce((m, e) => Math.max(m, e.value), 0);
+      add(`src-${source}-${side}`, produceSourceBadge(side, source, value, made.length));
     }
   }
 
@@ -771,6 +976,16 @@ export function computeScrubTrails(
             (ev.type === "produce" || ev.type === "accumulate_release") && ev.side === side && ev.orbId === orb.id,
         );
         if (born) break;
+        // Walk the tick backwards: a wormhole warp (machine beat) lands after the flow move into
+        // the portal mouth, so it is unwound first.
+        const warp = events.find(
+          (ev): ev is Extract<TickEvent, { type: "portal_warp" }> =>
+            ev.type === "portal_warp" && ev.side === side && ev.orbId === orb.id && ev.toX === cur.x && ev.toY === cur.y,
+        );
+        if (warp) {
+          cur = { x: warp.fromX, y: warp.fromY };
+          points.unshift(cur);
+        }
         const move = events.find(
           (ev): ev is Extract<TickEvent, { type: "orb_move" }> =>
             ev.type === "orb_move" && ev.side === side && ev.orbId === orb.id && ev.toX === cur.x && ev.toY === cur.y,
@@ -779,6 +994,13 @@ export function computeScrubTrails(
         if (!move) continue;
         cur = { x: move.fromX, y: move.fromY };
         points.unshift(cur);
+        // Peeled off by a skim pipe (or split off a splitter) this tick: that cell is its birthplace.
+        const spawned = events.some(
+          (ev) =>
+            (ev.type === "skim" && ev.side === side && ev.skimOrbId === orb.id) ||
+            (ev.type === "split" && ev.side === side && ev.secondaryOrbId === orb.id),
+        );
+        if (spawned) break;
       }
       if (points.length < 2) continue;
       trails.push({ orbId: orb.id, points, finalValue: orb.value, kind: orbFate(upcoming, side, orb.id) });

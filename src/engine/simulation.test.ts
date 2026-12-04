@@ -1180,3 +1180,428 @@ describe("non-square boards & blocked cells", () => {
     expect(ofType(r.events, "orb_spill")[0]).toMatchObject({ reason: "empty", dir: "N" });
   });
 });
+
+// ---------------------------------------------------------------------------
+// Automation primitives (Wave 1)
+// ---------------------------------------------------------------------------
+
+const primed = (instanceId: string, defId: string, x: number, y: number, value: number, rotation: 0 | 1 | 2 | 3 = 0): PiecePlacementSpec => ({
+  instanceId,
+  defId,
+  x,
+  y,
+  rotation,
+  initialOrbs: [{ cellIndex: 0, value }],
+});
+const at = (instanceId: string, defId: string, x: number, y: number, rotation: 0 | 1 | 2 | 3 = 0): PiecePlacementSpec => ({
+  instanceId,
+  defId,
+  x,
+  y,
+  rotation,
+});
+/** Rival lane: a primed conduit at (x, 3) feeding a cannon on the rival front row (x, 4) → hits on tick 1. */
+const rivalShot = (x: number, value: number): PiecePlacementSpec[] => [
+  primed(`r-pipe-${x}`, "enemy_conduit", x, 3, value),
+  at(`r-cannon-${x}`, "enemy_cannon", x, 4),
+];
+const ticksOf = (results: TickResult[], pred: (e: TickEvent) => boolean) =>
+  results.flatMap((r, i) => (r.events.some(pred) ? [i + 1] : []));
+
+describe("mana_sink (Dynamo)", () => {
+  it("consumes any orb and grants +1 bonus mana on the next turn only", () => {
+    const state = makeState({ mana: 3, player: [primed("feed", "straight_pipe", 2, 3, 3), at("dyn", "mana_sink", 2, 2)] });
+    expect(state.player.bonusManaNextTurn).toBe(0);
+    const r1 = stepTick(state, DEFS);
+    expect(ofType(r1.events, "mana_gain")).toEqual([{ type: "mana_gain", side: "player", x: 2, y: 2, amount: 1, orbValue: 3 }]);
+    expect(r1.delta.playerManaGained).toBe(1);
+    expect(r1.nextState.player).toMatchObject({ mana: 4, maxMana: 3, bonusManaNextTurn: 0 });
+    expect(cell(r1.nextState, "player", 2, 2).orb).toBeNull();
+    // Reset after the next tick: back to the plain cap.
+    const r2 = stepTick(r1.nextState, DEFS);
+    expect(r2.delta.playerManaGained).toBe(0);
+    expect(r2.nextState.player).toMatchObject({ mana: 3, bonusManaNextTurn: 0 });
+  });
+
+  it("stacks: two Dynamos fed on the same tick grant +2", () => {
+    const state = makeState({
+      mana: 3,
+      player: [
+        primed("feed-a", "straight_pipe", 1, 3, 1),
+        at("dyn-a", "mana_sink", 1, 2),
+        primed("feed-b", "straight_pipe", 3, 3, 8),
+        at("dyn-b", "mana_sink", 3, 2),
+      ],
+    });
+    const r = stepTick(state, DEFS);
+    expect(ofType(r.events, "mana_gain").map((e) => e.orbValue)).toEqual([1, 8]);
+    expect(r.delta.playerManaGained).toBe(2);
+    expect(r.nextState.player.mana).toBe(5);
+  });
+
+  it("is a sink: a frozen Dynamo blocks the orb and grants nothing", () => {
+    let state = makeState({ mana: 3, player: [primed("feed", "straight_pipe", 2, 3, 3), at("dyn", "mana_sink", 2, 2)] });
+    state = patchPlayerCell(state, "dyn", { frozenTurns: 2 });
+    const r = stepTick(state, DEFS);
+    expect(ofType(r.events, "orb_blocked")).toHaveLength(1);
+    expect(ofType(r.events, "mana_gain")).toEqual([]);
+    expect(r.nextState.player.mana).toBe(3);
+  });
+});
+
+describe("sync_gate", () => {
+  // Gate piece at (1,2)-(2,2). Lane A: primed pipe right below (1,3). Lane B: two pipes (2,4) → (2,3).
+  const setup = () =>
+    makeState({
+      player: [
+        at("sync", "sync_gate", 1, 2),
+        primed("lane-a", "straight_pipe", 1, 3, 2),
+        primed("lane-b0", "straight_pipe", 2, 4, 5),
+        at("lane-b1", "straight_pipe", 2, 3),
+        at("cannon-a", "rail_cannon", 1, 1),
+        at("cannon-b", "rail_cannon", 2, 1),
+      ],
+    });
+
+  it("holds lane A until lane B arrives, then releases both together on the next tick", () => {
+    const { results, state } = run(setup(), 3);
+    // Tick 1: A latched. Tick 2: A still held while B latches. Tick 3: both fire.
+    expect(orbValue(results[0].nextState, "player", 1, 2)).toBe(2);
+    expect(orbValue(results[1].nextState, "player", 1, 2)).toBe(2);
+    expect(orbValue(results[1].nextState, "player", 2, 2)).toBe(5);
+    expect(ofType(results[1].events, "orb_move").filter((m) => m.fromY === 2)).toEqual([]);
+    expect(ticksOf(results, (e) => e.type === "sync_release")).toEqual([3]);
+    expect(ofType(results[2].events, "sync_release")[0]).toEqual({
+      type: "sync_release",
+      side: "player",
+      instanceId: "sync",
+      cells: [
+        { x: 1, y: 2, value: 2 },
+        { x: 2, y: 2, value: 5 },
+      ],
+    });
+    expect(ofType(results[2].events, "damage").map((d) => [d.x, d.raw])).toEqual([
+      [1, 2],
+      [2, 5],
+    ]);
+    expect(orbValue(state, "player", 1, 2)).toBeNull();
+    expect(orbValue(state, "player", 2, 2)).toBeNull();
+  });
+
+  it("clashes when a second orb arrives on an already-waiting gate", () => {
+    let state = makeState({ player: [at("sync", "sync_gate", 1, 2), primed("lane-a", "straight_pipe", 1, 3, 3)] });
+    state = patchPlayerCell(state, "sync", { orb: { id: 900, value: 2 } }, 0);
+    const r = stepTick(state, DEFS);
+    expect(ofType(r.events, "sync_release")).toEqual([]);
+    expect(ofType(r.events, "orb_clash")).toEqual([{ type: "orb_clash", side: "player", x: 1, y: 2, cancelledValues: [2, 3] }]);
+    expect(orbValue(r.nextState, "player", 1, 2)).toBeNull();
+  });
+
+  it("does not release while a loaded sibling is frozen", () => {
+    let state = makeState({ player: [at("sync", "sync_gate", 1, 2)] });
+    state = patchPlayerCell(state, "sync", { orb: { id: 900, value: 2 } }, 0);
+    state = patchPlayerCell(state, "sync", { orb: { id: 901, value: 4 }, frozenTurns: 1 }, 1);
+    const r1 = stepTick(state, DEFS);
+    expect(ofType(r1.events, "sync_release")).toEqual([]);
+    expect(orbValue(r1.nextState, "player", 1, 2)).toBe(2);
+    // Thawed: both leave together on the following tick.
+    const r2 = stepTick(r1.nextState, DEFS);
+    expect(ofType(r2.events, "sync_release")).toHaveLength(1);
+    expect(ofType(r2.events, "orb_spill").map((e) => e.value)).toEqual([2, 4]);
+  });
+});
+
+describe("resonator", () => {
+  // Resonator at (2,2): wings (1,2) & (3,2), core (2,2). Cannons above all three.
+  const setup = (left: number | null, right: number | null) =>
+    makeState({
+      player: [
+        at("res", "resonator", 2, 2),
+        ...(left !== null ? [primed("feed-l", "straight_pipe", 1, 3, left)] : []),
+        ...(right !== null ? [primed("feed-r", "straight_pipe", 3, 3, right)] : []),
+        at("c1", "rail_cannon", 1, 1),
+        at("c2", "rail_cannon", 2, 1),
+        at("c3", "rail_cannon", 3, 1),
+      ],
+    });
+
+  it("produces the sum of both wings without consuming the wing orbs", () => {
+    const r1 = stepTick(setup(2, 3), DEFS);
+    const produced = ofType(r1.events, "produce");
+    expect(produced).toEqual([expect.objectContaining({ side: "player", x: 2, y: 2, value: 5, source: "resonator" })]);
+    expect(orbValue(r1.nextState, "player", 1, 2)).toBe(2);
+    expect(orbValue(r1.nextState, "player", 3, 2)).toBe(3);
+    expect(orbValue(r1.nextState, "player", 2, 2)).toBe(5);
+    // Tick 2: wings carry on and the induced orb fires alongside them.
+    const r2 = stepTick(r1.nextState, DEFS);
+    expect(ofType(r2.events, "damage").map((d) => [d.x, d.raw]).sort((a, b) => a[0] - b[0])).toEqual([
+      [1, 2],
+      [2, 5],
+      [3, 3],
+    ]);
+    expect(ofType(r2.events, "produce")).toEqual([]);
+  });
+
+  it("resonates off a single wing and stays silent when both wings are empty", () => {
+    const one = stepTick(setup(4, null), DEFS);
+    expect(ofType(one.events, "produce").map((e) => e.value)).toEqual([4]);
+    const { results } = run(setup(null, null), 4);
+    expect(results.flatMap((r) => ofType(r.events, "produce"))).toEqual([]);
+  });
+});
+
+describe("reactive producers", () => {
+  it("retaliation_core emits the HP actually lost, after shields", () => {
+    const state = makeState({
+      player: [at("ret", "retaliation_core", 0, 3), primed("feed", "straight_pipe", 4, 3, 2), at("clamp", "aegis_clamp", 4, 2)],
+      enemy: rivalShot(2, 5),
+    });
+    const r = stepTick(state, DEFS);
+    expect(ofType(r.events, "damage")[0]).toMatchObject({ raw: 5, blocked: 2, hpLoss: 3 });
+    expect(ofType(r.events, "produce")).toEqual([
+      expect.objectContaining({ side: "player", x: 0, y: 3, value: 3, source: "retaliation" }),
+    ]);
+    expect(orbValue(r.nextState, "player", 0, 3)).toBe(3);
+  });
+
+  it("retaliation_core stays silent when the hit is fully blocked", () => {
+    const state = makeState({
+      player: [at("ret", "retaliation_core", 0, 3), primed("feed", "straight_pipe", 4, 3, 3), at("clamp", "aegis_clamp", 4, 2)],
+      enemy: rivalShot(2, 2),
+    });
+    const r = stepTick(state, DEFS);
+    expect(ofType(r.events, "damage")[0]).toMatchObject({ raw: 2, blocked: 2, hpLoss: 0 });
+    expect(ofType(r.events, "produce")).toEqual([]);
+  });
+
+  it("overflow_core emits the shield left unused this tick", () => {
+    const state = makeState({
+      player: [at("ovf", "overflow_core", 0, 3), primed("feed", "straight_pipe", 4, 3, 5), at("clamp", "aegis_clamp", 4, 2)],
+      enemy: rivalShot(2, 2),
+    });
+    const r = stepTick(state, DEFS);
+    expect(r.delta).toMatchObject({ playerShieldGained: 5, playerDamageBlocked: 2 });
+    expect(ofType(r.events, "produce")).toEqual([
+      expect.objectContaining({ side: "player", x: 0, y: 3, value: 3, source: "overflow" }),
+    ]);
+  });
+
+  it("overflow_core stays silent when the shield was fully consumed by damage", () => {
+    const state = makeState({
+      player: [at("ovf", "overflow_core", 0, 3), primed("feed", "straight_pipe", 4, 3, 2), at("clamp", "aegis_clamp", 4, 2)],
+      enemy: rivalShot(2, 5),
+    });
+    const r = stepTick(state, DEFS);
+    expect(ofType(r.events, "produce")).toEqual([]);
+  });
+
+  it("classic producers keep emitting plain produce events (no source)", () => {
+    const state = makeState({ player: [at("core", "pulse_core", 2, 4)] });
+    const { results } = run(state, 2);
+    expect(ofType(results[1].events, "produce")[0]).not.toHaveProperty("source");
+  });
+});
+
+describe("skimmer (Skim Pipe)", () => {
+  // Skim pipe at (2,2): main N → cannon (2,1), skim E → clamp (3,2) facing W.
+  const setup = (value: number) =>
+    patchPlayerCell(
+      makeState({ player: [at("skim", "skim_pipe", 2, 2), at("cannon", "rail_cannon", 2, 1), at("clamp", "aegis_clamp", 3, 2, 1)] }),
+      "skim",
+      { orb: { id: 500, value } },
+    );
+
+  it("peels a 1 out East and sends v - 1 on North", () => {
+    const r = stepTick({ ...setup(5), nextOrbId: 600 }, DEFS);
+    expect(ofType(r.events, "skim")).toEqual([
+      {
+        type: "skim",
+        side: "player",
+        x: 2,
+        y: 2,
+        orbId: 500,
+        skimOrbId: 600,
+        inputValue: 5,
+        mainValue: 4,
+        skimValue: 1,
+        mainDir: "N",
+        skimDir: "E",
+      },
+    ]);
+    expect(ofType(r.events, "damage").map((d) => d.raw)).toEqual([4]);
+    expect(ofType(r.events, "shield").map((s) => s.value)).toEqual([1]);
+  });
+
+  it("passes a 1-orb straight North (no 0-orb)", () => {
+    const r = stepTick(setup(1), DEFS);
+    expect(ofType(r.events, "skim")).toEqual([]);
+    expect(ofType(r.events, "damage").map((d) => d.raw)).toEqual([1]);
+    expect(ofType(r.events, "shield")).toEqual([]);
+  });
+
+  it("re-aims both outputs with its rotation", () => {
+    let state = makeState({ player: [at("skim", "skim_pipe", 2, 2, 1)] });
+    state = patchPlayerCell(state, "skim", { orb: { id: 500, value: 3 } });
+    const r = stepTick(state, DEFS);
+    expect(ofType(r.events, "skim")[0]).toMatchObject({ mainDir: "E", skimDir: "S", mainValue: 2, skimValue: 1 });
+  });
+});
+
+describe("portals", () => {
+  it("warps an orb across the board, ignoring obstacles and tracks, and it exits next tick", () => {
+    const state = makeState({
+      playerBlocked: [
+        { x: 2, y: 2 },
+        { x: 2, y: 3 },
+      ],
+      player: [
+        primed("feed", "straight_pipe", 0, 4, 4),
+        at("in", "portal_in", 0, 3),
+        at("out", "portal_out", 4, 1),
+        at("cannon", "rail_cannon", 4, 0),
+      ],
+    });
+    const r1 = stepTick(state, DEFS);
+    const warp = ofType(r1.events, "portal_warp");
+    expect(warp).toEqual([
+      { type: "portal_warp", side: "player", orbId: warp[0].orbId, value: 4, fromX: 0, fromY: 3, toX: 4, toY: 1, channel: 0 },
+    ]);
+    expect(orbValue(r1.nextState, "player", 0, 3)).toBeNull();
+    expect(orbValue(r1.nextState, "player", 4, 1)).toBe(4);
+    const r2 = stepTick(r1.nextState, DEFS);
+    expect(ofType(r2.events, "damage").map((d) => d.raw)).toEqual([4]);
+  });
+
+  it("spills the orb when no Portal Out exists", () => {
+    const state = makeState({ player: [primed("feed", "straight_pipe", 0, 4, 4), at("in", "portal_in", 0, 3)] });
+    const r = stepTick(state, DEFS);
+    expect(ofType(r.events, "portal_warp")).toEqual([]);
+    expect(ofType(r.events, "orb_spill")).toEqual([
+      expect.objectContaining({ side: "player", value: 4, fromX: 0, fromY: 3, dir: "N", reason: "empty" }),
+    ]);
+  });
+
+  it("two simultaneous warps into one exit clash there", () => {
+    const state = makeState({
+      player: [
+        primed("feed-a", "straight_pipe", 0, 4, 2),
+        at("in-a", "portal_in", 0, 3),
+        primed("feed-b", "straight_pipe", 1, 4, 3),
+        at("in-b", "portal_in", 1, 3),
+        at("out", "portal_out", 4, 1),
+      ],
+    });
+    const r = stepTick(state, DEFS);
+    expect(ofType(r.events, "portal_warp")).toHaveLength(2);
+    expect(ofType(r.events, "orb_clash")).toEqual([{ type: "orb_clash", side: "player", x: 4, y: 1, cancelledValues: [2, 3] }]);
+    expect(orbValue(r.nextState, "player", 4, 1)).toBeNull();
+  });
+});
+
+describe("rotary_producer (Rotary Core)", () => {
+  it("produces on cadence and alternates North and East on successive beats", () => {
+    const state = makeState({
+      player: [at("rot", "rotary_core", 2, 3), at("cannon", "rail_cannon", 2, 2), at("clamp", "aegis_clamp", 3, 3, 1)],
+    });
+    const { results } = run(state, 8);
+    expect(ticksOf(results, (e) => e.type === "produce")).toEqual([2, 4, 6, 8]);
+    expect(results.flatMap((r) => ofType(r.events, "alt_flip").map((f) => f.firedDir))).toEqual(["N", "E", "N"]);
+    expect(ticksOf(results, (e) => e.type === "damage")).toEqual([3, 7]);
+    expect(ticksOf(results, (e) => e.type === "shield")).toEqual([5]);
+  });
+});
+
+describe("momentum rails", () => {
+  it("accelerate a streak: +1, +2, +3 across three rails (2 → 3 → 5 → 8)", () => {
+    const state = makeState({
+      player: [
+        primed("feed", "straight_pipe", 2, 4, 2),
+        at("m1", "momentum_straight", 2, 3),
+        at("m2", "momentum_straight", 2, 2),
+        at("m3", "momentum_straight", 2, 1),
+        at("cannon", "rail_cannon", 2, 0),
+      ],
+    });
+    const { results } = run(state, 4);
+    expect(results.flatMap((r) => ofType(r.events, "transform")).map((t) => [t.fromValue, t.toValue, t.momentumStreak])).toEqual([
+      [2, 3, 1],
+      [3, 5, 2],
+      [5, 8, 3],
+    ]);
+    expect(cell(results[2].nextState, "player", 2, 1).orb).toMatchObject({ value: 8, momentumStreak: 3 });
+    expect(ofType(results[3].events, "damage").map((d) => d.raw)).toEqual([8]);
+  });
+
+  it("reset to +1 after passing through a regular pipe", () => {
+    const state = makeState({
+      player: [
+        primed("feed", "straight_pipe", 2, 4, 2),
+        at("m1", "momentum_straight", 2, 3),
+        at("pipe", "straight_pipe", 2, 2),
+        at("m2", "momentum_straight", 2, 1),
+        at("cannon", "rail_cannon", 2, 0),
+      ],
+    });
+    const { results } = run(state, 4);
+    expect(cell(results[1].nextState, "player", 2, 2).orb).toEqual({ id: expect.any(Number), value: 3 });
+    expect(results.flatMap((r) => ofType(r.events, "transform")).map((t) => [t.fromValue, t.toValue, t.momentumStreak])).toEqual([
+      [2, 3, 1],
+      [3, 4, 1],
+    ]);
+    expect(ofType(results[3].events, "damage").map((d) => d.raw)).toEqual([4]);
+  });
+
+  it("keep the streak around a Momentum Bend", () => {
+    const state = makeState({
+      player: [
+        primed("feed", "straight_pipe", 1, 4, 2),
+        at("m1", "momentum_straight", 1, 3),
+        at("bend", "momentum_elbow", 1, 2),
+        at("m2", "momentum_straight", 2, 2, 1),
+        at("cannon", "rail_cannon", 3, 2, 1),
+      ],
+    });
+    const { results } = run(state, 4);
+    expect(ofType(results[3].events, "damage").map((d) => d.raw)).toEqual([8]);
+  });
+});
+
+describe("combiner", () => {
+  // Two feeds reach (2,2) on tick 1: from S (3) and from E (4, a pipe at (3,2) rotated to flow W).
+  const setup = () =>
+    makeState({
+      player: [
+        at("join", "combiner", 2, 2),
+        primed("feed-s", "straight_pipe", 2, 3, 3),
+        primed("feed-e", "straight_pipe", 3, 2, 4, 3),
+        at("cannon", "rail_cannon", 2, 1),
+      ],
+    });
+
+  it("sums simultaneous arrivals (3 + 4 → 7)", () => {
+    const { results } = run(setup(), 2);
+    expect(ofType(results[0].events, "orb_clash")).toEqual([]);
+    expect(ofType(results[0].events, "combine")).toEqual([
+      { type: "combine", side: "player", x: 2, y: 2, orbId: expect.any(Number), inputValues: [3, 4], outputValue: 7 },
+    ]);
+    expect(orbValue(results[0].nextState, "player", 2, 2)).toBe(7);
+    expect(ofType(results[1].events, "damage").map((d) => d.raw)).toEqual([7]);
+  });
+
+  it("passes a lone orb straight through like a regular pipe (closing a loop)", () => {
+    const state = makeState({
+      player: [at("join", "combiner", 2, 2), primed("feed-e", "straight_pipe", 3, 2, 4, 3), at("cannon", "rail_cannon", 2, 1)],
+    });
+    const { results } = run(state, 2);
+    expect(results.flatMap((r) => ofType(r.events, "combine"))).toEqual([]);
+    expect(ofType(results[1].events, "damage").map((d) => d.raw)).toEqual([4]);
+  });
+
+  it("a frozen Combiner holding an orb still clashes", () => {
+    let state = setup();
+    state = patchPlayerCell(state, "join", { orb: { id: 900, value: 1 }, frozenTurns: 2 });
+    const r = stepTick(state, DEFS);
+    expect(ofType(r.events, "combine")).toEqual([]);
+    expect(ofType(r.events, "orb_clash")[0]).toMatchObject({ x: 2, y: 2, cancelledValues: [1, 3, 4] });
+  });
+});

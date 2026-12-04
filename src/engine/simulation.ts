@@ -8,6 +8,13 @@ import {
   getAdderConfig,
   getAlternatorOutputs,
   getCrossoverConfig,
+  getManaSinkConfig,
+  getPortalChannel,
+  getReactiveProducerConfig,
+  getResonatorWings,
+  getSkimmerConfig,
+  momentumStep,
+  skimValue,
   getSplitterOutputs,
   getMultiplierConfig,
   getPieceCells,
@@ -142,7 +149,19 @@ export function zeroDelta(): TickDelta {
     enemyDamageBlocked: 0,
     playerRawDamageDealt: 0,
     enemyRawDamageDealt: 0,
+    playerManaGained: 0,
+    enemyManaGained: 0,
   };
+}
+
+/** The orb as it leaves a momentum streak: any non-momentum tile drops `momentumStreak`. */
+function plainOrb(orb: Orb): Orb {
+  return { id: orb.id, value: orb.value };
+}
+
+/** How a cell catches an orb untouched (frozen catch, lane staging): only momentum rails keep the streak. */
+function settleOrb(kind: PieceCellDef["kind"], orb: Orb): Orb {
+  return kind === "momentum" ? orb : plainOrb(orb);
 }
 
 // ---------------------------------------------------------------------------
@@ -223,6 +242,7 @@ export function createCombatState(encounter: EncounterDefinition, pieceDefs: Pie
     shield: 0,
     mana: encounter.playerMaxMana,
     maxMana: encounter.playerMaxMana,
+    bonusManaNextTurn: 0,
     board: playerBoard,
   };
   const enemy: FighterState = {
@@ -231,6 +251,7 @@ export function createCombatState(encounter: EncounterDefinition, pieceDefs: Pie
     shield: 0,
     mana: 0,
     maxMana: 0,
+    bonusManaNextTurn: 0,
     board: enemyBoard,
   };
   const base = { player, enemy, tray, nextOrbId, nextInstanceId, turnEdits: {} };
@@ -379,6 +400,7 @@ function collectExits(
   side: Side,
   events: TickEvent[],
   allocOrbId: () => number,
+  syncReady: ReadonlySet<PlacedPiece>,
 ): Exit[] {
   const st = ref.state;
   const cellDef = ref.cellDef;
@@ -397,12 +419,15 @@ function collectExits(
     return exits;
   }
   if (st.orb === null) return [];
+  // A sync gate holds its orb until every sync gate of its piece is loaded (and unfrozen).
+  if (cellDef.kind === "sync_gate" && !syncReady.has(ref.piece)) return [];
   const outputs = DIRECTIONS.filter((d) => ref.ports[d] === "output");
   if (outputs.length === 0) return []; // nowhere to go: rests
   const orb = st.orb;
   st.orb = null;
   switch (cellDef.kind) {
-    case "alternator": {
+    case "alternator":
+    case "rotary_producer": {
       const pair = getAlternatorOutputs(cellDef);
       const fromIndex = st.altIndex;
       const toIndex: 0 | 1 = fromIndex === 0 ? 1 : 0;
@@ -435,6 +460,31 @@ function collectExits(
       return [
         { orb: { id: orb.id, value: high }, dir: primaryDir },
         { orb: lowOrb, dir: secondaryDir },
+      ];
+    }
+    case "skimmer": {
+      const cfg = getSkimmerConfig(cellDef);
+      const mainDir = rotateDir(cfg.primaryDir, rot);
+      const [mainValue, skimmed] = skimValue(orb.value, cfg.skimAmount);
+      if (skimmed <= 0) return [{ orb: plainOrb(orb), dir: mainDir }];
+      const skimDir = rotateDir(cfg.skimDir, rot);
+      const skimOrb: Orb = { id: allocOrbId(), value: skimmed };
+      events.push({
+        type: "skim",
+        side,
+        x: ref.x,
+        y: ref.y,
+        orbId: orb.id,
+        skimOrbId: skimOrb.id,
+        inputValue: orb.value,
+        mainValue,
+        skimValue: skimmed,
+        mainDir,
+        skimDir,
+      });
+      return [
+        { orb: { id: orb.id, value: mainValue }, dir: mainDir },
+        { orb: skimOrb, dir: skimDir },
       ];
     }
     default:
@@ -510,10 +560,27 @@ export function stepTick(
     const map = maps[side];
     const board = fighters[side].board;
     const allocOrbId = () => nextOrbId++;
+    // Sync gates: decided before any departure so every gate of a piece sees the same snapshot.
+    const syncReady = new Set<PlacedPiece>();
+    for (const piece of board.pieces) {
+      const def = pieceDefs[piece.defId];
+      if (!def) continue;
+      const gates = def.cells.flatMap((c, i) => (c.kind === "sync_gate" ? [i] : []));
+      if (gates.length === 0) continue;
+      if (!gates.every((i) => piece.cellStates[i].orb !== null && piece.cellStates[i].frozenTurns === 0)) continue;
+      syncReady.add(piece);
+      const footprint = getPieceCells(piece, def);
+      events.push({
+        type: "sync_release",
+        side,
+        instanceId: piece.instanceId,
+        cells: gates.map((i) => ({ x: footprint[i].x, y: footprint[i].y, value: piece.cellStates[i].orb!.value })),
+      });
+    }
     for (const ref of map.values()) {
       const st = ref.state;
       if (st.frozenTurns > 0) continue;
-      for (const { orb: moving, dir } of collectExits(ref, side, events, allocOrbId)) {
+      for (const { orb: moving, dir } of collectExits(ref, side, events, allocOrbId, syncReady)) {
         const nx = ref.x + DIR_DELTA[dir].dx;
         const ny = ref.y + DIR_DELTA[dir].dy;
         const spill = (reason: "bounds" | "empty" | "port_mismatch") =>
@@ -590,6 +657,8 @@ export function stepTick(
       const st = ref.state;
       // Accumulators never clash: every arrival (frozen or not) is summed into storage in step 5.
       if (ref.cellDef.kind === "accumulator") continue;
+      // A live, empty combiner merges simultaneous arrivals in step 5 instead of clashing.
+      if (ref.cellDef.kind === "combiner" && st.frozenTurns === 0 && st.orb === null) continue;
       if (ref.cellDef.kind === "crossover") {
         // Each lane is an independent conduit: lane A ↔ `orb`, lane B ↔ `secondaryOrb`.
         // Orbs on different lanes cross cleanly; only a lane's own traffic can clash.
@@ -604,7 +673,7 @@ export function stepTick(
             events.push({ type: "orb_clash", side, x: ref.x, y: ref.y, cancelledValues, lane });
             continue;
           }
-          st[slot] = laneList[0].orb;
+          st[slot] = plainOrb(laneList[0].orb);
         }
         arrivals[side].delete(key);
         continue;
@@ -619,7 +688,7 @@ export function stepTick(
       }
       if (st.frozenTurns > 0) {
         // A frozen (non-sink) cell catches the orb and holds it untouched.
-        st.orb = list[0].orb;
+        st.orb = settleOrb(ref.cellDef.kind, list[0].orb);
         arrivals[side].delete(key);
       }
     }
@@ -705,43 +774,127 @@ export function stepTick(
     }
   }
 
-  // 5. Conduits, routers, transformers (multipliers & adders) & accumulators.
+  // 4d. Dynamos (mana sinks): bank bonus mana for the owner's next action phase.
   for (const side of SIDES) {
+    for (const { ref, list } of arrivalsOfKind(side, "mana_sink")) {
+      const orbValue = list[0].orb.value;
+      if (orbValue < 1) continue;
+      const amount = getManaSinkConfig(ref.cellDef).manaGain;
+      fighters[side].bonusManaNextTurn = (fighters[side].bonusManaNextTurn ?? 0) + amount;
+      delta[side === "player" ? "playerManaGained" : "enemyManaGained"] += amount;
+      events.push({ type: "mana_gain", side, x: ref.x, y: ref.y, amount, orbValue });
+    }
+  }
+
+  // 5. Conduits, routers, transformers (multipliers, adders, momentum rails, combiners), portals
+  // & accumulators.
+  for (const side of SIDES) {
+    // Wormholes: every portal_in warps into the first portal_out (piece order) of its channel.
+    const portalExits = new Map<number, BoardCellRef>();
+    for (const ref of maps[side].values()) {
+      if (ref.cellDef.kind !== "portal_out") continue;
+      const channel = getPortalChannel(ref.cellDef);
+      if (!portalExits.has(channel)) portalExits.set(channel, ref);
+    }
+    const warps = new Map<string, Array<{ orb: Orb; from: BoardCellRef }>>();
+
     for (const [key, ref] of maps[side]) {
       const st = ref.state;
       const kind = ref.cellDef.kind;
       const list = arrivals[side].get(key);
-      if (
-        kind === "conduit" ||
-        kind === "multiplier" ||
-        kind === "alternator" ||
-        kind === "splitter" ||
-        kind === "adder"
-      ) {
-        if (!list) continue;
-        if (st.frozenTurns > 0) {
-          // Frozen by a slow hit during this very tick: it catches the orb untouched.
-          st.orb = list[0].orb;
+      switch (kind) {
+        case "conduit":
+        case "alternator":
+        case "splitter":
+        case "skimmer":
+        case "sync_gate":
+        case "adder":
+        case "multiplier":
+        case "momentum":
+        case "combiner": {
+          if (!list) continue;
+          if (kind === "combiner" && list.length >= 2) {
+            // Simultaneous arrivals merge into one orb (the first arrival's id carries on).
+            const inputValues = list.map((a) => a.orb.value);
+            const outputValue = inputValues.reduce((sum, v) => sum + v, 0);
+            const orbId = list[0].orb.id;
+            st.orb = { id: orbId, value: outputValue };
+            events.push({ type: "combine", side, x: ref.x, y: ref.y, orbId, inputValues, outputValue });
+            continue;
+          }
+          if (st.frozenTurns > 0) {
+            // Frozen by a slow hit during this very tick: it catches the orb untouched.
+            st.orb = settleOrb(kind, list[0].orb);
+            continue;
+          }
+          const orb = list[0].orb;
+          if (kind === "adder") {
+            const nextVal = orb.value + getAdderConfig(ref.cellDef).delta;
+            st.orb = { id: orb.id, value: nextVal };
+            events.push({ type: "transform", side, x: ref.x, y: ref.y, orbId: orb.id, fromValue: orb.value, toValue: nextVal });
+          } else if (kind === "multiplier") {
+            // Multipliers never overheat: mega combos (1 → 2 → 4 → … → 64) are the reward for a tight loop.
+            const nextVal = orb.value * getMultiplierConfig(ref.cellDef).factor;
+            st.orb = { id: orb.id, value: nextVal };
+            events.push({ type: "transform", side, x: ref.x, y: ref.y, orbId: orb.id, fromValue: orb.value, toValue: nextVal });
+          } else if (kind === "momentum") {
+            // Each consecutive rail adds one more than the last: +1, +2, +3…
+            const step = momentumStep(orb.value, orb.momentumStreak ?? 0);
+            st.orb = { id: orb.id, value: step.value, momentumStreak: step.streak };
+            events.push({
+              type: "transform",
+              side,
+              x: ref.x,
+              y: ref.y,
+              orbId: orb.id,
+              fromValue: orb.value,
+              toValue: step.value,
+              momentumStreak: step.streak,
+            });
+          } else {
+            // Conduits & routers act on emit (step 2), so they simply catch the orb here.
+            st.orb = plainOrb(orb);
+          }
           continue;
         }
-        const orb = list[0].orb;
-        if (kind === "conduit" || kind === "alternator" || kind === "splitter") {
-          // Routers act on emit (step 2), so they simply catch the orb here.
-          st.orb = orb;
+        case "portal_in": {
+          let incoming: Orb | null = null;
+          if (list) {
+            if (st.frozenTurns > 0) {
+              st.orb = plainOrb(list[0].orb);
+              continue;
+            }
+            incoming = list[0].orb;
+          } else if (st.orb !== null && st.frozenTurns === 0) {
+            // An orb caught while the portal was frozen warps as soon as it thaws.
+            incoming = st.orb;
+            st.orb = null;
+          }
+          if (!incoming) continue;
+          const exit = portalExits.get(getPortalChannel(ref.cellDef));
+          if (!exit) {
+            const inSide = DIRECTIONS.find((d) => ref.ports[d] === "input") ?? "S";
+            events.push({
+              type: "orb_spill",
+              side,
+              orbId: incoming.id,
+              value: incoming.value,
+              fromX: ref.x,
+              fromY: ref.y,
+              dir: list?.[0].dir ?? opposite(inSide),
+              reason: "empty",
+            });
+            continue;
+          }
+          const exitKey = cellKey(exit.x, exit.y);
+          const pending = warps.get(exitKey);
+          const warp = { orb: plainOrb(incoming), from: ref };
+          if (pending) pending.push(warp);
+          else warps.set(exitKey, [warp]);
           continue;
         }
-        if (kind === "adder") {
-          const nextVal = orb.value + getAdderConfig(ref.cellDef).delta;
-          st.orb = { id: orb.id, value: nextVal };
-          events.push({ type: "transform", side, x: ref.x, y: ref.y, orbId: orb.id, fromValue: orb.value, toValue: nextVal });
-          continue;
-        }
-        // Multipliers never overheat: mega combos (1 → 2 → 4 → … → 64) are the reward for a tight loop.
-        const nextVal = orb.value * getMultiplierConfig(ref.cellDef).factor;
-        st.orb = { id: orb.id, value: nextVal };
-        events.push({ type: "transform", side, x: ref.x, y: ref.y, orbId: orb.id, fromValue: orb.value, toValue: nextVal });
-      } else if (kind === "accumulator") {
-        if (list) {
+        case "accumulator": {
+          if (list) {
           const added = list.reduce((sum, a) => sum + a.orb.value, 0);
           st.storedValue += added;
           events.push({
@@ -752,33 +905,99 @@ export function stepTick(
             addedValue: added,
             storedValue: st.storedValue,
             countdown: st.countdown,
-          });
-        }
-        if (st.frozenTurns > 0) continue;
-        if (st.countdown <= 1) {
-          if (st.storedValue > 0 && st.orb === null) {
-            const orbId = nextOrbId++;
-            st.orb = { id: orbId, value: st.storedValue };
-            events.push({ type: "accumulate_release", side, x: ref.x, y: ref.y, orbId, value: st.storedValue });
-            st.storedValue = 0;
-            st.countdown = getAccumulatorConfig(ref.cellDef).releaseEvery;
-          } else {
-            st.countdown = 1;
+            });
           }
-        } else {
-          st.countdown -= 1;
+          if (st.frozenTurns > 0) continue;
+          if (st.countdown <= 1) {
+            if (st.storedValue > 0 && st.orb === null) {
+              const orbId = nextOrbId++;
+              st.orb = { id: orbId, value: st.storedValue };
+              events.push({ type: "accumulate_release", side, x: ref.x, y: ref.y, orbId, value: st.storedValue });
+              st.storedValue = 0;
+              st.countdown = getAccumulatorConfig(ref.cellDef).releaseEvery;
+            } else {
+              st.countdown = 1;
+            }
+          } else {
+            st.countdown -= 1;
+          }
+          continue;
         }
+        default:
+          continue;
       }
+    }
+
+    // Resolve wormhole landings: two warps into one exit (or into an exit still holding a frozen
+    // orb) cancel at the exit, exactly like a conduit clash.
+    for (const [exitKey, landing] of warps) {
+      const exit = maps[side].get(exitKey) as BoardCellRef;
+      const channel = getPortalChannel(exit.cellDef);
+      for (const { orb, from } of landing) {
+        events.push({
+          type: "portal_warp",
+          side,
+          orbId: orb.id,
+          value: orb.value,
+          fromX: from.x,
+          fromY: from.y,
+          toX: exit.x,
+          toY: exit.y,
+          channel,
+        });
+      }
+      const resting = exit.state.orb;
+      if (landing.length + (resting !== null ? 1 : 0) >= 2) {
+        const cancelledValues = [...(resting ? [resting.value] : []), ...landing.map((w) => w.orb.value)];
+        exit.state.orb = null;
+        events.push({ type: "orb_clash", side, x: exit.x, y: exit.y, cancelledValues });
+        continue;
+      }
+      exit.state.orb = landing[0].orb;
     }
   }
 
-  // 6. Producers.
+  // 6. Producers (classic & rotary cores), resonators and reactive cores. Runs after every
+  // consumer and transformer, so wing orbs are staged and this tick's damage/shield are final.
   for (const side of SIDES) {
     for (const ref of maps[side].values()) {
-      const cfg = ref.cellDef.producer;
-      if (ref.cellDef.kind !== "producer" || !cfg) continue;
+      const kind = ref.cellDef.kind;
       const st = ref.state;
       if (st.frozenTurns > 0) continue;
+      if (kind === "resonator") {
+        if (st.orb !== null) continue;
+        const sum = getResonatorWings(ref.def, ref.cellIndex).reduce(
+          (total, i) => total + (ref.piece.cellStates[i]?.orb?.value ?? 0),
+          0,
+        );
+        if (sum <= 0) continue;
+        const orbId = nextOrbId++;
+        st.orb = { id: orbId, value: sum };
+        events.push({ type: "produce", side, x: ref.x, y: ref.y, orbId, value: sum, source: "resonator" });
+        continue;
+      }
+      if (kind === "reactive_producer") {
+        if (st.orb !== null) continue;
+        const { trigger } = getReactiveProducerConfig(ref.cellDef);
+        const isPlayer = side === "player";
+        const value =
+          trigger === "damage_taken"
+            ? -(isPlayer ? delta.playerHpDelta : delta.enemyHpDelta)
+            : Math.max(
+                0,
+                isPlayer
+                  ? delta.playerShieldGained - delta.playerDamageBlocked
+                  : delta.enemyShieldGained - delta.enemyDamageBlocked,
+              );
+        if (value <= 0) continue;
+        const orbId = nextOrbId++;
+        st.orb = { id: orbId, value };
+        const source = trigger === "damage_taken" ? "retaliation" : "overflow";
+        events.push({ type: "produce", side, x: ref.x, y: ref.y, orbId, value, source });
+        continue;
+      }
+      const cfg = ref.cellDef.producer;
+      if ((kind !== "producer" && kind !== "rotary_producer") || !cfg) continue;
       if (st.countdown <= 1) {
         if (st.orb === null) {
           const orbId = nextOrbId++;
@@ -811,7 +1030,10 @@ export function stepTick(
   }
   const outcome = freeRun ? state.outcome : resolveOutcome(fighters.player, fighters.enemy);
   const turn = state.turn + 1;
-  fighters.player.mana = fighters.player.maxMana;
+  // Mana refresh: Dynamo bonuses banked this tick ride on top of the cap for one action phase.
+  fighters.player.mana = fighters.player.maxMana + (fighters.player.bonusManaNextTurn ?? 0);
+  fighters.player.bonusManaNextTurn = 0;
+  fighters.enemy.bonusManaNextTurn = 0;
 
   let nextState: CombatState = {
     ...state,

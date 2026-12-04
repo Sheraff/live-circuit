@@ -37,13 +37,38 @@ export type TileKind =
   /** Two independent orthogonal conduits on one cell (lane A & lane B never clash). */
   | "crossover"
   /** Booster transformer: adds a flat `delta` to every orb. */
-  | "adder";
+  | "adder"
+  /** Dynamo: consumes any orb and banks `+manaGain` mana for the owner's next action phase. */
+  | "mana_sink"
+  /** Latch on a multi-tile piece: emits only when EVERY `sync_gate` cell of its piece is loaded and unfrozen. */
+  | "sync_gate"
+  /** Inductive producer: emits the sum of its wing cells' resting orbs (without consuming them). */
+  | "resonator"
+  /** Produces an orb worth the HP lost (`damage_taken`) or shield wasted (`shield_wasted`) this tick. */
+  | "reactive_producer"
+  /** Skim pipe: peels `skimAmount` off every orb `v > skimAmount` out a side port, `v - skimAmount` goes on. */
+  | "skimmer"
+  /** Wormhole entrance: warps an arriving orb straight into the matching `portal_out` (same channel). */
+  | "portal_in"
+  /** Wormhole exit: holds warped orbs and emits them on the next tick. */
+  | "portal_out"
+  /** Producer whose output alternates between two ports (producer + alternator). */
+  | "rotary_producer"
+  /** Momentum rail: adds `+1`, `+2`, `+3`… across consecutive momentum tiles (streak). */
+  | "momentum"
+  /** Multi-input transformer: simultaneous arrivals are summed into one orb instead of clashing. */
+  | "combiner";
 
-export type SinkKind = "damage_sink" | "shield_sink" | "slow_sink";
+export type SinkKind = "damage_sink" | "shield_sink" | "slow_sink" | "mana_sink";
 
 export interface Orb {
   id: number;
   value: number;
+  /**
+   * Consecutive momentum tiles this orb just crossed (absent = `0`). Set by `momentum` cells and
+   * dropped as soon as the orb enters any other tile.
+   */
+  momentumStreak?: number;
 }
 
 export interface ProducerConfig {
@@ -103,6 +128,36 @@ export interface AdderConfig {
   delta: number;
 }
 
+export interface ManaSinkConfig {
+  /** Bonus mana banked per consumed orb (whatever its value). */
+  manaGain: number;
+}
+
+export interface ResonatorConfig {
+  /** Indices (into the piece's `cells`) of the wing cells whose resting orbs are summed. */
+  wingCellIndices: number[];
+}
+
+export type ReactiveTrigger = "damage_taken" | "shield_wasted";
+
+export interface ReactiveProducerConfig {
+  trigger: ReactiveTrigger;
+}
+
+export interface SkimmerConfig {
+  /** Local-frame output carrying `v - skimAmount`. */
+  primaryDir: Direction;
+  /** Local-frame output carrying the skimmed `skimAmount`. */
+  skimDir: Direction;
+  /** Defaults to `1`. */
+  skimAmount?: number;
+}
+
+export interface PortalConfig {
+  /** `portal_in` cells warp into the first `portal_out` on the same board with the same channel. */
+  channel: number;
+}
+
 /** Which conduit of a crossover cell an orb travels on (`A` → `orb`, `B` → `secondaryOrb`). */
 export type CrossoverLaneId = "A" | "B";
 
@@ -127,6 +182,16 @@ export interface PieceCellDef {
   crossover?: CrossoverConfig;
   /** Defaults: `delta: 2`. */
   adder?: AdderConfig;
+  /** Defaults: `manaGain: 1`. */
+  manaSink?: Partial<ManaSinkConfig>;
+  /** Defaults to every other cell of the piece. */
+  resonator?: ResonatorConfig;
+  /** Required on `reactive_producer` cells (defaults to `damage_taken`). */
+  reactiveProducer?: ReactiveProducerConfig;
+  /** Defaults: `primaryDir: "N"`, `skimDir: "E"`, `skimAmount: 1`. */
+  skimmer?: SkimmerConfig;
+  /** Defaults: `channel: 0`. */
+  portal?: PortalConfig;
 }
 
 export interface PieceDefinition {
@@ -180,6 +245,11 @@ export interface FighterState {
   shield: number;
   mana: number;
   maxMana: number;
+  /**
+   * Mana banked by Dynamos (`mana_sink`) during the current tick: added on top of `maxMana` at the
+   * end-of-tick mana refresh, then reset to `0`.
+   */
+  bonusManaNextTurn: number;
   board: BoardState;
 }
 
@@ -233,7 +303,10 @@ export interface EncounterDefinition {
   id: string;
   name: string;
   subtitle: string;
-  difficulty: 1 | 2 | 3 | 4;
+  /** `0` = sandbox (no campaign difficulty). */
+  difficulty: 1 | 2 | 3 | 4 | 0;
+  /** Free-play playground (e.g. the Workbench): not part of the campaign ramp. Defaults to `false`. */
+  isSandbox?: boolean;
   description: string;
   boardWidth: number;
   boardHeight: number;
@@ -249,6 +322,9 @@ export interface EncounterDefinition {
   enemyInitialPieces: PiecePlacementSpec[];
   scriptedEvents: ScriptedEnemyEvent[];
 }
+
+/** Origin of a `produce` event: absent means a classic producer. */
+export type ProduceSource = "producer" | "resonator" | "retaliation" | "overflow";
 
 /** `overheated` is deprecated: the engine never emits it (overheat was removed). */
 export type SpillReason = "bounds" | "empty" | "port_mismatch" | "overheated";
@@ -334,6 +410,8 @@ export type TickEvent =
       orbId: number;
       fromValue: number;
       toValue: number;
+      /** Set by momentum rails: the orb's streak after this rail (`toValue = fromValue + momentumStreak`). */
+      momentumStreak?: number;
     }
   | {
       /** @deprecated Overheat was removed: the engine never emits this event (kept for UI compatibility). */
@@ -356,7 +434,69 @@ export type TickEvent =
       countdown: number;
     }
   | { type: "accumulate_release"; side: Side; x: number; y: number; orbId: number; value: number }
-  | { type: "produce"; side: Side; x: number; y: number; orbId: number; value: number }
+  | {
+      type: "produce";
+      side: Side;
+      x: number;
+      y: number;
+      orbId: number;
+      value: number;
+      /** What made the orb. Absent for classic (and rotary) producers. */
+      source?: ProduceSource;
+    }
+  | {
+      /** A Dynamo consumed an orb and banked `amount` mana for its owner's next turn. */
+      type: "mana_gain";
+      side: Side;
+      x: number;
+      y: number;
+      amount: number;
+      orbValue: number;
+    }
+  | {
+      /** Every sync gate of one piece was loaded: all of them emit together this tick. */
+      type: "sync_release";
+      side: Side;
+      instanceId: string;
+      cells: Array<{ x: number; y: number; value: number }>;
+    }
+  | {
+      /** A skim pipe peeled `skimValue` off `inputValue`. */
+      type: "skim";
+      side: Side;
+      x: number;
+      y: number;
+      orbId: number;
+      skimOrbId: number;
+      inputValue: number;
+      mainValue: number;
+      skimValue: number;
+      /** World-frame directions. */
+      mainDir: Direction;
+      skimDir: Direction;
+    }
+  | {
+      /** An orb entered a portal_in and was warped into a portal_out of the same channel. */
+      type: "portal_warp";
+      side: Side;
+      orbId: number;
+      value: number;
+      fromX: number;
+      fromY: number;
+      toX: number;
+      toY: number;
+      channel: number;
+    }
+  | {
+      /** A combiner merged simultaneous arrivals into one orb. */
+      type: "combine";
+      side: Side;
+      x: number;
+      y: number;
+      orbId: number;
+      inputValues: number[];
+      outputValue: number;
+    }
   | {
       /** An alternator emitted `orbId` out `firedDir` and flipped its switch to aim at `nextDir`. */
       type: "alt_flip";
@@ -405,6 +545,10 @@ export interface TickDelta {
   playerRawDamageDealt: number;
   /** Raw damage emitted by the enemy's damage sinks (before shields). */
   enemyRawDamageDealt: number;
+  /** Bonus mana banked by the player's Dynamos this tick (already added to the refreshed mana). */
+  playerManaGained: number;
+  /** Bonus mana banked by the rival's Dynamos this tick. */
+  enemyManaGained: number;
 }
 
 export type CombatOutcome = "ongoing" | "victory" | "defeat" | "draw";

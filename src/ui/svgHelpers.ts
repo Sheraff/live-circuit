@@ -2,10 +2,14 @@ import {
   cellKey,
   crossoverLaneForEntry,
   DEFAULT_CROSSOVER,
+  DEFAULT_SKIMMER,
   DIRECTIONS,
   DIR_DELTA,
   getAlternatorOutputs,
   getCrossoverConfig,
+  getPortalChannel,
+  getResonatorWings,
+  getSkimmerConfig,
   getSplitterOutputs,
   opposite,
   rotateDir,
@@ -380,21 +384,68 @@ export function computePoweredCells(
   const visited = new Set<string>();
   const queue: Array<{ ref: BoardCellRef; lane?: CrossoverLaneId }> = [];
 
+  // Map portal channels to their first matching portal_out (piece order, matching engine)
+  const portalOutByChannel = new Map<number, BoardCellRef>();
+  // Map wing cell keys to their parent resonator(s) so powering any wing lights up the resonator
+  const resonatorsByWing = new Map<string, BoardCellRef[]>();
+  const pieceCellsByInstance = new Map<string, BoardCellRef[]>();
+
   for (const ref of map.values()) {
     if (ref.piece.instanceId === hiddenInstanceId) continue;
-    if (ref.cellDef.kind === "producer") {
-      const k = cellKey(ref.x, ref.y);
-      if (!visited.has(k)) {
-        visited.add(k);
-        powered.add(k);
-        queue.push({ ref });
-      }
+    const list = pieceCellsByInstance.get(ref.piece.instanceId);
+    if (list) list.push(ref);
+    else pieceCellsByInstance.set(ref.piece.instanceId, [ref]);
+
+    if (ref.cellDef.kind === "portal_out") {
+      const ch = getPortalChannel(ref.cellDef);
+      if (!portalOutByChannel.has(ch)) portalOutByChannel.set(ch, ref);
+    }
+  }
+
+  for (const ref of map.values()) {
+    if (ref.piece.instanceId === hiddenInstanceId) continue;
+    if (ref.cellDef.kind !== "resonator") continue;
+    const siblings = pieceCellsByInstance.get(ref.piece.instanceId) ?? [];
+    for (const wingIdx of getResonatorWings(ref.def, ref.cellIndex)) {
+      const wingRef = siblings.find((s) => s.cellIndex === wingIdx);
+      if (!wingRef) continue;
+      const wk = cellKey(wingRef.x, wingRef.y);
+      const list = resonatorsByWing.get(wk);
+      if (list) list.push(ref);
+      else resonatorsByWing.set(wk, [ref]);
+    }
+  }
+
+  const enqueueCell = (ref: BoardCellRef) => {
+    const k = cellKey(ref.x, ref.y);
+    if (visited.has(k)) return;
+    visited.add(k);
+    powered.add(k);
+    queue.push({ ref });
+    const triggered = resonatorsByWing.get(k);
+    if (triggered) {
+      for (const resRef of triggered) enqueueCell(resRef);
+    }
+  };
+
+  for (const ref of map.values()) {
+    if (ref.piece.instanceId === hiddenInstanceId) continue;
+    const kind = ref.cellDef.kind;
+    if (kind === "producer" || kind === "rotary_producer" || kind === "reactive_producer") {
+      enqueueCell(ref);
     }
   }
 
   let head = 0;
   while (head < queue.length) {
     const { ref: curr, lane } = queue[head++];
+
+    // Wormhole propagation: portal_in powers its matching portal_out on the same board
+    if (curr.cellDef.kind === "portal_in") {
+      const exit = portalOutByChannel.get(getPortalChannel(curr.cellDef));
+      if (exit) enqueueCell(exit);
+    }
+
     let outDirs: Direction[];
     if (curr.cellDef.kind === "crossover" && lane) {
       const cfg = getCrossoverConfig(curr.cellDef);
@@ -422,11 +473,12 @@ export function computePoweredCells(
         powered.add(laneKey);
         powered.add(nk);
         queue.push({ ref: neighbor, lane: nLane });
+        const triggered = resonatorsByWing.get(nk);
+        if (triggered) {
+          for (const resRef of triggered) enqueueCell(resRef);
+        }
       } else {
-        if (visited.has(nk)) continue;
-        visited.add(nk);
-        powered.add(nk);
-        queue.push({ ref: neighbor });
+        enqueueCell(neighbor);
       }
     }
   }
@@ -518,7 +570,7 @@ export function computeBoardSeams(
   };
 
   const isAlternatorInactiveOut = (ref: BoardCellRef, dir: Direction): boolean => {
-    if (ref.cellDef.kind !== "alternator") return false;
+    if (ref.cellDef.kind !== "alternator" && ref.cellDef.kind !== "rotary_producer") return false;
     const pair = getAlternatorOutputs(ref.cellDef);
     const activeDir = rotateDir(pair[ref.state.altIndex], ref.piece.rotation);
     return dir !== activeDir;
@@ -687,6 +739,7 @@ export interface CellTrackSegment {
   lane?: CrossoverLaneId;
   inactive?: boolean;
   bridgeOver?: boolean;
+  skimSpur?: boolean;
 }
 
 export interface CellTrackOptions {
@@ -833,6 +886,83 @@ export function buildCellTracks(
     return { paths: segments.map((s) => s.d), segments, outputChevrons };
   }
 
+  if (kind === "rotary_producer" && outputs.length >= 2) {
+    const pair = options?.cellDef
+      ? getAlternatorOutputs(options.cellDef)
+      : ([outputs[0], outputs[1]] as DirectionPair);
+    const altIdx = options?.altIndex ?? 0;
+    const activeOut = options?.cellDef ? rotateDir(pair[altIdx], rot) : outputs[altIdx] ?? outputs[0];
+    const inactiveOut = options?.cellDef
+      ? rotateDir(pair[altIdx === 0 ? 1 : 0], rot)
+      : outputs[altIdx === 0 ? 1 : 0] ?? outputs[1];
+
+    const pInactive = portPoint(inactiveOut);
+    segments.push({
+      key: `rot-off-${inactiveOut}`,
+      d: `M ${cx.toFixed(1)} ${cy.toFixed(1)} L ${pInactive.x.toFixed(1)} ${pInactive.y.toFixed(1)}`,
+      inactive: true,
+    });
+
+    const pActive = portPoint(activeOut);
+    segments.push({
+      key: `rot-on-${activeOut}`,
+      d: `M ${cx.toFixed(1)} ${cy.toFixed(1)} L ${pActive.x.toFixed(1)} ${pActive.y.toFixed(1)}`,
+      inactive: false,
+    });
+
+    const outputChevrons: OutputChevron[] = outputs.map((dir) => {
+      const open = Boolean(openOutDirs?.has(dir));
+      const chevronDist = (open ? 24.5 : 30) * scale;
+      return {
+        dir,
+        x: cx + DIR_DELTA[dir].dx * chevronDist,
+        y: cy + DIR_DELTA[dir].dy * chevronDist,
+        angle: dirAngleDeg(dir),
+        open,
+        inactive: dir === inactiveOut,
+      };
+    });
+
+    return { paths: segments.map((s) => s.d), segments, outputChevrons };
+  }
+
+  if (kind === "skimmer" && inputs.length > 0 && outputs.length >= 2) {
+    const cfg = options?.cellDef ? getSkimmerConfig(options.cellDef) : DEFAULT_SKIMMER;
+    const mainOut = rotateDir(cfg.primaryDir, rot);
+    const skimOut = rotateDir(cfg.skimDir, rot);
+    const pSkim = portPoint(skimOut);
+
+    // Side-tap siphon spur drawn first (thinner brass spur branching cleanly from center)
+    segments.push({
+      key: `skm-spur-${skimOut}`,
+      d: `M ${cx.toFixed(1)} ${cy.toFixed(1)} L ${pSkim.x.toFixed(1)} ${pSkim.y.toFixed(1)}`,
+      skimSpur: true,
+    });
+
+    // Primary straight main track drawn bold on top
+    for (const iDir of inputs) {
+      segments.push({
+        key: `skm-main-${iDir}-${mainOut}`,
+        d: connectDirs(iDir, mainOut),
+        skimSpur: false,
+      });
+    }
+
+    const outputChevrons: OutputChevron[] = outputs.map((dir) => {
+      const open = Boolean(openOutDirs?.has(dir));
+      const chevronDist = (open ? 24.5 : 30) * scale;
+      return {
+        dir,
+        x: cx + DIR_DELTA[dir].dx * chevronDist,
+        y: cy + DIR_DELTA[dir].dy * chevronDist,
+        angle: dirAngleDeg(dir),
+        open,
+      };
+    });
+
+    return { paths: segments.map((s) => s.d), segments, outputChevrons };
+  }
+
   if (kind === "splitter" && inputs.length > 0 && outputs.length >= 2) {
     const pair = options?.cellDef
       ? getSplitterOutputs(options.cellDef)
@@ -903,11 +1033,13 @@ export function alternatorArmAngle(outputs: DirectionPair, rotation: Rotation, a
 // Nine-Slice Cell Echoes (BL = Past) & Next-Tick Forecasts (BR = Future)
 // ---------------------------------------------------------------------------
 
-export type OrbHeadingKind = "move" | "spill" | "clash" | "blocked";
+export type OrbHeadingKind = "move" | "spill" | "clash" | "blocked" | "hold";
 
 export interface OrbHeadingForecast {
   dir: Direction;
   kind: OrbHeadingKind;
+  /** True for the smaller side-tap orb peeled off by a Skim Pipe. */
+  secondary?: boolean;
 }
 
 const FORECAST_PRIORITY: Record<string, number> = {
@@ -917,11 +1049,16 @@ const FORECAST_PRIORITY: Record<string, number> = {
   orb_blocked: 85,
   damage: 80,
   shield: 75,
+  mana_gain: 74,
   slow_hit_target: 72,
   slow_hit_source: 68,
+  portal_warp: 64,
+  combine: 62,
   slow_miss: 60,
+  sync_release: 58,
   transform: 55,
   split: 52,
+  skim: 52,
   accumulate_release: 50,
   accumulate_charge: 45,
   alt_flip: 38,
@@ -978,7 +1115,37 @@ export function computeCellEchoes(
         break;
       case "transform":
         if (ev.side === side) {
-          setEcho(ev.x, ev.y, "transform", { text: `${ev.fromValue}→${ev.toValue}`, tone: "neutral" });
+          const text = ev.momentumStreak != null ? `+${ev.momentumStreak}` : `${ev.fromValue}→${ev.toValue}`;
+          setEcho(ev.x, ev.y, "transform", { text, tone: "neutral" });
+        }
+        break;
+      case "mana_gain":
+        if (ev.side === side) {
+          setEcho(ev.x, ev.y, "mana_gain", { text: `+${ev.amount}M`, tone: "neutral" });
+        }
+        break;
+      case "sync_release":
+        if (ev.side === side) {
+          for (const cell of ev.cells) {
+            setEcho(cell.x, cell.y, "sync_release", { text: "⇶", tone: "neutral" });
+          }
+        }
+        break;
+      case "skim":
+        if (ev.side === side) {
+          setEcho(ev.x, ev.y, "skim", { text: `−${ev.skimValue}`, tone: "neutral" });
+        }
+        break;
+      case "portal_warp":
+        if (ev.side === side) {
+          setEcho(ev.fromX, ev.fromY, "portal_warp", { text: "◎", tone: "neutral" });
+          setEcho(ev.toX, ev.toY, "portal_warp", { text: "◎", tone: "neutral" });
+        }
+        break;
+      case "combine":
+        if (ev.side === side) {
+          const expr = `${ev.inputValues.join("+")}→${ev.outputValue}`;
+          setEcho(ev.x, ev.y, "combine", { text: expr.length <= 6 ? expr : `Σ${ev.outputValue}`, tone: "neutral" });
         }
         break;
       case "split":
@@ -1071,14 +1238,17 @@ export function computeCellForecasts(
     }
   };
 
-  // Identify clash destinations & surviving orb IDs
+  // Identify clash destinations, skimmed orb IDs & surviving orb IDs
   const clashCells = new Set<string>();
   const laneClashCells = new Set<string>();
+  const skimOrbIds = new Set<number>();
   for (const ev of nextTick.events) {
     if (ev.type === "orb_clash" && ev.side === side) {
       const ck = cellKey(ev.x, ev.y);
       clashCells.add(ck);
       if (ev.lane) laneClashCells.add(ck);
+    } else if (ev.type === "skim" && ev.side === side) {
+      skimOrbIds.add(ev.skimOrbId);
     }
   }
   const survivingOrbIds = new Set<number>();
@@ -1102,12 +1272,17 @@ export function computeCellForecasts(
           pushHeading(ev.fromX, ev.fromY, ev.orbId, {
             dir: ev.dir,
             kind: isClash ? "clash" : "move",
+            secondary: skimOrbIds.has(ev.orbId) || undefined,
           });
         }
         break;
       case "orb_spill":
         if (ev.side === side) {
-          pushHeading(ev.fromX, ev.fromY, ev.orbId, { dir: ev.dir, kind: "spill" });
+          pushHeading(ev.fromX, ev.fromY, ev.orbId, {
+            dir: ev.dir,
+            kind: "spill",
+            secondary: skimOrbIds.has(ev.orbId) || undefined,
+          });
           spillingPorts.add(`${cellKey(ev.fromX, ev.fromY)}-${ev.dir}`);
           setChip(ev.fromX, ev.fromY, "orb_spill", { text: "✕", tone: "dmg" });
         }
@@ -1117,7 +1292,11 @@ export function computeCellForecasts(
           const dx = ev.toX - ev.fromX;
           const dy = ev.toY - ev.fromY;
           const dir: Direction = dx > 0 ? "E" : dx < 0 ? "W" : dy > 0 ? "S" : "N";
-          pushHeading(ev.fromX, ev.fromY, ev.orbId, { dir, kind: "blocked" });
+          pushHeading(ev.fromX, ev.fromY, ev.orbId, {
+            dir,
+            kind: "blocked",
+            secondary: skimOrbIds.has(ev.orbId) || undefined,
+          });
           setChip(ev.toX, ev.toY, "orb_blocked", { text: "✕", tone: "ice" });
         }
         break;
@@ -1150,7 +1329,40 @@ export function computeCellForecasts(
         break;
       case "transform":
         if (ev.side === side) {
-          setChip(ev.x, ev.y, "transform", { text: `→${ev.toValue}`, tone: "mult" });
+          if (ev.momentumStreak != null) {
+            setChip(ev.x, ev.y, "transform", { text: `+${ev.momentumStreak}`, tone: "warn" });
+          } else {
+            setChip(ev.x, ev.y, "transform", { text: `→${ev.toValue}`, tone: "mult" });
+          }
+        }
+        break;
+      case "mana_gain":
+        if (ev.side === side) {
+          setChip(ev.x, ev.y, "mana_gain", { text: `+${ev.amount}M`, tone: "mult" });
+        }
+        break;
+      case "sync_release":
+        if (ev.side === side) {
+          for (const cell of ev.cells) {
+            setChip(cell.x, cell.y, "sync_release", { text: "⇶", tone: "warn" });
+          }
+        }
+        break;
+      case "skim":
+        if (ev.side === side) {
+          setChip(ev.x, ev.y, "skim", { text: `−${ev.skimValue}`, tone: "warn" });
+        }
+        break;
+      case "portal_warp":
+        if (ev.side === side) {
+          setChip(ev.fromX, ev.fromY, "portal_warp", { text: "◎", tone: "ice" });
+          setChip(ev.toX, ev.toY, "portal_warp", { text: "◎", tone: "ice" });
+        }
+        break;
+      case "combine":
+        if (ev.side === side) {
+          const expr = `${ev.inputValues.join("+")}→${ev.outputValue}`;
+          setChip(ev.x, ev.y, "combine", { text: expr.length <= 6 ? expr : `→${ev.outputValue}`, tone: "mult" });
         }
         break;
       case "split":
@@ -1175,7 +1387,15 @@ export function computeCellForecasts(
         break;
       case "produce":
         if (ev.side === side) {
-          setChip(ev.x, ev.y, "produce", { text: `+${ev.value}`, tone: "neutral" });
+          const tone: CellEcho["tone"] =
+            ev.source === "retaliation"
+              ? "dmg"
+              : ev.source === "overflow"
+                ? "shd"
+                : ev.source === "resonator"
+                  ? "warn"
+                  : "neutral";
+          setChip(ev.x, ev.y, "produce", { text: `+${ev.value}`, tone });
         }
         break;
       default:
@@ -1215,6 +1435,13 @@ export const PALETTE = {
   acc: "#B45309",
   alt: "#3E5166",
   split: "#4A5A6A",
+  mana: "#0F766E",
+  portal: "#A21CAF",
+  momentum: "#D97706",
+  combiner: "#0D9488",
+  sync: "#475569",
+  resonator: "#B45309",
+  skimmer: "#92400E",
 } as const;
 
 export interface OrbVisualProfile {
@@ -1253,17 +1480,27 @@ export function orbColorProfile(value: number): OrbVisualProfile {
 export function isMachineTile(kind: TileKind): boolean {
   switch (kind) {
     case "producer":
+    case "rotary_producer":
+    case "resonator":
+    case "reactive_producer":
     case "multiplier":
     case "adder":
+    case "combiner":
     case "accumulator":
     case "alternator":
     case "splitter":
+    case "sync_gate":
+    case "portal_in":
+    case "portal_out":
     case "damage_sink":
     case "shield_sink":
     case "slow_sink":
+    case "mana_sink":
       return true;
     case "conduit":
     case "crossover":
+    case "skimmer":
+    case "momentum":
     case "spacer":
       return false;
   }
@@ -1273,28 +1510,81 @@ export function isMachineTile(kind: TileKind): boolean {
 export function machineTintFill(kind: TileKind): string {
   switch (kind) {
     case "producer":
+    case "rotary_producer":
       return "#F3EFE5";
+    case "resonator":
+      return "#FAF0E2";
+    case "reactive_producer":
+      return "#F7EEEB";
     case "multiplier":
       return "#E6F5EC";
     case "adder":
       return "#E2F5F1";
+    case "combiner":
+      return "#E1F5F3";
     case "accumulator":
       return "#FBF1E3";
     case "alternator":
       return "#EDF1F6";
     case "splitter":
       return "#EEF0F6";
+    case "sync_gate":
+      return "#EAEFF4";
+    case "portal_in":
+    case "portal_out":
+      return "#F8E8FA";
     case "damage_sink":
       return "#FCEAE7";
     case "shield_sink":
       return "#E8EFFC";
     case "slow_sink":
       return "#EFEAFB";
+    case "mana_sink":
+      return "#E0F5F2";
     case "conduit":
     case "crossover":
+    case "skimmer":
+    case "momentum":
     case "spacer":
       return PALETTE.slab;
   }
+}
+
+/**
+ * Builds a clean curved quadratic Bézier tether arc between `portal_in` and `portal_out`,
+ * returning the SVG path, control point, midpoint on the curve, and tangent angle at the midpoint.
+ */
+export function buildPortalArcPath(
+  from: Point,
+  to: Point,
+): { d: string; ctrl: Point; mid: Point; angleDeg: number } {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const dist = Math.hypot(dx, dy) || 1;
+  const bow = Math.min(72, Math.max(24, dist * 0.24));
+  // Perpendicular unit vector bowing cleanly away from the straight chord
+  const nx = -dy / dist;
+  const ny = dx / dist;
+  const mx = (from.x + to.x) / 2;
+  const my = (from.y + to.y) / 2;
+  const ctrl = { x: mx + nx * bow, y: my + ny * bow };
+  // Exact quadratic Bézier midpoint at t = 0.5
+  const mid = {
+    x: 0.25 * from.x + 0.5 * ctrl.x + 0.25 * to.x,
+    y: 0.25 * from.y + 0.5 * ctrl.y + 0.25 * to.y,
+  };
+  const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+  const d = `M ${from.x.toFixed(1)} ${from.y.toFixed(1)} Q ${ctrl.x.toFixed(1)} ${ctrl.y.toFixed(1)} ${to.x.toFixed(1)} ${to.y.toFixed(1)}`;
+  return { d, ctrl, mid, angleDeg };
+}
+
+/** Samples a point at parameter `t ∈ [0, 1]` on the quadratic Bézier curve `from → ctrl → to`. */
+export function quadBezierPoint(from: Point, ctrl: Point, to: Point, t: number): Point {
+  const u = 1 - t;
+  return {
+    x: u * u * from.x + 2 * u * t * ctrl.x + t * t * to.x,
+    y: u * u * from.y + 2 * u * t * ctrl.y + t * t * to.y,
+  };
 }
 
 /**
@@ -1335,24 +1625,41 @@ export function buildBreadcrumbPath(
 export function tileAccentColor(kind: TileKind): string {
   switch (kind) {
     case "damage_sink":
+    case "reactive_producer":
       return PALETTE.dmg;
     case "shield_sink":
       return PALETTE.shield;
     case "slow_sink":
       return PALETTE.slow;
+    case "mana_sink":
+      return PALETTE.mana;
     case "multiplier":
       return PALETTE.mult;
     case "adder":
       return PALETTE.adder;
+    case "combiner":
+      return PALETTE.combiner;
     case "accumulator":
       return PALETTE.acc;
+    case "resonator":
+      return PALETTE.resonator;
     case "alternator":
       return PALETTE.alt;
     case "splitter":
       return PALETTE.split;
+    case "sync_gate":
+      return PALETTE.sync;
+    case "portal_in":
+    case "portal_out":
+      return PALETTE.portal;
+    case "momentum":
+      return PALETTE.momentum;
+    case "skimmer":
+      return PALETTE.skimmer;
     case "crossover":
       return PALETTE.ink;
     case "producer":
+    case "rotary_producer":
       return PALETTE.ink;
     case "conduit":
       return PALETTE.ink;

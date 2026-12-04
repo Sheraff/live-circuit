@@ -45,19 +45,35 @@ export interface PieceDockProps {
 
 type ManaSegState = "filled" | "preview" | "empty";
 
+export interface ManaSeg {
+  i: number;
+  state: ManaSegState;
+  /** Dynamo surplus above `maxMana` (glowing emerald-teal `.mana-seg--bonus`). */
+  bonus: boolean;
+}
+
+/**
+ * Battery segments: `max(maxMana, mana)` cells. Indices `< maxMana` are the regular cap; any
+ * Dynamo surplus beyond it renders as bonus segments. The action preview spends from the top
+ * (bonus first), so hovering a part dims exactly the cells it would consume.
+ */
+export function manaSegments(mana: number, maxMana: number, previewCost: number): ManaSeg[] {
+  const have = Math.max(0, Math.floor(mana));
+  const cap = Math.max(0, Math.floor(maxMana));
+  const spend = Math.min(Math.max(0, previewCost), have);
+  return Array.from({ length: Math.max(cap, have) }, (_, i) => {
+    const state: ManaSegState = i < have - spend ? "filled" : i < have ? "preview" : "empty";
+    return { i, state, bonus: i >= cap };
+  });
+}
+
 /**
  * Left Parts Bin: a 2-column grid of nameless large-silhouette part cards under a rectangular ink
  * mana battery. Canonical names live in the hover tooltip and in `aria-label` / `title`.
  */
 export function PieceDock(props: PieceDockProps) {
-  const manaSegs = createMemo(() => {
-    const mana = Math.max(0, props.mana);
-    const spend = Math.min(Math.max(0, props.previewCost), mana);
-    return Array.from({ length: Math.max(0, props.maxMana) }, (_, i) => {
-      const state: ManaSegState = i < mana - spend ? "filled" : i < mana ? "preview" : "empty";
-      return { i, state };
-    });
-  });
+  const manaSegs = createMemo(() => manaSegments(props.mana, props.maxMana, props.previewCost));
+  const bonusMana = () => Math.max(0, props.mana - props.maxMana);
 
   return (
     <aside
@@ -68,13 +84,15 @@ export function PieceDock(props: PieceDockProps) {
       <header class="parts-header">
         <span class="parts-title">Parts</span>
         <span
-          class="mana-battery"
-          title={`${props.mana} / ${props.maxMana} mana`}
-          aria-label={`${props.mana} of ${props.maxMana} mana`}
+          class={["mana-battery", { "mana-battery--bonus": bonusMana() > 0 }]}
+          title={`${props.mana} / ${props.maxMana} mana${bonusMana() > 0 ? ` (+${bonusMana()} Dynamo bonus)` : ""}`}
+          aria-label={`${props.mana} of ${props.maxMana} mana${bonusMana() > 0 ? `, ${bonusMana()} bonus` : ""}`}
         >
           <span class="mana-segs">
             <For each={manaSegs()} keyed={(seg) => seg.i}>
-              {(seg) => <span class={["mana-seg", `mana-seg--${seg().state}`]} />}
+              {(seg) => (
+                <span class={["mana-seg", `mana-seg--${seg().state}`, { "mana-seg--bonus": seg().bonus }]} />
+              )}
             </For>
           </span>
           <span class="mana-readout">

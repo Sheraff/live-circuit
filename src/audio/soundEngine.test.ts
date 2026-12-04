@@ -310,6 +310,12 @@ function playEveryCue(engine: SoundEngine): void {
   engine.playEnemyShift(0.25);
   engine.playAltFlip(0.26);
   engine.playSplit(0.27);
+  engine.playManaGain(0.28);
+  engine.playPortalWarp(0.29);
+  engine.playSkim(0.3);
+  engine.playCombine(5, 0.31);
+  engine.playCombine(64, 0.32);
+  engine.playSyncRelease(0.33);
   engine.playVictory();
   engine.playDefeat();
 }
@@ -1362,5 +1368,172 @@ describe("SoundEngine", () => {
     expect(second).not.toBe(first);
     expect(second.convolvers).toHaveLength(1);
     expect(second.oscillators.length).toBeGreaterThan(0);
+  });
+
+  describe("Rube Goldberg cues (mana_gain, portal_warp, skim, combine, sync_release)", () => {
+    it("voices the Dynamo as an ascending A5 → C#6 → E6 FM-bell charge arpeggio", () => {
+      const { engine, getCtx } = createHarness();
+      engine.unlock();
+      const ctx = getCtx()!;
+      engine.playManaGain(0.05);
+      const bells = [880, 1108.73, 1318.51].map(
+        (hz) => ctx.oscillators.find((o) => Math.abs(startFreq(o) - hz) < 0.01)!,
+      );
+      for (const b of bells) expect(b).toBeDefined();
+      expect(bells[0].startedAt).toBeCloseTo(ctx.currentTime + 0.05);
+      expect(bells[1].startedAt!).toBeGreaterThan(bells[0].startedAt!);
+      expect(bells[2].startedAt!).toBeGreaterThan(bells[1].startedAt!);
+    });
+
+    it("voices the portal warp as a resonant bandpass sweep landing on a high-fifth bell", () => {
+      const { engine, getCtx } = createHarness();
+      engine.unlock();
+      const ctx = getCtx()!;
+      const filtersBefore = ctx.filters.length;
+      engine.playPortalWarp(0.02);
+      const sweep = ctx.filters.slice(filtersBefore).find((f) => f.type === "bandpass")!;
+      expect(sweep).toBeDefined();
+      const freqs = sweep.frequency.calls.filter((c) => c.value !== undefined).map((c) => c.value!);
+      expect(Math.max(...freqs)).toBeGreaterThan(Math.min(...freqs) * 3);
+      const shimmer = ctx.oscillators.find((o) => Math.abs(startFreq(o) - 1975.53) < 0.01)!;
+      expect(shimmer.startedAt!).toBeGreaterThan(ctx.currentTime + 0.02);
+    });
+
+    it("voices the skim as a soft main pulse plus a crisp side tap panned off to the side", () => {
+      const { engine, getCtx } = createHarness();
+      engine.unlock();
+      const ctx = getCtx()!;
+      engine.playSkim(0.01);
+      const freqs = ctx.oscillators.map(startFreq);
+      expect(freqs.some((f) => f < 500)).toBe(true);
+      expect(freqs.some((f) => f > 2000)).toBe(true);
+      expect(ctx.bufferSources.length).toBeGreaterThan(0);
+      expect(ctx.panners.some((p) => p.pan.value > 0.3)).toBe(true);
+    });
+
+    it("voices the combiner as converging voices into a fifth that climbs gently with outputValue", () => {
+      const lowRoot = (() => {
+        const { engine, getCtx } = createHarness();
+        engine.unlock();
+        engine.playCombine(2);
+        return Math.min(...getCtx()!.oscillators.map(startFreq).filter((f) => f > 300));
+      })();
+      const { engine, getCtx } = createHarness();
+      engine.unlock();
+      engine.playCombine(32);
+      const highRoot = Math.min(...getCtx()!.oscillators.map(startFreq).filter((f) => f > 300));
+      expect(highRoot).toBeGreaterThan(lowRoot);
+      // Never shrill: the root stays under D5-ish even for huge fusions.
+      const { engine: e3, getCtx: g3 } = createHarness();
+      e3.unlock();
+      e3.playCombine(10_000);
+      expect(Math.min(...g3()!.oscillators.map(startFreq).filter((f) => f > 300))).toBeLessThan(600);
+      // Non-finite input never throws.
+      expect(() => e3.playCombine(Number.NaN)).not.toThrow();
+    });
+
+    it("voices the sync release as a double latch snap ~22 ms apart", () => {
+      const { engine, getCtx } = createHarness();
+      engine.unlock();
+      const ctx = getCtx()!;
+      engine.playSyncRelease(0.03);
+      const snaps = ctx.bufferSources.map((b) => b.startedAt!).sort((a, b) => a - b);
+      expect(snaps).toHaveLength(2);
+      expect(snaps[0]).toBeCloseTo(ctx.currentTime + 0.03);
+      expect(snaps[1] - snaps[0]).toBeCloseTo(0.022, 5);
+    });
+
+    it("dispatches all five new events via playCueForEvent", () => {
+      const { engine } = createHarness();
+      const mana = vi.spyOn(engine, "playManaGain");
+      const warp = vi.spyOn(engine, "playPortalWarp");
+      const skim = vi.spyOn(engine, "playSkim");
+      const combine = vi.spyOn(engine, "playCombine");
+      const sync = vi.spyOn(engine, "playSyncRelease");
+      expect(engine.playCueForEvent({ type: "mana_gain", amount: 1 }, 0.01)).toBe(true);
+      expect(engine.playCueForEvent({ type: "portal_warp", value: 3 }, 0.02)).toBe(true);
+      expect(engine.playCueForEvent({ type: "skim", value: 4 }, 0.03)).toBe(true);
+      expect(engine.playCueForEvent({ type: "combine", outputValue: 7 }, 0.04)).toBe(true);
+      expect(engine.playCueForEvent({ type: "sync_release" }, 0.05)).toBe(true);
+      expect(mana).toHaveBeenCalledWith(0.01);
+      expect(warp).toHaveBeenCalledWith(0.02);
+      expect(skim).toHaveBeenCalledWith(0.03);
+      expect(combine).toHaveBeenCalledWith(7, 0.04);
+      expect(sync).toHaveBeenCalledWith(0.05);
+    });
+
+    it("schedules skim & sync_release on the flow beat, combine / portal_warp / mana_gain on the machine beat", () => {
+      const { engine } = createHarness();
+      const mana = vi.spyOn(engine, "playManaGain");
+      const warp = vi.spyOn(engine, "playPortalWarp");
+      const skim = vi.spyOn(engine, "playSkim");
+      const combine = vi.spyOn(engine, "playCombine");
+      const sync = vi.spyOn(engine, "playSyncRelease");
+      const transform = vi.spyOn(engine, "playTransform");
+      engine.playTickBatch(
+        [
+          { type: "orb_move" },
+          { type: "sync_release" },
+          { type: "sync_release" },
+          { type: "skim" },
+          { type: "skim" },
+          { type: "skim" },
+          { type: "transform", toValue: 4 },
+          { type: "combine", outputValue: 3 },
+          { type: "combine", outputValue: 9 },
+          { type: "portal_warp" },
+          { type: "portal_warp" },
+          { type: "portal_warp" },
+          { type: "mana_gain", amount: 1 },
+          { type: "mana_gain", amount: 1 },
+        ],
+        { durationMs: 470, phaseTimingsMs: { flow: 0, machine: 250 } },
+      );
+      // Deduplicated / capped so dense ticks stay crisp.
+      expect(sync).toHaveBeenCalledTimes(1);
+      expect(skim).toHaveBeenCalledTimes(2);
+      expect(combine).toHaveBeenCalledTimes(1);
+      expect(combine.mock.calls[0][0]).toBe(9);
+      expect(warp).toHaveBeenCalledTimes(2);
+      expect(mana).toHaveBeenCalledTimes(1);
+      // Flow beat (before the machine beat starts at 0.25 s).
+      expect(sync.mock.calls[0][0]!).toBeLessThan(0.25);
+      for (const c of skim.mock.calls) expect(c[0]!).toBeLessThan(0.25);
+      // Machine beat, after the transform pluck lands.
+      const machineAt = transform.mock.calls[0][1]!;
+      expect(machineAt).toBeCloseTo(0.25, 6);
+      expect(combine.mock.calls[0][1]!).toBeGreaterThanOrEqual(machineAt);
+      for (const c of warp.mock.calls) expect(c[0]!).toBeGreaterThanOrEqual(machineAt);
+      expect(mana.mock.calls[0][0]!).toBeGreaterThan(machineAt);
+      expect(mana.mock.calls[0][0]!).toBeLessThan(0.47);
+    });
+
+    it("accepts pre-aggregated counts for the new cues in a TickBatchSummary", () => {
+      const { engine } = createHarness();
+      const mana = vi.spyOn(engine, "playManaGain");
+      const warp = vi.spyOn(engine, "playPortalWarp");
+      const skim = vi.spyOn(engine, "playSkim");
+      const combine = vi.spyOn(engine, "playCombine");
+      const sync = vi.spyOn(engine, "playSyncRelease");
+      engine.playTickBatch({ includePulse: false, manaGains: 3, portalWarps: 1, skims: 1, combines: [4, 2], syncReleases: 1 });
+      expect(mana).toHaveBeenCalledTimes(1);
+      expect(warp).toHaveBeenCalledTimes(1);
+      expect(skim).toHaveBeenCalledTimes(1);
+      expect(combine).toHaveBeenCalledWith(4, expect.any(Number));
+      expect(sync).toHaveBeenCalledTimes(1);
+      // Fixed fractions: flow cues before the machine beat.
+      expect(skim.mock.calls[0][0]!).toBeLessThan(SYNC_AUDIO_BEATS.machines * BASE_TICK_SEC);
+      expect(mana.mock.calls[0][0]!).toBeGreaterThanOrEqual(SYNC_AUDIO_BEATS.machines * BASE_TICK_SEC);
+    });
+
+    it("stays silent for the new cues when muted", () => {
+      const { engine, getCtx } = createHarness({ muted: true });
+      engine.playManaGain();
+      engine.playPortalWarp();
+      engine.playSkim();
+      engine.playCombine(4);
+      engine.playSyncRelease();
+      expect(getCtx()?.oscillators.length ?? 0).toBe(0);
+    });
   });
 });

@@ -75,6 +75,20 @@ const BRIEF_DESC: Record<string, string> = {
   split_guard: "Half shields you, half flows",
   core_elbow: "Pulse core with built-in bend",
   cap_elbow: "Capacitor with built-in bend",
+  // Player kit — automation parts
+  armor_block: "Inert plate that soaks cryo",
+  combiner: "Merges simultaneous orbs into one",
+  mana_sink: "Orb banks +1 mana next turn",
+  sync_gate: "Holds orbs, fires both together",
+  resonator: "Wings pass, core emits their sum",
+  retaliation_core: "Emits the HP you lost",
+  overflow_core: "Emits your unused shield",
+  skim_pipe: "Peels a 1-orb off sideways",
+  portal_in: "Warps orbs to Portal Out",
+  portal_out: "Wormhole exit, emits next tick",
+  rotary_core: "2-orb core alternating N / E",
+  momentum_straight: "Chained rails add +1, +2, +3…",
+  momentum_elbow: "Bends, keeping the momentum streak",
   // Rival kit
   enemy_emitter: "Emits a 2-orb every 2 ticks",
   enemy_heavy_emitter: "Emits a 3-orb every 3 ticks",
@@ -122,7 +136,7 @@ export function pieceStats(piece: PlacedPiece, def: PieceDefinition): TooltipSta
     const st = piece.cellStates[i];
     if (!st) return;
     if (cell.kind === "accumulator" && st.storedValue > 0) stats.push({ label: `Charge ${st.storedValue}`, tone: "charge" });
-    if ((cell.kind === "producer" || cell.kind === "accumulator") && st.countdown > 0) {
+    if ((cell.kind === "producer" || cell.kind === "rotary_producer" || cell.kind === "accumulator") && st.countdown > 0) {
       stats.push({ label: st.countdown === 1 ? "Fires next tick" : `Fires in ${st.countdown}`, tone: "neutral" });
     }
   });

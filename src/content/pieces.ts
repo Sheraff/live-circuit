@@ -349,6 +349,170 @@ const capElbow: PieceDefinition = {
 };
 
 // ---------------------------------------------------------------------------
+// Automation kit — Rube Goldberg primitives
+// ---------------------------------------------------------------------------
+
+const armorBlock: PieceDefinition = {
+  id: "armor_block",
+  name: "Armor Block",
+  shortLabel: "BLK",
+  description: "Inert armor plate. Soaks cryo shots aimed down its column and fills gaps.",
+  cost: 1,
+  owner: "both",
+  cells: [{ dx: 0, dy: 0, kind: "spacer", ports: ports() }],
+};
+
+const combiner: PieceDefinition = {
+  id: "combiner",
+  name: "Combiner",
+  shortLabel: "CMB",
+  description: "Summing junction (S & E → N). Orbs arriving on the same tick merge into one orb worth their sum instead of clashing.",
+  cost: 2,
+  owner: "player",
+  cells: [{ dx: 0, dy: 0, kind: "combiner", ports: ports({ S: "input", E: "input", N: "output" }) }],
+};
+
+const dynamo: PieceDefinition = {
+  id: "mana_sink",
+  name: "Dynamo",
+  shortLabel: "MNA",
+  description: "Mana sink (in S). Consumes any orb and banks +1 mana for your next turn (it can exceed your cap).",
+  cost: 2,
+  owner: "player",
+  cells: [{ dx: 0, dy: 0, kind: "mana_sink", ports: ports({ S: "input" }), manaSink: { manaGain: 1 } }],
+};
+
+const syncGate: PieceDefinition = {
+  id: "sync_gate",
+  name: "Sync Gate",
+  shortLabel: "SNC",
+  description:
+    "2-tile latch (both S → N). Each gate holds its orb until BOTH gates are loaded, then fires them together. A second orb into a waiting gate clashes.",
+  cost: 2,
+  owner: "player",
+  cells: [
+    { dx: 0, dy: 0, kind: "sync_gate", ports: ports({ S: "input", N: "output" }) },
+    { dx: 1, dy: 0, kind: "sync_gate", ports: ports({ S: "input", N: "output" }) },
+  ],
+};
+
+const resonator: PieceDefinition = {
+  id: "resonator",
+  name: "Resonator",
+  shortLabel: "RES",
+  description:
+    "3-tile bar: two conduit wings (S → N) flank an inductive core (out N). Whenever orbs pass the wings, the core emits a fresh orb worth their sum — the wing orbs travel on untouched.",
+  cost: 4,
+  owner: "player",
+  cells: [
+    { dx: 0, dy: 0, kind: "resonator", ports: ports({ N: "output" }), resonator: { wingCellIndices: [1, 2] } },
+    { dx: -1, dy: 0, kind: "conduit", ports: ports({ S: "input", N: "output" }) },
+    { dx: 1, dy: 0, kind: "conduit", ports: ports({ S: "input", N: "output" }) },
+  ],
+};
+
+const retaliationCore: PieceDefinition = {
+  id: "retaliation_core",
+  name: "Retaliation Core",
+  shortLabel: "RET",
+  description: "Reactive producer (out N). Each tick you lose HP, emits an orb worth the HP you just lost.",
+  cost: 3,
+  owner: "player",
+  cells: [
+    { dx: 0, dy: 0, kind: "reactive_producer", ports: ports({ N: "output" }), reactiveProducer: { trigger: "damage_taken" } },
+  ],
+};
+
+const overflowCore: PieceDefinition = {
+  id: "overflow_core",
+  name: "Overflow Core",
+  shortLabel: "OVF",
+  description: "Reactive producer (out N). Each tick, emits an orb worth the shield you raised but never had to use.",
+  cost: 3,
+  owner: "player",
+  cells: [
+    { dx: 0, dy: 0, kind: "reactive_producer", ports: ports({ N: "output" }), reactiveProducer: { trigger: "shield_wasted" } },
+  ],
+};
+
+const skimPipe: PieceDefinition = {
+  id: "skim_pipe",
+  name: "Skim Pipe",
+  shortLabel: "SKM",
+  description: "Tap (in S). Peels a 1-orb off every orb v ≥ 2 out East and sends v − 1 on North. A 1-orb passes North whole.",
+  cost: 2,
+  owner: "player",
+  cells: [
+    {
+      dx: 0,
+      dy: 0,
+      kind: "skimmer",
+      ports: ports({ S: "input", N: "output", E: "output" }),
+      skimmer: { primaryDir: "N", skimDir: "E", skimAmount: 1 },
+    },
+  ],
+};
+
+const portalIn: PieceDefinition = {
+  id: "portal_in",
+  name: "Portal In",
+  shortLabel: "P-IN",
+  description: "Wormhole entrance (in S). Warps every orb straight into your Portal Out, anywhere on the board. No exit: the orb is lost.",
+  cost: 1,
+  owner: "player",
+  cells: [{ dx: 0, dy: 0, kind: "portal_in", ports: ports({ S: "input" }), portal: { channel: 0 } }],
+};
+
+const portalOut: PieceDefinition = {
+  id: "portal_out",
+  name: "Portal Out",
+  shortLabel: "P-OUT",
+  description: "Wormhole exit (out N). Warped orbs appear here and leave North on the next tick. Two warps at once clash.",
+  cost: 1,
+  owner: "player",
+  cells: [{ dx: 0, dy: 0, kind: "portal_out", ports: ports({ N: "output" }), portal: { channel: 0 } }],
+};
+
+const rotaryCore: PieceDefinition = {
+  id: "rotary_core",
+  name: "Rotary Core",
+  shortLabel: "ROT",
+  description: "Producer + switch. Emits a 2-orb every 2 ticks, alternating its output: North, East, North, East…",
+  cost: 3,
+  owner: "player",
+  cells: [
+    {
+      dx: 0,
+      dy: 0,
+      kind: "rotary_producer",
+      ports: ports({ N: "output", E: "output" }),
+      producer: { cadence: 2, value: 2, initialCountdown: 2 },
+      alternator: { outputs: ["N", "E"] },
+    },
+  ],
+};
+
+const momentumRail: PieceDefinition = {
+  id: "momentum_straight",
+  name: "Momentum Rail",
+  shortLabel: "MOM",
+  description: "Accelerating conduit (S → N). Chained rails add +1, then +2, then +3… (2 → 3 → 5 → 8). Any other tile resets the streak.",
+  cost: 1,
+  owner: "player",
+  cells: [{ dx: 0, dy: 0, kind: "momentum", ports: ports({ S: "input", N: "output" }) }],
+};
+
+const momentumBend: PieceDefinition = {
+  id: "momentum_elbow",
+  name: "Momentum Bend",
+  shortLabel: "MBN",
+  description: "Accelerating elbow (S → E). Keeps a momentum streak going around corners: +1, +2, +3…",
+  cost: 1,
+  owner: "player",
+  cells: [{ dx: 0, dy: 0, kind: "momentum", ports: ports({ S: "input", E: "output" }) }],
+};
+
+// ---------------------------------------------------------------------------
 // Rival kit (authored flowing SOUTH)
 // ---------------------------------------------------------------------------
 
@@ -532,6 +696,36 @@ export const PLAYER_PIECES: readonly PieceDefinition[] = [
   splitGuard,
   coreElbow,
   capElbow,
+  armorBlock,
+  combiner,
+  dynamo,
+  syncGate,
+  resonator,
+  retaliationCore,
+  overflowCore,
+  skimPipe,
+  portalIn,
+  portalOut,
+  rotaryCore,
+  momentumRail,
+  momentumBend,
+];
+
+/** Wave-1 automation primitives (Rube Goldberg kit), showcased in the Workbench sandbox. */
+export const AUTOMATION_PIECE_IDS: readonly string[] = [
+  "armor_block",
+  "combiner",
+  "mana_sink",
+  "sync_gate",
+  "resonator",
+  "retaliation_core",
+  "overflow_core",
+  "skim_pipe",
+  "portal_in",
+  "portal_out",
+  "rotary_core",
+  "momentum_straight",
+  "momentum_elbow",
 ];
 
 export const ENEMY_PIECES: readonly PieceDefinition[] = [

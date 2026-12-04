@@ -53,13 +53,21 @@ function withoutKey<T>(record: Record<string, T>, key: string): Record<string, T
   return rest;
 }
 
-/** Applies `cost` (negative = refund) to the player's mana, clamped at `maxMana`. */
+/**
+ * Mana ceiling for the current action phase: `maxMana`, or the turn-start mana when Dynamo bonus
+ * mana pushed it above the cap (so refunds and free edits never shave the bonus off).
+ */
+function manaCeiling(state: CombatState): number {
+  return Math.max(state.player.maxMana, state.turnStartSnapshot?.player.mana ?? 0);
+}
+
+/** Applies `cost` (negative = refund) to the player's mana, clamped at the turn's mana ceiling. */
 function withPlayerPieces(state: CombatState, pieces: PlacedPiece[], cost: number) {
   return {
     ...state,
     player: {
       ...state.player,
-      mana: Math.min(state.player.maxMana, state.player.mana - cost),
+      mana: Math.min(manaCeiling(state), state.player.mana - cost),
       board: { ...state.player.board, pieces },
     },
   };

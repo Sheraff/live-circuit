@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { soundEngine } from "./audio/soundEngine";
 import type { AudioEventLike } from "./audio/soundEngine";
-import { ENCOUNTERS, PIECE_DEFS } from "./content";
+import { CAMPAIGN_ENCOUNTERS, ENCOUNTERS, PIECE_DEFS } from "./content";
 import {
   addRotation,
   canMovePiece,
@@ -91,12 +91,17 @@ const FLOW_EVENT_TYPES: ReadonlySet<TickEvent["type"]> = new Set([
   "orb_clash",
   "orb_blocked",
   "alt_flip",
+  "skim",
+  "sync_release",
 ]);
 const MACHINE_EVENT_TYPES: ReadonlySet<TickEvent["type"]> = new Set([
   "transform",
   "accumulate_charge",
   "accumulate_release",
   "produce",
+  "mana_gain",
+  "portal_warp",
+  "combine",
 ]);
 
 /** Side whose offense fires `ev` (`damage` / `slow_hit` / `slow_miss`), else `null`. */
@@ -276,6 +281,16 @@ function toAudioEvents(events: readonly TickEvent[]): AudioEventLike[] {
         return { type: "split", value: ev.inputValue, side: ev.side };
       case "alt_flip":
         return { type: "alt_flip", side: ev.side };
+      case "mana_gain":
+        return { type: "mana_gain", amount: ev.amount, value: ev.orbValue, side: ev.side };
+      case "portal_warp":
+        return { type: "portal_warp", value: ev.value, side: ev.side };
+      case "skim":
+        return { type: "skim", value: ev.inputValue, side: ev.side };
+      case "combine":
+        return { type: "combine", outputValue: ev.outputValue, value: ev.outputValue, side: ev.side };
+      case "sync_release":
+        return { type: "sync_release", side: ev.side };
       default:
         return ev;
     }
@@ -831,7 +846,16 @@ export function App() {
   const lapRunning = () => victoryLap() && !lapPaused();
   /** Ticks it took to decide the combat (stable through the victory lap). */
   const decidedTicks = () => lastTickRecord()?.turn ?? Math.max(0, combatState().turn - 1);
-  const isLastEncounter = () => encounterIndex() >= ENCOUNTERS.length - 1;
+  /**
+   * Next campaign rival after the current encounter, or `null` from the last campaign boss or a
+   * sandbox (the Workbench is never a "Next Rival").
+   */
+  const nextRivalIndex = (): number | null => {
+    if (encounter().isSandbox) return null;
+    const next = ENCOUNTERS[encounterIndex() + 1];
+    if (!next || next.isSandbox || !CAMPAIGN_ENCOUNTERS.includes(next)) return null;
+    return encounterIndex() + 1;
+  };
   const canReplay = () => lastTickRecord() !== null && !isAnimating();
 
   // -------------------------------------------------------------------------
@@ -1767,7 +1791,10 @@ export function App() {
             {(enc, i) => (
               <button
                 type="button"
-                class={["encounter-tab", { "encounter-tab--active": encounterIndex() === i() }]}
+                class={[
+                  "encounter-tab",
+                  { "encounter-tab--active": encounterIndex() === i(), "encounter-tab--sandbox": enc().isSandbox === true },
+                ]}
                 title={enc().subtitle}
                 aria-current={encounterIndex() === i() ? "page" : undefined}
                 onClick={() => loadEncounter(i())}
@@ -2108,14 +2135,16 @@ export function App() {
                 <button type="button" class="outcome-dock-btn" onClick={() => loadEncounter(encounterIndex())}>
                   ↺ Restart
                 </button>
-                <Show when={!isLastEncounter()}>
-                  <button
-                    type="button"
-                    class={["outcome-dock-btn", "outcome-dock-btn--primary"]}
-                    onClick={() => loadEncounter(encounterIndex() + 1)}
-                  >
-                    Next Rival →
-                  </button>
+                <Show when={nextRivalIndex()}>
+                  {(next) => (
+                    <button
+                      type="button"
+                      class={["outcome-dock-btn", "outcome-dock-btn--primary"]}
+                      onClick={() => loadEncounter(next())}
+                    >
+                      Next Rival →
+                    </button>
+                  )}
                 </Show>
               </div>
             </div>

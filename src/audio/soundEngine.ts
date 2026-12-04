@@ -25,6 +25,8 @@ export interface AudioEventLike {
   type: string;
   value?: number;
   toValue?: number;
+  /** Combiner fused value (`combine`). */
+  outputValue?: number;
   amount?: number;
   hpLoss?: number;
   damage?: number;
@@ -72,6 +74,16 @@ export interface TickBatchSummary {
   blocked?: number;
   /** Scripted rival board changes (played once, on the `shift` beat). */
   shifts?: number;
+  /** Dynamo mana banks (machine beat). */
+  manaGains?: number;
+  /** Wormhole warps (machine beat). */
+  portalWarps?: number;
+  /** Skim-pipe taps (flow beat). */
+  skims?: number;
+  /** Combiner fused output values (machine beat). */
+  combines?: readonly number[];
+  /** Sync-gate latch releases (flow beat). */
+  syncReleases?: number;
 }
 
 export interface TickBatchOptions {
@@ -258,6 +270,8 @@ export const BASE_TICK_SEC = 0.4;
 const INTRA = {
   // Flow beat: routing happens as orbs leave their cells.
   split: 0.012,
+  syncRelease: 0.004,
+  skim: 0.016,
   altFlip: 0.022,
   clash: 0.03,
   spill: 0.036,
@@ -271,6 +285,9 @@ const INTRA = {
   release: 0.014,
   produce: 0.02,
   overheat: 0.024,
+  combine: 0.008,
+  portalWarp: 0.01,
+  manaGain: 0.03,
   // After the last beat.
   outcome: 0.02,
 } as const;
@@ -477,6 +494,11 @@ interface SideBatch {
   blocked: number;
   altFlips: number;
   splits: number[];
+  manaGains: number;
+  portalWarps: number;
+  skims: number;
+  combines: number[];
+  syncReleases: number;
 }
 
 function emptySideBatch(): SideBatch {
@@ -494,6 +516,11 @@ function emptySideBatch(): SideBatch {
     blocked: 0,
     altFlips: 0,
     splits: [],
+    manaGains: 0,
+    portalWarps: 0,
+    skims: 0,
+    combines: [],
+    syncReleases: 0,
   };
 }
 
@@ -2334,6 +2361,291 @@ export class SoundEngine {
   }
 
   /**
+   * Dynamo banks bonus mana: a bright ascending electric battery-charge arpeggio — warm FM bell
+   * notes climbing A5 → C#6 → E6 over a soft rising charge hum and a tiny contact spark.
+   */
+  playManaGain(offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+
+    const notes = [880.0, 1108.73, 1318.51]; // A5 → C#6 → E6
+    notes.forEach((freq, idx) => {
+      this.bell(ctx, {
+        freq,
+        startTime: t + idx * 0.028,
+        duration: 0.22 + idx * 0.06,
+        gain: 0.055 + idx * 0.008,
+        ratio: 1,
+        index: 1.2 + idx * 0.25,
+        indexDecay: 0.04,
+        harmonic: 0.25,
+        lowpass: 6500,
+        wet: WET.bell,
+        pan: -0.2 + idx * 0.2,
+      });
+    });
+    // Rising charge hum under the arpeggio
+    this.tone(ctx, {
+      type: "triangle",
+      freq: 220,
+      endFreq: 440,
+      pitchTime: 0.08,
+      startTime: t,
+      duration: 0.1,
+      attack: 0.006,
+      gain: 0.03,
+      filterType: "lowpass",
+      filterFreq: 1800,
+      wet: WET.body,
+    });
+    // Contact spark
+    this.noise(ctx, {
+      startTime: t,
+      duration: 0.005,
+      attack: 0.0004,
+      gain: 0.035,
+      filterType: "highpass",
+      filterFreq: 5200,
+      wet: WET.click,
+    });
+  }
+
+  /**
+   * Portal warp: a sleek harmonic phase-shift whoosh — a short resonant bandpass noise sweep
+   * (low → high) panned across the field, landing on a shimmering high-fifth glass bell.
+   */
+  playPortalWarp(offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+
+    // Resonant phase-shift sweep (created first, exactly on the offset)
+    this.noise(ctx, {
+      startTime: t,
+      duration: 0.09,
+      attack: 0.01,
+      gain: 0.05,
+      filterType: "bandpass",
+      filterFreq: 900,
+      filterEndFreq: 4800,
+      q: 6,
+      wet: WET.glass,
+      pan: -0.3,
+    });
+    // Phasing sine glide underneath
+    this.tone(ctx, {
+      type: "sine",
+      freq: 660,
+      endFreq: 1320,
+      pitchTime: 0.07,
+      pitchCurve: "exp",
+      startTime: t,
+      duration: 0.08,
+      attack: 0.008,
+      gain: 0.022,
+      detune: 9,
+      wet: WET.glass,
+      pan: 0.3,
+    });
+    // Shimmering high fifth as the orb re-materializes
+    this.bell(ctx, {
+      freq: 1975.53, // B6 (a fifth over E6)
+      startTime: t + 0.07,
+      duration: 0.22,
+      gain: 0.035,
+      ratio: 3.5,
+      index: 0.8,
+      indexDecay: 0.03,
+      harmonic: 0.15,
+      lowpass: 8000,
+      wet: WET.bloom,
+      pan: 0.3,
+    });
+  }
+
+  /**
+   * Skim pipe: a crisp light side-tap tick (the peeled 1-orb, panned off to the side) layered
+   * over a soft main pulse (the remainder carrying on).
+   */
+  playSkim(offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+    const pitch = this.vary();
+
+    // Soft main pulse (created first)
+    this.tone(ctx, {
+      type: "sine",
+      freq: 392 * pitch,
+      endFreq: 330 * pitch,
+      pitchTime: 0.03,
+      startTime: t,
+      duration: 0.05,
+      attack: 0.002,
+      gain: 0.05,
+      filterType: "lowpass",
+      filterFreq: 2200,
+      wet: WET.body,
+      pan: -0.08,
+    });
+    // Light side-tap tick, a hair later and off to the side
+    this.tone(ctx, {
+      type: "triangle",
+      freq: 2400 * pitch,
+      endFreq: 1900 * pitch,
+      pitchTime: 0.008,
+      startTime: t + 0.01,
+      duration: 0.014,
+      attack: 0.0004,
+      gain: 0.035,
+      filterType: "highpass",
+      filterFreq: 1400,
+      wet: WET.click,
+      pan: 0.4,
+    });
+    this.noise(ctx, {
+      startTime: t + 0.01,
+      duration: 0.004,
+      attack: 0.0003,
+      gain: 0.04,
+      filterType: "highpass",
+      filterFreq: 6000,
+      wet: WET.click,
+      pan: 0.4,
+    });
+  }
+
+  /**
+   * Combiner fusion: two Rhodes notes a tritone-ish apart converge (glide) onto a warm harmonic
+   * fifth. The root climbs gently with `outputValue` (log scale, capped) so bigger fusions ring
+   * slightly higher and fuller.
+   */
+  playCombine(outputValue: number, offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+
+    const safeVal = Number.isFinite(outputValue) ? Math.max(1, outputValue) : 1;
+    const energy = clamp(Math.log2(safeVal) / 5, 0, 1); // 1 → 0, 32+ → 1
+    const root = 392.0 * Math.pow(2, (energy * 7) / 12); // G4 → up to D5
+    const fifth = root * 1.5;
+
+    // Two converging input voices (left & right) gliding into the fifth
+    this.tone(ctx, {
+      type: "triangle",
+      freq: root * 0.94,
+      endFreq: root,
+      pitchTime: 0.05,
+      pitchCurve: "linear",
+      startTime: t,
+      duration: 0.09,
+      attack: 0.004,
+      gain: 0.04,
+      filterType: "lowpass",
+      filterFreq: 2600,
+      wet: WET.body,
+      pan: -0.35,
+    });
+    this.tone(ctx, {
+      type: "triangle",
+      freq: fifth * 1.06,
+      endFreq: fifth,
+      pitchTime: 0.05,
+      pitchCurve: "linear",
+      startTime: t,
+      duration: 0.09,
+      attack: 0.004,
+      gain: 0.035,
+      filterType: "lowpass",
+      filterFreq: 3200,
+      wet: WET.body,
+      pan: 0.35,
+    });
+    // Fused warm chord: root + fifth bells, centered
+    this.bell(ctx, {
+      freq: root,
+      startTime: t + 0.05,
+      duration: 0.34 + energy * 0.14,
+      gain: 0.08 + energy * 0.02,
+      ratio: 1,
+      index: 1.2 + energy * 0.9,
+      indexDecay: 0.06,
+      harmonic: 0.3,
+      lowpass: 4800,
+      wet: WET.bell,
+    });
+    this.bell(ctx, {
+      freq: fifth,
+      startTime: t + 0.056,
+      duration: 0.3 + energy * 0.12,
+      gain: 0.05 + energy * 0.015,
+      ratio: 1,
+      index: 1,
+      indexDecay: 0.05,
+      harmonic: 0.2,
+      lowpass: 5600,
+      wet: WET.bell,
+    });
+  }
+
+  /**
+   * Sync gate release: a crisp double mechanical latch-unclamp snap — two high-passed clicks
+   * ~22 ms apart over short metal tongues, with a soft low release thunk.
+   */
+  playSyncRelease(offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+    const pitch = this.vary();
+    const spread = 0.2 + Math.abs(this.nudge(0.06));
+
+    [0, 0.022].forEach((dt, idx) => {
+      const pan = (idx === 0 ? -1 : 1) * spread;
+      this.tone(ctx, {
+        type: "square",
+        freq: (1650 - idx * 220) * pitch,
+        endFreq: (1050 - idx * 140) * pitch,
+        pitchTime: 0.01,
+        startTime: t + dt,
+        duration: 0.018,
+        attack: 0.0005,
+        gain: 0.04,
+        filterType: "bandpass",
+        filterFreq: 2000,
+        q: 3,
+        wet: WET.click,
+        pan,
+      });
+      this.noise(ctx, {
+        startTime: t + dt,
+        duration: 0.005,
+        attack: 0.0004,
+        gain: 0.09,
+        filterType: "highpass",
+        filterFreq: 4600,
+        q: 1,
+        wet: WET.click,
+        pan,
+      });
+    });
+    // Release thunk as both clamps open
+    this.tone(ctx, {
+      type: "triangle",
+      freq: 260 * pitch,
+      endFreq: 140 * pitch,
+      pitchTime: 0.02,
+      startTime: t + 0.026,
+      duration: 0.04,
+      attack: 0.001,
+      gain: 0.08,
+      filterType: "lowpass",
+      filterFreq: 1400,
+      wet: WET.click,
+    });
+  }
+
+  /**
    * Rival rewires its board: a crisp servo whir (detuned saw glide through a sweeping
    * bandpass) that lands on a solid metallic latch clunk with a dry ratchet tick and a
    * short ringing plate partial. Lower and heavier than the player's own rotate/place clicks,
@@ -2633,6 +2945,39 @@ export class SoundEngine {
         this.playAltFlip(offsetSec);
         return true;
 
+      case "mana_gain":
+      case "mana_bank":
+      case "dynamo":
+        this.playManaGain(offsetSec);
+        return true;
+
+      case "portal_warp":
+      case "warp":
+      case "teleport":
+        this.playPortalWarp(offsetSec);
+        return true;
+
+      case "skim":
+      case "skimmer":
+      case "orb_skim":
+        this.playSkim(offsetSec);
+        return true;
+
+      case "combine":
+      case "combiner":
+      case "fuse":
+      case "merge": {
+        const val = event.outputValue ?? event.value ?? event.toValue ?? event.amount ?? 2;
+        this.playCombine(val, offsetSec);
+        return true;
+      }
+
+      case "sync_release":
+      case "sync_gate":
+      case "latch_release":
+        this.playSyncRelease(offsetSec);
+        return true;
+
       case "accumulate_charge":
       case "capacitor_charge":
       case "accumulator_charge":
@@ -2762,12 +3107,14 @@ export class SoundEngine {
    *
    * Fractions are of the whole tick: `durationMs / 1000` seconds when given, otherwise
    * `BASE_TICK_SEC × timeScale`. Cue families per beat:
-   *   - Flow:     rim pulse, splitter chimes, alternator latches, clashes, spills, frozen-sink blocks
+   *   - Flow:     rim pulse, sync-gate latches, skim taps, splitter chimes, alternator latches,
+   *               clashes, spills, frozen-sink blocks
    *   - Shields:  shield chords from BOTH sides (always before any impact)
    *   - Offense:  damage impacts & cryo shots (player offense = hits on the rival and player-side
    *               cryo; rival offense = hits on the player and rival-side cryo). `Stag` adds a
    *               second soft pulse ("tock") on the rival offense beat.
-   *   - Machines: transforms, capacitor charges / releases, producers
+   *   - Machines: transforms, capacitor charges / releases, producers, combiner fusions, portal
+   *               warps, Dynamo mana gains
    *   - Shift:    scripted rival board change
    *   - Outcome:  victory / defeat (if the batch carries an outcome event), after the last beat
    *
@@ -2819,6 +3166,11 @@ export class SoundEngine {
       blocked: summary.blocked ?? 0,
       altFlips: summary.altFlips ?? 0,
       splits: [...(summary.splits ?? [])],
+      manaGains: summary.manaGains ?? 0,
+      portalWarps: summary.portalWarps ?? 0,
+      skims: summary.skims ?? 0,
+      combines: [...(summary.combines ?? [])],
+      syncReleases: summary.syncReleases ?? 0,
     };
     /** Rival-offense impacts (hits on the player, rival-side cryo). */
     const rivalOffense = emptySideBatch();
@@ -2877,6 +3229,37 @@ export class SoundEngine {
           case "switch_flip":
           case "diverter":
             b.altFlips += 1;
+            break;
+
+          case "mana_gain":
+          case "mana_bank":
+          case "dynamo":
+            b.manaGains += 1;
+            break;
+
+          case "portal_warp":
+          case "warp":
+          case "teleport":
+            b.portalWarps += 1;
+            break;
+
+          case "skim":
+          case "skimmer":
+          case "orb_skim":
+            b.skims += 1;
+            break;
+
+          case "combine":
+          case "combiner":
+          case "fuse":
+          case "merge":
+            b.combines.push(ev.outputValue ?? ev.value ?? ev.toValue ?? ev.amount ?? 2);
+            break;
+
+          case "sync_release":
+          case "sync_gate":
+          case "latch_release":
+            b.syncReleases += 1;
             break;
 
           case "accumulate_charge":
@@ -3031,8 +3414,13 @@ export class SoundEngine {
     }
   }
 
-  /** Flow beat: splitter chimes, alternator latches, clashes, spills, frozen-sink blocks. */
+  /** Flow beat: sync latches, splitter chimes, skim taps, alternator latches, clashes, spills, frozen-sink blocks. */
   private scheduleFlowBeat(b: SideBatch, at: (intraSec: number) => number): void {
+    if (b.syncReleases > 0) this.playSyncRelease(at(INTRA.syncRelease));
+
+    const skimCount = Math.min(2, Math.max(0, b.skims));
+    for (let i = 0; i < skimCount; i++) this.playSkim(at(INTRA.skim + i * 0.02));
+
     const splitCount = Math.min(2, b.splits.length);
     for (let i = 0; i < splitCount; i++) this.playSplit(at(INTRA.split + i * 0.03));
 
@@ -3094,7 +3482,7 @@ export class SoundEngine {
     }
   }
 
-  /** Machines beat: transforms (ascending ladder), capacitor charges / releases, producers. */
+  /** Machines beat: transforms (ascending ladder), capacitor charges / releases, producers, fusions, warps, mana. */
   private scheduleMachineBeat(b: SideBatch, at: (intraSec: number) => number): void {
     if (b.transformedValues.length > 0) {
       const sorted = [...b.transformedValues].sort((x, y) => x - y);
@@ -3117,6 +3505,17 @@ export class SoundEngine {
     for (let i = 0; i < produceCount; i++) this.playProduce(at(INTRA.produce + i * 0.022));
 
     if (b.overheats > 0) this.playOverheat(at(INTRA.overheat));
+
+    if (b.combines.length > 0) {
+      const topCombine = Math.max(...b.combines.map((v) => finiteOr(v, 2)));
+      this.playCombine(topCombine, at(INTRA.combine));
+    }
+
+    const warpCount = Math.min(2, Math.max(0, b.portalWarps));
+    for (let i = 0; i < warpCount; i++) this.playPortalWarp(at(INTRA.portalWarp + i * 0.03));
+
+    // One charge arpeggio however many Dynamos banked mana this tick.
+    if (b.manaGains > 0) this.playManaGain(at(INTRA.manaGain));
   }
 }
 

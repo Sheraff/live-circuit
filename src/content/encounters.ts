@@ -331,7 +331,85 @@ export const FOUNDRY: EncounterDefinition = {
   ],
 };
 
-export const ENCOUNTERS: readonly EncounterDefinition[] = [METRONOME, BRIDGE, CRUCIBLE, FOUNDRY];
+/**
+ * 5. THE WORKBENCH (7×6, wide open) — sandbox playground for the automation kit.
+ * No obstacles, deep HP pools and 10 mana: build giant spirals, resonators, wormholes and momentum
+ * runs without pressure. The player starts with a single primed Pulse Core at (3,5).
+ *
+ * Sparring rival: two short, readable wings so every reactive piece has something to react to.
+ * Left wing (x=1): Pulse Core → Rail Cannon — 2 dmg on every even tick (feeds Retaliation Cores and
+ * tests your shields). Right wing (x=5): Pulse Core → Aegis Clamp — 2 rival shield on every even
+ * tick, so you can practise landing hits on the off-beat.
+ */
+export const WORKBENCH: EncounterDefinition = {
+  id: "workbench",
+  name: "Workbench",
+  subtitle: "Sandbox: build anything",
+  difficulty: 0,
+  isSandbox: true,
+  description:
+    "An open 7×6 playground with the full automation kit: momentum rails, combiners, sync gates, resonators, reactive cores, skim pipes, wormholes and more. A sparring rival pings 2 damage and raises 2 shield on every even tick — perfect for testing contraptions.",
+  boardWidth: 7,
+  boardHeight: 6,
+  playerMaxHp: 120,
+  enemyMaxHp: 200,
+  playerMaxMana: 10,
+  playerStarterPieces: [
+    { instanceId: "starter-core", defId: "pulse_core", x: 3, y: 5, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 2 }] },
+  ],
+  playerTrayDefIds: [
+    "momentum_straight",
+    "momentum_straight",
+    "momentum_straight",
+    "momentum_elbow",
+    "momentum_elbow",
+    "momentum_elbow",
+    "combiner",
+    "combiner",
+    "skim_pipe",
+    "mana_sink",
+    "sync_gate",
+    "resonator",
+    "retaliation_core",
+    "overflow_core",
+    "portal_in",
+    "portal_out",
+    "rotary_core",
+    "armor_block",
+    "overclock_arm",
+    "split_guard",
+    "t_regulator",
+    "boost_cannon",
+    "boost_elbow",
+    "crossover_bridge",
+    "elbow_pipe",
+    "elbow_pipe",
+    "elbow_pipe",
+    "straight_pipe",
+    "straight_pipe",
+    "rail_cannon",
+    "rail_cannon",
+    "aegis_clamp",
+    "aegis_clamp",
+    "cryo_rail",
+    "capacitor",
+    "pulse_core",
+  ],
+  enemyInitialPieces: [
+    // Left wing: Pulse Core → Rail Cannon (2 dmg on even ticks).
+    { instanceId: "w-left-emitter", defId: "enemy_emitter", x: 1, y: 4, rotation: 0 },
+    { instanceId: "w-left-cannon", defId: "enemy_cannon", x: 1, y: 5, rotation: 0 },
+    // Right wing: Pulse Core → Aegis Clamp (2 rival shield on even ticks).
+    { instanceId: "w-right-emitter", defId: "enemy_emitter", x: 5, y: 4, rotation: 0 },
+    { instanceId: "w-right-clamp", defId: "enemy_barrier", x: 5, y: 5, rotation: 0 },
+  ],
+  scriptedEvents: [],
+};
+
+export const ENCOUNTERS: readonly EncounterDefinition[] = [METRONOME, BRIDGE, CRUCIBLE, FOUNDRY, WORKBENCH];
+
+/** The difficulty-ramped campaign (every non-sandbox encounter, in order). */
+export const CAMPAIGN_ENCOUNTERS: readonly EncounterDefinition[] = ENCOUNTERS.filter((e) => !e.isSandbox);
 
 export const ENCOUNTERS_BY_ID: Readonly<Record<string, EncounterDefinition>> = Object.fromEntries(
   ENCOUNTERS.map((e) => [e.id, e]),

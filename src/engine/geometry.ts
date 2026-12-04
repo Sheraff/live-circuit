@@ -5,6 +5,10 @@ import type {
   CrossoverLaneId,
   DirectionPair,
   BoardState,
+  ManaSinkConfig,
+  PortalConfig,
+  ReactiveProducerConfig,
+  SkimmerConfig,
   CellRuntimeState,
   Direction,
   MultiplierConfig,
@@ -31,7 +35,7 @@ export const DIR_DELTA: Readonly<Record<Direction, { dx: number; dy: number }>> 
 
 export const OPPOSITE: Readonly<Record<Direction, Direction>> = { N: "S", E: "W", S: "N", W: "E" };
 
-export const SINK_KINDS: readonly SinkKind[] = ["damage_sink", "shield_sink", "slow_sink"];
+export const SINK_KINDS: readonly SinkKind[] = ["damage_sink", "shield_sink", "slow_sink", "mana_sink"];
 
 /** The overheat fields are deprecated and ignored by the engine: multipliers scale without limit. */
 export const DEFAULT_MULTIPLIER: Readonly<MultiplierConfig> = {
@@ -41,6 +45,12 @@ export const DEFAULT_MULTIPLIER: Readonly<MultiplierConfig> = {
 };
 
 export const DEFAULT_ADDER: Readonly<AdderConfig> = { delta: 2 };
+
+export const DEFAULT_MANA_SINK: Readonly<ManaSinkConfig> = { manaGain: 1 };
+
+export const DEFAULT_SKIMMER: Readonly<Required<SkimmerConfig>> = { primaryDir: "N", skimDir: "E", skimAmount: 1 };
+
+export const DEFAULT_PORTAL: Readonly<PortalConfig> = { channel: 0 };
 
 export const DEFAULT_CROSSOVER: Readonly<CrossoverConfig> = {
   laneA: { in: "S", out: "N" },
@@ -62,7 +72,7 @@ export function opposingSide(side: Side): Side {
 }
 
 export function isSinkKind(kind: TileKind): kind is SinkKind {
-  return kind === "damage_sink" || kind === "shield_sink" || kind === "slow_sink";
+  return kind === "damage_sink" || kind === "shield_sink" || kind === "slow_sink" || kind === "mana_sink";
 }
 
 export function normalizeRotation(value: number): Rotation {
@@ -183,6 +193,41 @@ export function getAdderConfig(cell: PieceCellDef): AdderConfig {
   return { ...DEFAULT_ADDER, ...cell.adder };
 }
 
+export function getManaSinkConfig(cell: PieceCellDef): ManaSinkConfig {
+  return { ...DEFAULT_MANA_SINK, ...cell.manaSink };
+}
+
+export function getSkimmerConfig(cell: PieceCellDef): Required<SkimmerConfig> {
+  return { ...DEFAULT_SKIMMER, ...cell.skimmer };
+}
+
+export function getPortalChannel(cell: PieceCellDef): number {
+  return (cell.portal ?? DEFAULT_PORTAL).channel;
+}
+
+export function getReactiveProducerConfig(cell: PieceCellDef): ReactiveProducerConfig {
+  return cell.reactiveProducer ?? { trigger: "damage_taken" };
+}
+
+/** Piece-cell indices a resonator sums: its configured wings, or every other cell of the piece. */
+export function getResonatorWings(def: PieceDefinition, cellIndex: number): number[] {
+  const cfg = def.cells[cellIndex]?.resonator;
+  if (cfg) return cfg.wingCellIndices.filter((i) => i !== cellIndex && i >= 0 && i < def.cells.length);
+  return def.cells.map((_, i) => i).filter((i) => i !== cellIndex);
+}
+
+/** Skim arithmetic: `v > skim` → `[v - skim, skim]`; otherwise `[v, 0]` (the orb passes whole). */
+export function skimValue(value: number, skimAmount: number): [number, number] {
+  if (skimAmount <= 0 || value <= skimAmount) return [value, 0];
+  return [value - skimAmount, skimAmount];
+}
+
+/** Momentum arithmetic: the streak grows by one per consecutive rail and adds itself to the orb. */
+export function momentumStep(value: number, streak: number): { value: number; streak: number } {
+  const next = streak + 1;
+  return { value: value + next, streak: next };
+}
+
 /** Local-frame output ports of a cell, in `N, E, S, W` order. */
 function localOutputs(cell: PieceCellDef): Direction[] {
   return DIRECTIONS.filter((d) => cell.ports[d] === "output");
@@ -234,7 +279,7 @@ export function slowFreezeDuration(cell: PieceCellDef, value: number): number {
 /** Fresh runtime state for one cell of a piece entering the board. */
 export function createCellState(cell: PieceCellDef): CellRuntimeState {
   let countdown = 0;
-  if (cell.kind === "producer" && cell.producer) {
+  if ((cell.kind === "producer" || cell.kind === "rotary_producer") && cell.producer) {
     countdown = cell.producer.initialCountdown ?? 1;
   } else if (cell.kind === "accumulator") {
     const cfg = getAccumulatorConfig(cell);
@@ -262,6 +307,7 @@ export function rotateCellDef(cell: PieceCellDef, rotation: Rotation): PieceCell
   const turn = (d: Direction) => rotateDir(d, rotation);
   const out: PieceCellDef = { ...cell, dx: off.dx, dy: off.dy, ports: rotatePorts(cell.ports, rotation) };
   if (cell.alternator) out.alternator = { outputs: [turn(cell.alternator.outputs[0]), turn(cell.alternator.outputs[1])] };
+  if (cell.skimmer) out.skimmer = { ...cell.skimmer, primaryDir: turn(cell.skimmer.primaryDir), skimDir: turn(cell.skimmer.skimDir) };
   if (cell.splitter) out.splitter = { outputs: [turn(cell.splitter.outputs[0]), turn(cell.splitter.outputs[1])] };
   if (cell.crossover) {
     const { laneA, laneB } = cell.crossover;

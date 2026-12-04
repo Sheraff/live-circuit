@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { BRIDGE, CRUCIBLE, FOUNDRY, METRONOME } from "../content/encounters";
+import { BRIDGE, CRUCIBLE, FOUNDRY, METRONOME, WORKBENCH } from "../content/encounters";
+import { AUTOMATION_PIECE_IDS } from "../content/pieces";
 import { PIECE_DEFS } from "../content/pieces";
 import {
   MOVE_COST,
@@ -566,6 +567,93 @@ describe("automation primitive state across actions", () => {
     expect(piece(rotated, id).cellStates[0]).toMatchObject({ orb: { value: 2 }, secondaryOrb: { value: 3 } });
     const moved = ok(movePiece(s, DEFS, id, 0, 1));
     expect(piece(moved, id).cellStates[0]).toMatchObject({ orb: null, secondaryOrb: null });
+  });
+});
+
+describe("Dynamo bonus mana", () => {
+  /** Metronome with a primed pipe feeding a Dynamo: after one tick the player has 3 + 1 = 4 mana. */
+  const charged = (): CombatState => {
+    const s = fresh({
+      playerStarterPieces: [
+        { instanceId: "feed", defId: "straight_pipe", x: 0, y: 3, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 2 }] },
+        { instanceId: "dyn", defId: "mana_sink", x: 0, y: 2, rotation: 0 },
+      ],
+      playerTrayDefIds: ["elbow_pipe", "elbow_pipe"],
+    });
+    const r = stepTick(s, DEFS);
+    expect(r.delta.playerManaGained).toBe(1);
+    return r.nextState;
+  };
+
+  it("lets the player spend above the cap, and refunds never shave the bonus off", () => {
+    let s = charged();
+    expect(s.player).toMatchObject({ mana: 4, maxMana: 3, bonusManaNextTurn: 0 });
+    s = ok(placePiece(s, DEFS, trayId(s, "elbow_pipe"), 4, 4, 0));
+    expect(s.player.mana).toBe(3);
+    const placed = s.player.board.pieces.at(-1)!.instanceId;
+    s = ok(rotatePiece(s, DEFS, placed, 1)); // free follow-up edit
+    expect(s.player.mana).toBe(3);
+    s = ok(removePiece(s, DEFS, placed)); // full refund back above the cap
+    expect(s.player.mana).toBe(4);
+    s = ok(rotatePiece(s, DEFS, "dyn", 1));
+    expect(s.player.mana).toBe(3);
+    s = ok(rotatePiece(s, DEFS, "dyn", 3)); // back home: refund
+    expect(s.player.mana).toBe(4);
+  });
+
+  it("undo and reset restore the bonus mana; the next tick drops back to the cap", () => {
+    let s = charged();
+    s = ok(placePiece(s, DEFS, trayId(s, "elbow_pipe"), 4, 4, 0));
+    s = ok(placePiece(s, DEFS, trayId(s, "elbow_pipe"), 3, 4, 0));
+    expect(s.player.mana).toBe(2);
+    s = undoAction(s);
+    expect(s.player.mana).toBe(3);
+    s = resetTurn(s);
+    expect(s.player.mana).toBe(4);
+    expect(stepTick(s, DEFS).nextState.player.mana).toBe(3);
+  });
+});
+
+describe("Workbench automation pieces", () => {
+  it("every automation piece can be placed on the open 7×6 board", () => {
+    let s = createCombatState(WORKBENCH, DEFS);
+    expect(s.player.mana).toBe(10);
+    const spots: Record<string, [number, number]> = {
+      armor_block: [0, 0],
+      combiner: [2, 0],
+      mana_sink: [3, 0],
+      sync_gate: [4, 0], // (4,0)-(5,0)
+      resonator: [1, 1], // (0,1)-(2,1)
+      retaliation_core: [3, 1],
+      overflow_core: [4, 1],
+      skim_pipe: [5, 1],
+      portal_in: [6, 1],
+      portal_out: [0, 2],
+      rotary_core: [1, 2],
+      momentum_straight: [2, 2],
+      momentum_elbow: [3, 2],
+    };
+    expect(Object.keys(spots).sort()).toEqual([...AUTOMATION_PIECE_IDS].sort());
+    for (const [defId, [x, y]] of Object.entries(spots)) {
+      if (s.player.mana < DEFS[defId].cost) s = { ...s, player: { ...s.player, mana: 10 } };
+      s = ok(placePiece(s, DEFS, trayId(s, defId), x, y, 0));
+    }
+    expect(s.player.board.pieces).toHaveLength(1 + AUTOMATION_PIECE_IDS.length);
+    // The Resonator's west wing cannot hang off the board edge.
+    const edge = canPlacePiece(createCombatState(WORKBENCH, DEFS), DEFS, trayId(createCombatState(WORKBENCH, DEFS), "resonator"), 0, 1, 0);
+    expect(edge.ok).toBe(false);
+  });
+
+  it("moving a Sync Gate drops its latched orbs; rotating keeps them", () => {
+    let s = createCombatState(WORKBENCH, DEFS);
+    s = ok(placePiece(s, DEFS, trayId(s, "sync_gate"), 1, 3, 0));
+    const id = s.player.board.pieces.at(-1)!.instanceId;
+    s = { ...stepTick(s, DEFS).nextState };
+    s = patchCell(s, id, { orb: { id: 77, value: 3 } });
+    const rotated = ok(rotatePiece(s, DEFS, id, 1));
+    expect(piece(rotated, id).cellStates[0].orb).toMatchObject({ value: 3 });
+    const moved = ok(movePiece(s, DEFS, id, 1, 2));
+    expect(piece(moved, id).cellStates.every((c) => c.orb === null)).toBe(true);
   });
 });
 
