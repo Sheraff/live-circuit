@@ -118,7 +118,9 @@ function buildShiftBanner(anim: TickAnimationState | null | undefined, pieceDefs
   }
 
   const sp = clamp01(anim.phaseProgress);
-  const opacity = sp > 0.88 ? clamp01((1 - sp) / 0.12) : 1;
+  const fadeIn = clamp01(sp / 0.07);
+  const fadeOut = sp > 0.9 ? clamp01((1 - sp) / 0.1) : 1;
+  const opacity = fadeIn * fadeOut;
 
   return {
     icon,

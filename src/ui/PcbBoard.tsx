@@ -1428,8 +1428,8 @@ export function PcbBoard(
   const shiftSpotlightDim = () => {
     if (props.side !== "enemy" || activeShiftChanges().length === 0) return 1;
     const sp = shiftProgress();
-    const fadeIn = clamp01(sp / 0.1);
-    const fadeOut = sp > 0.86 ? clamp01((1 - sp) / 0.14) : 1;
+    const fadeIn = clamp01(sp / 0.08);
+    const fadeOut = sp > 0.9 ? clamp01((1 - sp) / 0.1) : 1;
     return lerp(1, 0.52, fadeIn * fadeOut);
   };
 
@@ -1520,11 +1520,11 @@ export function PcbBoard(
     const changes = activeShiftChanges();
     if (changes.length === 0) return [];
     const sp = shiftProgress();
-    const rewireIn = clamp01(sp / 0.1);
-    const rewireOut = sp > 0.86 ? clamp01((1 - sp) / 0.14) : 1;
+    const rewireIn = clamp01(sp / 0.08);
+    const rewireOut = sp > 0.9 ? clamp01((1 - sp) / 0.1) : 1;
     const rewireOp = rewireIn * rewireOut;
-    const pulse = 0.5 + 0.5 * Math.sin(sp * Math.PI * 4.5);
-    const reticleLockT = easeOutBack(clamp01(sp / 0.24), 1.35);
+    const pulse = 0.5 + 0.5 * Math.sin(sp * Math.PI * 5.5);
+    const reticleLockT = easeOutBack(clamp01(sp / 0.2), 1.35);
     const reticlePad = Math.max(3, lerp(18, 5.5, reticleLockT)) + pulse * 1.4;
     let labeled = false;
     const out: ShiftFxItem[] = [];
@@ -3489,7 +3489,7 @@ export function PcbBoard(
   const boardEdgeY = () => (props.side === "player" ? 0 : vb().height);
   const shieldBarrierY = () => (props.side === "player" ? BOARD_PAD - 5 : vb().height - BOARD_PAD + 5);
   const shiftSeamFactor = (k: string) =>
-    shiftTouchedCellKeys().has(k) ? clamp01((shiftProgress() - 0.78) / 0.14) : 1;
+    shiftTouchedCellKeys().has(k) ? clamp01((shiftProgress() - 0.82) / 0.12) : 1;
   const allowRotateBadge = () =>
     (props.showRotateAffordance ?? true) &&
     props.side === "player" &&
@@ -4003,7 +4003,7 @@ export function PcbBoard(
               const ch = entry().change;
               return shiftRole() === "rotate" && ch?.kind === "rotate" && Boolean(ch.fromFlipped) !== Boolean(ch.toFlipped);
             };
-            const shiftRotEased = () => shiftRotationEase(clamp01((shiftProgress() - 0.1) / 0.72));
+            const shiftRotEased = () => shiftRotationEase(clamp01((shiftProgress() - 0.32) / 0.54));
             const flipSwapped = () => shiftRotEased() >= 0.5;
             const grp = () => (isShiftFlip() && !flipSwapped() && entry().preFlipGrp ? entry().preFlipGrp! : entry().grp);
             const piecePoweredSet = () =>
@@ -4082,7 +4082,7 @@ export function PcbBoard(
               if (role === "remove") {
                 const cx = grp().centroid.x;
                 const cy = grp().centroid.y;
-                const t = easeInOutQuad(clamp01((sp - 0.08) / 0.36));
+                const t = easeInOutQuad(clamp01((sp - 0.3) / 0.26));
                 const dy = lerp(0, -10, t);
                 const s = lerp(1, 0.82, t);
                 return `translate(${cx.toFixed(1)}, ${(cy + dy).toFixed(2)}) scale(${s.toFixed(4)}) translate(${(-cx).toFixed(1)}, ${(-cy).toFixed(1)})`;
@@ -4090,7 +4090,7 @@ export function PcbBoard(
               if (role === "place") {
                 const cx = grp().centroid.x;
                 const cy = grp().centroid.y;
-                const t = easeOutCubic(clamp01((sp - 0.32) / 0.48));
+                const t = easeOutCubic(clamp01((sp - 0.48) / 0.36));
                 const dy = lerp(-14, 0, t);
                 const s = lerp(1.08, 1.0, t);
                 return `translate(${cx.toFixed(1)}, ${(cy + dy).toFixed(2)}) scale(${s.toFixed(4)}) translate(${(-cx).toFixed(1)}, ${(-cy).toFixed(1)})`;
@@ -4101,8 +4101,8 @@ export function PcbBoard(
             const shadowOffsetY = () => {
               const role = shiftRole();
               const sp = shiftProgress();
-              if (role === "remove") return lerp(3, 7, easeInOutQuad(clamp01((sp - 0.08) / 0.36)));
-              if (role === "place") return lerp(7, 3, easeOutCubic(clamp01((sp - 0.32) / 0.48)));
+              if (role === "remove") return lerp(3, 7, easeInOutQuad(clamp01((sp - 0.3) / 0.26)));
+              if (role === "place") return lerp(7, 3, easeOutCubic(clamp01((sp - 0.48) / 0.36)));
               return 3;
             };
 
@@ -4110,12 +4110,12 @@ export function PcbBoard(
               const role = shiftRole();
               const sp = shiftProgress();
               if (role === "remove") {
-                if (sp >= 0.44) return 0;
-                return lerp(1, 0, clamp01((sp - 0.08) / 0.36));
+                if (sp >= 0.56) return 0;
+                return lerp(1, 0, clamp01((sp - 0.3) / 0.26));
               }
               if (role === "place") {
-                if (sp < 0.32) return 0;
-                return clamp01((sp - 0.32) / 0.14);
+                if (sp < 0.48) return 0;
+                return clamp01((sp - 0.48) / 0.12);
               }
               if (role === "rotate") return 1;
               return grp().opacity * shiftSpotlightDim();
@@ -4129,8 +4129,8 @@ export function PcbBoard(
                 role === "remove"
                   ? 1
                   : role === "rotate"
-                    ? 1 - clamp01((sp - 0.76) / 0.14)
-                    : 1 - clamp01((sp - 0.76) / 0.14);
+                    ? 1 - clamp01((sp - 0.84) / 0.1)
+                    : 1 - clamp01((sp - 0.84) / 0.1);
               return buildShiftPieceExtras(grp().cells, role, piecePoweredSet(), dockFade);
             };
 

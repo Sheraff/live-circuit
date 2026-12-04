@@ -18,10 +18,10 @@
 | 07 | [Overcharge](./l07-overcharge.md) | `Intro` | 4×4 (S) | 2 | 12 / 10 | *Ironclad* | Break constant `⛨ 2` shields with `Booster Coil` (`+2`: `2 → 4`) |
 | 08 | [The Switchyard ★](./l08-the-switchyard.md) | `Mid-Arc ★` | 5×5 (M) | 4 | 22 / 44 | *The Switchyard* | Open multi-lane yard; beat the Turn-9 `Overclock Arm (2×) + Booster` 8-dmg shift |
 | 09 | [Fork](./l09-fork.md) | `Intro` | 5×4 (S/M) | 4 | 8 / 9 | *Twin-Split* | Boost *before* `Splitter` (`5 → 3 & 3`) & stagger branch lengths to shield + strike |
-| 10 | [The Foreman ☠](./l10-the-foreman.md) | `Boss ☠` | 6×5 (L) | 4 | 28 / 48 | *The Foreman* | Full Arc 1 toolkit on twin starter cores vs. 4-shift `Booster` + `Resonator` storm boss |
+| 10 | [The Foreman ☠](./l10-the-foreman.md) | `Boss ☠` | 6×5 (L) | 4 | 19 / 48 | *The Foreman* | Full Arc 1 toolkit on twin starter cores vs. 3-phase `Booster` + permanent `Resonator` boss |
 
 ## Progression Arc
 1. **L01–L03 (Geometry):** Connect → Rotate → Mirror (`F`), with locked starters and anti-micro safeguards.
 2. **L04–L07 (Timing & Value):** Phase-aligned shields → live mid-fight flip → open-board `Alternator Gate` timing → boosting past constant armor.
 3. **L08 (Mid-Arc Open Milestone ★):** First open 5×5 machine builder introducing `Heavy Core`, `Corner Core`, `Shield Switch`, and `Boost Cannon`.
-4. **L09–L10 (Fork & Finale ☠):** Open-floor `Booster → Splitter` order-of-operations & staggered branch timing, culminating in a 6×5 boss with twin starter cores (`Heavy Core` + `Twin Bus`), `Boost Elbow`, `Split Guard`, and a 4-shift `Resonator` storm that burns out on Turn 17.
+4. **L09–L10 (Fork & Finale ☠):** Open-floor `Booster → Splitter` order-of-operations & staggered branch timing, culminating in a 6×5 boss with twin starter cores (`Heavy Core` + `Twin Bus`), `Boost Elbow`, `Split Guard`, and a permanent Turn-10 `Resonator` storm synced to your defensive beat.

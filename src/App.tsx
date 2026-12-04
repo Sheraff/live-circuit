@@ -79,7 +79,7 @@ const PHASE_MS: Record<TickAnimationPhase, number> = {
   offense_player: 290,
   offense_rival: 290,
   machine: 220,
-  shift: 920,
+  shift: 1380,
 };
 /** Lone `flow` beat used when a tick has nothing at all to animate. */
 const EMPTY_TICK_MS = 180;
