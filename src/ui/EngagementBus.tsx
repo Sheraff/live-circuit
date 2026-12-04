@@ -10,7 +10,7 @@ import {
   lerp,
   PALETTE,
 } from "./svgHelpers";
-import { animBeats, sideAnim } from "./uiTypes";
+import { offensePhaseProgress } from "./uiTypes";
 import type { EngagementBusProps } from "./uiTypes";
 
 interface CryoBeamItem {
@@ -104,31 +104,27 @@ export function EngagementBus(props: EngagementBusProps) {
 
   const isAnimating = () => Boolean(props.animation);
   /**
-   * Raw impact-beat progress of the shots fired by `source` (`-1` outside its impact beat). In
-   * staggered mode each side fires inside its own sub-window; in `Sync` both share the global beat.
+   * Normalized `[0, 1]` progress of `source`'s offensive firing beat (`-1` outside that beat).
+   * - `Sync` (`!staggered`): both sides fire together during `"offense_player"`.
+   * - `Stag` (`staggered`): player fires during `"offense_player"`, rival fires during `"offense_rival"`.
    */
-  const impactRawT = (source: Side) => {
-    const anim = sideAnim(props.animation, source);
-    if (!anim || (anim.phase !== "impact" && anim.phase !== "shift")) return -1;
-    const { impactStart, impactSpan } = animBeats(anim);
-    return (anim.progress - impactStart) / impactSpan;
-  };
+  const offenseRawT = (source: Side) => offensePhaseProgress(props.animation, source);
 
-  // Impact beat runs cleanly across [impactStart, impactStart + impactSpan] on 3-beat, 4-beat and staggered ticks
-  const beamSweepT = (source: Side) => easeOutCubic(clamp01(impactRawT(source) / 0.4));
-  const impactBurstT = (source: Side) => clamp01((impactRawT(source) - 0.3) / 0.7);
+  // Cryo frost lance sweeps smoothly across EngagementBus right after leaving the firing Cryo Rail
+  const beamSweepT = (source: Side) => easeOutCubic(clamp01((offenseRawT(source) - 0.14) / 0.32));
+  const impactBurstT = (source: Side) => clamp01((offenseRawT(source) - 0.4) / 0.6);
   const beamOpacity = (source: Side) => {
-    const t = impactRawT(source);
-    if (t < 0 || t >= 1) return 0;
-    if (t < 0.06) return clamp01(t / 0.06);
-    if (t > 0.74) return clamp01((1 - t) / 0.26);
+    const t = offenseRawT(source);
+    if (t < 0.14 || t >= 1) return 0;
+    if (t < 0.2) return clamp01((t - 0.14) / 0.06);
+    if (t > 0.78) return clamp01((1 - t) / 0.22);
     return 1;
   };
   const scorchOpacity = (source: Side) => {
-    const t = impactRawT(source);
-    if (t < 0.06 || t >= 1) return 0;
-    if (t > 0.76) return clamp01((1 - t) / 0.24);
-    return clamp01((t - 0.06) / 0.18);
+    const t = offenseRawT(source);
+    if (t < 0.2 || t >= 1) return 0;
+    if (t > 0.78) return clamp01((1 - t) / 0.22);
+    return clamp01((t - 0.2) / 0.16);
   };
   const anyBeam = () => beamOpacity("player") > 0 || beamOpacity("enemy") > 0;
   const anyScorch = () => scorchOpacity("player") > 0 || scorchOpacity("enemy") > 0;

@@ -445,7 +445,7 @@ export interface JoinedSeam {
   x2: number;
   y2: number;
   powered: boolean;
-  /** True when kinetic flow shimmer should animate across this seam (powered & neither endpoint frozen/overheated). */
+  /** True when kinetic flow beads should animate across this seam (powered & neither endpoint frozen). */
   flowActive: boolean;
 }
 
@@ -579,9 +579,7 @@ export function computeBoardSeams(
       powered &&
       !isAlternatorInactiveOut(from, dir) &&
       from.state.frozenTurns === 0 &&
-      from.state.overheatTurns === 0 &&
-      to.state.frozenTurns === 0 &&
-      to.state.overheatTurns === 0;
+      to.state.frozenTurns === 0;
     // Overlap 2 units into each slab edge so the continuous track has zero subpixel seam gap
     joined.push({
       kind: "joined",
@@ -732,9 +730,9 @@ export function buildCellTracks(
   const portPoint = (dir: Direction): Point => {
     let reach = half;
     if (openOutDirs?.has(dir)) {
-      reach = half - 15 * scale;
+      reach = half - 6 * scale;
     } else if (openInDirs?.has(dir)) {
-      reach = half - 4.5 * scale;
+      reach = half - 8 * scale;
     }
     const d = DIR_DELTA[dir];
     return {
@@ -905,21 +903,15 @@ export function alternatorArmAngle(outputs: DirectionPair, rotation: Rotation, a
 // Nine-Slice Cell Echoes (BL = Past) & Next-Tick Forecasts (BR = Future)
 // ---------------------------------------------------------------------------
 
-export type OrbHeadingKind = "move" | "spill" | "clash" | "blocked" | "overheat";
+export type OrbHeadingKind = "move" | "spill" | "clash" | "blocked";
 
 export interface OrbHeadingForecast {
   dir: Direction;
   kind: OrbHeadingKind;
 }
 
-export interface OverheatForecastInfo {
-  attemptedValue: number;
-  threshold: number;
-}
-
 const FORECAST_PRIORITY: Record<string, number> = {
   script_event: 110,
-  overheat: 100,
   orb_clash: 95,
   orb_spill: 90,
   orb_blocked: 85,
@@ -959,9 +951,6 @@ export function computeCellEchoes(
 
   for (const ev of events) {
     switch (ev.type) {
-      case "overheat":
-        if (ev.side === side) setEcho(ev.x, ev.y, "overheat", { text: `>${ev.threshold}`, tone: "dmg" });
-        break;
       case "orb_clash":
         if (ev.side === side) setEcho(ev.x, ev.y, "orb_clash", { text: "✕", tone: "neutral" });
         break;
@@ -1048,16 +1037,14 @@ export function computeCellForecasts(
   orbHeadings: Map<string, OrbHeadingForecast[]>;
   orbHeadingsById: Map<number, OrbHeadingForecast[]>;
   spillingPorts: Set<string>;
-  overheatCells: Map<string, OverheatForecastInfo>;
 } {
   const brChips = new Map<string, CellEcho>();
   const orbHeadings = new Map<string, OrbHeadingForecast[]>();
   const orbHeadingsById = new Map<number, OrbHeadingForecast[]>();
   const spillingPorts = new Set<string>();
-  const overheatCells = new Map<string, OverheatForecastInfo>();
   const prio = new Map<string, number>();
 
-  if (!nextTick) return { brChips, orbHeadings, orbHeadingsById, spillingPorts, overheatCells };
+  if (!nextTick) return { brChips, orbHeadings, orbHeadingsById, spillingPorts };
 
   const setChip = (x: number, y: number, keyKind: string, chip: CellEcho) => {
     const k = cellKey(x, y);
@@ -1084,21 +1071,14 @@ export function computeCellForecasts(
     }
   };
 
-  // Identify clash destinations, imminent overheats, & surviving orb IDs
+  // Identify clash destinations & surviving orb IDs
   const clashCells = new Set<string>();
   const laneClashCells = new Set<string>();
-  const overheatOrbIds = new Set<number>();
   for (const ev of nextTick.events) {
     if (ev.type === "orb_clash" && ev.side === side) {
       const ck = cellKey(ev.x, ev.y);
       clashCells.add(ck);
       if (ev.lane) laneClashCells.add(ck);
-    } else if (ev.type === "overheat" && ev.side === side) {
-      overheatCells.set(cellKey(ev.x, ev.y), {
-        attemptedValue: ev.attemptedValue,
-        threshold: ev.threshold,
-      });
-      overheatOrbIds.add(ev.orbId);
     }
   }
   const survivingOrbIds = new Set<number>();
@@ -1119,10 +1099,9 @@ export function computeCellForecasts(
           const isClash =
             clashCells.has(destKey) &&
             (!laneClashCells.has(destKey) || !survivingOrbIds.has(ev.orbId));
-          const isOverheat = !isClash && overheatOrbIds.has(ev.orbId);
           pushHeading(ev.fromX, ev.fromY, ev.orbId, {
             dir: ev.dir,
-            kind: isClash ? "clash" : isOverheat ? "overheat" : "move",
+            kind: isClash ? "clash" : "move",
           });
         }
         break;
@@ -1145,11 +1124,6 @@ export function computeCellForecasts(
       case "orb_clash":
         if (ev.side === side) {
           setChip(ev.x, ev.y, "orb_clash", { text: "✕", tone: "dmg" });
-        }
-        break;
-      case "overheat":
-        if (ev.side === side) {
-          setChip(ev.x, ev.y, "overheat", { text: `${ev.attemptedValue}>${ev.threshold}`, tone: "dmg" });
         }
         break;
       case "damage":
@@ -1209,7 +1183,7 @@ export function computeCellForecasts(
     }
   }
 
-  return { brChips, orbHeadings, orbHeadingsById, spillingPorts, overheatCells };
+  return { brChips, orbHeadings, orbHeadingsById, spillingPorts };
 }
 
 // ---------------------------------------------------------------------------
@@ -1273,6 +1247,89 @@ export function orbColorProfile(value: number): OrbVisualProfile {
     text: PALETTE.ink,
     tier: "warm",
   };
+}
+
+/** True for active machine tiles that have a framed mechanical chamber housing (~68% tile). */
+export function isMachineTile(kind: TileKind): boolean {
+  switch (kind) {
+    case "producer":
+    case "multiplier":
+    case "adder":
+    case "accumulator":
+    case "alternator":
+    case "splitter":
+    case "damage_sink":
+    case "shield_sink":
+    case "slow_sink":
+      return true;
+    case "conduit":
+    case "crossover":
+    case "spacer":
+      return false;
+  }
+}
+
+/** Subtle recessed matte chassis fill tinted cleanly by machine archetype. */
+export function machineTintFill(kind: TileKind): string {
+  switch (kind) {
+    case "producer":
+      return "#F3EFE5";
+    case "multiplier":
+      return "#E6F5EC";
+    case "adder":
+      return "#E2F5F1";
+    case "accumulator":
+      return "#FBF1E3";
+    case "alternator":
+      return "#EDF1F6";
+    case "splitter":
+      return "#EEF0F6";
+    case "damage_sink":
+      return "#FCEAE7";
+    case "shield_sink":
+      return "#E8EFFC";
+    case "slow_sink":
+      return "#EFEAFB";
+    case "conduit":
+    case "crossover":
+    case "spacer":
+      return PALETTE.slab;
+  }
+}
+
+/**
+ * Builds a smooth rounded-corner SVG path connecting a sequence of grid cell coordinates
+ * (used for `+2` / `+3` orb journey breadcrumb trails).
+ */
+export function buildBreadcrumbPath(
+  points: ReadonlyArray<{ x: number; y: number }>,
+  cornerRadius = 18,
+): string {
+  if (points.length < 2) return "";
+  const centers = points.map((p) => cellCenter(p.x, p.y));
+  if (centers.length === 2) {
+    return `M ${centers[0].x.toFixed(1)} ${centers[0].y.toFixed(1)} L ${centers[1].x.toFixed(1)} ${centers[1].y.toFixed(1)}`;
+  }
+  const parts: string[] = [`M ${centers[0].x.toFixed(1)} ${centers[0].y.toFixed(1)}`];
+  for (let i = 1; i < centers.length - 1; i++) {
+    const prev = centers[i - 1];
+    const curr = centers[i];
+    const next = centers[i + 1];
+    const vx1 = curr.x - prev.x;
+    const vy1 = curr.y - prev.y;
+    const len1 = Math.hypot(vx1, vy1) || 1;
+    const vx2 = next.x - curr.x;
+    const vy2 = next.y - curr.y;
+    const len2 = Math.hypot(vx2, vy2) || 1;
+    const r = Math.min(cornerRadius, len1 * 0.4, len2 * 0.4);
+    const pBefore = { x: curr.x - (vx1 / len1) * r, y: curr.y - (vy1 / len1) * r };
+    const pAfter = { x: curr.x + (vx2 / len2) * r, y: curr.y + (vy2 / len2) * r };
+    parts.push(`L ${pBefore.x.toFixed(1)} ${pBefore.y.toFixed(1)}`);
+    parts.push(`Q ${curr.x.toFixed(1)} ${curr.y.toFixed(1)} ${pAfter.x.toFixed(1)} ${pAfter.y.toFixed(1)}`);
+  }
+  const last = centers[centers.length - 1];
+  parts.push(`L ${last.x.toFixed(1)} ${last.y.toFixed(1)}`);
+  return parts.join(" ");
 }
 
 export function tileAccentColor(kind: TileKind): string {

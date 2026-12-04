@@ -443,11 +443,23 @@ function collectExits(
   }
 }
 
+/**
+ * PvE tie-win: player Damage Sinks resolve before rival Damage Sinks, so when both boards
+ * reach `0` HP on the same tick the player wins.
+ */
 function resolveOutcome(player: FighterState, enemy: FighterState): CombatOutcome {
-  if (player.hp <= 0 && enemy.hp <= 0) return "draw";
   if (enemy.hp <= 0) return "victory";
   if (player.hp <= 0) return "defeat";
   return "ongoing";
+}
+
+export interface StepTickOptions {
+  /**
+   * Victory-lap / watch mode: keeps simulating a finished combat (orbs move, split, transform,
+   * charge, produce; sinks fire and emit events) while preserving both fighters' HP and the
+   * existing `outcome`. Scripted rival events are skipped.
+   */
+  freeRun?: boolean;
 }
 
 /**
@@ -455,9 +467,17 @@ function resolveOutcome(player: FighterState, enemy: FighterState): CombatOutcom
  *
  * `encounter` is optional; when provided, its scripted enemy events for the new turn fire
  * at the end of the tick. Without it, scripted events are skipped.
+ *
+ * A finished combat (`outcome !== "ongoing"`) is frozen unless `options.freeRun` is set.
  */
-export function stepTick(state: CombatState, pieceDefs: PieceDefs, encounter?: EncounterDefinition): TickResult {
-  if (state.outcome !== "ongoing") {
+export function stepTick(
+  state: CombatState,
+  pieceDefs: PieceDefs,
+  encounter?: EncounterDefinition,
+  options?: StepTickOptions,
+): TickResult {
+  const freeRun = options?.freeRun === true;
+  if (!freeRun && state.outcome !== "ongoing") {
     return { nextState: state, events: [], delta: zeroDelta() };
   }
 
@@ -473,7 +493,6 @@ export function stepTick(state: CombatState, pieceDefs: PieceDefs, encounter?: E
   const delta = zeroDelta();
   let nextOrbId = state.nextOrbId;
   const newlyFrozen = new Set<string>();
-  const newlyOverheated = new Set<string>();
   const tag = (side: Side, key: string) => `${side}|${key}`;
 
   // 1. Shield decay.
@@ -493,11 +512,11 @@ export function stepTick(state: CombatState, pieceDefs: PieceDefs, encounter?: E
     const allocOrbId = () => nextOrbId++;
     for (const ref of map.values()) {
       const st = ref.state;
-      if (st.frozenTurns > 0 || st.overheatTurns > 0) continue;
+      if (st.frozenTurns > 0) continue;
       for (const { orb: moving, dir } of collectExits(ref, side, events, allocOrbId)) {
         const nx = ref.x + DIR_DELTA[dir].dx;
         const ny = ref.y + DIR_DELTA[dir].dy;
-        const spill = (reason: "bounds" | "empty" | "port_mismatch" | "overheated") =>
+        const spill = (reason: "bounds" | "empty" | "port_mismatch") =>
           events.push({
             type: "orb_spill",
             side,
@@ -530,10 +549,6 @@ export function stepTick(state: CombatState, pieceDefs: PieceDefs, encounter?: E
             spill("port_mismatch");
             continue;
           }
-        }
-        if (dest.state.overheatTurns > 0) {
-          spill("overheated");
-          continue;
         }
         if (isSinkKind(dest.cellDef.kind) && dest.state.frozenTurns > 0) {
           events.push({
@@ -626,8 +641,8 @@ export function stepTick(state: CombatState, pieceDefs: PieceDefs, encounter?: E
     }
   }
 
-  // 4b. Damage sinks (both sides).
-  for (const side of SIDES) {
+  // 4b. Damage sinks — player hits resolve strictly before rival hits (PvE tie-win).
+  for (const side of ["player", "enemy"] as const satisfies readonly Side[]) {
     const targetSide = opposingSide(side);
     for (const { ref, list } of arrivalsOfKind(side, "damage_sink")) {
       const raw = list[0].orb.value;
@@ -721,26 +736,10 @@ export function stepTick(state: CombatState, pieceDefs: PieceDefs, encounter?: E
           events.push({ type: "transform", side, x: ref.x, y: ref.y, orbId: orb.id, fromValue: orb.value, toValue: nextVal });
           continue;
         }
-        const cfg = getMultiplierConfig(ref.cellDef);
-        const nextVal = orb.value * cfg.factor;
-        if (nextVal > cfg.overheatThreshold) {
-          st.overheatTurns = cfg.overheatLockTurns;
-          newlyOverheated.add(tag(side, key));
-          st.orb = null;
-          events.push({
-            type: "overheat",
-            side,
-            x: ref.x,
-            y: ref.y,
-            orbId: orb.id,
-            attemptedValue: nextVal,
-            threshold: cfg.overheatThreshold,
-            lockTurns: cfg.overheatLockTurns,
-          });
-        } else {
-          st.orb = { id: orb.id, value: nextVal };
-          events.push({ type: "transform", side, x: ref.x, y: ref.y, orbId: orb.id, fromValue: orb.value, toValue: nextVal });
-        }
+        // Multipliers never overheat: mega combos (1 → 2 → 4 → … → 64) are the reward for a tight loop.
+        const nextVal = orb.value * getMultiplierConfig(ref.cellDef).factor;
+        st.orb = { id: orb.id, value: nextVal };
+        events.push({ type: "transform", side, x: ref.x, y: ref.y, orbId: orb.id, fromValue: orb.value, toValue: nextVal });
       } else if (kind === "accumulator") {
         if (list) {
           const added = list.reduce((sum, a) => sum + a.orb.value, 0);
@@ -755,7 +754,7 @@ export function stepTick(state: CombatState, pieceDefs: PieceDefs, encounter?: E
             countdown: st.countdown,
           });
         }
-        if (st.frozenTurns > 0 || st.overheatTurns > 0) continue;
+        if (st.frozenTurns > 0) continue;
         if (st.countdown <= 1) {
           if (st.storedValue > 0 && st.orb === null) {
             const orbId = nextOrbId++;
@@ -779,7 +778,7 @@ export function stepTick(state: CombatState, pieceDefs: PieceDefs, encounter?: E
       const cfg = ref.cellDef.producer;
       if (ref.cellDef.kind !== "producer" || !cfg) continue;
       const st = ref.state;
-      if (st.frozenTurns > 0 || st.overheatTurns > 0) continue;
+      if (st.frozenTurns > 0) continue;
       if (st.countdown <= 1) {
         if (st.orb === null) {
           const orbId = nextOrbId++;
@@ -799,13 +798,18 @@ export function stepTick(state: CombatState, pieceDefs: PieceDefs, encounter?: E
   for (const side of SIDES) {
     for (const [key, ref] of maps[side]) {
       const st = ref.state;
-      const t = tag(side, key);
-      if (st.frozenTurns > 0 && !newlyFrozen.has(t)) st.frozenTurns -= 1;
-      if (st.overheatTurns > 0 && !newlyOverheated.has(t)) st.overheatTurns -= 1;
+      if (st.frozenTurns > 0 && !newlyFrozen.has(tag(side, key))) st.frozenTurns -= 1;
     }
   }
 
-  const outcome = resolveOutcome(fighters.player, fighters.enemy);
+  if (freeRun) {
+    // Victory lap: the machine keeps running, but the fight is already decided.
+    fighters.player.hp = state.player.hp;
+    fighters.enemy.hp = state.enemy.hp;
+    delta.playerHpDelta = 0;
+    delta.enemyHpDelta = 0;
+  }
+  const outcome = freeRun ? state.outcome : resolveOutcome(fighters.player, fighters.enemy);
   const turn = state.turn + 1;
   fighters.player.mana = fighters.player.maxMana;
 
@@ -823,7 +827,7 @@ export function stepTick(state: CombatState, pieceDefs: PieceDefs, encounter?: E
     turnStartSnapshot: state.turnStartSnapshot, // replaced below
   };
   nextState.turnStartSnapshot = takeSnapshot(nextState);
-  if (outcome === "ongoing") {
+  if (outcome === "ongoing" && !freeRun) {
     nextState = applyScriptsForTurn(nextState, pieceDefs, encounter, turn, events).state;
   }
   nextState.lastTickEvents = events;

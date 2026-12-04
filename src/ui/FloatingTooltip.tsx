@@ -48,39 +48,55 @@ const STAT_TONE_STYLE: Record<TooltipStatTone, Record<string, string>> = {
   neutral: {},
 };
 
-/** 3–6 word functional hints. Falls back to the definition's short label. */
+/**
+ * Concise 3–6 word functional taglines for EVERY piece. The tooltip title is always the canonical
+ * `def.name` from `pieces.ts`; these only describe what the part does.
+ */
 const BRIEF_DESC: Record<string, string> = {
-  pulse_core: "2-orb every 2 ticks",
-  heavy_core: "3-orb every 3 ticks",
-  twin_bus: "Slow core + 1-tick shield",
-  straight_pipe: "Carries orbs straight",
-  elbow_pipe: "Bends orbs 90°",
-  overclock_arm: "×2 orbs · burns out >16",
-  booster_coil: "+2 to every orb",
-  boost_elbow: "+2, then shifts east",
-  alternator_gate: "Alternates two outputs",
-  splitter_wedge: "Splits orbs in half",
-  crossover_bridge: "Two lanes cross freely",
-  capacitor: "Stores, releases every 3",
-  t_regulator: "Switch feeding a shield",
-  rail_cannon: "Orb → rival damage",
-  aegis_clamp: "Orb → 1-tick shield",
-  cryo_rail: "Freezes first rival tile",
-  enemy_emitter: "2-orb every 2 ticks",
-  enemy_heavy_emitter: "3-orb every 3 ticks",
-  enemy_slow_emitter: "2-orb every 3 ticks",
-  enemy_conduit: "Carries orbs to you",
-  enemy_elbow: "Bends orbs 90°",
-  enemy_multiplier: "×2 orbs · burns out >16",
-  enemy_adder: "+2 to every orb",
-  enemy_accumulator: "Stores, releases every 3",
-  enemy_alternator: "Alternates two outputs",
-  enemy_splitter: "Splits orbs in half",
-  enemy_crossover: "Two lanes cross freely",
-  enemy_cannon: "Orb → your damage",
-  enemy_barrier: "Orb → rival shield",
-  enemy_cryo: "Freezes your first tile",
-  enemy_spacer: "Armor · soaks your cryo",
+  // Player kit — single tiles
+  pulse_core: "Emits a 2-orb every 2 ticks",
+  heavy_core: "Emits a 3-orb every 3 ticks",
+  straight_pipe: "Carries orbs straight through",
+  elbow_pipe: "Bends orbs 90 degrees",
+  capacitor: "Banks orbs, releases every 3",
+  rail_cannon: "Orb value hits rival HP",
+  aegis_clamp: "Orb becomes a 1-tick shield",
+  cryo_rail: "Freezes first rival tile in column",
+  alternator_gate: "Alternates orbs between two outputs",
+  splitter_wedge: "Splits each orb in half",
+  crossover_bridge: "Two lanes cross without clashing",
+  booster_coil: "Adds +2 to every orb",
+  // Player kit — multi-tile modules
+  overclock_arm: "Doubles orbs, loops for combos",
+  twin_bus: "Slow core welded to shield",
+  t_regulator: "Every second orb shields you",
+  boost_elbow: "+2, then shifts one column east",
+  boost_cannon: "+2 boost straight into cannon",
+  split_guard: "Half shields you, half flows",
+  core_elbow: "Pulse core with built-in bend",
+  cap_elbow: "Capacitor with built-in bend",
+  // Rival kit
+  enemy_emitter: "Emits a 2-orb every 2 ticks",
+  enemy_heavy_emitter: "Emits a 3-orb every 3 ticks",
+  enemy_slow_emitter: "Emits a 2-orb every 3 ticks",
+  enemy_conduit: "Carries orbs toward you",
+  enemy_elbow: "Bends orbs 90 degrees",
+  enemy_multiplier: "Doubles every passing orb",
+  enemy_adder: "Adds +2 to every orb",
+  enemy_accumulator: "Banks orbs, releases every 3",
+  enemy_alternator: "Alternates orbs between two outputs",
+  enemy_splitter: "Splits each orb in half",
+  enemy_crossover: "Two lanes cross without clashing",
+  enemy_cannon: "Orb value hits your HP",
+  enemy_barrier: "Orb becomes a rival shield",
+  enemy_cryo: "Freezes your first tile in column",
+  enemy_spacer: "Inert armor that soaks cryo",
+  enemy_boost_cannon: "+2 boost straight into cannon",
+  enemy_split_guard: "Half shields rival, half flows",
+  enemy_t_shield: "Every second orb shields rival",
+  enemy_overclock_arm: "Doubles orbs, bends them west",
+  enemy_boost_cryo: "+2 boost into long freeze",
+  enemy_core_doubler: "Heavy core doubled: 6-orb blasts",
 };
 
 export function plainDescription(def: PieceDefinition): string {
@@ -95,10 +111,6 @@ export function costLabel(cost: number): string {
 
 function frozenTurns(piece: PlacedPiece): number {
   return piece.cellStates.reduce((m, c) => Math.max(m, c.frozenTurns), 0);
-}
-
-function overheatTurns(piece: PlacedPiece): number {
-  return piece.cellStates.reduce((m, c) => Math.max(m, c.overheatTurns), 0);
 }
 
 /** Live status pills for a placed piece, only when meaningful. */
@@ -116,8 +128,6 @@ export function pieceStats(piece: PlacedPiece, def: PieceDefinition): TooltipSta
   });
   const frozen = frozenTurns(piece);
   if (frozen > 0) stats.push({ label: `Frozen ${frozen}t`, tone: "ice" });
-  const hot = overheatTurns(piece);
-  if (hot > 0) stats.push({ label: `Overheated ${hot}t`, tone: "hot" });
   if (piece.locked) stats.push({ label: "Locked", tone: "neutral" });
   const seen = new Set<string>();
   return stats.filter((s) => (seen.has(s.label) ? false : (seen.add(s.label), true)));
@@ -148,7 +158,6 @@ export function boardPieceTooltip(
   if (side !== "player") return { ...base, hint: "Rival part" };
   if (piece.locked) return { ...base, hint: "Locked" };
   if (frozenTurns(piece) > 0) return { ...base, hint: "Frozen · can't edit" };
-  if (overheatTurns(piece) > 0) return { ...base, hint: "Overheated · can't edit" };
   const stats = removeCost < 0 ? [...base.stats, { label: `Drop ${costLabel(removeCost)}`, tone: "neutral" as const }] : base.stats;
   return {
     ...base,

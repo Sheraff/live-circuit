@@ -1,36 +1,12 @@
 import { createMemo, For, Show } from "solid-js";
-import type { PieceDefinition, PieceDefs, Rotation, TrayItem } from "../engine/types";
+import type { PieceDefs, Rotation, TrayItem } from "../engine/types";
 import { PieceMiniSvg } from "./PieceMiniSvg";
 
 /** Number of parts reachable with the `1`–`8` hotkeys. */
 export const DOCK_HOTKEY_SLOTS = 8;
 
-/** Part-card icon size (px). */
-const CARD_ICON_SIZE = 50;
-
-/** Ultra-short Parts Bin labels: the icon carries the shape, the label just names it. */
-const PART_LABEL: Record<string, string> = {
-  elbow_pipe: "Elbow",
-  straight_pipe: "Pipe",
-  overclock_arm: "×2 Arm",
-  booster_coil: "+2 Coil",
-  boost_elbow: "+2 Bend",
-  alternator_gate: "Switch",
-  splitter_wedge: "Split",
-  crossover_bridge: "Cross",
-  capacitor: "Cap",
-  t_regulator: "T-Shield",
-  pulse_core: "Core",
-  heavy_core: "Heavy",
-  rail_cannon: "Cannon",
-  aegis_clamp: "Shield",
-  cryo_rail: "Cryo",
-  twin_bus: "Twin",
-};
-
-export function partLabel(def: PieceDefinition): string {
-  return PART_LABEL[def.id] ?? def.name;
-}
+/** Part-card icon size (px): generous, nameless silhouettes — the shape IS the label. */
+const CARD_ICON_SIZE = 68;
 
 /** `"Drop · +2M"` (refund) / `"Drop · free"` for the remove overlay, from the engine's remove cost. */
 export function dropLabel(removeCost: number): string {
@@ -69,7 +45,10 @@ export interface PieceDockProps {
 
 type ManaSegState = "filled" | "preview" | "empty";
 
-/** Left Parts Bin: vertical rail of flat real-shape part cards under a rectangular ink mana battery. */
+/**
+ * Left Parts Bin: a 2-column grid of nameless large-silhouette part cards under a rectangular ink
+ * mana battery. Canonical names live in the hover tooltip and in `aria-label` / `title`.
+ */
 export function PieceDock(props: PieceDockProps) {
   const manaSegs = createMemo(() => {
     const mana = Math.max(0, props.mana);
@@ -126,7 +105,7 @@ export function PieceDock(props: PieceDockProps) {
                         "part-card--disabled": !affordable() || props.locked,
                       },
                     ]}
-                    aria-label={`${d().name}, costs ${d().cost} mana`}
+                    aria-label={`${d().name}, costs ${d().cost} mana${index() < DOCK_HOTKEY_SLOTS ? `, hotkey ${index() + 1}` : ""}`}
                     title={d().name}
                     aria-pressed={isPicked() ? "true" : "false"}
                     onPointerDown={(e) => props.onItemPointerDown(item().trayId, item().defId, e)}
@@ -141,24 +120,21 @@ export function PieceDock(props: PieceDockProps) {
                     onPointerLeave={() => props.onItemHover(null)}
                     onContextMenu={(e) => e.preventDefault()}
                   >
+                    <Show when={index() < DOCK_HOTKEY_SLOTS}>
+                      <span class="part-hotkey" aria-hidden="true">
+                        {index() + 1}
+                      </span>
+                    </Show>
                     <span class="part-card-icon">
                       <PieceMiniSvg def={d()} rotation={iconRotation()} size={CARD_ICON_SIZE} />
                     </span>
-                    <span class="part-card-body">
-                      <span class="part-card-name">{partLabel(d())}</span>
-                      <span class="part-card-meta">
-                        <span class="part-cost-segs" aria-hidden="true">
-                          <For each={costSegs()} keyed={(n) => n}>
-                            {() => <span class="part-cost-seg" />}
-                          </For>
-                          <span class="part-cost-num">{d().cost}</span>
-                        </span>
-                        <Show when={index() < DOCK_HOTKEY_SLOTS}>
-                          <span class="part-hotkey" aria-hidden="true">
-                            {index() + 1}
-                          </span>
-                        </Show>
+                    <span class="part-card-footer" aria-hidden="true">
+                      <span class="part-cost-segs">
+                        <For each={costSegs()} keyed={(n) => n}>
+                          {() => <span class="part-cost-seg" />}
+                        </For>
                       </span>
+                      <span class="part-cost-num">{d().cost}</span>
                     </span>
                   </button>
                 )}

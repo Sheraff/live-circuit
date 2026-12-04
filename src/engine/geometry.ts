@@ -33,6 +33,7 @@ export const OPPOSITE: Readonly<Record<Direction, Direction>> = { N: "S", E: "W"
 
 export const SINK_KINDS: readonly SinkKind[] = ["damage_sink", "shield_sink", "slow_sink"];
 
+/** The overheat fields are deprecated and ignored by the engine: multipliers scale without limit. */
 export const DEFAULT_MULTIPLIER: Readonly<MultiplierConfig> = {
   factor: 2,
   overheatThreshold: 16,
@@ -249,4 +250,25 @@ export function createCellStates(def: PieceDefinition): CellRuntimeState[] {
 /** Helper to build a `Ports` record; unspecified directions are `closed`. */
 export function ports(partial: Partial<Ports> = {}): Ports {
   return { N: "closed", E: "closed", S: "closed", W: "closed", ...partial };
+}
+
+/**
+ * Re-authors a cell in a rotated frame: offset, ports and router configs (alternator / splitter
+ * outputs, crossover lanes) all turn clockwise by `rotation`. Used to build rival hardware as the
+ * exact same physical module as a player piece, pre-rotated to flow South.
+ */
+export function rotateCellDef(cell: PieceCellDef, rotation: Rotation): PieceCellDef {
+  const off = rotateOffset(cell.dx, cell.dy, rotation);
+  const turn = (d: Direction) => rotateDir(d, rotation);
+  const out: PieceCellDef = { ...cell, dx: off.dx, dy: off.dy, ports: rotatePorts(cell.ports, rotation) };
+  if (cell.alternator) out.alternator = { outputs: [turn(cell.alternator.outputs[0]), turn(cell.alternator.outputs[1])] };
+  if (cell.splitter) out.splitter = { outputs: [turn(cell.splitter.outputs[0]), turn(cell.splitter.outputs[1])] };
+  if (cell.crossover) {
+    const { laneA, laneB } = cell.crossover;
+    out.crossover = {
+      laneA: { in: turn(laneA.in), out: turn(laneA.out) },
+      laneB: { in: turn(laneB.in), out: turn(laneB.out) },
+    };
+  }
+  return out;
 }

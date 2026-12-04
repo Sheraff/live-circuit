@@ -30,8 +30,8 @@
   /* Strict Single-Meaning Signals */
   --orb: #F5A600;         /* LIVE ORBS ONLY — NEVER on buttons, mana, or costs! */
   --orb-hot: #E85D04;     /* orbs >= 8 */
-  --orb-crit: #D92D20;    /* orbs >= 12 (near overheat) */
-  --dmg: #DE3B26;         /* damage cannon, incoming dmg, spill caps, overheat */
+  --orb-crit: #D92D20;    /* orbs >= 12 (supercharged) */
+  --dmg: #DE3B26;         /* damage cannon, incoming dmg, leaking nozzles */
   --shield: #2456D6;      /* shield plate, block */
   --slow: #6E42D9;        /* cryo coil, column freeze */
   --ice: #3C99CC;         /* frozen border hatch & status */
@@ -350,11 +350,13 @@ button:focus-visible {
 .parts-list {
   flex: 1 1 auto;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: max-content;
+  align-content: start;
+  gap: 6px;
   overflow-y: auto;
-  padding-right: 2px;
+  padding: 1px 2px 4px 1px;
 }
 
 .parts-list::-webkit-scrollbar {
@@ -369,37 +371,34 @@ button:focus-visible {
 .part-card {
   position: relative;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 10px;
+  justify-content: space-between;
+  gap: 4px;
   width: 100%;
-  padding: 6px 8px;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  border: 1px solid transparent;
-  border-bottom: 1px solid var(--hairline);
-  box-shadow: none;
-  text-align: left;
+  padding: 8px 6px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--slab);
+  border: 1px solid var(--hairline);
+  box-shadow: 0 2px 0 var(--slab-edge);
+  text-align: center;
   cursor: grab;
   touch-action: none;
   flex-shrink: 0;
   transition: transform 90ms ease, background-color 110ms ease, border-color 110ms ease, box-shadow 90ms ease, opacity 110ms ease;
 }
 
-.part-card:last-child {
-  border-bottom-color: transparent;
-}
-
 .part-card:hover:not(.part-card--disabled):not(:disabled) {
-  background: var(--slab);
-  border-color: var(--hairline);
+  background: #FFFFFF;
+  border-color: var(--ink-2);
   transform: translateY(-1px);
-  box-shadow: 0 2px 0 var(--slab-edge);
+  box-shadow: 0 3px 0 var(--slab-edge);
 }
 
 .part-card--selected {
   border-color: var(--ink);
-  background: var(--slab);
-  box-shadow: 0 0 0 1px var(--ink), 0 2px 0 var(--slab-edge);
+  background: #FFFFFF;
+  box-shadow: 0 0 0 1px var(--ink), 0 3px 0 var(--slab-edge);
   transform: translateY(-1px);
 }
 
@@ -417,36 +416,41 @@ button:focus-visible {
 
 .part-card-icon {
   flex-shrink: 0;
-  width: 50px;
-  height: 50px;
+  width: 72px;
+  height: 72px;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
+.part-card-footer {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(210, 201, 182, 0.6);
+}
+
 .part-card-body {
-  flex: 1 1 auto;
+  width: 100%;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  align-items: center;
+  gap: 2px;
 }
 
 .part-card-name {
-  font-family: var(--font-sans);
-  font-size: 12.5px;
-  font-weight: 700;
-  color: var(--ink);
-  line-height: 1.2;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  display: none;
 }
 
 .part-card-meta {
+  width: 100%;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: 6px;
 }
 
@@ -480,20 +484,28 @@ button:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 17px;
-  height: 16px;
-  padding: 0 4px;
+  min-width: 16px;
+  height: 15px;
+  padding: 0 3.5px;
   border-radius: 2.5px;
   background: var(--paper);
   border: 1px solid var(--hairline);
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 700;
   color: var(--ink-2);
   line-height: 1;
 }
 
+.part-card > .part-hotkey {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 2;
+}
+
 .parts-empty {
+  grid-column: 1 / -1;
   padding: 20px 8px;
   text-align: center;
   font-family: var(--font-mono);
@@ -539,9 +551,147 @@ button:focus-visible {
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   min-width: 0;
   min-height: 0;
   height: 100%;
+}
+
+/* Non-Blocking End-State Banner docked cleanly at the top of .arena-column (NEVER covers boards!) */
+.outcome-banner {
+  width: min(100%, 640px);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  background: var(--slab);
+  border: 1.5px solid var(--ink);
+  box-shadow: 0 2px 0 var(--slab-edge);
+  animation: outcomeBannerIn 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.outcome-banner--victory {
+  border-color: var(--mult);
+  background: #F1FAF4;
+}
+
+.outcome-banner--defeat {
+  border-color: var(--dmg);
+  background: #FDF3F1;
+}
+
+.outcome-banner--draw {
+  border-color: var(--acc);
+  background: #FCF7EE;
+}
+
+.outcome-banner-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.outcome-banner-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--ink);
+  color: var(--slab);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.outcome-banner--victory .outcome-banner-badge {
+  background: var(--mult);
+}
+
+.outcome-banner--defeat .outcome-banner-badge {
+  background: var(--dmg);
+}
+
+.outcome-banner--draw .outcome-banner-badge {
+  background: var(--acc);
+}
+
+.outcome-banner-sub {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.outcome-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.outcome-banner-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--radius-xs);
+  background: var(--slab);
+  border: 1.5px solid var(--hairline);
+  box-shadow: 0 1.5px 0 var(--slab-edge);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+  transition: border-color 110ms ease, background-color 110ms ease, transform 65ms ease, color 110ms ease;
+}
+
+.outcome-banner-btn:hover:not(:disabled) {
+  border-color: var(--ink);
+  background: #FFFFFF;
+}
+
+.outcome-banner-btn:active:not(:disabled) {
+  transform: translateY(1.5px);
+  box-shadow: none;
+}
+
+.outcome-banner-btn--active {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--slab);
+}
+
+.outcome-banner-btn--primary {
+  background: var(--mult);
+  border-color: var(--mult);
+  color: var(--slab);
+  box-shadow: 0 1.5px 0 rgba(20, 143, 78, 0.28);
+}
+
+.outcome-banner-btn--primary:hover:not(:disabled) {
+  background: #117A42;
+  border-color: #117A42;
+  color: var(--slab);
+}
+
+.outcome-banner--defeat .outcome-banner-btn--primary {
+  background: var(--ink);
+  border-color: var(--ink);
+  box-shadow: 0 1.5px 0 rgba(29, 28, 26, 0.25);
 }
 
 .arena-inner {
@@ -553,6 +703,10 @@ button:focus-visible {
   width: min(100%, calc((100vh - 228px) / 2 * (var(--board-cols, 5) / var(--board-rows, 5))));
   max-width: 100%;
   min-height: 0;
+}
+
+.arena-column:has(.outcome-banner) .arena-inner {
+  width: min(100%, calc((100vh - 274px) / 2 * (var(--board-cols, 5) / var(--board-rows, 5))));
 }
 
 /* Fighter Strips (Rival Top, Player Bottom) */
@@ -1285,7 +1439,7 @@ button:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding-top: 8px;
+  padding: 8px 0 3px;
   border-top: 1px solid var(--hairline);
 }
 
@@ -1888,12 +2042,6 @@ button:focus-visible {
   background: var(--surface);
 }
 
-.badge--hot {
-  color: var(--slab);
-  border-color: var(--dmg);
-  background: var(--dmg);
-}
-
 .badge--accent {
   color: var(--slab);
   border-color: var(--ink);
@@ -2001,20 +2149,53 @@ button:focus-visible {
 /* Living Machine Kinetic Automation (Real Mechanical Signals Only) */
 @keyframes pcbTrackFlow {
   from {
-    stroke-dashoffset: 20;
+    stroke-dashoffset: 18;
   }
   to {
     stroke-dashoffset: 0;
   }
 }
 
-@keyframes pcbOverheatPulse {
+@keyframes pcbSnapBridgeGlow {
   0%,
   100% {
-    opacity: 1;
+    stroke-opacity: 0.42;
   }
   50% {
+    stroke-opacity: 0.16;
+  }
+}
+
+@keyframes spineRollUp {
+  0% {
+    transform: translateY(18px);
     opacity: 0.42;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes spinePastIn {
+  0% {
+    transform: translateY(12px);
+    opacity: 0.35;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes outcomeBannerIn {
+  0% {
+    transform: translateY(-8px);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
   }
 }
 
@@ -2042,17 +2223,26 @@ button:focus-visible {
   }
 }
 
+/* Clear drifting luminous golden flow-beads along powered tracks */
 .pcb-track-flow {
-  stroke: rgba(245, 166, 0, 0.36);
-  stroke-width: 2.5;
-  stroke-dasharray: 4 16;
+  stroke: rgba(255, 200, 61, 0.9);
+  stroke-width: 3;
+  stroke-dasharray: 2.5 15.5;
   stroke-linecap: round;
   fill: none;
-  animation: pcbTrackFlow 1.35s linear infinite;
+  animation: pcbTrackFlow 1.15s linear infinite;
 }
 
-.pcb-overheat-pulse {
-  animation: pcbOverheatPulse 0.95s ease-in-out infinite;
+.pcb-snap-bridge-glow {
+  animation: pcbSnapBridgeGlow 0.85s ease-in-out infinite;
+}
+
+.spine-rows--advancing {
+  animation: spineRollUp 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.spine-past--advancing {
+  animation: spinePastIn 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .pcb-plunger-armed {
@@ -2115,10 +2305,13 @@ button:focus-visible {
 
 @media (prefers-reduced-motion: reduce) {
   .pcb-track-flow,
-  .pcb-overheat-pulse,
+  .pcb-snap-bridge-glow,
   .pcb-plunger-armed,
   .pcb-cryo-ghost,
   .pcb-spill-pulse,
+  .spine-rows--advancing,
+  .spine-past--advancing,
+  .outcome-banner,
   .auto-btn-dot,
   .auto-btn--running:not(:has(.auto-btn-dot))::before {
     animation: none;

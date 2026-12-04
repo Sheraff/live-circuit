@@ -1,5 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
-import { STAGGER_RIVAL_START, STAGGER_SHIFT_AT, SoundEngine, fillRoomImpulse, soundEngine } from "./soundEngine";
+import {
+  BASE_TICK_SEC,
+  DISTANT_CUTOFF_HZ,
+  DISTANT_VOLUME_SCALE,
+  DISTANT_WET_SCALE,
+  NORMAL_CUTOFF_HZ,
+  STAGGER_RIVAL_START,
+  STAGGER_SHIFT_AT,
+  STAG_AUDIO_BEATS,
+  SYNC_AUDIO_BEATS,
+  SoundEngine,
+  fillRoomImpulse,
+  soundEngine,
+} from "./soundEngine";
 
 interface ParamCall {
   method:
@@ -709,7 +722,7 @@ describe("SoundEngine", () => {
     expect(earliest).toBeCloseTo(ctx.currentTime + 0.05);
   });
 
-  it("schedules playTickBatch as a ~320 ms drum-machine phrase and caps dense events", () => {
+  it("schedules playTickBatch in engine order (flow → shields → offense → machines) and caps dense events", () => {
     const { engine, getCtx } = createHarness();
 
     const pulseSpy = vi.spyOn(engine, "playTickPulse");
@@ -758,15 +771,17 @@ describe("SoundEngine", () => {
     const transform = transformSpy.mock.calls[0][1]!;
     const shield = shieldSpy.mock.calls[0][1]!;
     const damage = damageSpy.mock.calls[0][3]!;
+    const slow = slowSpy.mock.calls[0][1]!;
     const outcome = victorySpy.mock.calls[0][0]!;
 
     expect(pulse).toBe(0);
-    expect(produce).toBeGreaterThan(pulse);
-    expect(transform).toBeGreaterThan(produce);
-    expect(shield).toBeGreaterThan(transform);
+    expect(shield).toBeGreaterThan(pulse);
     expect(damage).toBeGreaterThan(shield);
-    expect(outcome).toBeGreaterThan(damage);
-    expect(outcome).toBeLessThanOrEqual(0.32);
+    expect(slow).toBeGreaterThan(shield);
+    expect(transform).toBeGreaterThan(damage);
+    expect(produce).toBeGreaterThan(damage);
+    expect(outcome).toBeGreaterThan(transform);
+    expect(outcome).toBeLessThanOrEqual(BASE_TICK_SEC);
     expect(getCtx()!.oscillators.length).toBeGreaterThan(0);
   });
 
@@ -832,9 +847,62 @@ describe("SoundEngine", () => {
       expect(scaled.slow).toBeCloseTo(base.slow * factor, 6);
       expect(scaled.victory).toBeCloseTo(base.victory * factor, 6);
     }
-    // At 2.1x the phrase spans a 720 ms tick: impacts land past the 0.62 visual impact mark.
-    expect(slow.damage[0]).toBeGreaterThan(0.72 * 0.62);
-    expect(slow.victory).toBeLessThan(0.72);
+    // At 2.1× the phrase spans 2.1 × BASE_TICK_SEC: impacts on the Sync offense beat, outcome inside it.
+    expect(slow.damage[0]).toBeCloseTo(SYNC_AUDIO_BEATS.offensePlayer * BASE_TICK_SEC * 2.1, 6);
+    expect(slow.victory).toBeLessThan(BASE_TICK_SEC * 2.1);
+  });
+
+  it("scales every beat onto options.durationMs (overriding timeScale)", () => {
+    const batch = [
+      { type: "orb_move" },
+      { type: "shield", value: 3 },
+      { type: "damage", hpLoss: 4, blocked: 0, isPlayerHit: false },
+      { type: "transform", toValue: 4 },
+      { type: "script_event" },
+    ];
+    for (const [durationMs, staggered] of [
+      [700, false],
+      [940, false],
+      [1350, true],
+      [1600, true],
+    ] as const) {
+      const { engine } = createHarness();
+      const shield = vi.spyOn(engine, "playShield");
+      const damage = vi.spyOn(engine, "playDamage");
+      const transform = vi.spyOn(engine, "playTransform");
+      const shift = vi.spyOn(engine, "playEnemyShift");
+      engine.playTickBatch(batch, { durationMs, staggered, timeScale: 9 });
+      const beats = staggered ? STAG_AUDIO_BEATS : SYNC_AUDIO_BEATS;
+      const sec = durationMs / 1000;
+      expect(shield.mock.calls[0][1]!).toBeCloseTo(beats.shields * sec, 6);
+      expect(damage.mock.calls[0][3]!).toBeCloseTo(beats.offensePlayer * sec, 6);
+      expect(transform.mock.calls[0][1]!).toBeCloseTo(beats.machines * sec, 6);
+      expect(shift.mock.calls[0][0]!).toBeCloseTo(beats.shift * sec, 6);
+    }
+  });
+
+  it("always plays shield chords before damage and cryo impacts, in both Sync and Stag", () => {
+    const batch = [
+      { type: "orb_move" },
+      { type: "damage", hpLoss: 3, blocked: 2, isPlayerHit: true },
+      { type: "damage", hpLoss: 5, blocked: 0, isPlayerHit: false },
+      { type: "slow", hit: true, side: "player" },
+      { type: "slow", hit: true, side: "enemy" },
+      // Rival shield listed last: it must still lock in first.
+      { type: "shield", value: 2, side: "enemy" },
+      { type: "shield", value: 4, side: "player" },
+    ];
+    for (const staggered of [false, true]) {
+      const { engine } = createHarness();
+      const shield = vi.spyOn(engine, "playShield");
+      const damage = vi.spyOn(engine, "playDamage");
+      const slow = vi.spyOn(engine, "playSlow");
+      engine.playTickBatch(batch, { durationMs: staggered ? 1350 : 700, staggered });
+      expect(shield).toHaveBeenCalledTimes(2);
+      const lastShield = Math.max(...shield.mock.calls.map((c) => c[1]!));
+      const firstImpact = Math.min(...damage.mock.calls.map((c) => c[3]!), ...slow.mock.calls.map((c) => c[1]!));
+      expect(lastShield).toBeLessThan(firstImpact);
+    }
   });
 
   it("accepts a pre-aggregated TickBatchSummary and respects includePulse: false", () => {
@@ -878,8 +946,9 @@ describe("SoundEngine", () => {
     engine.playTickBatch([{ type: "orb_blocked" }, { type: "orb_blocked" }, { type: "orb_blocked" }]);
     expect(blockedSpy).toHaveBeenCalledTimes(2);
     expect(clashSpy).not.toHaveBeenCalled();
-    expect(blockedSpy.mock.calls[0][0]!).toBeGreaterThan(0.085);
-    expect(blockedSpy.mock.calls[0][0]!).toBeLessThan(0.16);
+    // Frozen-sink blocks happen as orbs flow, before the shields beat.
+    expect(blockedSpy.mock.calls[0][0]!).toBeGreaterThan(0);
+    expect(blockedSpy.mock.calls[0][0]!).toBeLessThan(SYNC_AUDIO_BEATS.shields * BASE_TICK_SEC);
   });
 
   it("voices the rival shift as a servo whir landing on a low metallic latch clunk", () => {
@@ -925,20 +994,20 @@ describe("SoundEngine", () => {
         { type: "script_event" },
         { type: "script_event" },
       ],
-      { timeScale: 2.1 },
+      { durationMs: 940 },
     );
     expect(shiftSpy).toHaveBeenCalledTimes(1);
     const shiftAt = shiftSpy.mock.calls[0][0]!;
     expect(shiftAt).toBeGreaterThan(damageSpy.mock.calls[0][3]!);
     expect(shiftAt).toBeGreaterThan(slowSpy.mock.calls[0][1]!);
-    // Lands on the 0.72 shift mark of a 1040 ms tick (±20 ms).
-    expect(Math.abs(shiftAt - 1.04 * 0.72)).toBeLessThan(0.02);
-    // Fast speed (540 ms tick, time scale 1.05) stays inside the shift beat too.
+    // Lands on the Sync shift mark (0.86) of a 940 ms tick.
+    expect(shiftAt).toBeCloseTo(0.94 * SYNC_AUDIO_BEATS.shift, 6);
+    // Fast Stag speed (800 ms tick) lands on the Stag shift mark (0.91).
     shiftSpy.mockClear();
-    engine.playTickBatch([{ type: "script_event" }], { timeScale: 1.05 });
+    engine.playTickBatch([{ type: "script_event" }], { durationMs: 800, staggered: true });
     const fast = shiftSpy.mock.calls[0][0]!;
-    expect(fast).toBeGreaterThan(0.54 * 0.72 - 0.03);
-    expect(fast).toBeLessThan(0.54);
+    expect(fast).toBeCloseTo(0.8 * STAG_AUDIO_BEATS.shift, 6);
+    expect(fast).toBeLessThan(0.8);
 
     // Ticks without a scripted change never play it.
     shiftSpy.mockClear();
@@ -1015,19 +1084,20 @@ describe("SoundEngine", () => {
     const transformAt = transformSpy.mock.calls[0][1]!;
     const splitAt = splitSpy.mock.calls[0][0]!;
     const flipAt = flipSpy.mock.calls[0][0]!;
-    expect(splitAt).toBeGreaterThan(transformAt);
+    // Routing resolves on the flow beat, well before the machines beat transforms.
     expect(flipAt).toBeGreaterThan(splitAt);
-    expect(flipAt).toBeLessThan(0.16);
+    expect(flipAt).toBeLessThan(SYNC_AUDIO_BEATS.shields * BASE_TICK_SEC);
+    expect(transformAt).toBeGreaterThan(flipAt);
   });
 
-  it("staggered ticks play the player's half first and the rival's half from STAGGER_RIVAL_START", () => {
+  it("staggered ticks follow Flow → Shields → Player Offense → Rival Offense → Machines → Shift", () => {
     const batch = [
       { type: "orb_move" },
       { type: "produce", side: "player" },
       { type: "produce", side: "enemy" },
       { type: "transform", toValue: 4, side: "player" },
       { type: "transform", toValue: 8, side: "enemy" },
-      { type: "shield", value: 3, side: "player" },
+      { type: "shield", value: 3, side: "enemy" },
       { type: "alt_flip", side: "enemy" },
       { type: "split", value: 4, side: "player" },
       { type: "damage", hpLoss: 4, blocked: 0, isPlayerHit: false },
@@ -1050,37 +1120,29 @@ describe("SoundEngine", () => {
     };
     engine.playTickBatch(batch, { timeScale: scale, staggered: true });
 
-    const half = STAGGER_RIVAL_START * scale;
-    // Tick-tock clock: one pulse per half.
-    expect(spies.pulse.mock.calls.map((c) => c[0])).toEqual([0, expect.closeTo(half, 6)]);
-    // Player-side cues inside the first half, rival-side cues inside the second.
-    const [pProduce, rProduce] = spies.produce.mock.calls.map((c) => c[0]!);
-    expect(pProduce).toBeLessThan(half);
-    expect(rProduce).toBeGreaterThan(half);
-    expect(rProduce - half).toBeCloseTo(pProduce, 6);
-    expect(spies.transform.mock.calls.map((c) => c[0])).toEqual([4, 8]);
-    expect(spies.transform.mock.calls[0][1]!).toBeLessThan(half);
-    expect(spies.transform.mock.calls[1][1]!).toBeGreaterThan(half);
-    expect(spies.shield.mock.calls[0][1]!).toBeLessThan(half);
-    expect(spies.split.mock.calls[0][0]!).toBeLessThan(half);
-    expect(spies.flip.mock.calls[0][0]!).toBeGreaterThan(half);
-    expect(spies.slow.mock.calls[0][1]!).toBeGreaterThan(half);
-    // The player's hit on the rival lands in the first half; the rival's hit on the player in the second,
-    // each on the same relative impact beat.
+    const sec = (fraction: number) => fraction * BASE_TICK_SEC * scale;
+    const rivalStart = STAGGER_RIVAL_START * scale;
+    expect(rivalStart).toBeCloseTo(sec(STAG_AUDIO_BEATS.offenseRival), 6);
+    // Tick-tock clock: flow pulse + a second pulse on the rival offense beat.
+    expect(spies.pulse.mock.calls.map((c) => c[0])).toEqual([0, expect.closeTo(rivalStart, 6)]);
+    // Flow-beat routing from both sides before the shields beat.
+    expect(spies.split.mock.calls[0][0]!).toBeLessThan(sec(STAG_AUDIO_BEATS.shields));
+    expect(spies.flip.mock.calls[0][0]!).toBeLessThan(sec(STAG_AUDIO_BEATS.shields));
+    // Rival shield still locks in on the shields beat, before the player's offense.
+    expect(spies.shield.mock.calls[0][1]!).toBeCloseTo(sec(STAG_AUDIO_BEATS.shields), 6);
+    // Player hit on the rival on the player offense beat; rival hit on the player on the rival beat.
     expect(spies.damage).toHaveBeenCalledTimes(2);
-    expect(spies.damage).toHaveBeenNthCalledWith(1, 4, 0, false, expect.any(Number));
-    expect(spies.damage).toHaveBeenNthCalledWith(2, 2, 3, true, expect.any(Number));
-    const outHit = spies.damage.mock.calls[0][3]!;
-    const inHit = spies.damage.mock.calls[1][3]!;
-    expect(outHit).toBeLessThan(half);
-    expect(inHit).toBeGreaterThan(half);
-    expect(inHit - half).toBeCloseTo(outHit, 6);
-    // Each half's impact sits at ≈ 0.68 of its window.
-    expect(outHit / half).toBeGreaterThan(0.64);
-    expect(outHit / half).toBeLessThan(0.72);
-    // Scripted shift after both halves.
+    expect(spies.damage).toHaveBeenNthCalledWith(1, 4, 0, false, expect.closeTo(sec(STAG_AUDIO_BEATS.offensePlayer), 6));
+    expect(spies.damage).toHaveBeenNthCalledWith(2, 2, 3, true, expect.closeTo(rivalStart, 6));
+    expect(spies.slow.mock.calls[0][1]!).toBeGreaterThan(rivalStart);
+    expect(spies.slow.mock.calls[0][1]!).toBeLessThan(sec(STAG_AUDIO_BEATS.machines));
+    // Both sides' machines after all offense.
+    expect(spies.transform.mock.calls.map((c) => c[0])).toEqual([4, 8]);
+    for (const c of spies.transform.mock.calls) expect(c[1]!).toBeGreaterThanOrEqual(sec(STAG_AUDIO_BEATS.machines) - 1e-9);
+    for (const c of spies.produce.mock.calls) expect(c[0]!).toBeGreaterThan(sec(STAG_AUDIO_BEATS.machines));
+    // Scripted shift last.
     expect(spies.shift.mock.calls[0][0]!).toBeCloseTo(STAGGER_SHIFT_AT * scale, 6);
-    expect(spies.shift.mock.calls[0][0]!).toBeGreaterThan(inHit);
+    expect(spies.shift.mock.calls[0][0]!).toBeGreaterThan(spies.produce.mock.calls[0][0]!);
   });
 
   it("staggered: false keeps the simultaneous single-phrase schedule", () => {
@@ -1101,6 +1163,53 @@ describe("SoundEngine", () => {
     expect(run().pulses).toBe(1);
     expect(run(true).pulses).toBe(2);
     expect(run(true).produce!).toBeGreaterThan(run().produce!);
+  });
+
+  it("setDistantMode muffles, quiets and widens the room over 180 ms, then restores it", () => {
+    const { engine, getCtx } = createHarness({ volume: 0.8 });
+    expect(engine.isDistantMode()).toBe(false);
+    engine.playPlace();
+    const ctx = getCtx()!;
+    const masterGain = ctx.gains[0];
+    const lowpass = ctx.filters.find((f) => f.type === "lowpass" && f.frequency.calls[0]?.value === NORMAL_CUTOFF_HZ)!;
+    expect(lowpass).toBeDefined();
+    const wetReturn = ctx.convolvers[0].connections[0] as MockGainNode;
+    const normalWet = wetReturn.gain.value;
+
+    engine.setDistantMode(true);
+    expect(engine.isDistantMode()).toBe(true);
+    const lastCall = (p: MockAudioParam) => p.calls[p.calls.length - 1];
+    expect(lowpass.frequency.value).toBe(DISTANT_CUTOFF_HZ);
+    expect(lastCall(lowpass.frequency).time).toBeCloseTo(ctx.currentTime + 0.18, 6);
+    expect(masterGain.gain.value).toBeCloseTo(0.8 * DISTANT_VOLUME_SCALE, 6);
+    expect(lastCall(masterGain.gain).method).toBe("linearRampToValueAtTime");
+    expect(lastCall(masterGain.gain).time).toBeCloseTo(ctx.currentTime + 0.18, 6);
+    expect(wetReturn.gain.value).toBeCloseTo(normalWet * DISTANT_WET_SCALE, 6);
+
+    // Volume changes respect the distant scale; muting still silences.
+    engine.setVolume(0.5);
+    expect(masterGain.gain.value).toBeCloseTo(0.5 * DISTANT_VOLUME_SCALE, 6);
+
+    engine.setDistantMode(false);
+    expect(engine.isDistantMode()).toBe(false);
+    expect(lowpass.frequency.value).toBe(NORMAL_CUTOFF_HZ);
+    expect(masterGain.gain.value).toBeCloseTo(0.5, 6);
+    expect(wetReturn.gain.value).toBeCloseTo(normalWet, 6);
+  });
+
+  it("setDistantMode is a graceful no-op without Web Audio and applies once the context is built", () => {
+    const silent = new SoundEngine({ createContext: () => null });
+    expect(() => silent.setDistantMode(true)).not.toThrow();
+    expect(silent.isDistantMode()).toBe(true);
+    expect(() => silent.setDistantMode(false)).not.toThrow();
+
+    const { engine, getCtx } = createHarness({ volume: 1 });
+    engine.setDistantMode(true);
+    expect(getCtx()).toBeNull();
+    engine.playPlace();
+    const ctx = getCtx()!;
+    expect(ctx.gains[0].gain.value).toBeCloseTo(DISTANT_VOLUME_SCALE, 6);
+    expect(ctx.filters.some((f) => f.type === "lowpass" && f.frequency.calls[0]?.value === DISTANT_CUTOFF_HZ)).toBe(true);
   });
 
   it("persists the mute preference to localStorage only when opted in, and survives broken storage", () => {

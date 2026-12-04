@@ -28,79 +28,101 @@ export interface RotatingHint {
 }
 
 /**
- * Tick beats (`Sync` mode). Plain ticks run 3 beats (`flow 0..0.32`, `resolve ..0.62`, `impact ..1`). Ticks
- * that end with a scripted rival change run 4 beats (`flow 0..0.24`, `resolve ..0.46`,
- * `impact ..0.72`, `shift ..1`): during `flow`/`resolve`/`impact` the rival board keeps its
- * pre-script layout; during `shift` the board animates the scripted rotate / place / remove.
+ * True engine-order tick animation beats.
+ * Shields ALWAYS resolve & lock into place BEFORE damage in both `Sync` and `Stag` modes.
+ *
+ * - `Sync` (`!staggered`): `flow` → `shields` → `offense_player` (both sides fire) → `machine` → (`shift`?)
+ * - `Stag` (`staggered`):  `flow` → `shields` → `offense_player` → `offense_rival` → `machine` → (`shift`?)
  */
-export type TickAnimationPhase = "flow" | "resolve" | "impact" | "shift";
+export type TickAnimationPhase =
+  | "flow" // Orbs glide 1 tile along tracks (and splitters burst, switchgates flip)
+  | "shields" // BOTH sides' Shield Sinks fire cobalt beams & lock Shield Barriers FIRST!
+  | "offense_player" // Player Cannons & Cryo fire (in Sync mode, Rival offense fires here too!)
+  | "offense_rival" // Stag mode only: Rival Cannons & Cryo fire cleanly after Player!
+  | "machine" // Multipliers (×2), Boosters (+2), Capacitors (Σ), and Producers animate!
+  | "shift"; // Scripted rival piece rotations/additions animate!
+
+export const TICK_PHASE_ORDER: readonly TickAnimationPhase[] = [
+  "flow",
+  "shields",
+  "offense_player",
+  "offense_rival",
+  "machine",
+  "shift",
+] as const;
 
 export interface TickAnimationState {
   prevState: CombatState;
   nextState: CombatState;
   events: TickEvent[];
   delta: TickDelta;
-  /** Normalized animation progress in `[0, 1]`. */
+  /** Overall normalized animation progress in `[0, 1]`. */
   progress: number;
+  /** Active engine-order animation beat. */
   phase: TickAnimationPhase;
+  /** Normalized progress in `[0, 1]` within the current `phase`. */
+  phaseProgress: number;
+  /** `true` in `Stag` mode (player offense before rival offense), `false` in `Sync` mode. */
+  staggered: boolean;
   isReplay?: boolean;
-  /** True when this tick runs the 4-beat choreography ending in a `shift` beat. */
+  /** True when this tick ends with a `shift` beat animating scripted rival changes. */
   hasShift?: boolean;
-  /** Normalized progress inside the `shift` beat in `[0, 1]` (`0` before it starts). */
-  shiftProgress?: number;
   /** Every scripted rival change applied at the end of this tick (from `script_event.actions`). */
   scriptedChanges?: ScriptedChange[];
-  /**
-   * Staggered turn choreography: the player's machine runs its own `flow → resolve → impact`
-   * sub-window first, then the rival's (then the rival `shift`, if any). Each board reads its own
-   * side's {@link playerProgress} / {@link enemyProgress} and phase (see {@link sideAnim}).
-   */
-  staggered?: boolean;
-  /** `0..1` over the player's local `flow → resolve → impact` sub-window (staggered only). */
-  playerProgress?: number;
-  /** `0..1` over the rival's local `flow → resolve → impact` sub-window (staggered only). */
-  enemyProgress?: number;
-  playerPhase?: TickAnimationPhase;
-  enemyPhase?: TickAnimationPhase;
+  /** True when stepping in post-victory free-run / victory-lap mode. */
+  freeRun?: boolean;
 }
 
-/** Local beat marks of one side's sub-window in a staggered tick: `flow 0..0.38 · resolve ..0.68 · impact ..1`. */
-export const STAGGER_LOCAL_BEATS = { flowEnd: 0.38, impactAt: 0.68 } as const;
-
-/**
- * The animation as one board sees it. In `Sync` mode this is `anim` itself; in staggered mode the
- * side's local progress & phase replace the global ones, so every beat-driven effect on that
- * board runs inside its own sub-window.
- */
-export function sideAnim(anim: TickAnimationState | null | undefined, side: Side): TickAnimationState | null {
-  if (!anim) return null;
-  if (!anim.staggered) return anim;
-  const isPlayer = side === "player";
-  return {
-    ...anim,
-    progress: (isPlayer ? anim.playerProgress : anim.enemyProgress) ?? anim.progress,
-    phase: (isPlayer ? anim.playerPhase : anim.enemyPhase) ?? anim.phase,
-  };
+/** Zero-based index of a beat in engine order (`flow = 0 ... shift = 5`). */
+export function phaseIndex(phase: TickAnimationPhase): number {
+  return TICK_PHASE_ORDER.indexOf(phase);
 }
 
-/**
- * Normalized beat marks of `anim` as passed to a board (already through {@link sideAnim}):
- * staggered local sub-window, 4-beat shift tick, or plain 3-beat tick.
- */
-export function animBeats(anim: TickAnimationState): {
-  flowEnd: number;
-  impactStart: number;
-  impactSpan: number;
-  shiftStart: number;
-} {
-  if (anim.staggered) {
-    const { flowEnd, impactAt } = STAGGER_LOCAL_BEATS;
-    return { flowEnd, impactStart: impactAt, impactSpan: 1 - impactAt, shiftStart: 1.0 };
-  }
-  if (anim.hasShift) {
-    return { flowEnd: 0.24, impactStart: 0.46, impactSpan: 0.26, shiftStart: 0.72 };
-  }
-  return { flowEnd: 0.32, impactStart: 0.62, impactSpan: 0.38, shiftStart: 1.0 };
+/** True once `anim` has entered `targetPhase` (currently in `targetPhase` or a later beat). */
+export function phaseReached(
+  anim: TickAnimationState | null | undefined,
+  targetPhase: TickAnimationPhase,
+): boolean {
+  if (!anim) return false;
+  return phaseIndex(anim.phase) >= phaseIndex(targetPhase);
+}
+
+/** True strictly after `anim` has finished `targetPhase` (currently in a later beat). */
+export function phasePassed(
+  anim: TickAnimationState | null | undefined,
+  targetPhase: TickAnimationPhase,
+): boolean {
+  if (!anim) return false;
+  return phaseIndex(anim.phase) > phaseIndex(targetPhase);
+}
+
+/** Which offense phase fires `source`'s Cannons & Cryo Rails in `anim`. */
+export function offensePhaseFor(anim: TickAnimationState, source: Side): TickAnimationPhase {
+  return source === "enemy" && anim.staggered ? "offense_rival" : "offense_player";
+}
+
+/** True while `source`'s Cannons & Cryo Rails are actively firing in the current beat. */
+export function isOffensePhaseFor(anim: TickAnimationState | null | undefined, source: Side): boolean {
+  if (!anim) return false;
+  return anim.phase === offensePhaseFor(anim, source);
+}
+
+/** Normalized `[0, 1]` progress of `source`'s offensive beat, or `-1` outside that beat. */
+export function offensePhaseProgress(anim: TickAnimationState | null | undefined, source: Side): number {
+  if (!anim || !isOffensePhaseFor(anim, source)) return -1;
+  return anim.phaseProgress;
+}
+
+/** True once `source`'s offense beat has started (active or already finished). */
+export function offensePhaseReached(anim: TickAnimationState | null | undefined, source: Side): boolean {
+  if (!anim) return false;
+  return phaseReached(anim, offensePhaseFor(anim, source));
+}
+
+/** True strictly after `source`'s offense beat has completed. */
+export function offensePhasePassed(anim: TickAnimationState | null | undefined, source: Side): boolean {
+  if (!anim) return false;
+  return phasePassed(anim, offensePhaseFor(anim, source));
 }
 
 /** Front-edge shield barrier drawn on a board for its owner's shield on the upcoming / live tick. */
@@ -112,6 +134,14 @@ export interface ShieldBanner {
   /** Raw incoming damage aimed at this board's owner this tick (before shields). */
   incomingRaw: number;
   mode: "forecast" | "live";
+}
+
+/** Multi-turn projected orb journey from `NOW` to `+2`/`+3` when scrubbing future boards. */
+export interface OrbBreadcrumbTrail {
+  orbId: number;
+  points: Array<{ x: number; y: number }>;
+  finalValue: number;
+  kind: "move" | "dmg" | "shd" | "ice" | "spill";
 }
 
 export interface LastTickRecord {
@@ -145,6 +175,10 @@ export interface PcbBoardProps {
   highlightedCells?: ReadonlySet<string> | null;
   /** True when scrubbing a projected future board (`+2` / `+3`). */
   isForecastScrub?: boolean;
+  /** Active whenever hovering/pinning `+1`, `+2`, or `+3` — softens idle tiles & draws causal preview beams. */
+  spotlightForecast?: boolean;
+  /** Projected orb journey breadcrumb paths from `NOW` → `+2`/`+3`. */
+  scrubTrails?: readonly OrbBreadcrumbTrail[];
   animation?: TickAnimationState | null;
   showRotateAffordance?: boolean;
   /** Shield raised by this board's owner on the upcoming (forecast) or animating (live) tick. */

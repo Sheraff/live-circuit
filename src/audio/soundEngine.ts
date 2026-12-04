@@ -75,20 +75,52 @@ export interface TickBatchSummary {
 
 export interface TickBatchOptions {
   /**
-   * Multiplies every beat offset of the tick phrase (default `1` ≈ 320 ms). Use it to lock the
-   * audio onto a visual tick animation, e.g. `2.1` for a 720 ms tick or `1.05` for 360 ms.
-   * Non-finite or non-positive values fall back to `1`.
+   * Multiplies the whole tick phrase (default `1` ≈ {@link BASE_TICK_SEC} s). Ignored when
+   * `durationMs` is given. Non-finite or non-positive values fall back to `1`.
    */
   timeScale?: number;
   /**
-   * Staggered turn choreography: the player's machine resolves first, then the rival's. Player
-   * cues play the base phrase from `0`; rival cues (rival-side events, and every hit landing on
-   * the player) replay it from {@link STAGGER_RIVAL_START} (× `timeScale`). The scripted shift
-   * lands at `2 × STAGGER_RIVAL_START`. Pick `timeScale = sideWindowSec / STAGGER_RIVAL_START` to
-   * lock each half onto its visual window (impacts then land at ≈ 0.68 of each window).
+   * `Stag` choreography: Flow → Shields → Player Offense → Rival Offense → Machines → Shift
+   * ({@link STAG_AUDIO_BEATS}). Otherwise `Sync`: Flow → Shields → All Offense → Machines → Shift
+   * ({@link SYNC_AUDIO_BEATS}). Shield chords always land before every damage / cryo impact.
    */
   staggered?: boolean;
+  /**
+   * Total visual tick length in milliseconds. When set, every beat fraction is scaled onto
+   * `durationMs / 1000` seconds so cues lock onto the matching animation phase.
+   */
+  durationMs?: number;
 }
+
+/** Engine-order beat starts, as fractions of the whole tick. */
+export interface AudioBeatFractions {
+  flow: number;
+  shields: number;
+  offensePlayer: number;
+  offenseRival: number;
+  machines: number;
+  shift: number;
+}
+
+/** `Stag`: Flow (0.00) → Shields (0.22) → Player Offense (0.42) → Rival Offense (0.66) → Machines (0.84) → Shift (0.91). */
+export const STAG_AUDIO_BEATS: Readonly<AudioBeatFractions> = {
+  flow: 0,
+  shields: 0.22,
+  offensePlayer: 0.42,
+  offenseRival: 0.66,
+  machines: 0.84,
+  shift: 0.91,
+};
+
+/** `Sync`: Flow (0.00) → Shields (0.30) → All Offense (0.52) → Machines (0.76) → Shift (0.86). */
+export const SYNC_AUDIO_BEATS: Readonly<AudioBeatFractions> = {
+  flow: 0,
+  shields: 0.3,
+  offensePlayer: 0.52,
+  offenseRival: 0.52,
+  machines: 0.76,
+  shift: 0.86,
+};
 
 export interface SoundEngineOptions {
   /** Initial master volume in [0, 1]. Defaults to 0.72. */
@@ -193,36 +225,45 @@ const TRANSFORM_LADDER_HZ = [
   1567.98, // G6
 ] as const;
 
-/** Simultaneous-tick choreography (seconds from tick start), ~320 ms total. */
-const TICK_BEATS = {
-  pulse: 0,
+/** Length (seconds) of one tick phrase at `timeScale = 1`. */
+export const BASE_TICK_SEC = 0.4;
+
+/**
+ * Intra-beat offsets (seconds at `timeScale = 1`) of each cue after its engine-order beat start.
+ * They scale with the phrase so dense beats stay crisp at any speed.
+ */
+const INTRA = {
+  // Flow beat: routing happens as orbs leave their cells.
+  split: 0.012,
+  altFlip: 0.022,
+  clash: 0.03,
+  spill: 0.036,
+  blocked: 0.042,
+  // Offense beat.
+  damage: 0,
+  slow: 0.018,
+  // Machines beat.
+  transform: 0,
+  charge: 0.006,
+  release: 0.014,
   produce: 0.02,
-  transform: 0.085,
-  charge: 0.095,
-  clash: 0.1,
-  spill: 0.108,
-  blocked: 0.116,
-  release: 0.16,
-  shield: 0.168,
-  overheat: 0.175,
-  damage: 0.225,
-  slow: 0.245,
-  outcome: 0.3,
-  /**
-   * Scripted rival board change. Lands at the 0.72 "shift" mark of the 4-beat tick
-   * (1040 ms × 0.72 ≈ 749 ms at the 1× time scale of 2.1).
-   */
-  shift: 0.356,
-  /** Splitter chime: right after the transform plucks. */
-  split: 0.104,
-  /** Alternator latch: the diverter snaps over once its orb has left. */
-  altFlip: 0.132,
+  overheat: 0.024,
+  // After the last beat.
+  outcome: 0.02,
 } as const;
 
-/** Base-phrase offset (seconds, before `timeScale`) where the rival half of a staggered tick starts. */
-export const STAGGER_RIVAL_START = 0.33;
-/** Scripted shift offset of a staggered tick (after both halves). */
-export const STAGGER_SHIFT_AT = STAGGER_RIVAL_START * 2;
+/** Base-phrase offset (seconds, before `timeScale`) where the rival offense of a staggered tick starts. */
+export const STAGGER_RIVAL_START = STAG_AUDIO_BEATS.offenseRival * BASE_TICK_SEC;
+/** Scripted shift offset (seconds, before `timeScale`) of a staggered tick. */
+export const STAGGER_SHIFT_AT = STAG_AUDIO_BEATS.shift * BASE_TICK_SEC;
+
+/** Victory-lap "distant" master settings. */
+export const DISTANT_CUTOFF_HZ = 880;
+export const NORMAL_CUTOFF_HZ = 15000;
+export const DISTANT_VOLUME_SCALE = 0.58;
+export const DISTANT_WET_SCALE = 1.55;
+const NORMAL_WET_RETURN = 0.85;
+const DISTANT_RAMP_SEC = 0.18;
 
 /** Reverb send levels. */
 const WET = {
@@ -439,6 +480,9 @@ export class SoundEngine {
   private masterGain: GainNode | null = null;
   private dryBus: GainNode | null = null;
   private wetIn: GainNode | null = null;
+  private wetReturn: GainNode | null = null;
+  private airLowpass: BiquadFilterNode | null = null;
+  private distant = false;
   private noiseBuffer: AudioBuffer | null = null;
 
   private muted: boolean;
@@ -521,6 +565,8 @@ export class SoundEngine {
     this.masterGain = null;
     this.dryBus = null;
     this.wetIn = null;
+    this.wetReturn = null;
+    this.airLowpass = null;
     this.noiseBuffer = null;
     if (ctx && typeof ctx.close === "function") {
       try {
@@ -548,6 +594,8 @@ export class SoundEngine {
       this.masterGain = null;
       this.dryBus = null;
       this.wetIn = null;
+      this.wetReturn = null;
+      this.airLowpass = null;
       return null;
     }
 
@@ -580,7 +628,7 @@ export class SoundEngine {
 
     const airLowpass = ctx.createBiquadFilter();
     airLowpass.type = "lowpass";
-    airLowpass.frequency.setValueAtTime(15000, t0);
+    airLowpass.frequency.setValueAtTime(this.distant ? DISTANT_CUTOFF_HZ : NORMAL_CUTOFF_HZ, t0);
     airLowpass.Q.setValueAtTime(0.5, t0);
 
     // Glue compressor / soft limiter so dense ticks stay punchy without clipping.
@@ -599,6 +647,7 @@ export class SoundEngine {
 
     this.masterGain = masterGain;
     this.dryBus = dryBus;
+    this.airLowpass = airLowpass;
     this.wetIn = this.buildRoomReverb(ctx, masterGain);
   }
 
@@ -625,12 +674,13 @@ export class SoundEngine {
       sendTone.frequency.setValueAtTime(6500, ctx.currentTime);
       sendTone.Q.setValueAtTime(0.5, ctx.currentTime);
       const wetReturn = ctx.createGain();
-      wetReturn.gain.setValueAtTime(0.85, ctx.currentTime);
+      wetReturn.gain.setValueAtTime(this.wetReturnLevel(), ctx.currentTime);
 
       wetIn.connect(sendTone);
       sendTone.connect(convolver);
       convolver.connect(wetReturn);
       wetReturn.connect(output);
+      this.wetReturn = wetReturn;
       return wetIn;
     } catch {
       return null;
@@ -680,7 +730,53 @@ export class SoundEngine {
   }
 
   private effectiveGain(): number {
-    return this.muted ? 0 : this.volume;
+    if (this.muted) return 0;
+    return this.volume * (this.distant ? DISTANT_VOLUME_SCALE : 1);
+  }
+
+  private wetReturnLevel(): number {
+    return NORMAL_WET_RETURN * (this.distant ? DISTANT_WET_SCALE : 1);
+  }
+
+  /** Smoothly ramps `param` from its current value to `target` over `seconds`. */
+  private rampParam(param: AudioParam, target: number, seconds: number, exponential = false): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const current = param.value;
+    if (typeof param.cancelScheduledValues === "function") param.cancelScheduledValues(now);
+    param.setValueAtTime(Number.isFinite(current) ? current : target, now);
+    if (exponential && current > 0 && target > 0) param.exponentialRampToValueAtTime(target, now + seconds);
+    else param.linearRampToValueAtTime(target, now + seconds);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Distant (victory-lap) mode
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Victory-lap "heard from the next room" mix: ramps the master lowpass to
+   * {@link DISTANT_CUTOFF_HZ}, scales the master volume by {@link DISTANT_VOLUME_SCALE} and
+   * boosts the velvet reverb return by {@link DISTANT_WET_SCALE} over 180 ms. `false` restores
+   * the bright, full, normal mix. Safe before the AudioContext exists (applied when it is built).
+   */
+  setDistantMode(enabled: boolean): void {
+    const next = Boolean(enabled);
+    if (this.distant === next) return;
+    this.distant = next;
+    if (!this.ctx) return;
+    try {
+      if (this.masterGain) this.rampParam(this.masterGain.gain, this.effectiveGain(), DISTANT_RAMP_SEC);
+      if (this.airLowpass) {
+        this.rampParam(this.airLowpass.frequency, next ? DISTANT_CUTOFF_HZ : NORMAL_CUTOFF_HZ, DISTANT_RAMP_SEC, true);
+      }
+      if (this.wetReturn) this.rampParam(this.wetReturn.gain, this.wetReturnLevel(), DISTANT_RAMP_SEC);
+    } catch {
+      // Partial Web Audio implementations: stay silent rather than throw.
+    }
+  }
+
+  isDistantMode(): boolean {
+    return this.distant;
   }
 
   /** De-clicked master gain change (12 ms ramp). */
@@ -2584,38 +2680,48 @@ export class SoundEngine {
   }
 
   /**
-   * Schedules a simultaneous combat tick as a tight ~320 ms drum-machine phrase:
-   *   0.000s → rim/metronome pulse
-   *   0.020s → produce pluck
-   *   0.085s → transforms / charges / clashes / spills / frozen-sink blocks / splits / alternator flips
-   *   0.160s → accumulator releases / shields / overheat
-   *   0.225s → impacts (per side) / slows
-   *   0.300s → victory / defeat (if the batch contains an outcome event)
-   *   0.356s → scripted rival shift (servo whir + latch clunk), on the 4-beat tick's shift mark
+   * Schedules one combat tick as a short phrase locked to the **true engine resolution order**:
    *
-   * Deduplicates and caps simultaneous events so e.g. 6 orbs moving or transforming
-   * on the same tick stay crisp and musical without muddying the mix.
+   *   `Stag` (`staggered: true`)  — Flow 0.00 → Shields 0.22 → Player Offense 0.42 → Rival Offense 0.66
+   *                                → Machines 0.84 → Shift 0.91
+   *   `Sync` (default)            — Flow 0.00 → Shields 0.30 → All Offense 0.52 → Machines 0.76 → Shift 0.86
    *
-   * `options.timeScale` stretches every offset above (including intra-beat staggers) so
-   * the phrase can sit exactly on a longer or shorter visual tick. `options.staggered` plays the
-   * player's half first and the rival's half from {@link STAGGER_RIVAL_START} (see
-   * {@link TickBatchOptions.staggered}).
+   * Fractions are of the whole tick: `durationMs / 1000` seconds when given, otherwise
+   * `BASE_TICK_SEC × timeScale`. Cue families per beat:
+   *   - Flow:     rim pulse, splitter chimes, alternator latches, clashes, spills, frozen-sink blocks
+   *   - Shields:  shield chords from BOTH sides (always before any impact)
+   *   - Offense:  damage impacts & cryo shots (player offense = hits on the rival and player-side
+   *               cryo; rival offense = hits on the player and rival-side cryo). `Stag` adds a
+   *               second soft pulse ("tock") on the rival offense beat.
+   *   - Machines: transforms, capacitor charges / releases, producers
+   *   - Shift:    scripted rival board change
+   *   - Outcome:  victory / defeat (if the batch carries an outcome event), after the last beat
+   *
+   * Simultaneous events are deduplicated and capped so dense ticks stay crisp and musical.
    */
   playTickBatch(input: TickBatchSummary | readonly AudioEventLike[], options?: TickBatchOptions): void {
     if (this.muted || this.volume <= 0) return;
 
-    const rawScale = options?.timeScale ?? 1;
-    const scale = Number.isFinite(rawScale) && rawScale > 0 ? rawScale : 1;
-    /** Maps a base-choreography offset (seconds) onto the caller's animation timeline. */
-    const at = (sec: number): number => sec * scale;
     const staggered = options?.staggered === true;
+    const beats = staggered ? STAG_AUDIO_BEATS : SYNC_AUDIO_BEATS;
+    const rawScale = options?.timeScale ?? 1;
+    const timeScale = Number.isFinite(rawScale) && rawScale > 0 ? rawScale : 1;
+    const rawDuration = options?.durationMs;
+    const totalSec =
+      typeof rawDuration === "number" && Number.isFinite(rawDuration) && rawDuration > 0
+        ? rawDuration / 1000
+        : BASE_TICK_SEC * timeScale;
+    /** Intra-beat spacing scales with the phrase length. */
+    const k = totalSec / BASE_TICK_SEC;
+    /** Absolute offset (seconds) of `intraSec` after the beat starting at `fraction` of the tick. */
+    const at = (fraction: number, intraSec = 0): number => fraction * totalSec + intraSec * k;
 
     const summary: TickBatchSummary = Array.isArray(input)
       ? { events: input, includePulse: true }
       : (input as TickBatchSummary);
 
-    // Pre-aggregated counts carry no side: they always play in the first (player) half.
-    const player: SideBatch = {
+    // Pre-aggregated counts carry no side: their offense lands on the player-offense beat.
+    const all: SideBatch = {
       produced: summary.produced ?? 0,
       transformedValues: [...(summary.transformedValues ?? [])],
       accumulateCharges: summary.accumulateCharges ?? 0,
@@ -2630,7 +2736,8 @@ export class SoundEngine {
       altFlips: summary.altFlips ?? 0,
       splits: [...(summary.splits ?? [])],
     };
-    const rival = emptySideBatch();
+    /** Rival-offense impacts (hits on the player, rival-side cryo). */
+    const rivalOffense = emptySideBatch();
     let shifts = summary.shifts ?? 0;
     let sawOrbMotion = false;
     let endOutcome: "victory" | "defeat" | null = null;
@@ -2645,9 +2752,7 @@ export class SoundEngine {
             ? ev.isPlayerHit
             : ev.target === "player" || ev.side === "player"
           : false;
-        // Rival half: rival-side machine events, and every hit that lands on the player.
-        const toRival = staggered && (isDamage ? isPlayerHit : isRivalSide(ev));
-        const b = toRival ? rival : player;
+        const b = all;
 
         switch (kind) {
           case "tick":
@@ -2718,7 +2823,7 @@ export class SoundEngine {
           case "attack":
           case "impact":
           case "deal_damage":
-            b.damages.push({
+            (isPlayerHit ? rivalOffense : b).damages.push({
               hpLoss: ev.hpLoss ?? ev.damage ?? ev.value ?? 0,
               blocked: ev.blocked ?? ev.shieldBlocked ?? 0,
               isPlayerHit,
@@ -2729,7 +2834,7 @@ export class SoundEngine {
           case "chill":
           case "freeze":
           case "apply_slow":
-            b.slows.push({
+            (isRivalSide(ev) ? rivalOffense : b).slows.push({
               hit:
                 typeof ev.hit === "boolean"
                   ? ev.hit
@@ -2800,23 +2905,35 @@ export class SoundEngine {
     }
 
     const withPulse = summary.includePulse !== false || sawOrbMotion;
-    const rivalAt = (sec: number): number => at(STAGGER_RIVAL_START + sec);
 
-    // Beat 0: rim pulse (deduplicated even if 6 orbs move at once); staggered ticks tick-tock.
-    if (withPulse) this.playTickPulse(at(TICK_BEATS.pulse));
-    this.scheduleSideBatch(player, at);
+    // Beat 1 — Flow: rim pulse (deduplicated) + routing cues as orbs leave their cells.
+    if (withPulse) this.playTickPulse(at(beats.flow));
+    this.scheduleFlowBeat(all, (intra) => at(beats.flow, intra));
 
+    // Beat 2 — Shields: both sides lock in strictly before any impact.
+    this.scheduleShieldBeat(all, (intra) => at(beats.shields, intra));
+
+    // Beat 3 — Offense. In `Sync` both lists share one beat (rival hits a hair after the player's).
     if (staggered) {
-      if (withPulse) this.playTickPulse(rivalAt(TICK_BEATS.pulse));
-      this.scheduleSideBatch(rival, rivalAt);
+      this.scheduleOffenseBeat(all, (intra) => at(beats.offensePlayer, intra));
+      if (withPulse) this.playTickPulse(at(beats.offenseRival));
+      this.scheduleOffenseBeat(rivalOffense, (intra) => at(beats.offenseRival, intra));
+    } else {
+      const merged: SideBatch = {
+        ...emptySideBatch(),
+        damages: [...all.damages, ...rivalOffense.damages],
+        slows: [...all.slows, ...rivalOffense.slows],
+      };
+      this.scheduleOffenseBeat(merged, (intra) => at(beats.offensePlayer, intra));
     }
 
-    // Scripted rival board change (one servo + latch, however many changes fired)
-    if (shifts > 0) {
-      this.playEnemyShift(at(staggered ? STAGGER_SHIFT_AT : TICK_BEATS.shift));
-    }
+    // Beat 4 — Machines: transforms, capacitors, producers.
+    this.scheduleMachineBeat(all, (intra) => at(beats.machines, intra));
 
-    const outcomeAt = staggered ? rivalAt(TICK_BEATS.outcome) : at(TICK_BEATS.outcome);
+    // Beat 5 — Shift: one servo + latch, however many scripted changes fired.
+    if (shifts > 0) this.playEnemyShift(at(beats.shift));
+
+    const outcomeAt = at(beats.shift, INTRA.outcome);
     if (endOutcome === "victory") {
       this.playVictory(outcomeAt);
     } else if (endOutcome === "defeat") {
@@ -2824,76 +2941,33 @@ export class SoundEngine {
     }
   }
 
-  /** Beats 1–4 of one tick phrase (everything except the pulse, shift and outcome). */
-  private scheduleSideBatch(b: SideBatch, at: (sec: number) => number): void {
-    // Beat 1: produce (capped at 2)
-    const produceCount = Math.min(2, Math.max(0, b.produced));
-    for (let i = 0; i < produceCount; i++) {
-      this.playProduce(at(TICK_BEATS.produce + i * 0.022));
-    }
-
-    // Beat 2: transforms (≤3 ascending representative values so the ladder climbs cleanly)
-    if (b.transformedValues.length > 0) {
-      const sorted = [...b.transformedValues].sort((x, y) => x - y);
-      const picked =
-        sorted.length <= 3
-          ? sorted
-          : [sorted[0], sorted[Math.floor(sorted.length / 2)], sorted[sorted.length - 1]];
-      picked.forEach((val, idx) => {
-        this.playTransform(val, at(TICK_BEATS.transform + idx * 0.026));
-      });
-    }
-
-    const chargeCount = Math.min(2, Math.max(0, b.accumulateCharges));
-    for (let i = 0; i < chargeCount; i++) {
-      this.playAccumulateCharge(at(TICK_BEATS.charge + i * 0.024));
-    }
-
-    const clashCount = Math.min(2, Math.max(0, b.clashes));
-    for (let i = 0; i < clashCount; i++) {
-      this.playClash(at(TICK_BEATS.clash + i * 0.02));
-    }
-
+  /** Flow beat: splitter chimes, alternator latches, clashes, spills, frozen-sink blocks. */
+  private scheduleFlowBeat(b: SideBatch, at: (intraSec: number) => number): void {
     const splitCount = Math.min(2, b.splits.length);
-    for (let i = 0; i < splitCount; i++) {
-      this.playSplit(at(TICK_BEATS.split + i * 0.03));
-    }
-
-    const spillCount = Math.min(2, Math.max(0, b.spills));
-    for (let i = 0; i < spillCount; i++) {
-      this.playSpill(at(TICK_BEATS.spill + i * 0.022));
-    }
-
-    const blockedCount = Math.min(2, Math.max(0, b.blocked));
-    for (let i = 0; i < blockedCount; i++) {
-      this.playBlocked(at(TICK_BEATS.blocked + i * 0.022));
-    }
+    for (let i = 0; i < splitCount; i++) this.playSplit(at(INTRA.split + i * 0.03));
 
     const flipCount = Math.min(2, Math.max(0, b.altFlips));
-    for (let i = 0; i < flipCount; i++) {
-      this.playAltFlip(at(TICK_BEATS.altFlip + i * 0.018));
-    }
+    for (let i = 0; i < flipCount; i++) this.playAltFlip(at(INTRA.altFlip + i * 0.018));
 
-    // Beat 3: discharges, shields, overheat
-    if (b.accumulateReleases.length > 0) {
-      const topReleases = [...b.accumulateReleases].sort((x, y) => y - x).slice(0, 2);
-      topReleases.forEach((val, idx) => {
-        this.playAccumulateRelease(val, at(TICK_BEATS.release + idx * 0.028));
-      });
-    }
+    const clashCount = Math.min(2, Math.max(0, b.clashes));
+    for (let i = 0; i < clashCount; i++) this.playClash(at(INTRA.clash + i * 0.02));
 
-    if (b.shields.length > 0) {
-      const topShields = [...b.shields].sort((x, y) => y - x).slice(0, 2);
-      topShields.forEach((val, idx) => {
-        this.playShield(val, at(TICK_BEATS.shield + idx * 0.024));
-      });
-    }
+    const spillCount = Math.min(2, Math.max(0, b.spills));
+    for (let i = 0; i < spillCount; i++) this.playSpill(at(INTRA.spill + i * 0.022));
 
-    if (b.overheats > 0) {
-      this.playOverheat(at(TICK_BEATS.overheat));
-    }
+    const blockedCount = Math.min(2, Math.max(0, b.blocked));
+    for (let i = 0; i < blockedCount; i++) this.playBlocked(at(INTRA.blocked + i * 0.022));
+  }
 
-    // Beat 4: impacts (aggregated per side so simultaneous hits stay punchy) & slows
+  /** Shields beat: the two largest shield chords. */
+  private scheduleShieldBeat(b: SideBatch, at: (intraSec: number) => number): void {
+    if (b.shields.length === 0) return;
+    const topShields = [...b.shields].sort((x, y) => y - x).slice(0, 2);
+    topShields.forEach((val, idx) => this.playShield(val, at(idx * 0.024)));
+  }
+
+  /** Offense beat: impacts (aggregated per target so simultaneous hits stay punchy) & cryo shots. */
+  private scheduleOffenseBeat(b: SideBatch, at: (intraSec: number) => number): void {
     if (b.damages.length > 0) {
       let playerLoss = 0;
       let playerBlocked = 0;
@@ -2914,22 +2988,45 @@ export class SoundEngine {
         }
       }
 
-      let impactOffset: number = at(TICK_BEATS.damage);
+      let intra: number = INTRA.damage;
       if (hasEnemyHit) {
-        this.playDamage(enemyLoss, enemyBlocked, false, impactOffset);
-        impactOffset += at(0.036) - at(0);
+        this.playDamage(enemyLoss, enemyBlocked, false, at(intra));
+        intra += 0.036;
       }
       if (hasPlayerHit) {
-        this.playDamage(playerLoss, playerBlocked, true, impactOffset);
+        this.playDamage(playerLoss, playerBlocked, true, at(intra));
       }
     }
 
     if (b.slows.length > 0) {
       const orderedSlows = [...b.slows].sort((x, y) => Number(y.hit) - Number(x.hit)).slice(0, 2);
-      orderedSlows.forEach((slow, idx) => {
-        this.playSlow(slow.hit, at(TICK_BEATS.slow + idx * 0.028));
-      });
+      orderedSlows.forEach((slow, idx) => this.playSlow(slow.hit, at(INTRA.slow + idx * 0.028)));
     }
+  }
+
+  /** Machines beat: transforms (ascending ladder), capacitor charges / releases, producers. */
+  private scheduleMachineBeat(b: SideBatch, at: (intraSec: number) => number): void {
+    if (b.transformedValues.length > 0) {
+      const sorted = [...b.transformedValues].sort((x, y) => x - y);
+      const picked =
+        sorted.length <= 3
+          ? sorted
+          : [sorted[0], sorted[Math.floor(sorted.length / 2)], sorted[sorted.length - 1]];
+      picked.forEach((val, idx) => this.playTransform(val, at(INTRA.transform + idx * 0.026)));
+    }
+
+    const chargeCount = Math.min(2, Math.max(0, b.accumulateCharges));
+    for (let i = 0; i < chargeCount; i++) this.playAccumulateCharge(at(INTRA.charge + i * 0.024));
+
+    if (b.accumulateReleases.length > 0) {
+      const topReleases = [...b.accumulateReleases].sort((x, y) => y - x).slice(0, 2);
+      topReleases.forEach((val, idx) => this.playAccumulateRelease(val, at(INTRA.release + idx * 0.028)));
+    }
+
+    const produceCount = Math.min(2, Math.max(0, b.produced));
+    for (let i = 0; i < produceCount; i++) this.playProduce(at(INTRA.produce + i * 0.022));
+
+    if (b.overheats > 0) this.playOverheat(at(INTRA.overheat));
   }
 }
 

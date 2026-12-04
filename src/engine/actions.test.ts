@@ -74,7 +74,7 @@ describe("action costs", () => {
 
   it("rejects invalid placements", () => {
     const state = fresh();
-    const pipe = trayId(state, "straight_pipe");
+    const pipe = trayId(state, "elbow_pipe");
     expect(canPlacePiece(state, DEFS, pipe, 2, 3, 0).ok).toBe(false); // occupied by starter pipe
     expect(canPlacePiece(state, DEFS, pipe, 5, 0, 0).ok).toBe(false); // out of bounds
     expect(canPlacePiece(state, DEFS, "nope", 0, 0, 0).ok).toBe(false);

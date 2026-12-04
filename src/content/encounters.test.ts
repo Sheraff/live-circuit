@@ -8,10 +8,11 @@ import {
   inBounds,
   validateFootprint,
 } from "../engine/geometry";
+import { movePiece, placePiece, removePiece, rotatePiece } from "../engine/actions";
 import { createCombatState, stepTick } from "../engine/simulation";
-import type { BoardState, CombatState, EncounterDefinition, TickEvent, TickResult } from "../engine/types";
+import type { BoardState, CombatState, EncounterDefinition, Rotation, TickEvent, TickResult } from "../engine/types";
 import { BRIDGE, CRUCIBLE, ENCOUNTERS, FOUNDRY, METRONOME, PLAYER_STARTER_PIECES, PLAYER_TRAY_DEF_IDS } from "./encounters";
-import { ENEMY_PIECES, PIECE_DEFS, PLAYER_PIECES } from "./pieces";
+import { ENEMY_PIECES, MULTI_TILE_PIECE_IDS, PIECE_DEFS, PLAYER_PIECES } from "./pieces";
 
 function simulate(encounter: EncounterDefinition, ticks: number): { results: TickResult[]; final: CombatState } {
   let state = createCombatState(encounter, PIECE_DEFS);
@@ -59,9 +60,49 @@ const NEW_PLAYER_PIECES = [
   "booster_coil",
   "t_regulator",
   "boost_elbow",
+  "boost_cannon",
+  "split_guard",
+  "core_elbow",
+  "cap_elbow",
 ];
 
-const NEW_ENEMY_PIECES = ["enemy_alternator", "enemy_splitter", "enemy_adder", "enemy_spacer", "enemy_elbow", "enemy_crossover"];
+const NEW_ENEMY_PIECES = [
+  "enemy_alternator",
+  "enemy_splitter",
+  "enemy_adder",
+  "enemy_spacer",
+  "enemy_elbow",
+  "enemy_crossover",
+  "enemy_boost_cannon",
+  "enemy_split_guard",
+  "enemy_t_shield",
+  "enemy_overclock_arm",
+  "enemy_boost_cryo",
+  "enemy_core_doubler",
+];
+
+/** Player piece → rival piece doing the same job: they must share one name and label. */
+const TWINS: Array<[string, string, string, string]> = [
+  ["rail_cannon", "enemy_cannon", "Rail Cannon", "DMG"],
+  ["aegis_clamp", "enemy_barrier", "Aegis Clamp", "SHD"],
+  ["cryo_rail", "enemy_cryo", "Cryo Rail", "SLW"],
+  ["pulse_core", "enemy_emitter", "Pulse Core", "PLS"],
+  ["heavy_core", "enemy_heavy_emitter", "Heavy Core", "HVY"],
+  ["straight_pipe", "enemy_conduit", "Straight Pipe", "PIPE"],
+  ["elbow_pipe", "enemy_elbow", "Elbow Pipe", "ELB"],
+  ["booster_coil", "enemy_adder", "Booster Coil", "+2"],
+  ["capacitor", "enemy_accumulator", "Capacitor", "CAP"],
+  ["alternator_gate", "enemy_alternator", "Alternator Gate", "ALT"],
+  ["splitter_wedge", "enemy_splitter", "Splitter", "SPL"],
+  ["crossover_bridge", "enemy_crossover", "Crossover", "XOV"],
+  ["boost_cannon", "enemy_boost_cannon", "Boost Cannon", "B-DMG"],
+  ["split_guard", "enemy_split_guard", "Split Guard", "S-GRD"],
+  ["t_regulator", "enemy_t_shield", "Shield Switch", "S-SW"],
+  ["overclock_arm", "enemy_overclock_arm", "Overclock Arm", "OVR"],
+];
+
+const kitOf = (e: EncounterDefinition) => [...e.playerStarterPieces.map((p) => p.defId), ...e.playerTrayDefIds];
+const count = (ids: string[], id: string) => ids.filter((d) => d === id).length;
 
 describe("piece kit", () => {
   it("defines unique ids with consistent ownership and footprints", () => {
@@ -78,6 +119,10 @@ describe("piece kit", () => {
         if (c.kind === "producer") expect(c.producer).toBeDefined();
         if (c.kind === "accumulator") expect(c.accumulator).toBeDefined();
         if (c.kind === "adder") expect(c.adder?.delta).toBe(2);
+      }
+      // Multi-tile modules are connected polyominoes.
+      for (const c of def.cells.slice(1)) {
+        expect(def.cells.some((o) => Math.abs(o.dx - c.dx) + Math.abs(o.dy - c.dy) === 1)).toBe(true);
       }
     }
   });
@@ -107,41 +152,143 @@ describe("piece kit", () => {
     }
   });
 
-  it("keeps the Metronome opener: 2 elbows, 2 straights, alternator & booster", () => {
-    const owned = [...PLAYER_STARTER_PIECES.map((p) => p.defId), ...PLAYER_TRAY_DEF_IDS];
-    const count = (id: string) => owned.filter((d) => d === id).length;
-    expect(count("elbow_pipe")).toBe(2);
-    expect(count("straight_pipe")).toBe(2);
-    expect(count("alternator_gate")).toBe(1);
-    expect(count("booster_coil")).toBe(1);
+  it("speaks one vocabulary: player and rival twins share the exact same name and label", () => {
+    for (const [playerId, rivalId, name, label] of TWINS) {
+      expect(PIECE_DEFS[playerId]).toMatchObject({ name, shortLabel: label });
+      expect(PIECE_DEFS[rivalId]).toMatchObject({ name, shortLabel: label });
+      // Same physical hardware: same cell kinds in the same order.
+      expect(PIECE_DEFS[rivalId].cells.map((c) => c.kind)).toEqual(PIECE_DEFS[playerId].cells.map((c) => c.kind));
+    }
+    expect(PIECE_DEFS.enemy_slow_emitter).toMatchObject({ name: "Feeder Core", shortLabel: "FED" });
+    expect(PIECE_DEFS.enemy_spacer).toMatchObject({ name: "Armor Block", shortLabel: "BLK" });
+    expect(PIECE_DEFS.boost_elbow.name).toBe("Boost Elbow");
+    // Every name maps to a single label (no two vocabularies for the same thing).
+    const labelByName = new Map<string, string>();
+    for (const def of [...PLAYER_PIECES, ...ENEMY_PIECES]) {
+      expect(labelByName.get(def.name) ?? def.shortLabel).toBe(def.shortLabel);
+      labelByName.set(def.name, def.shortLabel);
+    }
+  });
+
+  it("never mentions overheating: multipliers scale without a ceiling", () => {
+    for (const def of [...PLAYER_PIECES, ...ENEMY_PIECES]) {
+      expect(def.description.toLowerCase()).not.toMatch(/overheat|above 16/);
+    }
+  });
+
+  it("ships the multi-tile modules with the documented layouts", () => {
+    const shape = (id: string) => PIECE_DEFS[id].cells.map((c) => [c.dx, c.dy, c.kind]);
+    expect(shape("boost_cannon")).toEqual([
+      [0, 0, "adder"],
+      [0, -1, "damage_sink"],
+    ]);
+    expect(shape("split_guard")).toEqual([
+      [0, 0, "splitter"],
+      [1, 0, "shield_sink"],
+    ]);
+    expect(PIECE_DEFS.split_guard.cells[0].splitter?.outputs).toEqual(["N", "E"]);
+    expect(shape("core_elbow")).toEqual([
+      [0, 0, "producer"],
+      [1, 0, "conduit"],
+    ]);
+    expect(shape("cap_elbow")).toEqual([
+      [0, 0, "accumulator"],
+      [1, 0, "conduit"],
+    ]);
     expect(PIECE_DEFS.overclock_arm.cells).toHaveLength(3);
     expect(PIECE_DEFS.t_regulator.cells.map((c) => c.kind)).toEqual(["alternator", "shield_sink"]);
     expect(PIECE_DEFS.boost_elbow.cells.map((c) => c.kind)).toEqual(["adder", "conduit"]);
+    expect(PIECE_DEFS.boost_cannon.cost).toBe(3);
+    expect(PIECE_DEFS.split_guard.cost).toBe(3);
+    expect(PIECE_DEFS.core_elbow.cost).toBe(2);
+    expect(PIECE_DEFS.cap_elbow.cost).toBe(3);
+    // Rival twins flow South: a Boost Cannon's cannon sits below its booster.
+    expect(shape("enemy_boost_cannon")).toEqual([
+      [0, 0, "adder"],
+      [0, 1, "damage_sink"],
+    ]);
+    expect(shape("enemy_boost_cryo")).toEqual([
+      [0, 0, "adder"],
+      [0, 1, "slow_sink"],
+    ]);
+    expect(shape("enemy_core_doubler")).toEqual([
+      [0, 0, "producer"],
+      [0, 1, "multiplier"],
+    ]);
+    for (const id of NEW_PLAYER_PIECES.filter((id) => PIECE_DEFS[id].cells.length > 1)) expect(MULTI_TILE_PIECE_IDS).toContain(id);
   });
 
-  it("opens dual-producer strategies: Metronome offers a heavy core, the Twin Foundry a second pulse core", () => {
-    expect(METRONOME.playerTrayDefIds).toContain("heavy_core");
-    expect(FOUNDRY.playerTrayDefIds).toContain("pulse_core");
-    expect(CRUCIBLE.enemyInitialPieces.find((p) => p.instanceId === "c-standby-booster")).toMatchObject({
-      defId: "enemy_adder",
-      x: 2,
-      y: 1,
-    });
-    expect(CRUCIBLE.enemyInitialPieces.some((p) => p.instanceId === "c-standby-pipe")).toBe(false);
+  it("gives every encounter a kit of rich multi-tile modules plus nimble pipes", () => {
+    expect(PLAYER_TRAY_DEF_IDS).toEqual(METRONOME.playerTrayDefIds);
+    expect(PLAYER_STARTER_PIECES).toEqual(METRONOME.playerStarterPieces);
+    const kits: Record<string, string[]> = {
+      metronome: ["boost_cannon", "overclock_arm", "t_regulator", "core_elbow", "aegis_clamp", "cryo_rail"],
+      bridge: ["cap_elbow", "split_guard", "overclock_arm", "boost_elbow", "rail_cannon", "aegis_clamp"],
+      crucible: ["split_guard", "boost_elbow", "overclock_arm", "t_regulator", "rail_cannon", "cryo_rail"],
+      foundry: [
+        "core_elbow",
+        "boost_cannon",
+        "boost_elbow",
+        "t_regulator",
+        "split_guard",
+        "overclock_arm",
+        "cap_elbow",
+        "crossover_bridge",
+        "rail_cannon",
+        "cryo_rail",
+      ],
+    };
+    for (const e of ENCOUNTERS) {
+      for (const id of kits[e.id]) expect(e.playerTrayDefIds).toContain(id);
+      const multi = e.playerTrayDefIds.filter((id) => PIECE_DEFS[id].cells.length > 1);
+      expect(multi.length).toBeGreaterThanOrEqual(3);
+      // 2–4 nimble single-tile pipes / crossovers keep live rewiring fluid.
+      const nimble = e.playerTrayDefIds.filter((id) => ["elbow_pipe", "straight_pipe", "crossover_bridge"].includes(id));
+      expect(nimble.length).toBeGreaterThanOrEqual(2);
+      expect(count(e.playerTrayDefIds, "elbow_pipe")).toBe(2);
+    }
+    expect(count(BRIDGE.playerTrayDefIds, "crossover_bridge")).toBe(2);
+    expect(count(CRUCIBLE.playerTrayDefIds, "straight_pipe")).toBe(2);
   });
 
   it("puts every new player piece in at least one encounter kit, and every new rival piece on a board", () => {
-    const playerIds = new Set(
-      ENCOUNTERS.flatMap((e) => [...e.playerStarterPieces.map((p) => p.defId), ...e.playerTrayDefIds]),
-    );
-    for (const id of NEW_PLAYER_PIECES) expect(playerIds.has(id)).toBe(true);
+    const playerIds = new Set(ENCOUNTERS.flatMap(kitOf));
+    // The standalone Splitter now ships inside the Split Guard module.
+    for (const id of NEW_PLAYER_PIECES.filter((id) => id !== "splitter_wedge")) expect(playerIds.has(id)).toBe(true);
     const enemyIds = new Set(
       ENCOUNTERS.flatMap((e) => [
         ...e.enemyInitialPieces.map((p) => p.defId),
         ...e.scriptedEvents.flatMap((s) => (s.action.type === "place_piece" ? [s.action.piece.defId] : [])),
       ]),
     );
-    for (const id of ["enemy_alternator", "enemy_splitter", "enemy_adder", "enemy_spacer"]) expect(enemyIds.has(id)).toBe(true);
+    for (const id of [
+      "enemy_slow_emitter",
+      "enemy_accumulator",
+      "enemy_spacer",
+      "enemy_boost_cannon",
+      "enemy_split_guard",
+      "enemy_t_shield",
+      "enemy_overclock_arm",
+      "enemy_boost_cryo",
+      "enemy_core_doubler",
+    ]) {
+      expect(enemyIds.has(id)).toBe(true);
+    }
+  });
+
+  it("builds every rival from multi-tile modules (on the board from turn 1, more via scripts)", () => {
+    const initialModules = (e: EncounterDefinition) =>
+      e.enemyInitialPieces.filter((p) => PIECE_DEFS[p.defId].cells.length > 1).map((p) => p.defId);
+    expect(initialModules(METRONOME)).toEqual(["enemy_core_doubler"]);
+    expect(initialModules(BRIDGE)).toEqual(["enemy_t_shield"]);
+    expect(initialModules(CRUCIBLE)).toEqual(["enemy_overclock_arm", "enemy_boost_cryo"]);
+    expect(initialModules(FOUNDRY)).toEqual(["enemy_t_shield", "enemy_split_guard"]);
+    const scriptedModules = (e: EncounterDefinition) =>
+      e.scriptedEvents.flatMap((s) =>
+        s.action.type === "place_piece" && PIECE_DEFS[s.action.piece.defId].cells.length > 1 ? [s.action.piece.defId] : [],
+      );
+    expect(scriptedModules(METRONOME)).toEqual(["enemy_boost_cannon"]);
+    expect(scriptedModules(BRIDGE)).toEqual(["enemy_boost_cannon"]);
   });
 });
 
@@ -157,7 +304,7 @@ describe("encounter roster", () => {
     ]);
     expect(ENCOUNTERS.map((e) => [e.playerMaxHp, e.enemyMaxHp, e.playerMaxMana])).toEqual([
       [26, 22, 3],
-      [24, 26, 4],
+      [24, 30, 4],
       [24, 24, 3],
       [28, 32, 4],
     ]);
@@ -257,12 +404,12 @@ describe.each(ENCOUNTERS.map((e) => [e.id, e] as const))("encounter %s integrity
     expect(final.player.hp).toBeLessThan(final.player.maxHp);
     // Every tick shows something moving (or spilling) on screen.
     for (const r of results) expect(r.events.some((e) => e.type === "orb_move" || e.type === "orb_spill")).toBe(true);
-    // The rival machine is clean: no clashes; the only spills are the Crucible's telegraphed standby emitter.
+    // The rival machine is clean: no clashes; the only spill is the Crucible's telegraphed standby core.
     expect(ticksWith(results, (e) => e.type === "orb_clash" && e.side === "enemy")).toEqual([]);
     const spills = results.flatMap((r, i) =>
       r.events.flatMap((e) => (e.type === "orb_spill" && e.side === "enemy" ? [[i + 1, e.fromX, e.fromY, e.reason]] : [])),
     );
-    expect(spills).toEqual(encounter.id === "crucible" ? [[2, 2, 0, "port_mismatch"]] : []);
+    expect(spills).toEqual(encounter.id === "crucible" ? [[2, 3, 3, "port_mismatch"]] : []);
   });
 
   it("cannot be switched off by a single player cryo column", () => {
@@ -289,8 +436,9 @@ describe.each(ENCOUNTERS.map((e) => [e.id, e] as const))("encounter %s integrity
   });
 });
 
+
 describe("encounter signature rhythms (12 passive ticks)", () => {
-  it("The Metronome: 2-dmg pings, an armored 6-dmg spike every 3 ticks, boosted left rail from turn 5", () => {
+  it("The Metronome: 2-dmg pings, a Core Doubler 6-dmg spike every 3 ticks, Boost Cannon rail from turn 5", () => {
     const { results, final } = simulate(METRONOME, 12);
     expect(damageByTick(results, "enemy")).toEqual({
       1: [[1, 2]],
@@ -313,14 +461,15 @@ describe("encounter signature rhythms (12 passive ticks)", () => {
     });
     expect(ticksWith(results, (e) => e.type === "script_event")).toEqual([4]);
     expect(results[3].nextState.lastAnnouncement).toBe("METRONOME OVERCLOCK: Left rail boosted");
-    expect(final.enemy.board.pieces.some((p) => p.instanceId === "m-left-doubler")).toBe(true);
+    expect(final.enemy.board.pieces.find((p) => p.instanceId === "m-left-boost")).toMatchObject({ defId: "enemy_boost_cannon", x: 1, y: 1 });
+    expect(final.enemy.board.pieces.some((p) => p.instanceId === "m-left-cannon")).toBe(false);
     // Passive play loses on tick 10.
     expect(results).toHaveLength(10);
     expect(final.outcome).toBe("defeat");
     expect(final.enemy.hp).toBe(12);
   });
 
-  it("The Bridge: capacitor bursts, switchgate wing alternating cannon/shield, wing boosted on turn 5", () => {
+  it("The Bridge: capacitor bursts, Shield Switch wing alternating cannon/shield, Boost Cannon wing from turn 5", () => {
     const { results, final } = simulate(BRIDGE, 12);
     expect(damageByTick(results, "enemy")).toEqual({
       4: [[5, 2]],
@@ -329,8 +478,8 @@ describe("encounter signature rhythms (12 passive ticks)", () => {
       10: [[5, 4]],
       11: [[2, 4]],
     });
-    expect(shieldByTick(results, "enemy")).toEqual({ 7: [[3, 4]] });
-    // The switchgate alternates S (cannon) / W (shield) on every emitted orb.
+    // The Shield Switch's welded clamp sits at (4,1).
+    expect(shieldByTick(results, "enemy")).toEqual({ 6: [[4, 2]], 12: [[4, 2]] });
     const flips = results.flatMap((r, i) =>
       r.events.flatMap((e) => (e.type === "alt_flip" && e.side === "enemy" ? [[i + 1, e.firedDir]] : [])),
     );
@@ -347,76 +496,344 @@ describe("encounter signature rhythms (12 passive ticks)", () => {
     expect(final.player.hp).toBe(6);
   });
 
-  it("The Crucible: armored heavy cannon, alternating frost beams on columns 1 and 2", () => {
+  it("The Crucible: armored Overclock Arm cannon, alternating frost beams on columns 2 and 3", () => {
     const { results, final } = simulate(CRUCIBLE, 12);
-    expect(damageByTick(results, "enemy")).toEqual({ 3: [[0, 6]], 6: [[0, 6]], 9: [[0, 6]], 12: [[0, 6]] });
-    type SlowHit = Extract<TickEvent, { type: "slow_hit" }>;
-    // Column-1 beam freezes the player's frontmost column-1 tile (the booster) on even ticks from 4.
-    const c1 = results.flatMap((r, i) =>
-      r.events.filter((e): e is SlowHit => e.type === "slow_hit" && e.sourceSide === "enemy").map((h) => [i + 1, h.targetX, h.targetY]),
+    expect(damageByTick(results, "enemy")).toEqual({ 4: [[0, 6]], 7: [[0, 6]], 10: [[0, 6]] });
+    // The arm's 2× doubles every heavy 3-orb.
+    const armDoubles = results.flatMap((r, i) =>
+      r.events.flatMap((e) => (e.type === "transform" && e.side === "enemy" && e.x === 1 ? [[i + 1, e.fromValue, e.toValue]] : [])),
     );
-    expect(c1).toEqual([4, 6, 8, 10, 12].map((t) => [t, 1, 4]));
-    // Column-2 beam (online from turn 4) fires on odd ticks from 5; the player's column 2 is empty.
+    expect(armDoubles).toEqual([2, 5, 8, 11].map((t) => [t, 3, 6]));
+    // Column-2 beam fires on even ticks from 4; column-3 Boost Cryo (online from turn 4) on odd ticks from 5.
+    // The player's columns 2 and 3 start empty, so both beams miss.
     expect(ticksWith(results, (e) => e.type === "slow_miss" && e.sourceSide === "enemy" && e.column === 2)).toEqual([
+      4, 6, 8, 10, 12,
+    ]);
+    expect(ticksWith(results, (e) => e.type === "slow_miss" && e.sourceSide === "enemy" && e.column === 3)).toEqual([
       5, 7, 9, 11,
     ]);
-    // The column-2 standby rail is boosted: every 2-orb becomes a 4-orb (a 2-turn freeze).
-    const c2Boosts = results.flatMap((r, i) =>
-      r.events.flatMap((e) => (e.type === "transform" && e.side === "enemy" && e.x === 2 ? [[i + 1, e.fromValue, e.toValue]] : [])),
+    // The Boost Cryo turns every 2-orb into a 4-orb (a 2-turn freeze).
+    const c3Boosts = results.flatMap((r, i) =>
+      r.events.flatMap((e) => (e.type === "transform" && e.side === "enemy" && e.x === 3 ? [[i + 1, e.fromValue, e.toValue]] : [])),
     );
-    expect(c2Boosts).toEqual([4, 6, 8, 10, 12].map((t) => [t, 2, 4]));
+    expect(c3Boosts).toEqual([4, 6, 8, 10, 12].map((t) => [t, 2, 4]));
     // The starter's 3-orb is boosted to 5.
     expect(results[0].events.find((e) => e.type === "transform")).toMatchObject({ side: "player", fromValue: 3, toValue: 5 });
     expect(ticksWith(results, (e) => e.type === "script_event")).toEqual([3]);
-    expect(final.outcome).toBe("defeat");
+    expect(final.outcome).toBe("ongoing");
+    expect(simulate(CRUCIBLE, 20).final).toMatchObject({ outcome: "defeat", turn: 14 });
   });
 
-  it("The Crucible: the boosted column-2 beam freezes a front-row tile for 2 turns", () => {
+  it("The Crucible: the frost beams freeze front-row tiles (2 turns for the boosted column-3 beam)", () => {
     const encounter: EncounterDefinition = {
       ...CRUCIBLE,
       playerStarterPieces: [
         ...CRUCIBLE.playerStarterPieces,
-        { instanceId: "decoy", defId: "straight_pipe", x: 2, y: 0, rotation: 0 },
+        { instanceId: "decoy-2", defId: "straight_pipe", x: 2, y: 0, rotation: 0 },
+        { instanceId: "decoy-3", defId: "straight_pipe", x: 3, y: 0, rotation: 0 },
       ],
     };
     const { results } = simulate(encounter, 5);
-    const hit = results[4].events.find((e) => e.type === "slow_hit" && e.sourceSide === "enemy" && e.targetX === 2);
-    expect(hit).toMatchObject({ targetX: 2, targetY: 0, duration: 2, orbValue: 4 });
+    expect(results[3].events.find((e) => e.type === "slow_hit" && e.sourceSide === "enemy")).toMatchObject({
+      targetX: 2,
+      targetY: 0,
+      duration: 1,
+      orbValue: 2,
+    });
+    expect(results[4].events.find((e) => e.type === "slow_hit" && e.sourceSide === "enemy")).toMatchObject({
+      targetX: 3,
+      targetY: 0,
+      duration: 2,
+      orbValue: 4,
+    });
   });
 
-  it("The Twin Foundry: west switchgate + east splitter, boosted on turn 5; the starter shield catches west hits", () => {
+  it("The Twin Foundry: Shield Switch west + Split Guard east, heavy-fed from turn 6; the starter shield catches west hits", () => {
     const { results, final } = simulate(FOUNDRY, 12);
     expect(damageByTick(results, "enemy")).toEqual({
-      4: [[1, 4]],
-      5: [[5, 2]],
-      8: [
+      4: [
+        [1, 4],
+        [5, 2],
+      ],
+      7: [[5, 2]],
+      8: [[1, 4]],
+      9: [[5, 3]],
+      12: [
         [1, 4],
         [5, 3],
       ],
-      11: [[5, 3]],
-      12: [[1, 4]],
     });
     expect(shieldByTick(results, "enemy")).toEqual({
-      5: [[3, 2]],
+      4: [[4, 2]],
       6: [[0, 4]],
-      8: [[3, 3]],
+      7: [[4, 2]],
+      9: [[4, 3]],
       10: [[0, 4]],
-      11: [[3, 3]],
+      12: [[4, 3]],
     });
     const splits = results.flatMap((r, i) =>
       r.events.flatMap((e) => (e.type === "split" ? [[i + 1, e.inputValue, e.primaryValue, e.secondaryValue]] : [])),
     );
     expect(splits).toEqual([
-      [5, 4, 2, 2],
-      [8, 6, 3, 3],
-      [11, 6, 3, 3],
+      [4, 4, 2, 2],
+      [7, 4, 2, 2],
+      [9, 6, 3, 3],
+      [12, 6, 3, 3],
     ]);
     // The player's alternator sends every second orb into the clamp, right on the west cannon's beat.
     expect(shieldByTick(results, "player")).toEqual({ 4: [[2, 2]], 8: [[2, 2]], 12: [[2, 2]] });
     const blocked = results.flatMap((r) => r.events.filter((e): e is DamageEvent => e.type === "damage" && e.targetSide === "player"));
     expect(blocked.filter((d) => d.blocked > 0).map((d) => d.blocked)).toEqual([2, 2, 2]);
-    expect(ticksWith(results, (e) => e.type === "script_event")).toEqual([4]);
+    expect(ticksWith(results, (e) => e.type === "script_event")).toEqual([5]);
     expect(final.outcome).toBe("ongoing");
-    expect(final.player.hp).toBe(14);
+    expect(final.player.hp).toBe(12);
+    // Passive play still loses: the boss grinds the player down by tick 21.
+    expect(simulate(FOUNDRY, 30).final).toMatchObject({ outcome: "defeat", turn: 22 });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Winning lines: every encounter is beaten by several distinct strategies, each by a slim
+// margin, while near-miss variants of them lose. Guards the balance against regressions.
+// ---------------------------------------------------------------------------
+
+type LineAction =
+  | ["place", defId: string, x: number, y: number, rotation: Rotation, alias?: string]
+  | ["rot", id: string, steps: 1 | 3]
+  | ["move", id: string, x: number, y: number, rotation: Rotation]
+  | ["rm", id: string];
+type Line = Record<number, LineAction[]>;
+
+function playLine(encounter: EncounterDefinition, line: Line, maxTicks = 40): CombatState {
+  let state = createCombatState(encounter, PIECE_DEFS);
+  const alias: Record<string, string> = {};
+  const id = (name: string) => alias[name] ?? name;
+  for (let turn = 1; turn <= maxTicks && state.outcome === "ongoing"; turn++) {
+    for (const a of line[turn] ?? []) {
+      let res;
+      if (a[0] === "place") {
+        const item = state.tray.find((t) => t.defId === a[1]);
+        if (!item) throw new Error(`turn ${turn}: no ${a[1]} in the tray`);
+        const instanceId = `player-${state.nextInstanceId}`;
+        res = placePiece(state, PIECE_DEFS, item.trayId, a[2], a[3], a[4]);
+        if (a[5]) alias[a[5]] = instanceId;
+      } else if (a[0] === "rot") res = rotatePiece(state, PIECE_DEFS, id(a[1]), a[2]);
+      else if (a[0] === "move") res = movePiece(state, PIECE_DEFS, id(a[1]), a[2], a[3], a[4]);
+      else res = removePiece(state, PIECE_DEFS, id(a[1]));
+      if (!res.ok) throw new Error(`turn ${turn} ${JSON.stringify(a)}: ${res.reason}`);
+      state = res.state;
+    }
+    state = stepTick(state, PIECE_DEFS, encounter).nextState;
+  }
+  return state;
+}
+
+const result = (s: CombatState) => ({ outcome: s.outcome, tick: s.turn - 1, playerHp: s.player.hp, enemyHp: s.enemy.hp });
+
+describe("winning lines", () => {
+  const METRONOME_BOOST: LineAction[] = [
+    ["rm", "starter-pipe"],
+    ["rm", "starter-cannon"],
+    ["place", "boost_cannon", 2, 3, 0],
+  ];
+
+  it("The Metronome: out-race it (Boost Cannon + Corner Core into the reclaimed cannon)", () => {
+    const end = playLine(METRONOME, {
+      1: METRONOME_BOOST,
+      2: [["place", "core_elbow", 3, 4, 0]],
+      3: [["place", "rail_cannon", 4, 3, 0]],
+    });
+    expect(result(end)).toEqual({ outcome: "victory", tick: 9, playerHp: 2, enemyHp: 0 });
+  });
+
+  it("The Metronome: keep time (Boost Cannon + a cryo beat that blanks the boosted left rail)", () => {
+    const line = (coreTurn: number): Line => ({
+      1: METRONOME_BOOST,
+      [coreTurn]: [["place", "core_elbow", 0, 4, 0]],
+      [coreTurn + 1]: [["place", "cryo_rail", 1, 3, 0]],
+    });
+    expect(result(playLine(METRONOME, line(3)))).toEqual({ outcome: "victory", tick: 12, playerHp: 4, enemyHp: 0 });
+    // One turn early and the cryo freezes the cannon on the wrong beat.
+    expect(playLine(METRONOME, line(2)).outcome).toBe("defeat");
+  });
+
+  it("The Metronome: a single module is not enough", () => {
+    expect(playLine(METRONOME, { 1: METRONOME_BOOST }).outcome).toBe("defeat");
+    expect(playLine(METRONOME, { 1: [["place", "core_elbow", 3, 4, 0]], 2: [["place", "aegis_clamp", 4, 3, 0]] }).outcome).toBe(
+      "defeat",
+    );
+  });
+
+  it("The Bridge: Boost Elbow lane + Overclock Arm shield, in either build order", () => {
+    const boostLane: LineAction[] = [
+      ["rot", "starter-core-west", 3],
+      ["place", "boost_elbow", 0, 2, 0],
+    ];
+    expect(
+      result(
+        playLine(BRIDGE, {
+          1: boostLane,
+          2: [["place", "rail_cannon", 1, 1, 0]],
+          3: [["place", "overclock_arm", 4, 3, 3]],
+          4: [["place", "aegis_clamp", 5, 2, 1]],
+        }),
+      ),
+    ).toEqual({ outcome: "victory", tick: 17, playerHp: 6, enemyHp: 0 });
+    // Swap roles: the doubled east lane fires the cannon, the boosted west lane shields.
+    expect(
+      result(
+        playLine(BRIDGE, {
+          1: [["place", "overclock_arm", 4, 3, 3]],
+          2: [
+            ["place", "rail_cannon", 5, 2, 1],
+            ["rot", "starter-core-west", 3],
+          ],
+          3: [["place", "boost_elbow", 0, 2, 0]],
+          4: [["place", "aegis_clamp", 1, 1, 0]],
+        }),
+      ),
+    ).toEqual({ outcome: "victory", tick: 19, playerHp: 6, enemyHp: 0 });
+  });
+
+  it("The Bridge: mega combo — a 2×2 valve loop doubles two orbs to 16 and fires both", () => {
+    const end = playLine(BRIDGE, {
+      1: [
+        ["move", "starter-core-west", 0, 2, 1],
+        ["place", "overclock_arm", 1, 2, 0],
+      ],
+      2: [
+        ["place", "elbow_pipe", 2, 3, 2, "C"],
+        ["place", "elbow_pipe", 1, 3, 3, "D"],
+      ],
+      3: [["place", "rail_cannon", 3, 3, 1]],
+      5: [
+        ["rot", "starter-core-east", 1],
+        ["place", "aegis_clamp", 5, 2, 0],
+      ],
+      // Two orbs are circling: cut the feed before the third one clashes.
+      6: [["rot", "starter-core-west", 3]],
+      // Open the valve for the first 16, close it, then open it for the second.
+      14: [
+        ["rot", "C", 3],
+        ["rot", "C", 3],
+      ],
+      15: [
+        ["rot", "C", 1],
+        ["rot", "C", 1],
+      ],
+      16: [
+        ["rot", "C", 3],
+        ["rot", "C", 3],
+      ],
+    });
+    expect(result(end)).toEqual({ outcome: "victory", tick: 16, playerHp: 2, enemyHp: 0 });
+  });
+
+  it("The Bridge: a lone doubled lane plus a shield falls short", () => {
+    const end = playLine(BRIDGE, {
+      1: [["place", "overclock_arm", 4, 3, 3]],
+      2: [
+        ["place", "rail_cannon", 5, 2, 1],
+        ["rot", "starter-core-west", 3],
+      ],
+      3: [["place", "aegis_clamp", 0, 2, 0]],
+    });
+    expect(end.outcome).toBe("defeat");
+  });
+
+  it("The Crucible: Overclock Arm doubler, but only behind a decoy", () => {
+    const arm: Line = { 1: [["place", "overclock_arm", 1, 3, 3]], 2: [["place", "rail_cannon", 2, 2, 1]] };
+    expect(playLine(CRUCIBLE, arm).outcome).toBe("defeat");
+    const withDecoy: Line = { ...arm, 2: [...arm[2], ["place", "straight_pipe", 2, 0, 0]] };
+    expect(result(playLine(CRUCIBLE, withDecoy))).toEqual({ outcome: "victory", tick: 10, playerHp: 6, enemyHp: 0 });
+  });
+
+  it("The Crucible: mega combo — a valve loop fed by the boosted heavy core fires two 20-orbs", () => {
+    const end = playLine(CRUCIBLE, {
+      1: [["place", "overclock_arm", 1, 3, 3]],
+      2: [
+        ["place", "elbow_pipe", 2, 2, 1, "C"],
+        ["place", "elbow_pipe", 2, 3, 2, "D"],
+      ],
+      3: [
+        ["place", "rail_cannon", 3, 2, 1],
+        ["place", "straight_pipe", 3, 0, 0],
+      ],
+      4: [["place", "straight_pipe", 2, 0, 0]],
+      9: [["rot", "C", 3]],
+      10: [["rot", "C", 1]],
+      12: [["rot", "C", 3]],
+    });
+    expect(result(end)).toEqual({ outcome: "victory", tick: 12, playerHp: 6, enemyHp: 0 });
+  });
+
+  it("The Crucible: the un-doubled Boost Elbow lane scrapes a 0-HP tie-win on tick 13", () => {
+    const end = playLine(CRUCIBLE, {
+      1: [["place", "boost_elbow", 1, 3, 0]],
+      2: [
+        ["place", "rail_cannon", 2, 2, 0],
+        ["place", "straight_pipe", 2, 0, 0],
+      ],
+    });
+    expect(result(end)).toEqual({ outcome: "victory", tick: 13, playerHp: 0, enemyHp: 0 });
+  });
+
+  it("The Twin Foundry: twin engines win cleanly off-beat (6 HP left) vs scraping a 0-HP tie-win on-beat", () => {
+    const engineA: LineAction[] = [["place", "overclock_arm", 1, 2, 3]];
+    const offBeat = playLine(FOUNDRY, {
+      1: [
+        ["rm", "starter-gate"],
+        ["place", "core_elbow", 0, 3, 0],
+        ["move", "starter-core", 3, 4, 0],
+      ],
+      2: engineA,
+      3: [["place", "boost_cannon", 2, 1, 1]],
+      4: [
+        ["place", "boost_elbow", 3, 3, 0],
+        ["place", "rail_cannon", 4, 2, 0],
+      ],
+    });
+    expect(result(offBeat)).toEqual({ outcome: "victory", tick: 13, playerHp: 6, enemyHp: 0 });
+    // The same modules on the even beat crash into the rival's shields and only scrape a 0-HP tie-win on tick 16.
+    const onBeat = playLine(FOUNDRY, {
+      1: [
+        ["rm", "starter-gate"],
+        ["move", "starter-core", 1, 3, 0],
+        ...engineA,
+      ],
+      2: [["place", "boost_cannon", 2, 1, 1]],
+      3: [
+        ["place", "core_elbow", 3, 4, 0],
+        ["place", "boost_elbow", 4, 3, 0],
+      ],
+      4: [["place", "rail_cannon", 5, 2, 0]],
+    });
+    expect(result(onBeat)).toEqual({ outcome: "victory", tick: 16, playerHp: 0, enemyHp: 0 });
+  });
+
+  it("The Twin Foundry: mega combo — a 32-orb valve shot through a Boost Cannon, covered by a Split Guard", () => {
+    const end = playLine(FOUNDRY, {
+      1: [
+        ["place", "core_elbow", 3, 3, 0, "feed"],
+        ["place", "crossover_bridge", 4, 2, 0],
+      ],
+      2: [["place", "overclock_arm", 4, 1, 3]],
+      3: [
+        ["place", "elbow_pipe", 5, 0, 1, "C"],
+        ["place", "elbow_pipe", 5, 1, 2, "D"],
+      ],
+      4: [["place", "boost_cannon", 5, 2, 2]],
+      // Two orbs are looping: pull the feed (it returns to the tray) and rebuild it as a guard.
+      8: [
+        ["rm", "feed"],
+        ["place", "core_elbow", 2, 4, 0],
+      ],
+      9: [["place", "split_guard", 3, 3, 0]],
+      // 16 + 2 lands on a shield-free tick; the 32 + 2 finisher follows a lap later.
+      19: [["rot", "D", 3]],
+      20: [["rot", "D", 1]],
+      21: [["rot", "D", 3]],
+    });
+    expect(result(end)).toEqual({ outcome: "victory", tick: 22, playerHp: 3, enemyHp: 0 });
   });
 });

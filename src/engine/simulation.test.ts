@@ -432,7 +432,7 @@ describe("consumers", () => {
     ]);
   });
 
-  it("resolves victory, defeat, draw and freezes finished combats", () => {
+  it("resolves victory, defeat, PvE tie-win and freezes finished combats", () => {
     const dmg = (value: number) => ({
       player: [
         { instanceId: "p", defId: "straight_pipe", x: 0, y: 4, rotation: 0 as const, initialOrbs: [{ cellIndex: 0, value }] },
@@ -449,17 +449,65 @@ describe("consumers", () => {
     const defeat = stepTick(makeState({ enemy: enemyDmg(9), playerHp: 4 }), DEFS).nextState;
     expect(defeat.outcome).toBe("defeat");
     expect(defeat.player.hp).toBe(0);
-    const draw = stepTick(makeState({ ...dmg(5), enemyHp: 5, enemy: enemyDmg(5), playerHp: 5 }), DEFS).nextState;
-    expect(draw.outcome).toBe("draw");
+    // Simultaneous lethal tick: player damage resolves first, so the player wins.
+    const tie = stepTick(makeState({ ...dmg(5), enemyHp: 5, enemy: enemyDmg(5), playerHp: 5 }), DEFS);
+    expect(tie.nextState.outcome).toBe("victory");
+    expect(tie.nextState.enemy.hp).toBe(0);
+    expect(tie.nextState.player.hp).toBe(0);
+    const damageOrder = ofType(tie.events, "damage").map((e) => e.sourceSide);
+    expect(damageOrder).toEqual(["player", "enemy"]);
     const after = stepTick(victory, DEFS);
     expect(after.nextState).toBe(victory);
     expect(after.events).toEqual([]);
     expect(after.delta.enemyHpDelta).toBe(0);
   });
+
+  it("free-runs a finished combat as a victory lap without touching HP or outcome", () => {
+    const base = makeState({
+      player: [
+        { instanceId: "gen", defId: "pulse_core", x: 0, y: 4, rotation: 0 },
+        { instanceId: "p", defId: "straight_pipe", x: 0, y: 3, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 4 }] },
+        { instanceId: "pc", defId: "rail_cannon", x: 0, y: 2, rotation: 0 },
+      ],
+      enemy: [
+        { instanceId: "e", defId: "enemy_conduit", x: 4, y: 0, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 3 }] },
+        { instanceId: "ec", defId: "enemy_cannon", x: 4, y: 1, rotation: 0 },
+      ],
+      playerHp: 10,
+      enemyHp: 4,
+    });
+    const won = stepTick(base, DEFS).nextState;
+    expect(won.outcome).toBe("victory");
+    expect(won.enemy.hp).toBe(0);
+    expect(won.player.hp).toBe(7);
+    // Frozen without freeRun.
+    expect(stepTick(won, DEFS).nextState).toBe(won);
+
+    let s = won;
+    const allEvents: TickEvent[] = [];
+    for (let i = 0; i < 4; i++) {
+      const r = stepTick(s, DEFS, undefined, { freeRun: true });
+      expect(r.nextState).not.toBe(s);
+      expect(r.nextState.turn).toBe(s.turn + 1);
+      expect(r.nextState.outcome).toBe("victory");
+      expect(r.nextState.player.hp).toBe(7);
+      expect(r.nextState.enemy.hp).toBe(0);
+      expect(r.delta.playerHpDelta).toBe(0);
+      expect(r.delta.enemyHpDelta).toBe(0);
+      allEvents.push(...r.events);
+      s = r.nextState;
+    }
+    // The machine keeps producing and firing.
+    expect(ofType(allEvents, "produce").length).toBeGreaterThan(0);
+    expect(ofType(allEvents, "orb_move").length).toBeGreaterThan(0);
+    // The input state was not mutated.
+    expect(won.outcome).toBe("victory");
+    expect(won.enemy.hp).toBe(0);
+  });
 });
 
 // ---------------------------------------------------------------------------
-// Valve loop & overheat
+// Valve loop & mega combos
 // ---------------------------------------------------------------------------
 
 /**
@@ -515,43 +563,41 @@ describe("valve loop", () => {
     expect(r12.nextState.enemy.hp).toBe(84);
   });
 
-  it("overheats when 16 re-enters the doubler: orb destroyed, tile locked for 2 ticks", () => {
+  it("mega combo: keeps doubling past 16 (8 → 16 → 32 → 64) without ever locking or losing the orb", () => {
     let state = run(valveState(), 12).state; // 16 now rests in elbow D
     expect(orbValue(state, "player", 3, 2)).toBe(16);
     const r13 = stepTick(state, DEFS);
     state = r13.nextState;
-    expect(ofType(r13.events, "overheat")).toEqual([
-      expect.objectContaining({ x: 2, y: 2, attemptedValue: 32, threshold: 16, lockTurns: 2 }),
+    expect(ofType(r13.events, "transform")).toEqual([
+      expect.objectContaining({ x: 2, y: 2, fromValue: 16, toValue: 32 }),
     ]);
-    expect(ofType(r13.events, "transform")).toHaveLength(0);
+    expect(ofType(r13.events, "overheat")).toEqual([]);
     const mult = cell(state, "player", 2, 2);
-    expect(mult.orb).toBeNull();
-    // Newly overheated cells do not decay on the tick they overheat.
-    expect(mult.overheatTurns).toBe(2);
-
-    expect(canRotatePiece(state, DEFS, "arm", 3)).toEqual({ ok: false, reason: "Piece is overheated" });
-    expect(canMovePiece(state, DEFS, "arm", 1, 3)).toEqual({ ok: false, reason: "Piece is overheated" });
-    expect(canRemovePiece(state, DEFS, "arm")).toEqual({ ok: false, reason: "Piece is overheated" });
-
-    // An orb sent into the overheated doubler spills.
-    state = setPlayerOrb(state, "elbowD", 2);
-    const r14 = stepTick(state, DEFS);
-    state = r14.nextState;
-    expect(ofType(r14.events, "orb_spill")).toEqual([
-      expect.objectContaining({ fromX: 3, fromY: 2, dir: "W", reason: "overheated", value: 2 }),
-    ]);
-    expect(cell(state, "player", 2, 2).overheatTurns).toBe(1);
-    expect(canRotatePiece(state, DEFS, "arm", 3).ok).toBe(false);
-
-    state = stepTick(state, DEFS).nextState;
-    expect(cell(state, "player", 2, 2).overheatTurns).toBe(0);
+    expect(mult.orb).toMatchObject({ value: 32 });
+    expect(mult.overheatTurns).toBe(0);
+    // The arm stays fully editable mid-combo.
     expect(canRotatePiece(state, DEFS, "arm", 3).ok).toBe(true);
+    expect(canMovePiece(state, DEFS, "arm", 1, 3).ok).toBe(true);
     expect(canRemovePiece(state, DEFS, "arm").ok).toBe(true);
 
-    // Unlocked: the doubler works again.
-    state = setPlayerOrb(state, "elbowD", 3);
-    const r16 = stepTick(state, DEFS);
-    expect(ofType(r16.events, "transform")).toEqual([expect.objectContaining({ fromValue: 3, toValue: 6 })]);
+    // One more lap: 32 → 64, still no spill, clash or lockout.
+    const lap = run(state, 4);
+    state = lap.state;
+    expect(lap.results.flatMap((r) => ofType(r.events, "transform")).map((e) => [e.fromValue, e.toValue])).toEqual([[32, 64]]);
+    for (const r of lap.results) {
+      expect(ofType(r.events, "orb_spill")).toEqual([]);
+      expect(ofType(r.events, "orb_clash")).toEqual([]);
+      expect(ofType(r.events, "overheat")).toEqual([]);
+    }
+    expect(orbValue(state, "player", 2, 2)).toBe(64);
+
+    // Ride it up into elbow C and open the valve: a 64-damage mega shot.
+    state = run(state, 2).state;
+    expect(orbValue(state, "player", 3, 1)).toBe(64);
+    state = rotatePiece(state, DEFS, "elbowC", 3).state;
+    const shot = stepTick(state, DEFS);
+    expect(ofType(shot.events, "damage")).toEqual([expect.objectContaining({ raw: 64, hpLoss: 64 })]);
+    expect(shot.nextState.enemy.hp).toBe(36);
   });
 });
 
@@ -735,31 +781,32 @@ describe("scripted events", () => {
   });
 
   it("attach spatial ScriptedChange metadata for the real encounters", () => {
-    // Crucible turn 4: the standby emitter swings from W (rot 1) down onto the C3 cryo rail (rot 0).
+    // Crucible turn 4: the standby core swings from W (rot 1) down onto the column-3 Boost Cryo (rot 0).
     const frost = simulateAhead(createCombatState(CRUCIBLE, DEFS), DEFS, CRUCIBLE, 3);
     const frostScripts = frost.flatMap((r) => ofType(r.events, "script_event"));
     expect(frostScripts).toHaveLength(1);
-    expect(frostScripts[0]).toMatchObject({ turn: 4, announcement: "CRYO ARRAY SHIFT: Column C3 targeted" });
+    expect(frostScripts[0]).toMatchObject({ turn: 4, announcement: "CRYO ARRAY SHIFT: Column C4 targeted" });
     expect(frostScripts[0].actions).toEqual([
       {
         kind: "rotate",
         instanceId: "c-standby-emitter",
         defId: "enemy_emitter",
-        x: 2,
-        y: 0,
+        x: 3,
+        y: 3,
         fromRotation: 1,
         toRotation: 0,
       },
     ]);
 
-    // Metronome turn 5: one announcement, a remove + a place grouped in order.
+    // Metronome turn 5: one announcement, two removes + a multi-tile Boost Cannon place, grouped in order.
     const metro = simulateAhead(createCombatState(METRONOME, DEFS), DEFS, METRONOME, 4);
     const metroScripts = metro.flatMap((r) => ofType(r.events, "script_event"));
     expect(metroScripts).toHaveLength(1);
     expect(metroScripts[0].turn).toBe(5);
     expect(metroScripts[0].actions).toEqual([
-      { kind: "remove", instanceId: "m-left-pipe", defId: expect.any(String), x: 1, y: 1, rotation: 0 },
-      { kind: "place", instanceId: "m-left-doubler", defId: "enemy_multiplier", x: 1, y: 1, rotation: 0 },
+      { kind: "remove", instanceId: "m-left-pipe", defId: "enemy_conduit", x: 1, y: 1, rotation: 0 },
+      { kind: "remove", instanceId: "m-left-cannon", defId: "enemy_cannon", x: 1, y: 2, rotation: 0 },
+      { kind: "place", instanceId: "m-left-boost", defId: "enemy_boost_cannon", x: 1, y: 1, rotation: 0 },
     ]);
   });
 

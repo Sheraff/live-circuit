@@ -1,4 +1,4 @@
-import { createMemo, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { cellKey, DIR_DELTA, DIRECTIONS, getBoardCellMap, getFootprint } from "../engine";
 import type {
   BoardState,
@@ -11,7 +11,7 @@ import type {
   TickResult,
   TileKind,
 } from "../engine";
-import type { LastTickRecord } from "./uiTypes";
+import type { LastTickRecord, OrbBreadcrumbTrail } from "./uiTypes";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -65,7 +65,15 @@ export interface TimeSpineProps {
   onScrubPin: (step: ScrubStep) => void;
   onChipHover: (chip: OutcomeChip | null) => void;
   onChipPin: (chip: OutcomeChip) => void;
+  /**
+   * Incremented each time a real gameplay tick finishes (never on victory-lap ticks or resets).
+   * Each increment plays the conveyor slide: `+2 → +1`, `+3 → +2`, `+1 → LAST`.
+   */
+  advanceSeq?: number;
 }
+
+/** Duration (ms) of the conveyor-slide classes after a real tick lands. */
+export const SPINE_ADVANCE_MS = 290;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -698,8 +706,94 @@ interface SpineRowModel {
   available: boolean;
 }
 
+// ---------------------------------------------------------------------------
+// Journey breadcrumbs (+2 / +3 scrub)
+// ---------------------------------------------------------------------------
+
+/** Imminent fate of `orbId` (resting at `x, y` on `side`) on the tick about to fire. */
+function orbFate(tick: TickResult | undefined, side: Side, orbId: number): OrbBreadcrumbTrail["kind"] {
+  if (!tick) return "move";
+  let dest: { x: number; y: number } | null = null;
+  for (const ev of tick.events) {
+    if (ev.type === "orb_spill" && ev.side === side && ev.orbId === orbId) return "spill";
+    if (ev.type === "orb_blocked" && ev.side === side && ev.orbId === orbId) return "spill";
+    if (ev.type === "orb_move" && ev.side === side && ev.orbId === orbId) dest = { x: ev.toX, y: ev.toY };
+  }
+  if (!dest) return "move";
+  const at = (x: number, y: number) => x === dest!.x && y === dest!.y;
+  for (const ev of tick.events) {
+    if (ev.type === "damage" && ev.sourceSide === side && at(ev.x, ev.y)) return "dmg";
+    if (ev.type === "shield" && ev.side === side && at(ev.x, ev.y)) return "shd";
+    if ((ev.type === "slow_hit" || ev.type === "slow_miss") && ev.sourceSide === side && at(ev.fromX, ev.fromY)) return "ice";
+  }
+  return "move";
+}
+
+/**
+ * Multi-turn orb journeys for the `+step` projected board (`step >= 2`): every orb resting on
+ * `forecast[step - 2].nextState` is traced back through `forecast[0..step-2]` to where it sat at
+ * `NOW` (or where it was produced / split / released), and tagged with its fate on
+ * `forecast[step - 1]` (the tick about to fire from the projected board). Trails need ≥ 2 cells.
+ */
+export function computeScrubTrails(
+  forecast: readonly TickResult[],
+  step: number,
+  side: Side,
+  pieceDefs: PieceDefs,
+): OrbBreadcrumbTrail[] {
+  if (step < 2) return [];
+  const projected = forecast[step - 2]?.nextState;
+  if (!projected) return [];
+  const upcoming = forecast[step - 1];
+  const trails: OrbBreadcrumbTrail[] = [];
+  for (const ref of getBoardCellMap(projected[side].board, pieceDefs).values()) {
+    for (const orb of [ref.state.orb, ref.state.secondaryOrb]) {
+      if (!orb) continue;
+      const points: Array<{ x: number; y: number }> = [{ x: ref.x, y: ref.y }];
+      let cur = { x: ref.x, y: ref.y };
+      for (let i = step - 2; i >= 0; i--) {
+        const events = forecast[i]?.events ?? [];
+        const born = events.some(
+          (ev) =>
+            (ev.type === "produce" || ev.type === "accumulate_release") && ev.side === side && ev.orbId === orb.id,
+        );
+        if (born) break;
+        const move = events.find(
+          (ev): ev is Extract<TickEvent, { type: "orb_move" }> =>
+            ev.type === "orb_move" && ev.side === side && ev.orbId === orb.id && ev.toX === cur.x && ev.toY === cur.y,
+        );
+        // No move: the orb rested (or sat frozen) through that tick.
+        if (!move) continue;
+        cur = { x: move.fromX, y: move.fromY };
+        points.unshift(cur);
+      }
+      if (points.length < 2) continue;
+      trails.push({ orbId: orb.id, points, finalValue: orb.value, kind: orbFate(upcoming, side, orb.id) });
+    }
+  }
+  return trails;
+}
+
 /** Right-rail Time Spine: LAST tick causal chips + replay, and NOW / +1 / +2 / +3 scrubbable forecast rows. */
 export function TimeSpine(props: TimeSpineProps) {
+  // Conveyor slide: toggled for SPINE_ADVANCE_MS whenever `advanceSeq` moves forward.
+  const [advancing, setAdvancing] = createSignal(false);
+  createEffect(
+    () => props.advanceSeq ?? 0,
+    (seq, prev) => {
+      if (prev === undefined || seq <= prev) return;
+      setAdvancing(false);
+      // Restart the CSS animation on back-to-back ticks.
+      const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame(() => setAdvancing(true)) : null;
+      if (raf === null) setAdvancing(true);
+      const timer = setTimeout(() => setAdvancing(false), SPINE_ADVANCE_MS);
+      return () => {
+        if (raf !== null) cancelAnimationFrame(raf);
+        clearTimeout(timer);
+      };
+    },
+  );
+
   const chips = createMemo(() => deriveOutcomeChips(props.lastTickRecord, props.pieceDefs, props.scriptedEvents));
 
   const rows = createMemo<SpineRowModel[]>(() => {
@@ -728,7 +822,10 @@ export function TimeSpine(props: TimeSpineProps) {
 
   return (
     <div class="time-spine">
-      <section class="spine-section spine-section--past" aria-label="Last tick">
+      <section
+        class={["spine-section", "spine-section--past", { "spine-past--advancing": advancing() }]}
+        aria-label="Last tick"
+      >
         <div class="spine-header">
           <span class="spine-title">
             Last
@@ -784,7 +881,7 @@ export function TimeSpine(props: TimeSpineProps) {
             <span class="spine-meta">hold Tab · +3</span>
           </span>
         </div>
-        <div class="spine-rows" onPointerLeave={() => props.onScrubHover(null)}>
+        <div class={["spine-rows", { "spine-rows--advancing": advancing() }]} onPointerLeave={() => props.onScrubHover(null)}>
           <For each={rows()} keyed={(r) => r.step}>
             {(row) => (
               <button

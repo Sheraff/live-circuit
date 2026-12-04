@@ -1,5 +1,5 @@
-import { createMemo, createSignal, For, Match, onSettled, Show, Switch } from "solid-js";
-import { soundEngine, STAGGER_RIVAL_START } from "./audio/soundEngine";
+import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { soundEngine } from "./audio/soundEngine";
 import type { AudioEventLike } from "./audio/soundEngine";
 import { ENCOUNTERS, PIECE_DEFS } from "./content";
 import {
@@ -31,12 +31,13 @@ import { DOCK_HOTKEY_SLOTS, PieceDock } from "./ui/PieceDock";
 import type { DockHoverInfo } from "./ui/PieceDock";
 import { PieceMiniSvg } from "./ui/PieceMiniSvg";
 import { cellOrigin, CELL_SIZE, clamp01, svgPointToCell } from "./ui/svgHelpers";
-import { scriptColumn, scriptShortLabel, TimeSpine, turnTag } from "./ui/TimeSpine";
+import { computeScrubTrails, scriptColumn, scriptShortLabel, TimeSpine, turnTag } from "./ui/TimeSpine";
 import type { OutcomeChip, ScrubStep } from "./ui/TimeSpine";
-import { STAGGER_LOCAL_BEATS } from "./ui/uiTypes";
+import { offensePhaseReached, phaseReached } from "./ui/uiTypes";
 import type {
   GhostFootprint,
   LastTickRecord,
+  OrbBreadcrumbTrail,
   RotatingHint,
   ShieldBanner,
   TickAnimationPhase,
@@ -49,65 +50,86 @@ import type {
 
 type Speed = 1 | 2;
 
-/** Total 3-beat tick duration per speed. */
-const TICK_MS: Record<Speed, number> = { 1: 720, 2: 360 };
-/** Total 4-beat tick duration per speed (ticks ending in a scripted rival `shift`). */
-const SHIFT_TICK_MS: Record<Speed, number> = { 1: 1040, 2: 540 };
-/** Hit-stop held at the impact mark on heavy hits. */
-const HIT_STOP_MS: Record<Speed, number> = { 1: 45, 2: 30 };
-/** Audio phrase stretch so cues land on the visual beats. */
-const AUDIO_TIME_SCALE: Record<Speed, number> = { 1: 2.1, 2: 1.05 };
-/** Staggered (you, then rival) tick duration per speed. */
-const STAGGER_TICK_MS: Record<Speed, number> = { 1: 940, 2: 470 };
-/** Staggered tick ending in a scripted rival `shift`. */
-const STAGGER_SHIFT_TICK_MS: Record<Speed, number> = { 1: 1220, 2: 610 };
-/** `▶▶ Auto`: pause between the end of one tick and the next STEP. */
+/** `Sync` tick duration per speed (both sides fire together). */
+const SYNC_TICK_MS: Record<Speed, number> = { 1: 700, 2: 350 };
+/** `Sync` tick ending in a scripted rival `shift`. */
+const SYNC_SHIFT_TICK_MS: Record<Speed, number> = { 1: 940, 2: 470 };
+/** `Stag` tick duration per speed (your offense, then the rival's). */
+const STAG_TICK_MS: Record<Speed, number> = { 1: 1350, 2: 675 };
+/** `Stag` tick ending in a scripted rival `shift`. */
+const STAG_SHIFT_TICK_MS: Record<Speed, number> = { 1: 1600, 2: 800 };
+/** Hit-stop held at the start of a heavy offense impact. */
+const HIT_STOP_MS = 45;
+/** `▶▶ Auto` / victory lap: pause between the end of one tick and the next. */
 const AUTO_GAP_MS = 180;
+/** Celebratory pause between the deciding tick and the first victory-lap tick. */
+const VICTORY_LAP_DELAY_MS = 350;
 
-/** Normalized beat marks. `shiftAt === null` → plain 3-beat tick. */
-interface TickBeats {
-  flowEnd: number;
-  impactAt: number;
-  shiftAt: number | null;
+function tickDurationMs(staggered: boolean, hasShift: boolean, speed: Speed): number {
+  if (staggered) return (hasShift ? STAG_SHIFT_TICK_MS : STAG_TICK_MS)[speed];
+  return (hasShift ? SYNC_SHIFT_TICK_MS : SYNC_TICK_MS)[speed];
 }
 
-/** flow 0..0.32 · resolve ..0.62 · impact ..1 */
-const BEATS_3: TickBeats = { flowEnd: 0.32, impactAt: 0.62, shiftAt: null };
-/** flow 0..0.24 · resolve ..0.46 · impact ..0.72 · shift ..1 */
-const BEATS_4: TickBeats = { flowEnd: 0.24, impactAt: 0.46, shiftAt: 0.72 };
+/** One engine-order beat: `[start, end)` in normalized tick progress. */
+interface PhaseSpan {
+  phase: TickAnimationPhase;
+  start: number;
+  end: number;
+}
+
+function spans(marks: ReadonlyArray<readonly [TickAnimationPhase, number]>): readonly PhaseSpan[] {
+  return marks.map(([phase, start], i) => ({ phase, start, end: marks[i + 1]?.[1] ?? 1 }));
+}
 
 /**
- * Staggered windows (normalized global progress). Each side runs its own local
- * `flow 0..0.38 · resolve ..0.68 · impact ..1` inside its window.
+ * True engine-order choreography. Shields ALWAYS lock in before any damage lands.
+ * `Sync`: both sides fire together on `offense_player`. `Stag`: player, then rival.
  */
-interface StaggerWindows {
-  player: readonly [number, number];
-  enemy: readonly [number, number];
-  shiftAt: number | null;
+const SYNC_PHASES = spans([
+  ["flow", 0],
+  ["shields", 0.28],
+  ["offense_player", 0.48],
+  ["machine", 0.74],
+]);
+const SYNC_SHIFT_PHASES = spans([
+  ["flow", 0],
+  ["shields", 0.22],
+  ["offense_player", 0.38],
+  ["machine", 0.6],
+  ["shift", 0.78],
+]);
+const STAG_PHASES = spans([
+  ["flow", 0],
+  ["shields", 0.2],
+  ["offense_player", 0.36],
+  ["offense_rival", 0.6],
+  ["machine", 0.84],
+]);
+const STAG_SHIFT_PHASES = spans([
+  ["flow", 0],
+  ["shields", 0.17],
+  ["offense_player", 0.3],
+  ["offense_rival", 0.5],
+  ["machine", 0.7],
+  ["shift", 0.84],
+]);
+
+function phaseSchedule(staggered: boolean, hasShift: boolean): readonly PhaseSpan[] {
+  if (staggered) return hasShift ? STAG_SHIFT_PHASES : STAG_PHASES;
+  return hasShift ? SYNC_SHIFT_PHASES : SYNC_PHASES;
 }
 
-/** You `0 → 0.48`, rival `0.48 → 1`. */
-const STAGGER_3: StaggerWindows = { player: [0, 0.48], enemy: [0.48, 1], shiftAt: null };
-/** You `0 → 0.38`, rival `0.38 → 0.76`, rival shift `0.76 → 1`. */
-const STAGGER_4: StaggerWindows = { player: [0, 0.38], enemy: [0.38, 0.76], shiftAt: 0.76 };
-
-function staggerWindows(hasShift: boolean): StaggerWindows {
-  return hasShift ? STAGGER_4 : STAGGER_3;
+/** Active beat and its normalized local progress at global `progress`. */
+function phaseAt(schedule: readonly PhaseSpan[], progress: number): { phase: TickAnimationPhase; phaseProgress: number } {
+  let span = schedule[0];
+  for (const s of schedule) {
+    if (progress >= s.start) span = s;
+  }
+  return { phase: span.phase, phaseProgress: clamp01((progress - span.start) / Math.max(1e-6, span.end - span.start)) };
 }
 
-function windowLocal(progress: number, win: readonly [number, number]): number {
-  return clamp01((progress - win[0]) / Math.max(1e-6, win[1] - win[0]));
-}
-
-/** Global progress of a side's local impact mark. */
-function windowImpactAt(win: readonly [number, number]): number {
-  return win[0] + (win[1] - win[0]) * STAGGER_LOCAL_BEATS.impactAt;
-}
-
-function localPhaseFor(local: number): TickAnimationPhase {
-  if (local < STAGGER_LOCAL_BEATS.flowEnd) return "flow";
-  if (local < STAGGER_LOCAL_BEATS.impactAt) return "resolve";
-  return "impact";
+function phaseStart(schedule: readonly PhaseSpan[], phase: TickAnimationPhase): number | null {
+  return schedule.find((s) => s.phase === phase)?.start ?? null;
 }
 
 const HEAVY_HIT = 4;
@@ -218,13 +240,6 @@ function toAudioEvents(events: readonly TickEvent[]): AudioEventLike[] {
         return ev;
     }
   });
-}
-
-function phaseFor(progress: number, beats: TickBeats): TickAnimationPhase {
-  if (progress < beats.flowEnd) return "flow";
-  if (progress < beats.impactAt) return "resolve";
-  if (beats.shiftAt === null || progress < beats.shiftAt) return "impact";
-  return "shift";
 }
 
 /** Every scripted rival change applied at the end of a tick. */
@@ -383,6 +398,12 @@ export function App() {
   const [staggered, staggeredNow, setStaggered] = createMirror(true);
   /** `▶▶ Auto` clockwork mode: keeps stepping until paused or the combat ends. */
   const [autoRun, autoRunNow, setAutoRun] = createMirror(false);
+  /** Opus-Magnum-style victory lap: the finished machine keeps running (`freeRun`) with muffled audio. */
+  const [victoryLap, victoryLapNow, setVictoryLap] = createMirror(false);
+  /** Victory-lap autoplay paused from the outcome banner. */
+  const [lapPaused, lapPausedNow, setLapPaused] = createMirror(false);
+  /** Bumped when a real gameplay tick lands (never on replays, victory-lap ticks or resets). */
+  const [advanceSeq, setAdvanceSeq] = createSignal(0);
   let animating = false;
   let finishActiveTick: (() => void) | null = null;
 
@@ -416,6 +437,7 @@ export function App() {
   let rotateTimer: ReturnType<typeof setTimeout> | undefined;
   let impactTimer: ReturnType<typeof setTimeout> | undefined;
   let autoTimer: ReturnType<typeof setTimeout> | undefined;
+  let lapTimer: ReturnType<typeof setTimeout> | undefined;
   let playerWrapEl: HTMLDivElement | undefined;
   let enemyWrapEl: HTMLDivElement | undefined;
 
@@ -424,6 +446,8 @@ export function App() {
   /** Stable per-tick reference (unchanged across animation frames). */
   const animTarget = createMemo(() => animation()?.nextState ?? null);
   const isReplaying = createMemo(() => animation()?.isReplay ?? false);
+  /** A victory-lap (`freeRun`) tick is playing: boards stay hover-inspectable. */
+  const isLapTick = createMemo(() => animation()?.freeRun ?? false);
   const isDragging = createMemo(() => gesture()?.dragging ?? false);
   const isBoardDrag = createMemo(() => {
     const g = gesture();
@@ -441,43 +465,29 @@ export function App() {
     return state;
   }
 
-  /**
-   * On-screen live state. `Sync`: flips prev → next at the impact mark. Staggered: the rival's
-   * HP drops at your impact, yours at the rival's impact.
-   */
+  /** Engine-order HP beats: the rival's HP drops once your offense fires, yours once the rival's does. */
+  const hpBeat = createMemo<"none" | "enemy" | "both">(() => {
+    const anim = animation();
+    if (!anim) return "none";
+    const enemyHit = offensePhaseReached(anim, "player");
+    const playerHit = offensePhaseReached(anim, "enemy");
+    if (enemyHit && playerHit) return "both";
+    return enemyHit ? "enemy" : "none";
+  });
+
+  /** On-screen live state: HP strips follow the offense beats (`Sync`: both at once). */
   const liveState = createMemo<CombatState>(() => {
+    const beat = hpBeat();
     const anim = animation();
     if (!anim) return combatState();
-    if (anim.staggered) {
-      const win = staggerWindows(anim.hasShift ?? false);
-      if (anim.progress >= windowImpactAt(win.enemy)) return anim.nextState;
-      if (anim.progress >= windowImpactAt(win.player)) return staggerMidState(anim.prevState, anim.nextState);
-      return anim.prevState;
-    }
-    const impactAt = (anim.hasShift ? BEATS_4 : BEATS_3).impactAt;
-    return anim.progress >= impactAt ? anim.nextState : anim.prevState;
+    if (beat === "both") return anim.nextState;
+    if (beat === "enemy") return staggerMidState(anim.prevState, anim.nextState);
+    return anim.prevState;
   });
   /** Stable per-tick delta (same reference across frames). */
   const animDelta = createMemo(() => animation()?.delta ?? null);
-  /**
-   * Which live shields are up. Shields rise on their owner's resolve beat (`Sync`: the shared one).
-   * Staggered: a rival shield that blocks your hit is already up at your impact.
-   */
-  const shieldsUp = createMemo<Record<Side, boolean>>(
-    () => {
-      const anim = animation();
-      if (!anim) return { player: false, enemy: false };
-      if (!anim.staggered) {
-        const up = anim.phase !== "flow";
-        return { player: up, enemy: up };
-      }
-      const playerUp = (anim.playerPhase ?? "flow") !== "flow";
-      const enemyUp =
-        (anim.enemyPhase ?? "flow") !== "flow" || (anim.delta.enemyDamageBlocked > 0 && anim.playerPhase === "impact");
-      return { player: playerUp, enemy: enemyUp };
-    },
-    { equals: (a, b) => a.player === b.player && a.enemy === b.enemy },
-  );
+  /** Shield Barriers lock in on the `shields` beat — always BEFORE any damage lands. */
+  const shieldsUp = createMemo(() => phaseReached(animation(), "shields"));
 
   const playerCellMap = createMemo(() => getBoardCellMap(combatState().player.board, PIECE_DEFS));
   const enemyCellMap = createMemo(() => getBoardCellMap(combatState().enemy.board, PIECE_DEFS));
@@ -632,6 +642,24 @@ export function App() {
     return forecast()[step >= 2 ? step - 1 : 0] ?? null;
   });
 
+  /** Active spine step (`0` NOW, `1` hovering / pinning `+1`, `2`/`3` projected boards, or held `Tab`). */
+  const activeScrubStep = () => scrubStep();
+  /** Impact Spotlight: dims idle tiles & draws causal preview beams for `+1`, `+2` and `+3`. */
+  const spotlightForecast = createMemo(() => !isAnimating() && activeScrubStep() >= 1 && previewTick() !== null);
+
+  /** Journey breadcrumbs from `NOW` to the `+2` / `+3` projected boards. */
+  const scrubTrails = createMemo<{ player: OrbBreadcrumbTrail[]; enemy: OrbBreadcrumbTrail[] }>(() => {
+    const step = activeScrubStep();
+    if (isAnimating() || step < 2) return { player: [], enemy: [] };
+    const ticks = forecast();
+    return {
+      player: computeScrubTrails(ticks, step, "player", PIECE_DEFS),
+      enemy: computeScrubTrails(ticks, step, "enemy", PIECE_DEFS),
+    };
+  });
+  const playerTrails = () => scrubTrails().player;
+  const enemyTrails = () => scrubTrails().enemy;
+
   /** HP strip state: live (anim-aware) or the projected forecast. */
   const viewState = createMemo<CombatState>(() => projectedState() ?? liveState());
 
@@ -726,14 +754,14 @@ export function App() {
     return { player: t ? -t.delta.playerHpDelta : 0, enemy: t ? -t.delta.enemyHpDelta : 0 };
   });
 
-  /** Shield pills / board barriers: live during a tick (from the resolve beat), else the next-tick forecast. */
+  /** Shield pills / board barriers: live during a tick (from the `shields` beat), else the next-tick forecast. */
   const shieldBanners = createMemo<Record<Side, ShieldBanner | null>>(() => {
     const live = animDelta();
     if (live) {
       const up = shieldsUp();
       return {
-        player: up.player ? shieldBannerFor(live, "player", "live") : null,
-        enemy: up.enemy ? shieldBannerFor(live, "enemy", "live") : null,
+        player: up ? shieldBannerFor(live, "player", "live") : null,
+        enemy: up ? shieldBannerFor(live, "enemy", "live") : null,
       };
     }
     const t = previewTick();
@@ -759,7 +787,12 @@ export function App() {
 
   const enemyShake = () => impactFx()?.enemyShake ?? false;
   const playerShake = () => impactFx()?.playerShake ?? false;
-  const showOutcome = () => combatState().outcome !== "ongoing" && !isAnimating();
+  /** Non-blocking end-state banner: stays up through the victory lap (boards remain visible). */
+  const showOutcome = () => combatState().outcome !== "ongoing" && (!isAnimating() || isLapTick());
+  /** Victory-lap autoplay is actively running (not paused). */
+  const lapRunning = () => victoryLap() && !lapPaused();
+  /** Ticks it took to decide the combat (stable through the victory lap). */
+  const decidedTicks = () => lastTickRecord()?.turn ?? Math.max(0, combatState().turn - 1);
   const isLastEncounter = () => encounterIndex() >= ENCOUNTERS.length - 1;
   const canReplay = () => lastTickRecord() !== null && !isAnimating();
 
@@ -801,7 +834,7 @@ export function App() {
   }
 
   const tooltip = createMemo<{ content: TooltipContent; anchor: TooltipAnchor } | null>(() => {
-    if (helpOpen() || isAnimating() || isDragging() || showOutcome()) return null;
+    if (helpOpen() || (isAnimating() && !isLapTick()) || isDragging()) return null;
     const h = hover();
     if (!h) return null;
     const state = combatState();
@@ -1055,6 +1088,7 @@ export function App() {
     const enc = ENCOUNTERS[index];
     if (!enc) return;
     stopAuto();
+    stopVictoryLap();
     stopTickAnimation();
     setImpactFx(null);
     cancelInteraction();
@@ -1065,6 +1099,56 @@ export function App() {
     setEncounterIndex(index);
     setState(createCombatState(enc, PIECE_DEFS));
     soundEngine.playUndo();
+  }
+
+  // -------------------------------------------------------------------------
+  // Victory lap (post-combat `freeRun` autoplay with muffled distant audio)
+  // -------------------------------------------------------------------------
+  function clearLapTimer() {
+    if (lapTimer !== undefined) clearTimeout(lapTimer);
+    lapTimer = undefined;
+  }
+
+  /** Ends the victory lap entirely and restores the bright, full mix. */
+  function stopVictoryLap() {
+    clearLapTimer();
+    setVictoryLap(false);
+    setLapPaused(false);
+    soundEngine.setDistantMode(false);
+  }
+
+  /** Queues the next victory-lap tick (no-op unless the lap is running and nothing is playing). */
+  function scheduleLapStep(delayMs: number = AUTO_GAP_MS) {
+    clearLapTimer();
+    if (!victoryLapNow() || lapPausedNow()) return;
+    lapTimer = setTimeout(() => {
+      lapTimer = undefined;
+      if (!victoryLapNow() || lapPausedNow() || animating) return;
+      const prevState = stateNow();
+      if (prevState.outcome === "ongoing") return;
+      const result = stepTick(prevState, PIECE_DEFS, encounter(), { freeRun: true });
+      playTick({ prevState, nextState: result.nextState, events: result.events, delta: result.delta }, false, true);
+    }, delayMs);
+  }
+
+  /** Starts (or resumes) the victory lap after `delayMs`. */
+  function startVictoryLap(delayMs: number) {
+    if (stateNow().outcome === "ongoing") return;
+    setVictoryLap(true);
+    setLapPaused(false);
+    soundEngine.setDistantMode(true);
+    scheduleLapStep(delayMs);
+  }
+
+  /** Banner `❚❚ Pause` / `▶ Watch` toggle. */
+  function toggleLap() {
+    soundEngine.playHover();
+    if (victoryLapNow() && !lapPausedNow()) {
+      setLapPaused(true);
+      clearLapTimer();
+      return;
+    }
+    startVictoryLap(0);
   }
 
   function toggleSpeed() {
@@ -1130,8 +1214,9 @@ export function App() {
   }
 
   // -------------------------------------------------------------------------
-  // Tick choreography: flow → resolve → impact (+ hit-stop on heavy hits), plus a 4th
-  // `shift` beat when the tick ends with a scripted rival board change.
+  // Tick choreography in true engine order: flow → shields → offense (Stag: player, then rival)
+  // → machine (→ shift when the tick ends with a scripted rival board change), with a crisp
+  // hit-stop at the start of heavy offense impacts.
   // -------------------------------------------------------------------------
   /** Shake / flash the struck fighters (`Sync`: both at once; staggered: one per impact). */
   function triggerImpact(delta: TickResult["delta"], struck: Side | "both" = "both") {
@@ -1150,55 +1235,42 @@ export function App() {
     }, IMPACT_FX_MS);
   }
 
-  function playTick(tick: TickPlayback, isReplay: boolean) {
+  function playTick(tick: TickPlayback, isReplay: boolean, freeRun = false) {
     const sp = speedNow();
     const isStaggered = staggeredNow();
     const scriptedChanges = scriptedChangesOf(tick.events);
     const hasShift = scriptedChanges.length > 0;
-    const beats = hasShift ? BEATS_4 : BEATS_3;
-    const windows = staggerWindows(hasShift);
-    const durationMs = isStaggered
-      ? (hasShift ? STAGGER_SHIFT_TICK_MS : STAGGER_TICK_MS)[sp]
-      : hasShift
-        ? SHIFT_TICK_MS[sp]
-        : TICK_MS[sp];
+    const schedule = phaseSchedule(isStaggered, hasShift);
+    const durationMs = tickDurationMs(isStaggered, hasShift, sp);
 
-    if (isStaggered) {
-      // One base phrase per side window: the rival half starts exactly where the rival window
-      // does, and each half's impact cue lands on its local impact beat (≈ 0.68).
-      const windowSec = ((windows.player[1] - windows.player[0]) * durationMs) / 1000;
-      soundEngine.playTickBatch(toAudioEvents(tick.events), {
-        timeScale: windowSec / STAGGER_RIVAL_START,
-        staggered: true,
-      });
-    } else {
-      // Same audio stretch for both choreographies: the impact (0.46 × 1040 ≈ 0.62 × 720) and the
-      // `shift` cue (TICK_BEATS.shift × 2.1 ≈ 0.72 × 1040) land on their visual beats.
-      soundEngine.playTickBatch(toAudioEvents(tick.events), { timeScale: AUDIO_TIME_SCALE[sp] });
-    }
-    if (!isReplay) {
+    // Audio locks onto the same engine-order beats (shields always before impacts).
+    soundEngine.playTickBatch(toAudioEvents(tick.events), { durationMs, staggered: isStaggered });
+    if (!isReplay && !freeRun) {
       const outcome = tick.nextState.outcome;
       const at = (durationMs / 1000) * OUTCOME_CUE_AT;
       if (outcome === "victory") soundEngine.playVictory(at);
       else if (outcome === "defeat" || outcome === "draw") soundEngine.playDefeat(at);
     }
 
-    // Impact marks (each fired once) and hit-stops held on heavy hits.
-    const playerImpactAt = windowImpactAt(windows.player);
-    const enemyImpactAt = windowImpactAt(windows.enemy);
-    const impacts: Array<{ at: number; struck: Side | "both" }> = isStaggered
-      ? [
-          { at: playerImpactAt, struck: "enemy" },
-          { at: enemyImpactAt, struck: "player" },
-        ]
-      : [{ at: beats.impactAt, struck: "both" }];
-    const stopMs = HIT_STOP_MS[sp];
+    // Offense impacts (each fired once, at the start of its offense beat).
+    const playerOffenseAt = phaseStart(schedule, "offense_player") ?? 0.5;
+    const rivalOffenseAt = phaseStart(schedule, "offense_rival");
+    const impacts: Array<{ at: number; struck: Side | "both" }> =
+      rivalOffenseAt === null
+        ? [{ at: playerOffenseAt, struck: "both" }]
+        : [
+            { at: playerOffenseAt, struck: "enemy" },
+            { at: rivalOffenseAt, struck: "player" },
+          ];
+    // Crisp hit-stop at the start of heavy damage offense impacts.
     const stops: Array<{ at: number; ms: number }> = [];
-    if (isStaggered) {
-      if (tick.delta.enemyHpDelta <= -HEAVY_HIT) stops.push({ at: playerImpactAt, ms: stopMs });
-      if (tick.delta.playerHpDelta <= -HEAVY_HIT) stops.push({ at: enemyImpactAt, ms: stopMs });
-    } else if (tick.delta.enemyHpDelta <= -HEAVY_HIT || tick.delta.playerHpDelta <= -HEAVY_HIT) {
-      stops.push({ at: beats.impactAt, ms: stopMs });
+    const heavyOnEnemy = tick.delta.enemyHpDelta <= -HEAVY_HIT;
+    const heavyOnPlayer = tick.delta.playerHpDelta <= -HEAVY_HIT;
+    if (rivalOffenseAt === null) {
+      if (heavyOnEnemy || heavyOnPlayer) stops.push({ at: playerOffenseAt, ms: HIT_STOP_MS });
+    } else {
+      if (heavyOnEnemy) stops.push({ at: playerOffenseAt, ms: HIT_STOP_MS });
+      if (heavyOnPlayer) stops.push({ at: rivalOffenseAt, ms: HIT_STOP_MS });
     }
     const totalMs = durationMs + stops.reduce((sum, st) => sum + st.ms, 0);
     const progressAt = (elapsed: number) => {
@@ -1212,57 +1284,43 @@ export function App() {
       return (elapsed - held) / durationMs;
     };
 
-    const frameState = (progress: number): TickAnimationState => {
-      const base = {
-        prevState: tick.prevState,
-        nextState: tick.nextState,
-        events: tick.events,
-        delta: tick.delta,
-        progress,
-        isReplay,
-        hasShift,
-        scriptedChanges,
-      };
-      if (!isStaggered) {
-        return {
-          ...base,
-          phase: phaseFor(progress, beats),
-          shiftProgress:
-            beats.shiftAt === null ? 0 : clamp01((progress - beats.shiftAt) / Math.max(1e-6, 1 - beats.shiftAt)),
-        };
-      }
-      const playerProgress = windowLocal(progress, windows.player);
-      const enemyProgress = windowLocal(progress, windows.enemy);
-      const inShift = windows.shiftAt !== null && progress >= windows.shiftAt;
-      const playerPhase = localPhaseFor(playerProgress);
-      const enemyPhase: TickAnimationPhase = inShift ? "shift" : localPhaseFor(enemyProgress);
-      return {
-        ...base,
-        phase: inShift ? "shift" : progress < windows.enemy[0] ? playerPhase : enemyPhase,
-        shiftProgress:
-          windows.shiftAt === null ? 0 : clamp01((progress - windows.shiftAt) / Math.max(1e-6, 1 - windows.shiftAt)),
-        staggered: true,
-        playerProgress,
-        enemyProgress,
-        playerPhase,
-        enemyPhase,
-      };
-    };
+    const frameState = (progress: number): TickAnimationState => ({
+      prevState: tick.prevState,
+      nextState: tick.nextState,
+      events: tick.events,
+      delta: tick.delta,
+      progress,
+      ...phaseAt(schedule, progress),
+      staggered: isStaggered,
+      isReplay,
+      hasShift,
+      scriptedChanges,
+      freeRun,
+    });
 
     const finish = () => {
       if (finishActiveTick !== finish) return;
       stopTickAnimation();
-      if (!isReplay) {
-        setState(tick.nextState);
-        setLastTickRecord({
-          turn: tick.prevState.turn,
-          prevState: tick.prevState,
-          nextState: tick.nextState,
-          events: tick.events,
-          delta: tick.delta,
-        });
-        scheduleAutoStep(tick.nextState.outcome);
+      if (isReplay) {
+        // A replay mid-lap hands control back to the running victory lap.
+        if (victoryLapNow()) scheduleLapStep();
+        return;
       }
+      setState(tick.nextState);
+      if (freeRun) {
+        scheduleLapStep();
+        return;
+      }
+      setLastTickRecord({
+        turn: tick.prevState.turn,
+        prevState: tick.prevState,
+        nextState: tick.nextState,
+        events: tick.events,
+        delta: tick.delta,
+      });
+      setAdvanceSeq(advanceSeq() + 1);
+      scheduleAutoStep(tick.nextState.outcome);
+      if (tick.nextState.outcome === "victory") startVictoryLap(VICTORY_LAP_DELAY_MS);
     };
 
     let impactsFired = 0;
@@ -1307,6 +1365,7 @@ export function App() {
   function replayLastTick() {
     if (animating) return;
     stopAuto();
+    clearLapTimer();
     const rec = lastTickNow();
     if (!rec) return;
     cancelInteraction();
@@ -1609,7 +1668,7 @@ export function App() {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
       if (rafId) cancelAnimationFrame(rafId);
-      for (const t of [toastTimer, snapTimer, rotateTimer, impactTimer, autoTimer]) {
+      for (const t of [toastTimer, snapTimer, rotateTimer, impactTimer, autoTimer, lapTimer]) {
         if (t !== undefined) clearTimeout(t);
       }
     };
@@ -1627,7 +1686,8 @@ export function App() {
     const g = gesture();
     return g && g.source === "board" && g.dragging ? g.instanceId : null;
   });
-  const lastEvents = () => (isScrubbing() ? undefined : lastTickRecord()?.events);
+  // Last-tick echoes go quiet once the victory lap has moved the machine past the deciding tick.
+  const lastEvents = () => (isScrubbing() || victoryLap() ? undefined : lastTickRecord()?.events);
   const busHoverColumn = () =>
     isDragging() ? (dragTarget().cell?.x ?? null) : (playerHoverCell()?.x ?? enemyHoverCell()?.x ?? null);
   const draggingTrayId = createMemo(() => {
@@ -1735,6 +1795,47 @@ export function App() {
 
         {/* Col 2 — Arena */}
         <section class="arena-column" aria-label="Arena">
+          <Show when={showOutcome()}>
+            <div
+              class={["outcome-banner", `outcome-banner--${combatState().outcome}`]}
+              role="status"
+              aria-label="Combat outcome"
+            >
+              <span class="outcome-banner-left">
+                <span class="outcome-banner-badge">
+                  {combatState().outcome === "victory" ? "★ Victory" : combatState().outcome === "defeat" ? "✕ Defeat" : "= Draw"}
+                </span>
+                <span class="outcome-banner-sub">
+                  {decidedTicks()} tick{decidedTicks() === 1 ? "" : "s"} · You {Math.max(0, combatState().player.hp)} HP · Rival{" "}
+                  {Math.max(0, combatState().enemy.hp)} HP
+                  {lapRunning() ? " · lap running" : ""}
+                </span>
+              </span>
+              <span class="outcome-banner-actions">
+                <button
+                  type="button"
+                  class={["outcome-banner-btn", { "outcome-banner-btn--active": lapRunning() }]}
+                  title={lapRunning() ? "Pause the victory lap" : "Watch your machine keep running"}
+                  aria-pressed={lapRunning() ? "true" : "false"}
+                  onClick={() => toggleLap()}
+                >
+                  {lapRunning() ? "❚❚ Pause" : "▶ Watch"}
+                </button>
+                <button type="button" class="outcome-banner-btn" onClick={() => loadEncounter(encounterIndex())}>
+                  ↺ Restart
+                </button>
+                <Show when={!isLastEncounter()}>
+                  <button
+                    type="button"
+                    class={["outcome-banner-btn", "outcome-banner-btn--primary"]}
+                    onClick={() => loadEncounter(encounterIndex() + 1)}
+                  >
+                    Next Rival →
+                  </button>
+                </Show>
+              </span>
+            </div>
+          </Show>
           <div
             class="arena-inner"
             style={{
@@ -1778,6 +1879,8 @@ export function App() {
                   lastTickEvents={lastEvents()}
                   highlightedCells={provHighlightActive() ? focusedProv()!.enemyCells : null}
                   isForecastScrub={isScrubbing()}
+                  spotlightForecast={spotlightForecast()}
+                  scrubTrails={enemyTrails()}
                   animation={animation()}
                   shieldBanner={shieldBanners().enemy}
                   showRotateAffordance={false}
@@ -1838,6 +1941,8 @@ export function App() {
                   lastTickEvents={lastEvents()}
                   highlightedCells={provHighlightActive() ? focusedProv()!.playerCells : null}
                   isForecastScrub={isScrubbing()}
+                  spotlightForecast={spotlightForecast()}
+                  scrubTrails={playerTrails()}
                   animation={animation()}
                   shieldBanner={shieldBanners().player}
                   showRotateAffordance={!locked()}
@@ -1884,6 +1989,7 @@ export function App() {
             onScrubPin={(s) => onScrubPin(s)}
             onChipHover={(chip) => setHoverProv(chip)}
             onChipPin={(chip) => onChipPin(chip)}
+            advanceSeq={advanceSeq()}
           />
 
           <div class="transport-dock">
@@ -1909,7 +2015,7 @@ export function App() {
               <button
                 type="button"
                 class={["aux-btn", "speed-btn", { "speed-btn--fast": speed() === 2 }]}
-                title={`Tick speed: ${(staggered() ? STAGGER_TICK_MS : TICK_MS)[speed()]} ms`}
+                title={`Tick speed: ${tickDurationMs(staggered(), false, speed())} ms`}
                 aria-label={`Tick speed ${speed()}×`}
                 onClick={() => toggleSpeed()}
               >
@@ -1971,53 +2077,6 @@ export function App() {
       </Show>
 
       <FloatingTooltip content={tooltip()?.content ?? null} anchor={tooltip()?.anchor ?? null} placement="side" />
-
-      <Show when={showOutcome()}>
-        <div class="outcome-overlay">
-          <div
-            class={[
-              "outcome-card",
-              combatState().outcome === "victory"
-                ? "outcome-card--victory"
-                : combatState().outcome === "defeat"
-                  ? "outcome-card--defeat"
-                  : "outcome-card--draw",
-            ]}
-            role="dialog"
-            aria-label="Combat outcome"
-          >
-            <span class="badge badge--accent">{encounter().name}</span>
-            <Switch>
-              <Match when={combatState().outcome === "victory"}>
-                <h2 class="outcome-title">Victory</h2>
-                <p class="outcome-sub">Rival board offline.</p>
-              </Match>
-              <Match when={combatState().outcome === "defeat"}>
-                <h2 class="outcome-title">Defeat</h2>
-                <p class="outcome-sub">Your board went dark.</p>
-              </Match>
-              <Match when={combatState().outcome === "draw"}>
-                <h2 class="outcome-title">Draw</h2>
-                <p class="outcome-sub">Both boards burned out on the same beat.</p>
-              </Match>
-            </Switch>
-            <p class="outcome-sub">
-              {combatState().turn - 1} tick{combatState().turn - 1 === 1 ? "" : "s"} · You{" "}
-              {Math.max(0, combatState().player.hp)} HP · Rival {Math.max(0, combatState().enemy.hp)} HP
-            </p>
-            <div class="outcome-actions">
-              <button type="button" class="btn" onClick={() => loadEncounter(encounterIndex())}>
-                ↺ Restart
-              </button>
-              <Show when={!isLastEncounter()}>
-                <button type="button" class="btn btn--primary" onClick={() => loadEncounter(encounterIndex() + 1)}>
-                  Next Rival ▶
-                </button>
-              </Show>
-            </div>
-          </div>
-        </div>
-      </Show>
 
       <Show when={helpOpen()}>
         <HelpModal onClose={() => setHelpOpen(false)} />

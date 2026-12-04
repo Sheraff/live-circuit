@@ -18,6 +18,8 @@ import {
   buildCellTracks,
   buildPolyominoSlabPath,
   dirAngleDeg,
+  isMachineTile,
+  machineTintFill,
   PALETTE,
 } from "./svgHelpers";
 import type { PieceMiniSvgProps } from "./uiTypes";
@@ -25,7 +27,7 @@ import type { PieceMiniSvgProps } from "./uiTypes";
 const MINI_CELL = 44;
 const MINI_GUTTER = 3;
 const MINI_STRIDE = MINI_CELL + MINI_GUTTER;
-const MINI_PAD = 6;
+const MINI_PAD = 7;
 
 interface MiniJoinedLink {
   key: string;
@@ -35,7 +37,7 @@ interface MiniJoinedLink {
   y2: number;
 }
 
-interface MiniPortNotch {
+interface MiniPortConnector {
   key: string;
   cx: number;
   cy: number;
@@ -45,7 +47,7 @@ interface MiniPortNotch {
 
 export function PieceMiniSvg(props: PieceMiniSvgProps) {
   const rotation = () => props.rotation ?? 0;
-  const size = () => props.size ?? 44;
+  const size = () => props.size ?? 68;
 
   const layout = createMemo(() => {
     const cells = getFootprint(props.def, 0, 0, rotation());
@@ -81,7 +83,7 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
     const joinedLinks: MiniJoinedLink[] = [];
     const openInByCell = new Map<string, Set<Direction>>();
     const openOutByCell = new Map<string, Set<Direction>>();
-    const portNotches: MiniPortNotch[] = [];
+    const portConnectors: MiniPortConnector[] = [];
 
     for (const c of cells) {
       const k = cellKey(c.x, c.y);
@@ -122,7 +124,7 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
             openInByCell.set(k, s);
           }
           s.add(dir);
-          portNotches.push({ key: `in-${k}-${dir}`, cx, cy, dir, mode: "input" });
+          portConnectors.push({ key: `in-${k}-${dir}`, cx, cy, dir, mode: "input" });
         } else if (mode === "output") {
           let s = openOutByCell.get(k);
           if (!s) {
@@ -130,7 +132,7 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
             openOutByCell.set(k, s);
           }
           s.add(dir);
-          portNotches.push({ key: `out-${k}-${dir}`, cx, cy, dir, mode: "output" });
+          portConnectors.push({ key: `out-${k}-${dir}`, cx, cy, dir, mode: "output" });
         }
       }
     }
@@ -144,7 +146,7 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
       joinedLinks,
       openInByCell,
       openOutByCell,
-      portNotches,
+      portConnectors,
     };
   });
 
@@ -196,6 +198,7 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
           const orig = () => layout().originFn(cell().x, cell().y);
           const cx = () => orig().x + MINI_CELL / 2;
           const cy = () => orig().y + MINI_CELL / 2;
+          const kind = () => cell().cellDef.kind;
           const tracks = () =>
             buildCellTracks(
               cx(),
@@ -205,27 +208,56 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
               layout().openInByCell.get(k()),
               MINI_CELL,
               {
-                kind: cell().cellDef.kind,
+                kind: kind(),
                 cellDef: cell().cellDef,
                 rotation: rotation(),
                 altIndex: 0,
               },
             );
           const crossoverOverAngle = () => {
-            if (cell().cellDef.kind !== "crossover") return 0;
+            if (kind() !== "crossover") return 0;
             const cfg = getCrossoverConfig(cell().cellDef);
             return dirAngleDeg(rotateDir(cfg.laneA.out, rotation()));
           };
+          const showQuietTick = () => !isMachineTile(kind());
           return (
             <g>
               <For each={tracks().segments} keyed={(seg) => seg.key}>
                 {(seg) => (
                   <>
                     <Show when={seg().bridgeOver}>
-                      <g transform={`translate(${cx().toFixed(1)}, ${cy().toFixed(1)}) rotate(${crossoverOverAngle()})`}>
-                        <line x1={-9} y1={0} x2={9} y2={0} stroke={PALETTE.slab} stroke-width={8} stroke-linecap="butt" />
-                        <line x1={-7} y1={-4} x2={7} y2={-4} stroke={PALETTE.ink2} stroke-width={1} stroke-linecap="round" opacity={0.75} />
-                        <line x1={-7} y1={4} x2={7} y2={4} stroke={PALETTE.ink2} stroke-width={1} stroke-linecap="round" opacity={0.75} />
+                      <g
+                        transform={`translate(${cx().toFixed(1)}, ${cy().toFixed(1)}) rotate(${crossoverOverAngle()})`}
+                      >
+                        <line
+                          x1={-9}
+                          y1={0}
+                          x2={9}
+                          y2={0}
+                          stroke={PALETTE.slab}
+                          stroke-width={8}
+                          stroke-linecap="butt"
+                        />
+                        <line
+                          x1={-7}
+                          y1={-4}
+                          x2={7}
+                          y2={-4}
+                          stroke={PALETTE.ink2}
+                          stroke-width={1}
+                          stroke-linecap="round"
+                          opacity={0.75}
+                        />
+                        <line
+                          x1={-7}
+                          y1={4}
+                          x2={7}
+                          y2={4}
+                          stroke={PALETTE.ink2}
+                          stroke-width={1}
+                          stroke-linecap="round"
+                          opacity={0.75}
+                        />
                       </g>
                     </Show>
                     <path
@@ -241,16 +273,20 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
                   </>
                 )}
               </For>
-              <For each={tracks().outputChevrons} keyed={(ch) => ch.dir}>
-                {(ch) => (
-                  <polygon
-                    points="-2.6,-3.2 3.8,0 -2.6,3.2"
-                    fill={ch().inactive ? PALETTE.ink3 : PALETTE.ink}
-                    opacity={ch().inactive ? 0.55 : 1}
-                    transform={`translate(${ch().x.toFixed(1)}, ${ch().y.toFixed(1)}) rotate(${ch().angle})`}
-                  />
-                )}
-              </For>
+              {/* Quiet directional tick on conduits/crossovers so disconnected pipe direction is instant */}
+              <Show when={showQuietTick()}>
+                <For each={tracks().outputChevrons} keyed={(ch) => ch.dir}>
+                  {(ch) => (
+                    <polygon
+                      points="-2.2,-2.8 3.2,0 -2.2,2.8"
+                      fill={PALETTE.ink}
+                      stroke={PALETTE.slab}
+                      stroke-width={0.6}
+                      transform={`translate(${ch().x.toFixed(1)}, ${ch().y.toFixed(1)}) rotate(${ch().angle})`}
+                    />
+                  )}
+                </For>
+              </Show>
             </g>
           );
         }}
@@ -270,55 +306,65 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
         )}
       </For>
 
-      {/* Open port edge marks: quiet inward V-notch for inputs, crisp ink end-cap for outputs */}
-      <For each={layout().portNotches} keyed={(p) => p.key}>
+      {/* Tactile Socket-and-Nozzle Port Connectors: recessed ∪ receiver cup for inputs, protruding nozzle for outputs */}
+      <For each={layout().portConnectors} keyed={(p) => p.key}>
         {(p) => {
           const angle = () => dirAngleDeg(p().dir);
-          const edge = MINI_CELL / 2;
-          const d = () => DIR_DELTA[p().dir];
-          const ex = () => p().cx + d().dx * edge;
-          const ey = () => p().cy + d().dy * edge;
           return (
-            <Switch>
-              <Match when={p().mode === "input"}>
-                <polyline
-                  points="0,-4.2 -4.2,0 0,4.2"
-                  fill="none"
-                  stroke={PALETTE.ink3}
-                  stroke-width={1.5}
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  transform={`translate(${ex().toFixed(1)}, ${ey().toFixed(1)}) rotate(${angle()})`}
-                />
-              </Match>
-              <Match when={p().mode === "output"}>
-                <polyline
-                  points="-5.2,-4 -2.2,-4 -2.2,4 -5.2,4"
-                  fill="none"
-                  stroke={PALETTE.ink2}
-                  stroke-width={1.5}
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  transform={`translate(${ex().toFixed(1)}, ${ey().toFixed(1)}) rotate(${angle()})`}
-                />
-              </Match>
-            </Switch>
+            <g transform={`translate(${p().cx.toFixed(1)}, ${p().cy.toFixed(1)}) rotate(${angle()})`}>
+              <Switch>
+                <Match when={p().mode === "input"}>
+                  {/* Recessed semicircular receiver cup (∪) cut into the slab edge */}
+                  <path
+                    d="M 22.8,-4.3 L 21.8,-4.3 A 4.3,4.3 0 0,0 21.8,4.3 L 22.8,4.3 Z"
+                    fill={PALETTE.mat}
+                  />
+                  <path
+                    d="M 22,-4.3 A 4.3,4.3 0 0,0 22,4.3"
+                    fill="none"
+                    stroke={PALETTE.ink2}
+                    stroke-width={1.6}
+                    stroke-linecap="round"
+                  />
+                </Match>
+                <Match when={p().mode === "output"}>
+                  {/* Protruding tapered nozzle / spout */}
+                  <polygon
+                    points="18.2,-3.4 22,-2.9 25,-1.6 25,1.6 22,2.9 18.2,3.4"
+                    fill={PALETTE.ink}
+                    stroke={PALETTE.slab}
+                    stroke-width={0.7}
+                    stroke-linejoin="round"
+                  />
+                  <line
+                    x1={20.2}
+                    y1={0}
+                    x2={23.6}
+                    y2={0}
+                    stroke={PALETTE.slab}
+                    stroke-width={0.9}
+                    stroke-linecap="round"
+                  />
+                </Match>
+              </Switch>
+            </g>
           );
         }}
       </For>
 
-      {/* Crisp Flat Machined Component Glyphs */}
+      {/* Enlarged Machined Chamber Housings (~68% of tile) with Circular Chamber Window */}
       <For each={layout().cells} keyed={(c) => `gl-${c.x},${c.y}`}>
         {(cell) => {
           const orig = () => layout().originFn(cell().x, cell().y);
           const cx = () => orig().x + MINI_CELL / 2;
           const cy = () => orig().y + MINI_CELL / 2;
+          const kind = () => cell().cellDef.kind;
           const sinkAngle = () => (isEnemy() ? 180 : 0);
           const cadenceTicks = () => {
             const count =
-              cell().cellDef.kind === "producer"
+              kind() === "producer"
                 ? (cell().cellDef.producer?.cadence ?? 2)
-                : cell().cellDef.kind === "accumulator"
+                : kind() === "accumulator"
                   ? (cell().cellDef.accumulator?.releaseEvery ?? 3)
                   : 0;
             return Array.from({ length: count }, (_, i) => i);
@@ -326,27 +372,29 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
 
           return (
             <Switch>
-              {/* PRODUCER: hollow ink rounded mould + emission value + rectangular cadence ticks */}
-              <Match when={cell().cellDef.kind === "producer"}>
-                <g>
+              {/* PRODUCER: framed chamber + dark recessed mould + value + cadence ticks */}
+              <Match when={kind() === "producer"}>
+                <g transform={`translate(${cx().toFixed(1)}, ${cy().toFixed(1)})`}>
                   <rect
-                    x={cx() - 9.5}
-                    y={cy() - 10.5}
-                    width={19}
-                    height={19}
-                    rx={4}
-                    fill={PALETTE.slab}
+                    x={-15}
+                    y={-15}
+                    width={30}
+                    height={30}
+                    rx={5}
+                    fill={machineTintFill("producer")}
                     stroke={PALETTE.ink}
-                    stroke-width={1.7}
+                    stroke-width={1.6}
                   />
+                  {/* Dark recessed circular mould */}
+                  <circle cx={0} cy={-1} r={9} fill="#2B2926" stroke={PALETTE.ink} stroke-width={1.2} />
                   <text
-                    x={cx()}
-                    y={cy() - 0.6}
+                    x={0}
+                    y={-0.6}
                     text-anchor="middle"
                     dominant-baseline="central"
-                    fill={PALETTE.ink}
+                    fill={PALETTE.slab}
                     font-family="var(--font-sans)"
-                    font-size="12"
+                    font-size="11.5"
                     font-weight={800}
                   >
                     {cell().cellDef.producer?.value ?? 2}
@@ -354,15 +402,15 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
                   <For each={cadenceTicks()} keyed={false}>
                     {(idx) => {
                       const total = () => cadenceTicks().length;
-                      const w = 4;
+                      const w = 4.2;
                       const gap = 2;
-                      const startX = () => cx() - (total() * w + (total() - 1) * gap) / 2;
+                      const startX = () => -(total() * w + (total() - 1) * gap) / 2;
                       return (
                         <rect
                           x={startX() + idx() * (w + gap)}
-                          y={orig().y + MINI_CELL - 6.5}
+                          y={10.2}
                           width={w}
-                          height={3}
+                          height={2.8}
                           rx={0.6}
                           fill={PALETTE.ink2}
                         />
@@ -372,175 +420,83 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
                 </g>
               </Match>
 
-              {/* MULTIPLIER: crisp emerald machined block + 2× & ≤16 cap */}
-              <Match when={cell().cellDef.kind === "multiplier"}>
+              {/* MULTIPLIER: clean bold emerald 2× chamber — ZERO overheat/cap clutter */}
+              <Match when={kind() === "multiplier"}>
                 {(() => {
                   const multCfg = () => getMultiplierConfig(cell().cellDef);
                   return (
-                    <g>
+                    <g transform={`translate(${cx().toFixed(1)}, ${cy().toFixed(1)})`}>
                       <rect
-                        x={cx() - 12}
-                        y={cy() - 11.5}
-                        width={24}
-                        height={23}
-                        rx={3.5}
-                        fill="#E6F5EC"
+                        x={-15}
+                        y={-15}
+                        width={30}
+                        height={30}
+                        rx={5}
+                        fill={machineTintFill("multiplier")}
                         stroke={PALETTE.mult}
-                        stroke-width={1.6}
+                        stroke-width={1.7}
+                      />
+                      <circle
+                        cx={0}
+                        cy={0}
+                        r={10.2}
+                        fill={PALETTE.slab}
+                        stroke={PALETTE.mult}
+                        stroke-width={1.1}
+                        stroke-opacity={0.45}
                       />
                       <text
-                        x={cx()}
-                        y={cy() - 3.2}
+                        x={0}
+                        y={0.6}
                         text-anchor="middle"
                         dominant-baseline="central"
                         fill={PALETTE.mult}
                         font-family="var(--font-sans)"
-                        font-size="9.5"
+                        font-size="12"
                         font-weight={800}
                       >
                         {`${multCfg().factor}×`}
-                      </text>
-                      <text
-                        x={cx()}
-                        y={cy() + 6.2}
-                        text-anchor="middle"
-                        dominant-baseline="central"
-                        fill={PALETTE.mult}
-                        font-family="var(--font-mono)"
-                        font-size="6.8"
-                        font-weight={700}
-                        opacity={0.92}
-                      >
-                        {`≤${multCfg().overheatThreshold}`}
                       </text>
                     </g>
                   );
                 })()}
               </Match>
 
-              {/* ACCUMULATOR: vertical amber-brown reservoir gauge + rectangular ticks */}
-              <Match when={cell().cellDef.kind === "accumulator"}>
-                <g>
+              {/* ADDER (+2): teal-emerald booster coil chamber */}
+              <Match when={kind() === "adder"}>
+                <g transform={`translate(${cx().toFixed(1)}, ${cy().toFixed(1)})`}>
                   <rect
-                    x={cx() - 8.5}
-                    y={cy() - 10.5}
-                    width={17}
-                    height={19}
-                    rx={3}
-                    fill={PALETTE.slab}
-                    stroke={PALETTE.acc}
-                    stroke-width={1.7}
-                  />
-                  <rect
-                    x={cx() - 6}
-                    y={cy() - 1}
-                    width={12}
-                    height={7}
-                    rx={1}
-                    fill={PALETTE.acc}
-                    fill-opacity={0.28}
-                  />
-                  <text
-                    x={cx()}
-                    y={cy() - 1}
-                    text-anchor="middle"
-                    dominant-baseline="central"
-                    fill={PALETTE.acc}
-                    font-family="var(--font-sans)"
-                    font-size="10.5"
-                    font-weight={800}
-                  >
-                    Σ
-                  </text>
-                </g>
-              </Match>
-
-              {/* DAMAGE SINK: bold vermilion cannon block with directional barrel stub */}
-              <Match when={cell().cellDef.kind === "damage_sink"}>
-                <g transform={`translate(${cx()}, ${cy()}) rotate(${sinkAngle()})`}>
-                  <rect
-                    x={-9}
-                    y={-5}
-                    width={18}
-                    height={13}
-                    rx={2.5}
-                    fill="#FCEAE7"
-                    stroke={PALETTE.dmg}
-                    stroke-width={1.8}
-                  />
-                  <rect x={-3.4} y={-12} width={6.8} height={8} rx={1.2} fill={PALETTE.dmg} />
-                  <polyline
-                    points="-4.5,3.5 0,-1.5 4.5,3.5"
-                    fill="none"
-                    stroke={PALETTE.dmg}
-                    stroke-width={1.9}
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  />
-                </g>
-              </Match>
-
-              {/* SHIELD SINK: bold cobalt shield plate */}
-              <Match when={cell().cellDef.kind === "shield_sink"}>
-                <g>
-                  <polygon
-                    points={`${cx()},${cy() - 10.5} ${cx() + 9.5},${cy() - 5.5} ${cx() + 8},${cy() + 5} ${cx()},${cy() + 10.5} ${cx() - 8},${cy() + 5} ${cx() - 9.5},${cy() - 5.5}`}
-                    fill="#E8EFFC"
-                    stroke={PALETTE.shield}
-                    stroke-width={1.8}
-                    stroke-linejoin="round"
-                  />
-                  <polyline
-                    points={`${cx() - 4},${cy() + 0.5} ${cx()},${cy() - 3.5} ${cx() + 4},${cy() + 0.5}`}
-                    fill="none"
-                    stroke={PALETTE.shield}
-                    stroke-width={1.8}
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  />
-                </g>
-              </Match>
-
-              {/* SLOW SINK: bold violet 3-loop cryo coil */}
-              <Match when={cell().cellDef.kind === "slow_sink"}>
-                <g transform={`translate(${cx()}, ${cy()})`}>
-                  <rect
-                    x={-9.5}
-                    y={-9.5}
-                    width={19}
-                    height={19}
-                    rx={3.5}
-                    fill="#EFEAFB"
-                    stroke={PALETTE.slow}
-                    stroke-width={1.7}
-                  />
-                  <line x1={0} y1={-6.5} x2={0} y2={6.5} stroke={PALETTE.slow} stroke-width={1.8} stroke-linecap="round" />
-                  <line x1={-5.6} y1={-3.2} x2={5.6} y2={3.2} stroke={PALETTE.slow} stroke-width={1.6} stroke-linecap="round" />
-                  <line x1={5.6} y1={-3.2} x2={-5.6} y2={3.2} stroke={PALETTE.slow} stroke-width={1.6} stroke-linecap="round" />
-                </g>
-              </Match>
-
-              {/* ADDER (+2): crisp teal-emerald machined booster coil block */}
-              <Match when={cell().cellDef.kind === "adder"}>
-                <g>
-                  <rect
-                    x={cx() - 10.5}
-                    y={cy() - 9.5}
-                    width={21}
-                    height={19}
-                    rx={3.5}
-                    fill="#E2F5F1"
+                    x={-15}
+                    y={-15}
+                    width={30}
+                    height={30}
+                    rx={5}
+                    fill={machineTintFill("adder")}
                     stroke={PALETTE.adder}
                     stroke-width={1.7}
                   />
+                  {/* Side coil ribs */}
+                  <line x1={-13} y1={-6} x2={-10.5} y2={-6} stroke={PALETTE.adder} stroke-width={1.4} stroke-linecap="round" />
+                  <line x1={-13} y1={6} x2={-10.5} y2={6} stroke={PALETTE.adder} stroke-width={1.4} stroke-linecap="round" />
+                  <line x1={10.5} y1={-6} x2={13} y2={-6} stroke={PALETTE.adder} stroke-width={1.4} stroke-linecap="round" />
+                  <line x1={10.5} y1={6} x2={13} y2={6} stroke={PALETTE.adder} stroke-width={1.4} stroke-linecap="round" />
+                  <circle
+                    cx={0}
+                    cy={0}
+                    r={9.5}
+                    fill={PALETTE.slab}
+                    stroke={PALETTE.adder}
+                    stroke-width={1.1}
+                    stroke-opacity={0.45}
+                  />
                   <text
-                    x={cx()}
-                    y={cy() + 0.5}
+                    x={0}
+                    y={0.6}
                     text-anchor="middle"
                     dominant-baseline="central"
                     fill={PALETTE.adder}
                     font-family="var(--font-sans)"
-                    font-size="10.5"
+                    font-size="11.5"
                     font-weight={800}
                   >
                     {`+${getAdderConfig(cell().cellDef).delta}`}
@@ -548,32 +504,205 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
                 </g>
               </Match>
 
-              {/* ALTERNATOR: machined pivot housing + hinged mechanical diverter arm */}
-              <Match when={cell().cellDef.kind === "alternator"}>
+              {/* ACCUMULATOR: amber-ochre reservoir chamber + Σ + cadence ticks */}
+              <Match when={kind() === "accumulator"}>
+                <g transform={`translate(${cx().toFixed(1)}, ${cy().toFixed(1)})`}>
+                  <rect
+                    x={-15}
+                    y={-15}
+                    width={30}
+                    height={30}
+                    rx={5}
+                    fill={machineTintFill("accumulator")}
+                    stroke={PALETTE.acc}
+                    stroke-width={1.7}
+                  />
+                  <rect
+                    x={-12.5}
+                    y={2}
+                    width={25}
+                    height={10.5}
+                    rx={2.5}
+                    fill={PALETTE.acc}
+                    fill-opacity={0.22}
+                  />
+                  <circle
+                    cx={0}
+                    cy={-1}
+                    r={9}
+                    fill={PALETTE.slab}
+                    stroke={PALETTE.acc}
+                    stroke-width={1.2}
+                    stroke-opacity={0.55}
+                  />
+                  <text
+                    x={0}
+                    y={-0.6}
+                    text-anchor="middle"
+                    dominant-baseline="central"
+                    fill={PALETTE.acc}
+                    font-family="var(--font-sans)"
+                    font-size="11.5"
+                    font-weight={800}
+                  >
+                    Σ
+                  </text>
+                  <For each={cadenceTicks()} keyed={false}>
+                    {(idx) => {
+                      const total = () => cadenceTicks().length;
+                      const w = 4;
+                      const gap = 2;
+                      const startX = () => -(total() * w + (total() - 1) * gap) / 2;
+                      return (
+                        <rect
+                          x={startX() + idx() * (w + gap)}
+                          y={10.2}
+                          width={w}
+                          height={2.6}
+                          rx={0.5}
+                          fill={PALETTE.acc}
+                        />
+                      );
+                    }}
+                  </For>
+                </g>
+              </Match>
+
+              {/* DAMAGE SINK: vermilion cannon chamber with directional barrel muzzle */}
+              <Match when={kind() === "damage_sink"}>
+                <g transform={`translate(${cx().toFixed(1)}, ${cy().toFixed(1)}) rotate(${sinkAngle()})`}>
+                  <rect
+                    x={-15}
+                    y={-14}
+                    width={30}
+                    height={28}
+                    rx={5}
+                    fill={machineTintFill("damage_sink")}
+                    stroke={PALETTE.dmg}
+                    stroke-width={1.7}
+                  />
+                  {/* Directional barrel muzzle on front rim */}
+                  <rect x={-4.5} y={-19} width={9} height={7} rx={1.5} fill={PALETTE.dmg} />
+                  <circle
+                    cx={0}
+                    cy={1}
+                    r={9}
+                    fill={PALETTE.slab}
+                    stroke={PALETTE.dmg}
+                    stroke-width={1.2}
+                    stroke-opacity={0.5}
+                  />
+                  <polyline
+                    points="-4.5,3 0,-2 4.5,3"
+                    fill="none"
+                    stroke={PALETTE.dmg}
+                    stroke-width={2}
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </g>
+              </Match>
+
+              {/* SHIELD SINK: cobalt Aegis chamber + shield projector rim */}
+              <Match when={kind() === "shield_sink"}>
+                <g transform={`translate(${cx().toFixed(1)}, ${cy().toFixed(1)}) rotate(${sinkAngle()})`}>
+                  <rect
+                    x={-15}
+                    y={-15}
+                    width={30}
+                    height={30}
+                    rx={5}
+                    fill={machineTintFill("shield_sink")}
+                    stroke={PALETTE.shield}
+                    stroke-width={1.7}
+                  />
+                  {/* Front cobalt projector bar */}
+                  <rect x={-10} y={-17.2} width={20} height={4} rx={1.5} fill={PALETTE.shield} />
+                  <circle
+                    cx={0}
+                    cy={0.5}
+                    r={9.5}
+                    fill={PALETTE.slab}
+                    stroke={PALETTE.shield}
+                    stroke-width={1.2}
+                    stroke-opacity={0.5}
+                  />
+                  <polygon
+                    points="0,-5.5 5,-2.8 4.2,2.8 0,5.8 -4.2,2.8 -5,-2.8"
+                    fill="#E8EFFC"
+                    stroke={PALETTE.shield}
+                    stroke-width={1.5}
+                    stroke-linejoin="round"
+                  />
+                </g>
+              </Match>
+
+              {/* SLOW SINK: violet cryo chamber + emitter prongs */}
+              <Match when={kind() === "slow_sink"}>
+                <g transform={`translate(${cx().toFixed(1)}, ${cy().toFixed(1)}) rotate(${sinkAngle()})`}>
+                  <rect
+                    x={-15}
+                    y={-15}
+                    width={30}
+                    height={30}
+                    rx={5}
+                    fill={machineTintFill("slow_sink")}
+                    stroke={PALETTE.slow}
+                    stroke-width={1.7}
+                  />
+                  {/* Front cryo emitter prongs */}
+                  <rect x={-7} y={-18} width={3.2} height={4.5} rx={1} fill={PALETTE.slow} />
+                  <rect x={3.8} y={-18} width={3.2} height={4.5} rx={1} fill={PALETTE.slow} />
+                  <circle
+                    cx={0}
+                    cy={0.5}
+                    r={9.5}
+                    fill={PALETTE.slab}
+                    stroke={PALETTE.slow}
+                    stroke-width={1.2}
+                    stroke-opacity={0.5}
+                  />
+                  <line x1={0} y1={-5.5} x2={0} y2={6.5} stroke={PALETTE.slow} stroke-width={1.7} stroke-linecap="round" />
+                  <line x1={-5.2} y1={-2.5} x2={5.2} y2={3.5} stroke={PALETTE.slow} stroke-width={1.5} stroke-linecap="round" />
+                  <line x1={5.2} y1={-2.5} x2={-5.2} y2={3.5} stroke={PALETTE.slow} stroke-width={1.5} stroke-linecap="round" />
+                </g>
+              </Match>
+
+              {/* ALTERNATOR: framed steel switchgate chamber + hinged mechanical diverter pointer */}
+              <Match when={kind() === "alternator"}>
                 {(() => {
                   const armAngle = () =>
                     alternatorArmAngle(getAlternatorOutputs(cell().cellDef), rotation(), 0);
                   return (
                     <g transform={`translate(${cx().toFixed(1)}, ${cy().toFixed(1)})`}>
                       <rect
-                        x={-8.5}
-                        y={-8.5}
-                        width={17}
-                        height={17}
-                        rx={3.5}
-                        fill="#EDF1F6"
+                        x={-15}
+                        y={-15}
+                        width={30}
+                        height={30}
+                        rx={5}
+                        fill={machineTintFill("alternator")}
                         stroke={PALETTE.alt}
                         stroke-width={1.6}
                       />
+                      <circle
+                        cx={0}
+                        cy={0}
+                        r={9.2}
+                        fill={PALETTE.slab}
+                        stroke={PALETTE.alt}
+                        stroke-width={1.2}
+                        stroke-opacity={0.55}
+                      />
                       <g transform={`rotate(${armAngle()})`}>
-                        <polygon points="-2.5,-2.6 8,-1.3 10.8,0 8,1.3 -2.5,2.6" fill={PALETTE.ink} />
-                        <line x1={-0.5} y1={0} x2={6.8} y2={0} stroke={PALETTE.slab} stroke-width={0.9} stroke-linecap="round" />
+                        <polygon points="-2.5,-2.6 10.5,-1.5 14,0 10.5,1.5 -2.5,2.6" fill={PALETTE.ink} />
+                        <line x1={-0.5} y1={0} x2={9} y2={0} stroke={PALETTE.slab} stroke-width={0.9} stroke-linecap="round" />
                       </g>
                       <rect
-                        x={-2.4}
-                        y={-2.4}
-                        width={4.8}
-                        height={4.8}
+                        x={-2.5}
+                        y={-2.5}
+                        width={5}
+                        height={5}
                         rx={1.2}
                         fill={PALETTE.slab}
                         stroke={PALETTE.alt}
@@ -584,24 +713,33 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
                 })()}
               </Match>
 
-              {/* SPLITTER: crisp machined Y-bifurcation wedge facing incoming port */}
-              <Match when={cell().cellDef.kind === "splitter"}>
+              {/* SPLITTER: framed prism chamber + crisp Y-bifurcation wedge facing incoming port */}
+              <Match when={kind() === "splitter"}>
                 {(() => {
                   const inDir = () => DIRECTIONS.find((d) => cell().ports[d] === "input") ?? "S";
                   return (
                     <g transform={`translate(${cx().toFixed(1)}, ${cy().toFixed(1)}) rotate(${dirAngleDeg(inDir())})`}>
                       <rect
-                        x={-8.5}
-                        y={-8.5}
-                        width={17}
-                        height={17}
-                        rx={3.5}
-                        fill="#EEF2F6"
+                        x={-15}
+                        y={-15}
+                        width={30}
+                        height={30}
+                        rx={5}
+                        fill={machineTintFill("splitter")}
                         stroke={PALETTE.split}
                         stroke-width={1.6}
                       />
+                      <circle
+                        cx={0}
+                        cy={0}
+                        r={9.2}
+                        fill={PALETTE.slab}
+                        stroke={PALETTE.split}
+                        stroke-width={1.2}
+                        stroke-opacity={0.5}
+                      />
                       <polygon
-                        points="7.2,0 -5.2,-6.4 -2.2,0 -5.2,6.4"
+                        points="8,0 -5.5,-6.8 -2.2,0 -5.5,6.8"
                         fill={PALETTE.split}
                         stroke={PALETTE.slab}
                         stroke-width={0.8}
@@ -613,7 +751,7 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
               </Match>
 
               {/* SPACER: quiet machined cross-dimple */}
-              <Match when={cell().cellDef.kind === "spacer"}>
+              <Match when={kind() === "spacer"}>
                 <g>
                   <line
                     x1={cx() - 5}

@@ -36,7 +36,7 @@ export type TileKind =
   | "splitter"
   /** Two independent orthogonal conduits on one cell (lane A & lane B never clash). */
   | "crossover"
-  /** Booster transformer: adds a flat `delta` to every orb (never overheats). */
+  /** Booster transformer: adds a flat `delta` to every orb. */
   | "adder";
 
 export type SinkKind = "damage_sink" | "shield_sink" | "slow_sink";
@@ -56,7 +56,9 @@ export interface ProducerConfig {
 
 export interface MultiplierConfig {
   factor: number;
+  /** @deprecated Multipliers no longer overheat; ignored by the engine (kept for UI compatibility). */
   overheatThreshold: number;
+  /** @deprecated Multipliers no longer overheat; ignored by the engine (kept for UI compatibility). */
   overheatLockTurns: number;
 }
 
@@ -112,7 +114,7 @@ export interface PieceCellDef {
   /** Ports in the piece's local (rotation 0) frame. */
   ports: Ports;
   producer?: ProducerConfig;
-  /** Defaults: `factor: 2`, `overheatThreshold: 16`, `overheatLockTurns: 2`. */
+  /** Defaults: `factor: 2`. Multipliers never overheat: every lap keeps scaling. */
   multiplier?: Partial<MultiplierConfig>;
   accumulator?: AccumulatorConfig;
   /** Defaults: `baseFreezeTurns: 1`, `boostedThreshold: 4`, `boostedFreezeTurns: 2`. */
@@ -142,6 +144,7 @@ export type PieceDefs = Record<string, PieceDefinition>;
 export interface CellRuntimeState {
   orb: Orb | null;
   frozenTurns: number;
+  /** @deprecated Overheat was removed: always `0` (kept for UI compatibility). */
   overheatTurns: number;
   /** `1` means the cell fires/triggers on the upcoming tick. */
   countdown: number;
@@ -247,6 +250,7 @@ export interface EncounterDefinition {
   scriptedEvents: ScriptedEnemyEvent[];
 }
 
+/** `overheated` is deprecated: the engine never emits it (overheat was removed). */
 export type SpillReason = "bounds" | "empty" | "port_mismatch" | "overheated";
 
 export type TickEvent =
@@ -332,6 +336,7 @@ export type TickEvent =
       toValue: number;
     }
   | {
+      /** @deprecated Overheat was removed: the engine never emits this event (kept for UI compatibility). */
       type: "overheat";
       side: Side;
       x: number;

@@ -1,14 +1,18 @@
-import { ports } from "../engine/geometry";
-import type { PieceDefinition, PieceDefs } from "../engine/types";
+import { ports, rotateCellDef } from "../engine/geometry";
+import type { PieceCellDef, PieceDefinition, PieceDefs, Rotation } from "../engine/types";
 
 /*
  * Orientation reminder: player circuits flow NORTH (toward the enemy, front row y=0),
  * enemy circuits flow SOUTH (toward the player, front row y=height-1). Every piece is
  * authored in its rotation-0 frame; rotations re-aim it.
+ *
+ * One vocabulary: a piece that does the same job on both boards carries the exact same
+ * `name` and `shortLabel`. Rival hardware is built from the very same physical modules,
+ * pre-rotated (usually 180°) so it flows South.
  */
 
 // ---------------------------------------------------------------------------
-// Player kit
+// Player kit — single tiles
 // ---------------------------------------------------------------------------
 
 const pulseCore: PieceDefinition = {
@@ -25,6 +29,24 @@ const pulseCore: PieceDefinition = {
       kind: "producer",
       ports: ports({ N: "output" }),
       producer: { cadence: 2, value: 2, initialCountdown: 2 },
+    },
+  ],
+};
+
+const heavyCore: PieceDefinition = {
+  id: "heavy_core",
+  name: "Heavy Core",
+  shortLabel: "HVY",
+  description: "Producer. Emits a 3-orb northward every 3 ticks.",
+  cost: 2,
+  owner: "player",
+  cells: [
+    {
+      dx: 0,
+      dy: 0,
+      kind: "producer",
+      ports: ports({ N: "output" }),
+      producer: { cadence: 3, value: 3, initialCountdown: 3 },
     },
   ],
 };
@@ -47,57 +69,6 @@ const elbowPipe: PieceDefinition = {
   cost: 1,
   owner: "both",
   cells: [{ dx: 0, dy: 0, kind: "conduit", ports: ports({ S: "input", E: "output" }) }],
-};
-
-/**
- * 3-tile L-piece. The multiplier accepts orbs from W (main feed) and S (loop return).
- *
- * Valve loop: drop the arm at rotation 3 (one Q) on the end of the starter lane — the
- * multiplier takes the lane from S and fires N into the arm's own elbow, which turns E.
- * Two Elbow Pipes on its east side (rot 1 above, rot 2 below) close a tight 2×2 loop back
- * into the multiplier's E input: every lap doubles the orb (2 → 4 → 8 → 16). Rotate an
- * elbow mid-flight to open the valve toward a sink. Watch out for (a) feed clashes — a new
- * lane orb entering the multiplier on the same tick as the looping orb cancels both — and
- * (b) overheat: doubling a 16 would exceed 16, so the orb is destroyed and the arm locks.
- */
-const overclockArm: PieceDefinition = {
-  id: "overclock_arm",
-  name: "Overclock Arm",
-  shortLabel: "OVR",
-  description:
-    "L-piece: a 2× multiplier (in W/S → out E) feeding an elbow conduit (W → S), with a dead spacer counterweight. Tip: rotate once CCW (Q) onto the starter lane and add two elbows to form a 2×2 doubling loop — beware feed clashes, and it overheats above 16.",
-  cost: 3,
-  owner: "player",
-  cells: [
-    {
-      dx: 0,
-      dy: 0,
-      kind: "multiplier",
-      ports: ports({ W: "input", S: "input", E: "output" }),
-      multiplier: { factor: 2, overheatThreshold: 16, overheatLockTurns: 2 },
-    },
-    { dx: 1, dy: 0, kind: "conduit", ports: ports({ W: "input", S: "output" }) },
-    { dx: 0, dy: -1, kind: "spacer", ports: ports() },
-  ],
-};
-
-const twinBus: PieceDefinition = {
-  id: "twin_bus",
-  name: "Twin Bus",
-  shortLabel: "BUS",
-  description: "2-tile bar: a slow producer (2 every 3 ticks, out N) welded to a shield sink (in S).",
-  cost: 2,
-  owner: "player",
-  cells: [
-    {
-      dx: 0,
-      dy: 0,
-      kind: "producer",
-      ports: ports({ N: "output" }),
-      producer: { cadence: 3, value: 2 },
-    },
-    { dx: 1, dy: 0, kind: "shield_sink", ports: ports({ S: "input" }) },
-  ],
 };
 
 const capacitor: PieceDefinition = {
@@ -143,7 +114,7 @@ const cryoRail: PieceDefinition = {
   name: "Cryo Rail",
   shortLabel: "SLW",
   description:
-    "Slow sink. Freezes the first enemy tile in this column (from their front edge) for 1 tick, or 2 ticks at value ≥ 4.",
+    "Slow sink. Freezes the first rival tile in this column (from their front edge) for 1 tick, or 2 ticks at value ≥ 4.",
   cost: 2,
   owner: "player",
   cells: [
@@ -153,24 +124,6 @@ const cryoRail: PieceDefinition = {
       kind: "slow_sink",
       ports: ports({ S: "input" }),
       slowSink: { baseFreezeTurns: 1, boostedThreshold: 4, boostedFreezeTurns: 2 },
-    },
-  ],
-};
-
-const heavyCore: PieceDefinition = {
-  id: "heavy_core",
-  name: "Heavy Core",
-  shortLabel: "HVY",
-  description: "Producer. Emits a 3-orb northward every 3 ticks.",
-  cost: 2,
-  owner: "player",
-  cells: [
-    {
-      dx: 0,
-      dy: 0,
-      kind: "producer",
-      ports: ports({ N: "output" }),
-      producer: { cadence: 3, value: 3, initialCountdown: 3 },
     },
   ],
 };
@@ -196,7 +149,7 @@ const alternatorGate: PieceDefinition = {
 
 const splitterWedge: PieceDefinition = {
   id: "splitter_wedge",
-  name: "Splitter Wedge",
+  name: "Splitter",
   shortLabel: "SPL",
   description:
     "Splitter (in S). Divides an orb of value v ≥ 2 into ⌈v/2⌉ out West and ⌊v/2⌋ out East on the same tick. A 1-orb exits West whole.",
@@ -215,8 +168,8 @@ const splitterWedge: PieceDefinition = {
 
 const crossoverBridge: PieceDefinition = {
   id: "crossover_bridge",
-  name: "Crossover Bridge",
-  shortLabel: "X",
+  name: "Crossover",
+  shortLabel: "XOV",
   description:
     "Two independent conduits on one tile: S → N and W → E. Orbs on different lanes pass straight through each other without clashing.",
   cost: 1,
@@ -236,18 +189,66 @@ const boosterCoil: PieceDefinition = {
   id: "booster_coil",
   name: "Booster Coil",
   shortLabel: "+2",
-  description: "Adder (S → N). Adds +2 to every orb passing through. Never overheats.",
+  description: "Adder (S → N). Adds +2 to every orb passing through.",
   cost: 2,
   owner: "player",
   cells: [{ dx: 0, dy: 0, kind: "adder", ports: ports({ S: "input", N: "output" }), adder: { delta: 2 } }],
 };
 
+// ---------------------------------------------------------------------------
+// Player kit — multi-tile modules
+// ---------------------------------------------------------------------------
+
+/**
+ * 3-tile L-piece. The multiplier accepts orbs from W (main feed) and S (loop return).
+ *
+ * Valve loop: drop the arm at rotation 3 (one Q) on the end of a lane — the multiplier takes the
+ * lane from S and fires N into the arm's own elbow, which turns E. Two Elbow Pipes on its east side
+ * (rot 1 above, rot 2 below) close a tight 2×2 loop back into the multiplier's E input: every lap
+ * doubles the orb (2 → 4 → 8 → 16 → 32 → 64…) with no ceiling. Rotate an elbow mid-flight to open the
+ * valve toward a sink. Watch out for feed clashes: a new lane orb entering the multiplier on the
+ * same tick as the looping orb cancels both.
+ */
+const overclockArm: PieceDefinition = {
+  id: "overclock_arm",
+  name: "Overclock Arm",
+  shortLabel: "OVR",
+  description:
+    "L-piece: a 2× multiplier (in W/S → out E) feeding an elbow conduit (W → S), with a dead spacer counterweight. Tip: rotate once CCW (Q) onto a lane and add two elbows to form a 2×2 doubling loop — no ceiling, so let it spin for a mega combo, but beware feed clashes.",
+  cost: 3,
+  owner: "player",
+  cells: [
+    { dx: 0, dy: 0, kind: "multiplier", ports: ports({ W: "input", S: "input", E: "output" }), multiplier: { factor: 2 } },
+    { dx: 1, dy: 0, kind: "conduit", ports: ports({ W: "input", S: "output" }) },
+    { dx: 0, dy: -1, kind: "spacer", ports: ports() },
+  ],
+};
+
+const twinBus: PieceDefinition = {
+  id: "twin_bus",
+  name: "Twin Bus",
+  shortLabel: "BUS",
+  description: "2-tile bar: a slow producer (2 every 3 ticks, out N) welded to a shield sink (in S).",
+  cost: 2,
+  owner: "player",
+  cells: [
+    {
+      dx: 0,
+      dy: 0,
+      kind: "producer",
+      ports: ports({ N: "output" }),
+      producer: { cadence: 3, value: 2 },
+    },
+    { dx: 1, dy: 0, kind: "shield_sink", ports: ports({ S: "input" }) },
+  ],
+};
+
 const tRegulator: PieceDefinition = {
   id: "t_regulator",
-  name: "T-Regulator",
-  shortLabel: "T-REG",
+  name: "Shield Switch",
+  shortLabel: "S-SW",
   description:
-    "2-tile bar: an alternator (in S → N / E) welded to a shield sink on its East branch. Every second orb automatically becomes shield.",
+    "2-tile bar: an Alternator Gate (in S → N / E) welded to an Aegis Clamp on its East branch. Every second orb automatically becomes shield.",
   cost: 3,
   owner: "player",
   cells: [
@@ -266,7 +267,7 @@ const boostElbow: PieceDefinition = {
   id: "boost_elbow",
   name: "Boost Elbow",
   shortLabel: "B-ELB",
-  description: "2-tile S-bend: a +2 adder (S → E) feeding a conduit (W → N). Shifts a lane one column east and adds 2.",
+  description: "2-tile S-bend: a +2 Booster Coil (S → E) feeding a conduit (W → N). Shifts a lane one column east and adds 2.",
   cost: 2,
   owner: "player",
   cells: [
@@ -275,73 +276,148 @@ const boostElbow: PieceDefinition = {
   ],
 };
 
-// ---------------------------------------------------------------------------
-// Enemy kit (authored flowing SOUTH)
-// ---------------------------------------------------------------------------
-
-const enemyEmitter: PieceDefinition = {
-  id: "enemy_emitter",
-  name: "Hostile Emitter",
-  shortLabel: "EMT",
-  description: "Enemy producer: 2 every 2 ticks (out S).",
-  cost: 0,
-  owner: "enemy",
-  cells: [{ dx: 0, dy: 0, kind: "producer", ports: ports({ S: "output" }), producer: { cadence: 2, value: 2 } }],
+const boostCannon: PieceDefinition = {
+  id: "boost_cannon",
+  name: "Boost Cannon",
+  shortLabel: "B-DMG",
+  description: "2-tile bar: a +2 Booster Coil (S → N) welded straight into a Rail Cannon. Every orb hits for 2 more.",
+  cost: 3,
+  owner: "player",
+  cells: [
+    { dx: 0, dy: 0, kind: "adder", ports: ports({ S: "input", N: "output" }), adder: { delta: 2 } },
+    { dx: 0, dy: -1, kind: "damage_sink", ports: ports({ S: "input" }) },
+  ],
 };
 
-const enemyHeavyEmitter: PieceDefinition = {
-  id: "enemy_heavy_emitter",
-  name: "Heavy Emitter",
-  shortLabel: "HVY",
-  description: "Enemy producer: 3 every 3 ticks (out S).",
-  cost: 0,
-  owner: "enemy",
-  cells: [{ dx: 0, dy: 0, kind: "producer", ports: ports({ S: "output" }), producer: { cadence: 3, value: 3 } }],
+const splitGuard: PieceDefinition = {
+  id: "split_guard",
+  name: "Split Guard",
+  shortLabel: "S-GRD",
+  description:
+    "2-tile bar: a Splitter (in S) sends ⌈v/2⌉ on North and ⌊v/2⌋ East into a welded Aegis Clamp. Every orb ≥ 2 shields you AND keeps moving.",
+  cost: 3,
+  owner: "player",
+  cells: [
+    {
+      dx: 0,
+      dy: 0,
+      kind: "splitter",
+      ports: ports({ S: "input", N: "output", E: "output" }),
+      splitter: { outputs: ["N", "E"] },
+    },
+    { dx: 1, dy: 0, kind: "shield_sink", ports: ports({ W: "input" }) },
+  ],
 };
+
+const coreElbow: PieceDefinition = {
+  id: "core_elbow",
+  name: "Corner Core",
+  shortLabel: "C-PLS",
+  description: "2-tile bar: a Pulse Core (2 every 2 ticks, out E) feeding an Elbow Pipe (W → N). A ready-made offset core.",
+  cost: 2,
+  owner: "player",
+  cells: [
+    {
+      dx: 0,
+      dy: 0,
+      kind: "producer",
+      ports: ports({ E: "output" }),
+      producer: { cadence: 2, value: 2, initialCountdown: 2 },
+    },
+    { dx: 1, dy: 0, kind: "conduit", ports: ports({ W: "input", N: "output" }) },
+  ],
+};
+
+const capElbow: PieceDefinition = {
+  id: "cap_elbow",
+  name: "Banked Elbow",
+  shortLabel: "B-CAP",
+  description:
+    "2-tile bar: a Capacitor (sums S and W, releases East every 3 ticks) feeding an Elbow Pipe (W → N). A compact accumulator bend.",
+  cost: 3,
+  owner: "player",
+  cells: [
+    {
+      dx: 0,
+      dy: 0,
+      kind: "accumulator",
+      ports: ports({ S: "input", W: "input", E: "output" }),
+      accumulator: { releaseEvery: 3 },
+    },
+    { dx: 1, dy: 0, kind: "conduit", ports: ports({ W: "input", N: "output" }) },
+  ],
+};
+
+// ---------------------------------------------------------------------------
+// Rival kit (authored flowing SOUTH)
+// ---------------------------------------------------------------------------
+
+/**
+ * Builds the rival twin of a player module: same name, label and cells, re-authored in a frame
+ * rotated `rotation` quarter turns clockwise (180° by default, so a North-flowing module flows
+ * South). `patchCell` can tweak per-cell tuning (e.g. a rival producer firing on tick 1).
+ */
+function rivalTwin(
+  base: PieceDefinition,
+  id: string,
+  description: string,
+  rotation: Rotation = 2,
+  patchCell?: (cell: PieceCellDef) => PieceCellDef,
+): PieceDefinition {
+  return {
+    id,
+    name: base.name,
+    shortLabel: base.shortLabel,
+    description,
+    cost: 0,
+    owner: "enemy",
+    cells: base.cells.map((c) => {
+      const rotated = rotateCellDef(c, rotation);
+      return patchCell ? patchCell(rotated) : rotated;
+    }),
+  };
+}
+
+/** Rival producers fire on their very first tick (no warm-up countdown). */
+const firesImmediately = (cell: PieceCellDef): PieceCellDef =>
+  cell.producer ? { ...cell, producer: { cadence: cell.producer.cadence, value: cell.producer.value } } : cell;
+
+const enemyEmitter = rivalTwin(pulseCore, "enemy_emitter", "Rival producer: 2 every 2 ticks (out S).", 2, firesImmediately);
+const enemyHeavyEmitter = rivalTwin(heavyCore, "enemy_heavy_emitter", "Rival producer: 3 every 3 ticks (out S).", 2, firesImmediately);
 
 const enemySlowEmitter: PieceDefinition = {
   id: "enemy_slow_emitter",
-  name: "Feeder Emitter",
+  name: "Feeder Core",
   shortLabel: "FED",
-  description: "Enemy producer: 2 every 3 ticks (out S).",
+  description: "Rival producer: 2 every 3 ticks (out S).",
   cost: 0,
   owner: "enemy",
   cells: [{ dx: 0, dy: 0, kind: "producer", ports: ports({ S: "output" }), producer: { cadence: 3, value: 2 } }],
 };
 
-const enemyConduit: PieceDefinition = {
-  id: "enemy_conduit",
-  name: "Hostile Conduit",
-  shortLabel: "PIPE",
-  description: "Enemy conduit (N → S).",
-  cost: 0,
-  owner: "enemy",
-  cells: [{ dx: 0, dy: 0, kind: "conduit", ports: ports({ N: "input", S: "output" }) }],
-};
-
-const enemyMultiplier: PieceDefinition = {
-  id: "enemy_multiplier",
-  name: "Hostile Doubler",
-  shortLabel: "2×",
-  description: "Enemy 2× multiplier (N → S). Overheats above 16.",
-  cost: 0,
-  owner: "enemy",
-  cells: [
-    {
-      dx: 0,
-      dy: 0,
-      kind: "multiplier",
-      ports: ports({ N: "input", S: "output" }),
-      multiplier: { factor: 2, overheatThreshold: 16, overheatLockTurns: 2 },
-    },
-  ],
-};
+const enemyConduit = rivalTwin(straightPipe, "enemy_conduit", "Rival conduit (N → S).");
+const enemyElbow = rivalTwin(elbowPipe, "enemy_elbow", "Rival conduit turning 90° (N → W).");
+const enemyCannon = rivalTwin(railCannon, "enemy_cannon", "Rival damage sink (in N): hits your HP.");
+const enemyBarrier = rivalTwin(aegisClamp, "enemy_barrier", "Rival shield sink (in N): shields the rival for one tick.");
+const enemyCryo = rivalTwin(cryoRail, "enemy_cryo", "Rival slow sink (in N): freezes the first player tile in its column.");
+const enemyAlternator = rivalTwin(
+  alternatorGate,
+  "enemy_alternator",
+  "Rival switchgate (in N): alternates every orb between South and West.",
+);
+const enemySplitter = rivalTwin(splitterWedge, "enemy_splitter", "Rival splitter (in N): ⌈v/2⌉ out East, ⌊v/2⌋ out West.");
+const enemyAdder = rivalTwin(boosterCoil, "enemy_adder", "Rival adder (N → S): +2 to every orb.");
+const enemyCrossover = rivalTwin(
+  crossoverBridge,
+  "enemy_crossover",
+  "Rival crossover: N → S and E → W lanes that never clash with each other.",
+);
 
 const enemyAccumulator: PieceDefinition = {
   id: "enemy_accumulator",
-  name: "Mega Capacitor",
+  name: "Capacitor",
   shortLabel: "CAP",
-  description: "Enemy accumulator: sums W and E feeds, releases south every 3 ticks.",
+  description: "Rival accumulator: sums W and E feeds, releases south every 3 ticks.",
   cost: 0,
   owner: "enemy",
   cells: [
@@ -355,37 +431,66 @@ const enemyAccumulator: PieceDefinition = {
   ],
 };
 
-const enemyCannon: PieceDefinition = {
-  id: "enemy_cannon",
-  name: "Hostile Cannon",
-  shortLabel: "DMG",
-  description: "Enemy damage sink (in N).",
+const enemyMultiplier: PieceDefinition = {
+  id: "enemy_multiplier",
+  name: "Doubler",
+  shortLabel: "2×",
+  description: "Rival 2× multiplier (N → S).",
   cost: 0,
   owner: "enemy",
-  cells: [{ dx: 0, dy: 0, kind: "damage_sink", ports: ports({ N: "input" }) }],
+  cells: [{ dx: 0, dy: 0, kind: "multiplier", ports: ports({ N: "input", S: "output" }), multiplier: { factor: 2 } }],
 };
 
-const enemyBarrier: PieceDefinition = {
-  id: "enemy_barrier",
-  name: "Hostile Barrier",
-  shortLabel: "SHD",
-  description: "Enemy shield sink (in N).",
+const enemySpacer: PieceDefinition = {
+  id: "enemy_spacer",
+  name: "Armor Block",
+  shortLabel: "BLK",
+  description: "Inert armor plate. Soaks cryo shots aimed down its column.",
   cost: 0,
   owner: "enemy",
-  cells: [{ dx: 0, dy: 0, kind: "shield_sink", ports: ports({ N: "input" }) }],
+  cells: [{ dx: 0, dy: 0, kind: "spacer", ports: ports() }],
 };
 
-const enemyCryo: PieceDefinition = {
-  id: "enemy_cryo",
-  name: "Frost Projector",
-  shortLabel: "SLW",
-  description: "Enemy slow sink (in N): freezes the first player tile in its column.",
+// Rival multi-tile modules — the same physical hardware as the player's.
+
+const enemyBoostCannon = rivalTwin(
+  boostCannon,
+  "enemy_boost_cannon",
+  "Rival 2-tile bar: a +2 Booster Coil (N → S) welded into a Rail Cannon. Every orb hits you for 2 more.",
+);
+
+const enemySplitGuard = rivalTwin(
+  splitGuard,
+  "enemy_split_guard",
+  "Rival 2-tile bar: a Splitter (in N) sends ⌈v/2⌉ on South and ⌊v/2⌋ West into a welded Aegis Clamp.",
+);
+
+const enemyShieldSwitch = rivalTwin(
+  tRegulator,
+  "enemy_t_shield",
+  "Rival 2-tile bar: an Alternator Gate (in N → S / W) welded to an Aegis Clamp on its West branch. Every second orb shields the rival.",
+);
+
+/** The player's Overclock Arm turned one quarter clockwise: 2× (in N/W → out S) into an elbow (N → W), spacer to the East. */
+const enemyOverclockArm = rivalTwin(
+  overclockArm,
+  "enemy_overclock_arm",
+  "Rival L-piece: a 2× multiplier (in N/W → out S) feeding an elbow conduit (N → W), with an armor spacer on its East flank.",
+  1,
+);
+
+const enemyBoostCryo: PieceDefinition = {
+  id: "enemy_boost_cryo",
+  name: "Boost Cryo",
+  shortLabel: "B-SLW",
+  description: "Rival 2-tile bar: a +2 Booster Coil (N → S) welded into a Cryo Rail. Every 2-orb lands as a 4: a 2-tick freeze.",
   cost: 0,
   owner: "enemy",
   cells: [
+    { dx: 0, dy: 0, kind: "adder", ports: ports({ N: "input", S: "output" }), adder: { delta: 2 } },
     {
       dx: 0,
-      dy: 0,
+      dy: 1,
       kind: "slow_sink",
       ports: ports({ N: "input" }),
       slowSink: { baseFreezeTurns: 1, boostedThreshold: 4, boostedFreezeTurns: 2 },
@@ -393,87 +498,16 @@ const enemyCryo: PieceDefinition = {
   ],
 };
 
-const enemyAlternator: PieceDefinition = {
-  id: "enemy_alternator",
-  name: "Hostile Switchgate",
-  shortLabel: "ALT",
-  description: "Enemy alternator (in N): alternates every orb between South and West.",
+const enemyCoreDoubler: PieceDefinition = {
+  id: "enemy_core_doubler",
+  name: "Core Doubler",
+  shortLabel: "H-2×",
+  description: "Rival 2-tile bar: a Heavy Core (3 every 3 ticks, out S) welded onto a 2× Doubler. Spits a 6-orb every 3 ticks.",
   cost: 0,
   owner: "enemy",
   cells: [
-    {
-      dx: 0,
-      dy: 0,
-      kind: "alternator",
-      ports: ports({ N: "input", S: "output", W: "output" }),
-      alternator: { outputs: ["S", "W"] },
-    },
-  ],
-};
-
-const enemySplitter: PieceDefinition = {
-  id: "enemy_splitter",
-  name: "Hostile Splitter",
-  shortLabel: "SPL",
-  description: "Enemy splitter (in N): ⌈v/2⌉ out East, ⌊v/2⌋ out West.",
-  cost: 0,
-  owner: "enemy",
-  cells: [
-    {
-      dx: 0,
-      dy: 0,
-      kind: "splitter",
-      ports: ports({ N: "input", E: "output", W: "output" }),
-      splitter: { outputs: ["E", "W"] },
-    },
-  ],
-};
-
-const enemyAdder: PieceDefinition = {
-  id: "enemy_adder",
-  name: "Hostile Booster",
-  shortLabel: "+2",
-  description: "Enemy adder (N → S): +2 to every orb.",
-  cost: 0,
-  owner: "enemy",
-  cells: [{ dx: 0, dy: 0, kind: "adder", ports: ports({ N: "input", S: "output" }), adder: { delta: 2 } }],
-};
-
-const enemySpacer: PieceDefinition = {
-  id: "enemy_spacer",
-  name: "Armor Bumper",
-  shortLabel: "ARM",
-  description: "Inert armor plate. Soaks cryo shots aimed down its column.",
-  cost: 0,
-  owner: "enemy",
-  cells: [{ dx: 0, dy: 0, kind: "spacer", ports: ports() }],
-};
-
-const enemyElbow: PieceDefinition = {
-  id: "enemy_elbow",
-  name: "Hostile Elbow",
-  shortLabel: "ELB",
-  description: "Enemy conduit turning 90° (N → W).",
-  cost: 0,
-  owner: "enemy",
-  cells: [{ dx: 0, dy: 0, kind: "conduit", ports: ports({ N: "input", W: "output" }) }],
-};
-
-const enemyCrossover: PieceDefinition = {
-  id: "enemy_crossover",
-  name: "Hostile Crossover",
-  shortLabel: "X",
-  description: "Enemy crossover: N → S and E → W lanes that never clash with each other.",
-  cost: 0,
-  owner: "enemy",
-  cells: [
-    {
-      dx: 0,
-      dy: 0,
-      kind: "crossover",
-      ports: ports({ N: "input", S: "output", E: "input", W: "output" }),
-      crossover: { laneA: { in: "N", out: "S" }, laneB: { in: "E", out: "W" } },
-    },
+    { dx: 0, dy: 0, kind: "producer", ports: ports({ S: "output" }), producer: { cadence: 3, value: 3 } },
+    { dx: 0, dy: 1, kind: "multiplier", ports: ports({ N: "input", S: "output" }), multiplier: { factor: 2 } },
   ],
 };
 
@@ -494,6 +528,10 @@ export const PLAYER_PIECES: readonly PieceDefinition[] = [
   boosterCoil,
   tRegulator,
   boostElbow,
+  boostCannon,
+  splitGuard,
+  coreElbow,
+  capElbow,
 ];
 
 export const ENEMY_PIECES: readonly PieceDefinition[] = [
@@ -512,7 +550,18 @@ export const ENEMY_PIECES: readonly PieceDefinition[] = [
   enemySpacer,
   enemyElbow,
   enemyCrossover,
+  enemyBoostCannon,
+  enemySplitGuard,
+  enemyShieldSwitch,
+  enemyOverclockArm,
+  enemyBoostCryo,
+  enemyCoreDoubler,
 ];
+
+/** Multi-tile modules (2+ cells) — the polyomino hardware both fighters build with. */
+export const MULTI_TILE_PIECE_IDS: readonly string[] = [...PLAYER_PIECES, ...ENEMY_PIECES]
+  .filter((def) => def.cells.length > 1)
+  .map((def) => def.id);
 
 export const PIECE_DEFS: PieceDefs = Object.fromEntries(
   [...PLAYER_PIECES, ...ENEMY_PIECES].map((def) => [def.id, def]),

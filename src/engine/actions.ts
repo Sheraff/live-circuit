@@ -35,7 +35,6 @@ function findPlayerPiece(
 
 function statusBlock(piece: PlacedPiece): string | null {
   if (piece.cellStates.some((c) => c.frozenTurns > 0)) return "Piece is frozen";
-  if (piece.cellStates.some((c) => c.overheatTurns > 0)) return "Piece is overheated";
   return null;
 }
 

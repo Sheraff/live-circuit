@@ -5,7 +5,18 @@ export interface HelpModalProps {
   onClose: () => void;
 }
 
-type GlyphKind = "orb" | "track" | "cold" | "leak" | "echo" | "forecast" | "spine" | "battery";
+type GlyphKind =
+  | "orb"
+  | "socket"
+  | "track"
+  | "cold"
+  | "leak"
+  | "order"
+  | "echo"
+  | "forecast"
+  | "spine"
+  | "battery"
+  | "lap";
 
 interface GrammarRow {
   glyph: GlyphKind;
@@ -15,12 +26,15 @@ interface GrammarRow {
 
 const GRAMMAR: GrammarRow[] = [
   { glyph: "orb", title: "Amber circle = orb", body: "The number is its value. Amber is used for live orbs only." },
+  { glyph: "socket", title: "Nozzle ▶ into socket ∪", body: "An orb only passes where an output nozzle meets the next tile's input socket." },
   { glyph: "track", title: "Ink track = powered", body: "Solid ink is a live path from a producer. Grey is idle." },
   { glyph: "leak", title: "Vermilion cap = leak", body: "An open output port. Orbs that leave through it are lost." },
+  { glyph: "order", title: "Shields before damage", body: "Each tick: orbs flow → shields lock in → cannons & cryo fire → machines → rival shifts." },
   { glyph: "echo", title: "Bottom-left grey = past", body: "What each tile did last tick." },
   { glyph: "forecast", title: "Bottom-right colour = next", body: "What each tile will do on the next tick. Updates as you build." },
   { glyph: "battery", title: "Ink battery = mana", body: "Refills every tick. Hatched segments show what the action will cost." },
-  { glyph: "spine", title: "Time Spine", body: "↓ hits you · ↑ hits the rival · ⛨ shield · ❄ freeze · ⊘ unused. Hover a chip to trace its cause; +2 / +3 rows scrub ahead." },
+  { glyph: "spine", title: "Time Spine", body: "↓ hits you · ↑ hits the rival · ⛨ shield · ❄ freeze · ⊘ unused. Hover a chip to trace its cause; hover +1 / +2 / +3 to preview what fires." },
+  { glyph: "lap", title: "Victory lap", body: "Win and your machine keeps running, muffled. ❚❚ Pause / ▶ Watch from the banner." },
 ];
 
 const GESTURES: Array<{ keys: string[]; label: string }> = [
@@ -52,6 +66,19 @@ function Glyph(props: { kind: GlyphKind }): JSX.Element {
           <text x="17" y="14.5" text-anchor="middle" font-size="10" font-weight="800" fill="var(--ink)">
             4
           </text>
+        </Match>
+        <Match when={props.kind === "socket"}>
+          <polygon points="3,5 13,11 3,17" fill="var(--ink)" />
+          <path d="M19 5 V13 A4 4 0 0 0 27 13 V5" fill="none" stroke="var(--ink)" stroke-width="2.2" stroke-linecap="round" />
+        </Match>
+        <Match when={props.kind === "order"}>
+          <rect x="2" y="3" width="12" height="16" rx="2" fill="#E8EEFB" stroke="var(--shield)" stroke-width="1.5" />
+          <line x1="17" y1="11" x2="23" y2="11" stroke="var(--ink-3)" stroke-width="1.5" stroke-linecap="round" />
+          <rect x="24" y="3" width="8" height="16" rx="2" fill="#FCEAE7" stroke="var(--dmg)" stroke-width="1.5" />
+        </Match>
+        <Match when={props.kind === "lap"}>
+          <circle cx="17" cy="11" r="8" fill="none" stroke="var(--mult)" stroke-width="2" stroke-dasharray="11 3" />
+          <polygon points="15,7.5 21,11 15,14.5" fill="var(--mult)" />
         </Match>
         <Match when={props.kind === "track"}>
           <line x1="2" y1="7" x2="32" y2="7" stroke="var(--ink)" stroke-width="3.5" stroke-linecap="round" />
@@ -112,7 +139,7 @@ export function HelpModal(props: HelpModalProps) {
         <div class="modal-body">
           <p style={{ margin: 0, color: "var(--ink-2)", "font-size": "12px", "line-height": "1.5" }}>
             Route orbs from producers into cannons, shields and cryo rails. Nothing moves until you press STEP.
-            Reduce the rival to 0 HP before your own HP runs out.
+            Reduce the rival to 0 HP — if you both drop on the same tick, you still win.
           </p>
           <div style={{ display: "flex", "flex-direction": "column", gap: "7px" }}>
             <For each={GRAMMAR} keyed={(g) => g.glyph}>
