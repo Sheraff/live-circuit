@@ -11,8 +11,9 @@
  *          └─▶ send(wet) ─▶ wetIn ─▶ Convolver(room IR) ─▶ wetReturn ─┤
  *                                                              ▼
  *   masterGain ─▶ subsonic HP (24 Hz) ─▶ warm high-shelf (−2.5 dB @ 7 kHz)
- *              ─▶ air lowpass 1 ─▶ air lowpass 2 (cascaded 24 dB/oct, both 15 kHz;
- *                 460 Hz in distant mode) ─▶ glue compressor ─▶ destination
+ *              ─▶ room highpass (20 Hz; 145 Hz in distant mode — sheds low thump/mud)
+ *              ─▶ air lowpass (single 12 dB/oct, 15 kHz; warm 1.2 kHz in distant mode)
+ *              ─▶ glue compressor ─▶ destination
  *
  * - Mechanical clicks stay almost dry (wet ≈ 0.06) for razor-sharp immediacy.
  * - Musical cues (bells, shields, cryo, victory) get restrained room air (wet 0.28–0.38).
@@ -323,17 +324,28 @@ export const STAGGER_RIVAL_START = STAG_AUDIO_BEATS.offenseRival * BASE_TICK_SEC
 export const STAGGER_SHIFT_AT = STAG_AUDIO_BEATS.shift * BASE_TICK_SEC;
 
 /**
- * Post-game Watch "distant" master settings: two cascaded lowpass stages (24 dB/oct) glide to
- * {@link DISTANT_CUTOFF_HZ} so bells and chimes are deeply muffled, as if heard through a wall.
+ * Post-game Watch "distant" master settings — the machine humming warmly from the next room.
+ *
+ * A single gentle 12 dB/oct lowpass glides to {@link DISTANT_CUTOFF_HZ}: it softens harsh highs
+ * but keeps every chime, ping, bell and spark fundamental recognizable. (The previous 460 Hz
+ * 24 dB/oct cascade stripped the melodic content and left only low transient thumps, which read
+ * as low crackling rather than a muffled original.) A companion highpass glides
+ * {@link NORMAL_HIGHPASS_HZ} → {@link DISTANT_HIGHPASS_HZ} to shed that low thump/mud.
  */
-export const DISTANT_CUTOFF_HZ = 460;
+export const DISTANT_CUTOFF_HZ = 1200;
 export const NORMAL_CUTOFF_HZ = 15000;
-/** Resonance of both lowpass stages in distant mode (soft, no peak). */
+/** Resonance of the air lowpass in distant mode (soft, no peak). */
 export const DISTANT_Q = 0.55;
-/** Resonance of both lowpass stages in the normal mix. */
-export const NORMAL_Q = 0.5;
-export const DISTANT_VOLUME_SCALE = 0.46;
-export const DISTANT_WET_SCALE = 1.85;
+/** Resonance of the air lowpass in the normal mix (Butterworth: transparent). */
+export const NORMAL_Q = 0.707;
+/** Room highpass cutoff in distant mode (removes low-frequency thump / crackle mud). */
+export const DISTANT_HIGHPASS_HZ = 145;
+/** Room highpass cutoff in the normal mix (effectively transparent). */
+export const NORMAL_HIGHPASS_HZ = 20;
+/** Resonance of the room highpass (gentle, no bump). */
+export const HIGHPASS_Q = 0.6;
+export const DISTANT_VOLUME_SCALE = 0.42;
+export const DISTANT_WET_SCALE = 1.45;
 const NORMAL_WET_RETURN = 0.85;
 const DISTANT_RAMP_SEC = 0.2;
 
@@ -345,6 +357,22 @@ const WET = {
   glass: 0.36,
   bloom: 0.38,
 } as const;
+
+/** Resonator coil fundamental at value 1 (C4); climbs up to a fifth (G4) with value. */
+export const RESONATOR_ROOT_HZ = 261.63;
+/** Resonator coil bandpass sweep: open → bright peak → settle (Hz, before value brightness). */
+export const RESONATOR_BAND_HZ = [850, 2400, 1400] as const;
+/** Resonator electric buzz modulation range (Hz), low → high value. */
+export const RESONATOR_BUZZ_HZ = [60, 90] as const;
+/** Length of the Resonator's arc-crackle transient (seconds). */
+export const RESONATOR_ARC_SEC = 0.045;
+/** Resonator arc micro-zaps: irregular onsets inside the ~45 ms transient, 2.2–4.0 kHz. */
+const RESONATOR_ZAPS = [
+  { at: 0, freq: 3400, dur: 0.009, gain: 0.022 },
+  { at: 0.009, freq: 2600, dur: 0.008, gain: 0.017 },
+  { at: 0.019, freq: 3900, dur: 0.007, gain: 0.014 },
+  { at: 0.031, freq: 2900, dur: 0.011, gain: 0.01 },
+] as const;
 
 /** ±3.5 % organic jitter on mechanical clicks. */
 const MECH_JITTER = 0.035;
@@ -605,8 +633,10 @@ export class SoundEngine {
   private dryBus: GainNode | null = null;
   private wetIn: GainNode | null = null;
   private wetReturn: GainNode | null = null;
-  /** Cascaded master lowpass stages (`lp1 → lp2`, 24 dB/oct). */
-  private airLowpasses: BiquadFilterNode[] = [];
+  /** Master room highpass (20 Hz normal → 145 Hz distant). */
+  private roomHighpass: BiquadFilterNode | null = null;
+  /** Single master air lowpass (12 dB/oct; 15 kHz normal → 1.2 kHz distant). */
+  private airLowpass: BiquadFilterNode | null = null;
   private distant = false;
   private noiseBuffer: AudioBuffer | null = null;
 
@@ -691,7 +721,8 @@ export class SoundEngine {
     this.dryBus = null;
     this.wetIn = null;
     this.wetReturn = null;
-    this.airLowpasses = [];
+    this.roomHighpass = null;
+    this.airLowpass = null;
     this.noiseBuffer = null;
     if (ctx && typeof ctx.close === "function") {
       try {
@@ -720,7 +751,8 @@ export class SoundEngine {
       this.dryBus = null;
       this.wetIn = null;
       this.wetReturn = null;
-      this.airLowpasses = [];
+      this.roomHighpass = null;
+      this.airLowpass = null;
       return null;
     }
 
@@ -751,16 +783,17 @@ export class SoundEngine {
     warmShelf.frequency.setValueAtTime(7000, t0);
     warmShelf.gain?.setValueAtTime(-2.5, t0);
 
-    // Two cascaded lowpass stages (24 dB/oct): transparent at 15 kHz, deeply muffled when distant.
-    const makeLowpass = (): BiquadFilterNode => {
-      const lp = ctx.createBiquadFilter();
-      lp.type = "lowpass";
-      lp.frequency.setValueAtTime(this.distant ? DISTANT_CUTOFF_HZ : NORMAL_CUTOFF_HZ, t0);
-      lp.Q.setValueAtTime(this.distant ? DISTANT_Q : NORMAL_Q, t0);
-      return lp;
-    };
-    const lp1 = makeLowpass();
-    const lp2 = makeLowpass();
+    // Room highpass: transparent at 20 Hz, sheds low thump/mud when distant.
+    const roomHp = ctx.createBiquadFilter();
+    roomHp.type = "highpass";
+    roomHp.frequency.setValueAtTime(this.distant ? DISTANT_HIGHPASS_HZ : NORMAL_HIGHPASS_HZ, t0);
+    roomHp.Q.setValueAtTime(HIGHPASS_Q, t0);
+
+    // Single gentle 12 dB/oct air lowpass: transparent at 15 kHz, warmly softened when distant.
+    const airLp = ctx.createBiquadFilter();
+    airLp.type = "lowpass";
+    airLp.frequency.setValueAtTime(this.distant ? DISTANT_CUTOFF_HZ : NORMAL_CUTOFF_HZ, t0);
+    airLp.Q.setValueAtTime(this.distant ? DISTANT_Q : NORMAL_Q, t0);
 
     // Glue compressor / soft limiter so dense ticks stay punchy without clipping.
     const glue = ctx.createDynamicsCompressor();
@@ -772,14 +805,15 @@ export class SoundEngine {
 
     masterGain.connect(subsonic);
     subsonic.connect(warmShelf);
-    warmShelf.connect(lp1);
-    lp1.connect(lp2);
-    lp2.connect(glue);
+    warmShelf.connect(roomHp);
+    roomHp.connect(airLp);
+    airLp.connect(glue);
     glue.connect(ctx.destination);
 
     this.masterGain = masterGain;
     this.dryBus = dryBus;
-    this.airLowpasses = [lp1, lp2];
+    this.roomHighpass = roomHp;
+    this.airLowpass = airLp;
     this.wetIn = this.buildRoomReverb(ctx, masterGain);
   }
 
@@ -886,8 +920,9 @@ export class SoundEngine {
   // ---------------------------------------------------------------------------
 
   /**
-   * Post-game Watch "heard through the wall" mix: ramps BOTH cascaded master lowpass stages to
-   * {@link DISTANT_CUTOFF_HZ} (Q {@link DISTANT_Q}, 24 dB/oct), scales the master volume by
+   * Post-game Watch "next room" mix: ramps the single master air lowpass to
+   * {@link DISTANT_CUTOFF_HZ} (Q {@link DISTANT_Q}, 12 dB/oct) and the room highpass to
+   * {@link DISTANT_HIGHPASS_HZ} (warm, recognizable, no low crackle), scales the master volume by
    * {@link DISTANT_VOLUME_SCALE} and boosts the velvet reverb return by {@link DISTANT_WET_SCALE}
    * over 200 ms. `false` restores the bright, full, normal mix. Safe before the AudioContext
    * exists (applied when it is built).
@@ -899,9 +934,18 @@ export class SoundEngine {
     if (!this.ctx) return;
     try {
       if (this.masterGain) this.rampParam(this.masterGain.gain, this.effectiveGain(), DISTANT_RAMP_SEC);
-      for (const lp of this.airLowpasses) {
+      if (this.airLowpass) {
+        const lp = this.airLowpass;
         this.rampParam(lp.frequency, next ? DISTANT_CUTOFF_HZ : NORMAL_CUTOFF_HZ, DISTANT_RAMP_SEC, true);
         this.rampParam(lp.Q, next ? DISTANT_Q : NORMAL_Q, DISTANT_RAMP_SEC);
+      }
+      if (this.roomHighpass) {
+        this.rampParam(
+          this.roomHighpass.frequency,
+          next ? DISTANT_HIGHPASS_HZ : NORMAL_HIGHPASS_HZ,
+          DISTANT_RAMP_SEC,
+          true,
+        );
       }
       if (this.wetReturn) this.rampParam(this.wetReturn.gain, this.wetReturnLevel(), DISTANT_RAMP_SEC);
     } catch {
@@ -2947,9 +2991,13 @@ export class SoundEngine {
   }
 
   /**
-   * Resonator: a lush sympathetic harmonic bloom — a warm copper triad (fundamental + perfect
-   * fifth + upper-octave shimmer) where the fundamental and fifth each beat against a sympathetic
-   * twin ±2.5 Hz away, over a warm low ring tail. Register and bloom grow cleanly with `value`.
+   * Resonator: a high-voltage electromagnetic induction arc (~260 ms). The attack crackles like
+   * a Tesla pickup — a bandpassed noise spark plus four FM-modulated sawtooth micro-zaps in the
+   * 2.2–4.0 kHz band (~45 ms) — then an electrified harmonic coil hum: a detuned sawtooth pair on
+   * the fundamental, a fifth and an FM octave shimmer, swept through a resonant bandpass
+   * (850 Hz → 2.4 kHz → 1.4 kHz) and amplitude-buzzed at 60–90 Hz like a live transformer, over
+   * a soft sine anchor so the pitch stays musical. Register, brightness, buzz rate and shimmer all
+   * climb smoothly with `value`.
    */
   playResonate(value: number, offsetSec = 0): void {
     const ready = this.prepareCue(offsetSec);
@@ -2957,84 +3005,188 @@ export class SoundEngine {
     const { ctx, t } = ready;
     const safeVal = Number.isFinite(value) ? Math.max(1, value) : 1;
     const energy = clamp(Math.log2(safeVal) / 5, 0, 1);
-    const root = 261.63 * Math.pow(2, (energy * 7) / 12); // C4 → up to G4
-    const fifth = root * 1.5;
-    const beat = 2.5;
-    const ring = 0.7 + energy * 0.35;
+    const root = RESONATOR_ROOT_HZ * Math.pow(2, (energy * 7) / 12); // C4 → up to G4
+    const spark = this.vary(0.03);
+    const pan = this.nudge(0.12);
 
-    // Warm copper fundamental (carrier created first), soft bloom attack
-    this.bell(ctx, {
+    // Electrified harmonic coil hum (root saw created first).
+    this.resonatorCoil(ctx, t + 0.004, root, energy, pan);
+
+    // Soft sine anchor: keeps the coil's pitch clearly musical under the buzz.
+    this.tone(ctx, {
+      type: "sine",
       freq: root,
-      startTime: t,
-      duration: ring,
-      gain: 0.075 + energy * 0.02,
+      startTime: t + 0.006,
+      duration: 0.24 + energy * 0.02,
       attack: 0.012,
-      ratio: 1,
-      index: 1.3 + energy * 0.6,
-      indexDecay: 0.09,
-      harmonic: 0.25,
-      lowpass: 3600,
+      gain: 0.03 + energy * 0.008,
       wet: WET.bloom,
-      pan: -0.14,
+      pan,
     });
-    // Sympathetic twin +2.5 Hz → slow electromagnetic beating
-    this.tone(ctx, {
-      type: "sine",
-      freq: root + beat,
-      startTime: t + 0.008,
-      duration: ring,
-      attack: 0.04,
-      gain: 0.04 + energy * 0.01,
-      wet: WET.bloom,
-      pan: 0.14,
-    });
-    // Perfect fifth + its −2.5 Hz sympathetic twin
-    this.bell(ctx, {
-      freq: fifth,
-      startTime: t + 0.02,
-      duration: ring * 0.85,
-      gain: 0.05 + energy * 0.015,
-      attack: 0.014,
-      ratio: 1,
-      index: 1.1,
-      indexDecay: 0.08,
-      harmonic: 0.18,
-      lowpass: 4200,
-      wet: WET.bloom,
-      pan: 0.2,
-    });
-    this.tone(ctx, {
-      type: "sine",
-      freq: fifth - beat,
-      startTime: t + 0.026,
-      duration: ring * 0.85,
-      attack: 0.05,
-      gain: 0.024 + energy * 0.008,
-      wet: WET.bloom,
-      pan: -0.2,
-    });
-    // Upper-octave shimmer swelling in
-    this.tone(ctx, {
-      type: "sine",
-      freq: root * 2,
-      startTime: t + 0.04,
-      duration: 0.5 + energy * 0.3,
-      attack: 0.08,
-      gain: 0.018 + energy * 0.02,
-      wet: WET.glass,
-    });
-    // Warm low ring tail
-    this.tone(ctx, {
-      type: "triangle",
-      freq: root / 2,
-      startTime: t + 0.01,
-      duration: ring + 0.15,
-      attack: 0.03,
-      gain: 0.032,
-      filterType: "lowpass",
-      filterFreq: 700,
+
+    // Electric arc transient: bandpassed spark noise sliding down the 2.2–4.0 kHz band…
+    this.noise(ctx, {
+      startTime: t,
+      duration: RESONATOR_ARC_SEC,
+      attack: 0.0006,
+      gain: 0.042 + energy * 0.012,
+      filterType: "bandpass",
+      filterFreq: clamp(3800 * spark, 2200, 4000),
+      filterEndFreq: clamp(2300 * spark, 2200, 4000),
+      q: 1.8,
       wet: WET.body,
+      pan: pan - 0.08,
     });
+    // …crackled by irregular FM micro-zaps, decaying into the coil.
+    const zapLevel = 0.9 + energy * 0.25;
+    for (let i = 0; i < RESONATOR_ZAPS.length; i++) {
+      const zap = RESONATOR_ZAPS[i];
+      this.arcZap(ctx, {
+        freq: clamp(zap.freq * spark, 2200, 4000),
+        startTime: t + zap.at * this.vary(0.08),
+        duration: zap.dur,
+        gain: zap.gain * zapLevel,
+        wet: WET.click * 2,
+        pan: pan + (i % 2 === 0 ? -0.18 : 0.18),
+      });
+    }
+  }
+
+  /**
+   * Resonator coil hum: detuned saw pair + fifth + FM octave shimmer summed into a resonant
+   * bandpass sweeping 850 Hz → 2.4 kHz → 1.4 kHz (scaled by `energy`), then amplitude-buzzed by a
+   * 60–90 Hz sine like mains-coupled transformer hum. Routed through the velvet room.
+   */
+  private resonatorCoil(ctx: AudioContext, start: number, root: number, energy: number, pan: number): void {
+    if (!this.dryBus) return;
+    const dur = 0.25 + energy * 0.02;
+    const end = start + dur;
+    const stopAt = end + 0.02;
+    const nodes: AudioNode[] = [];
+    const sources: OscillatorNode[] = [];
+
+    const coilSum = ctx.createGain();
+    coilSum.gain.setValueAtTime(1, start);
+    nodes.push(coilSum);
+
+    const addSaw = (freq: number, cents: number, level: number, type: OscillatorType = "sawtooth"): OscillatorNode => {
+      const osc = ctx.createOscillator();
+      const mix = ctx.createGain();
+      osc.type = type;
+      // Induction "zing": each partial is pulled ~1.5 % up into pitch as the coil energizes.
+      osc.frequency.setValueAtTime(freq * 0.985, start);
+      osc.frequency.exponentialRampToValueAtTime(freq, start + 0.022);
+      osc.detune?.setValueAtTime(cents, start);
+      mix.gain.setValueAtTime(level, start);
+      osc.connect(mix);
+      mix.connect(coilSum);
+      nodes.push(osc, mix);
+      sources.push(osc);
+      return osc;
+    };
+
+    // Slightly detuned fundamental pair → slow electric beating; bright fifth on top.
+    const rootOsc = addSaw(root, -7, 0.5);
+    addSaw(root, 7, 0.5);
+    addSaw(root * 1.5, 3, 0.3 + energy * 0.08);
+    // FM octave shimmer: a sine on 2× root, lightly modulated at 3× for metallic sparkle.
+    const shimmer = addSaw(root * 2, 0, 0.16 + energy * 0.16, "sine");
+    const shimmerMod = ctx.createOscillator();
+    const shimmerDepth = ctx.createGain();
+    shimmerMod.type = "sine";
+    shimmerMod.frequency.setValueAtTime(root * 3, start);
+    const deviation = root * (0.8 + energy * 0.9);
+    shimmerDepth.gain.setValueAtTime(deviation, start);
+    shimmerDepth.gain.exponentialRampToValueAtTime(Math.max(MIN_GAIN, deviation * 0.15), end);
+    shimmerMod.connect(shimmerDepth);
+    shimmerDepth.connect(shimmer.frequency);
+    nodes.push(shimmerMod, shimmerDepth);
+    sources.push(shimmerMod);
+
+    // Sweeping resonant bandpass: the coil "opens" bright, then settles.
+    const bright = 0.9 + energy * 0.2;
+    const band = ctx.createBiquadFilter();
+    band.type = "bandpass";
+    band.frequency.setValueAtTime(RESONATOR_BAND_HZ[0] * bright, start);
+    band.frequency.exponentialRampToValueAtTime(RESONATOR_BAND_HZ[1] * bright, start + 0.06);
+    band.frequency.exponentialRampToValueAtTime(RESONATOR_BAND_HZ[2] * bright, end);
+    band.Q.setValueAtTime(2.6 + energy * 1.0, start);
+    nodes.push(band);
+
+    // 60–90 Hz electric buzz: amplitude modulation around a 0.72 base level.
+    const buzz = ctx.createGain();
+    buzz.gain.setValueAtTime(0.72, start);
+    const buzzLfo = ctx.createOscillator();
+    const buzzDepth = ctx.createGain();
+    buzzLfo.type = "sine";
+    buzzLfo.frequency.setValueAtTime(RESONATOR_BUZZ_HZ[0] + energy * (RESONATOR_BUZZ_HZ[1] - RESONATOR_BUZZ_HZ[0]), start);
+    buzzDepth.gain.setValueAtTime(0.26, start);
+    buzzLfo.connect(buzzDepth);
+    buzzDepth.connect(buzz.gain);
+    nodes.push(buzz, buzzLfo, buzzDepth);
+    sources.push(buzzLfo);
+
+    const env = ctx.createGain();
+    this.applyEnvelope(env.gain, start, 0.006, 0.06 + energy * 0.02, end);
+    nodes.push(env);
+
+    coilSum.connect(band);
+    band.connect(buzz);
+    buzz.connect(env);
+    this.routeVoice(ctx, env, { wet: WET.bloom, pan }, start, nodes);
+
+    for (const src of sources) {
+      src.start(start);
+      src.stop(stopAt);
+    }
+    this.scheduleCleanup(rootOsc, nodes);
+  }
+
+  /**
+   * One high-voltage micro-zap: a sawtooth crackled by an inharmonic square modulator whose FM
+   * depth collapses within the zap, dropping ~28 % in pitch through a tight bandpass.
+   */
+  private arcZap(
+    ctx: AudioContext,
+    spec: VoiceRouting & { freq: number; startTime: number; duration: number; gain: number },
+  ): void {
+    if (!this.dryBus) return;
+    const start = spec.startTime;
+    const dur = Math.max(0.004, spec.duration);
+    const freq = Math.max(20, spec.freq);
+
+    const carrier = ctx.createOscillator();
+    const modulator = ctx.createOscillator();
+    const modDepth = ctx.createGain();
+    const band = ctx.createBiquadFilter();
+    const env = ctx.createGain();
+    const nodes: AudioNode[] = [carrier, modulator, modDepth, band, env];
+
+    carrier.type = "sawtooth";
+    carrier.frequency.setValueAtTime(freq, start);
+    carrier.frequency.exponentialRampToValueAtTime(freq * 0.72, start + dur);
+    modulator.type = "square";
+    modulator.frequency.setValueAtTime(freq * 0.41, start);
+    const deviation = freq * 0.55;
+    modDepth.gain.setValueAtTime(deviation, start);
+    modDepth.gain.exponentialRampToValueAtTime(Math.max(MIN_GAIN, deviation * 0.04), start + dur);
+    modulator.connect(modDepth);
+    modDepth.connect(carrier.frequency);
+
+    band.type = "bandpass";
+    band.frequency.setValueAtTime(clamp(freq, 200, 20000), start);
+    band.Q.setValueAtTime(3.2, start);
+
+    this.applyEnvelope(env.gain, start, 0.0004, spec.gain, start + dur);
+    carrier.connect(band);
+    band.connect(env);
+    this.routeVoice(ctx, env, spec, start, nodes);
+
+    carrier.start(start);
+    modulator.start(start);
+    carrier.stop(start + dur + 0.02);
+    modulator.stop(start + dur + 0.02);
+    this.scheduleCleanup(carrier, nodes);
   }
 
   /**

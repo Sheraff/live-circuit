@@ -513,6 +513,91 @@ const momentumBend: PieceDefinition = {
 };
 
 // ---------------------------------------------------------------------------
+// Automation kit — welded multi-tile modules
+// ---------------------------------------------------------------------------
+
+/** Two welded Momentum Rails: an instant +1, +2 (+3 total) strip that keeps the streak alive. */
+const railSpur: PieceDefinition = {
+  id: "momentum_bar",
+  name: "Rail Spur",
+  shortLabel: "SPUR",
+  description:
+    "2-tile bar: two welded Momentum Rails (S → N). Adds +1 then +2 (+3 total: 2 → 5) and hands its streak on to any further Momentum tile.",
+  cost: 2,
+  owner: "player",
+  cells: [
+    { dx: 0, dy: 0, kind: "momentum", ports: ports({ S: "input", N: "output" }) },
+    { dx: 0, dy: -1, kind: "momentum", ports: ports({ S: "input", N: "output" }) },
+  ],
+};
+
+/** A Skim Pipe welded into a Dynamo: every orb ≥ 2 pays a 1-mana toll and marches on as `v − 1`. */
+const tapDynamo: PieceDefinition = {
+  id: "skim_dynamo",
+  name: "Tap Dynamo",
+  shortLabel: "T-DYN",
+  description:
+    "2-tile bar: a Skim Pipe (S → N) peels 1 off every orb ≥ 2 into a welded Dynamo on its East side (+1 mana next turn) while v − 1 marches on North.",
+  cost: 3,
+  owner: "player",
+  cells: [
+    {
+      dx: 0,
+      dy: 0,
+      kind: "skimmer",
+      ports: ports({ S: "input", N: "output", E: "output" }),
+      skimmer: { primaryDir: "N", skimDir: "E", skimAmount: 1 },
+    },
+    { dx: 1, dy: 0, kind: "mana_sink", ports: ports({ W: "input" }), manaSink: { manaGain: 1 } },
+  ],
+};
+
+/** A Combiner welded into a +2 Booster Coil: merge two simultaneous lanes, then boost the fused orb. */
+const forgeJunction: PieceDefinition = {
+  id: "forge_junction",
+  name: "Forge Junction",
+  shortLabel: "FORGE",
+  description:
+    "2-tile bar: a Combiner (S & E → N) welded into a +2 Booster Coil (S → N). Orbs arriving together fuse into their sum, then gain +2.",
+  cost: 3,
+  owner: "player",
+  cells: [
+    { dx: 0, dy: 0, kind: "combiner", ports: ports({ S: "input", E: "input", N: "output" }) },
+    { dx: 0, dy: -1, kind: "adder", ports: ports({ S: "input", N: "output" }), adder: { delta: 2 } },
+  ],
+};
+
+/** A Retaliation Core welded into a Momentum Bend: every HP you lose comes back +1 and streaking. */
+const counterArm: PieceDefinition = {
+  id: "retaliation_elbow",
+  name: "Counter Arm",
+  shortLabel: "C-ARM",
+  description:
+    "2-tile bar: a Retaliation Core (out E) welded into a Momentum Bend (W → N). Each tick you lose HP it fires an orb worth that HP, +1 — and the streak chains into further Momentum tiles.",
+  cost: 3,
+  owner: "player",
+  cells: [
+    { dx: 0, dy: 0, kind: "reactive_producer", ports: ports({ E: "output" }), reactiveProducer: { trigger: "damage_taken" } },
+    { dx: 1, dy: 0, kind: "momentum", ports: ports({ W: "input", N: "output" }) },
+  ],
+};
+
+/** An Overflow Core welded straight into a Rail Cannon: every unused shield point fires back next tick. */
+const aegisConverter: PieceDefinition = {
+  id: "overflow_cannon",
+  name: "Aegis Converter",
+  shortLabel: "A-CNV",
+  description:
+    "2-tile bar: an Overflow Core (out N) welded into a Rail Cannon. Each tick, the shield you raised but never had to use becomes an orb that hits the rival on the next tick.",
+  cost: 4,
+  owner: "player",
+  cells: [
+    { dx: 0, dy: 0, kind: "reactive_producer", ports: ports({ N: "output" }), reactiveProducer: { trigger: "shield_wasted" } },
+    { dx: 0, dy: -1, kind: "damage_sink", ports: ports({ S: "input" }) },
+  ],
+};
+
+// ---------------------------------------------------------------------------
 // Rival kit (authored flowing SOUTH)
 // ---------------------------------------------------------------------------
 
@@ -675,6 +760,20 @@ const enemyCoreDoubler: PieceDefinition = {
   ],
 };
 
+/** The player's Rail Spur flowing South: +1 then +2 on every orb. */
+const enemyRailSpur = rivalTwin(
+  railSpur,
+  "enemy_rail_spur",
+  "Rival 2-tile bar: two welded Momentum Rails (N → S). Adds +1 then +2 to every orb (2 → 5).",
+);
+
+/** The player's Resonator flowing South: two conduit wings flank an inductive core. */
+const enemyResonator = rivalTwin(
+  resonator,
+  "enemy_resonator",
+  "Rival 3-tile bar: two conduit wings (N → S) flank an inductive core (out S) that emits the sum of the orbs passing its wings.",
+);
+
 export const PLAYER_PIECES: readonly PieceDefinition[] = [
   pulseCore,
   straightPipe,
@@ -709,6 +808,20 @@ export const PLAYER_PIECES: readonly PieceDefinition[] = [
   rotaryCore,
   momentumRail,
   momentumBend,
+  railSpur,
+  tapDynamo,
+  forgeJunction,
+  counterArm,
+  aegisConverter,
+];
+
+/** Welded automation modules (multi-tile polyominoes built from the Rube Goldberg primitives). */
+export const AUTOMATION_MODULE_IDS: readonly string[] = [
+  "momentum_bar",
+  "skim_dynamo",
+  "forge_junction",
+  "retaliation_elbow",
+  "overflow_cannon",
 ];
 
 /** Wave-1 automation primitives (Rube Goldberg kit), showcased in the Workbench sandbox. */
@@ -750,6 +863,8 @@ export const ENEMY_PIECES: readonly PieceDefinition[] = [
   enemyOverclockArm,
   enemyBoostCryo,
   enemyCoreDoubler,
+  enemyRailSpur,
+  enemyResonator,
 ];
 
 /** Multi-tile modules (2+ cells) — the polyomino hardware both fighters build with. */

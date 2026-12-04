@@ -2,11 +2,18 @@ import { describe, expect, it, vi } from "vitest";
 import {
   BASE_TICK_SEC,
   DISTANT_CUTOFF_HZ,
+  DISTANT_HIGHPASS_HZ,
   DISTANT_Q,
   DISTANT_VOLUME_SCALE,
   DISTANT_WET_SCALE,
+  HIGHPASS_Q,
   NORMAL_CUTOFF_HZ,
+  NORMAL_HIGHPASS_HZ,
   NORMAL_Q,
+  RESONATOR_ARC_SEC,
+  RESONATOR_BAND_HZ,
+  RESONATOR_BUZZ_HZ,
+  RESONATOR_ROOT_HZ,
   STAGGER_RIVAL_START,
   STAGGER_SHIFT_AT,
   STAG_AUDIO_BEATS,
@@ -388,18 +395,18 @@ describe("SoundEngine", () => {
     const dryBus = ctx.gains[1];
     expect(dryBus.connections).toContain(masterGain);
 
-    // masterGain → subsonic HP → high-shelf → lowpass 15 kHz → lowpass 15 kHz → compressor → destination
+    // masterGain → subsonic HP → high-shelf → room HP 20 Hz → air lowpass 15 kHz → compressor → destination
     const chain = followChain(masterGain);
     expect(chain[chain.length - 1]).toBe(ctx.destination);
     expect(chain[chain.length - 2]).toBe(ctx.compressors[0]);
     const chainFilters = chain.filter(
       (n): n is MockBiquadFilterNode => n instanceof MockBiquadFilterNode,
     );
-    expect(chainFilters.map((f) => f.type)).toEqual(["highpass", "highshelf", "lowpass", "lowpass"]);
+    expect(chainFilters.map((f) => f.type)).toEqual(["highpass", "highshelf", "highpass", "lowpass"]);
     expect(chainFilters[1].gain.value).toBeLessThan(0);
-    expect(chainFilters[2].frequency.value).toBe(15000);
+    expect(chainFilters[2].frequency.value).toBe(NORMAL_HIGHPASS_HZ);
+    expect(chainFilters[2].Q.value).toBe(HIGHPASS_Q);
     expect(chainFilters[3].frequency.value).toBe(15000);
-    expect(chainFilters[2].Q.value).toBe(NORMAL_Q);
     expect(chainFilters[3].Q.value).toBe(NORMAL_Q);
 
     // Room: wetIn → tone LP → convolver → return → masterGain
@@ -1258,36 +1265,52 @@ describe("SoundEngine", () => {
     expect(run(true).produce!).toBeGreaterThan(run().produce!);
   });
 
-  it("setDistantMode cascades two lowpass stages down to 460 Hz, quiets and widens the room over 200 ms, then restores it", () => {
-    expect(DISTANT_CUTOFF_HZ).toBe(460);
+  it("setDistantMode warms the mix (single 12 dB/oct lowpass → 1.2 kHz, highpass → 145 Hz), quiets and widens the room over 200 ms, then restores it", () => {
+    expect(DISTANT_CUTOFF_HZ).toBe(1200);
     expect(DISTANT_Q).toBe(0.55);
-    expect(DISTANT_VOLUME_SCALE).toBe(0.46);
-    expect(DISTANT_WET_SCALE).toBe(1.85);
+    expect(DISTANT_HIGHPASS_HZ).toBe(145);
+    expect(NORMAL_HIGHPASS_HZ).toBe(20);
+    expect(HIGHPASS_Q).toBe(0.6);
+    expect(DISTANT_VOLUME_SCALE).toBe(0.42);
+    expect(DISTANT_WET_SCALE).toBe(1.45);
+    // Warm, not choked: melodic chimes (≥ 1 kHz) survive; the low thump band is shed.
+    expect(DISTANT_CUTOFF_HZ).toBeGreaterThanOrEqual(1000);
 
     const { engine, getCtx } = createHarness({ volume: 0.8 });
     expect(engine.isDistantMode()).toBe(false);
     engine.playPlace();
     const ctx = getCtx()!;
     const masterGain = ctx.gains[0];
-    const lowpasses = followChain(masterGain).filter(
-      (n): n is MockBiquadFilterNode => n instanceof MockBiquadFilterNode && n.type === "lowpass",
+    const chainFilters = followChain(masterGain).filter(
+      (n): n is MockBiquadFilterNode => n instanceof MockBiquadFilterNode,
     );
-    expect(lowpasses).toHaveLength(2);
-    // Series (lp1 → lp2) for a steep 24 dB/oct rolloff.
-    expect(lowpasses[0].connections).toContain(lowpasses[1]);
-    for (const lp of lowpasses) expect(lp.frequency.value).toBe(NORMAL_CUTOFF_HZ);
+    const lowpasses = chainFilters.filter((f) => f.type === "lowpass");
+    // A single gentle stage (12 dB/oct), no longer a choking 24 dB/oct cascade.
+    expect(lowpasses).toHaveLength(1);
+    const lp = lowpasses[0];
+    const roomHp = chainFilters[2];
+    expect(roomHp.type).toBe("highpass");
+    expect(roomHp.connections).toContain(lp);
+    expect(lp.frequency.value).toBe(NORMAL_CUTOFF_HZ);
+    expect(roomHp.frequency.value).toBe(NORMAL_HIGHPASS_HZ);
+    const subsonic = chainFilters[0];
+    const subsonicHz = subsonic.frequency.value;
     const wetReturn = ctx.convolvers[0].connections[0] as MockGainNode;
     const normalWet = wetReturn.gain.value;
 
     engine.setDistantMode(true);
     expect(engine.isDistantMode()).toBe(true);
     const lastCall = (p: MockAudioParam) => p.calls[p.calls.length - 1];
-    for (const lp of lowpasses) {
-      expect(lp.frequency.value).toBe(DISTANT_CUTOFF_HZ);
-      expect(lastCall(lp.frequency).method).toBe("exponentialRampToValueAtTime");
-      expect(lastCall(lp.frequency).time).toBeCloseTo(ctx.currentTime + 0.2, 6);
-      expect(lp.Q.value).toBeCloseTo(DISTANT_Q, 6);
-    }
+    expect(lp.frequency.value).toBe(DISTANT_CUTOFF_HZ);
+    expect(lastCall(lp.frequency).method).toBe("exponentialRampToValueAtTime");
+    expect(lastCall(lp.frequency).time).toBeCloseTo(ctx.currentTime + 0.2, 6);
+    expect(lp.Q.value).toBeCloseTo(DISTANT_Q, 6);
+    expect(roomHp.frequency.value).toBe(DISTANT_HIGHPASS_HZ);
+    expect(lastCall(roomHp.frequency).method).toBe("exponentialRampToValueAtTime");
+    expect(lastCall(roomHp.frequency).time).toBeCloseTo(ctx.currentTime + 0.2, 6);
+    expect(roomHp.Q.value).toBeCloseTo(HIGHPASS_Q, 6);
+    // The subsonic guard is untouched.
+    expect(subsonic.frequency.value).toBe(subsonicHz);
     expect(masterGain.gain.value).toBeCloseTo(0.8 * DISTANT_VOLUME_SCALE, 6);
     expect(lastCall(masterGain.gain).method).toBe("linearRampToValueAtTime");
     expect(lastCall(masterGain.gain).time).toBeCloseTo(ctx.currentTime + 0.2, 6);
@@ -1300,10 +1323,9 @@ describe("SoundEngine", () => {
 
     engine.setDistantMode(false);
     expect(engine.isDistantMode()).toBe(false);
-    for (const lp of lowpasses) {
-      expect(lp.frequency.value).toBe(NORMAL_CUTOFF_HZ);
-      expect(lp.Q.value).toBeCloseTo(NORMAL_Q, 6);
-    }
+    expect(lp.frequency.value).toBe(NORMAL_CUTOFF_HZ);
+    expect(lp.Q.value).toBeCloseTo(NORMAL_Q, 6);
+    expect(roomHp.frequency.value).toBe(NORMAL_HIGHPASS_HZ);
     expect(masterGain.gain.value).toBeCloseTo(0.5, 6);
     expect(wetReturn.gain.value).toBeCloseTo(normalWet, 6);
   });
@@ -1320,11 +1342,16 @@ describe("SoundEngine", () => {
     engine.playPlace();
     const ctx = getCtx()!;
     expect(ctx.gains[0].gain.value).toBeCloseTo(DISTANT_VOLUME_SCALE, 6);
-    const distantStages = ctx.filters.filter(
+    const distantLowpasses = ctx.filters.filter(
       (f) => f.type === "lowpass" && f.frequency.calls[0]?.value === DISTANT_CUTOFF_HZ,
     );
-    expect(distantStages).toHaveLength(2);
-    for (const lp of distantStages) expect(lp.Q.calls[0]?.value).toBe(DISTANT_Q);
+    expect(distantLowpasses).toHaveLength(1);
+    expect(distantLowpasses[0].Q.calls[0]?.value).toBe(DISTANT_Q);
+    const distantHighpasses = ctx.filters.filter(
+      (f) => f.type === "highpass" && f.frequency.calls[0]?.value === DISTANT_HIGHPASS_HZ,
+    );
+    expect(distantHighpasses).toHaveLength(1);
+    expect(distantHighpasses[0].Q.calls[0]?.value).toBe(HIGHPASS_Q);
   });
 
   it("persists the mute preference to localStorage only when opted in, and survives broken storage", () => {
@@ -1598,26 +1625,92 @@ describe("SoundEngine", () => {
       for (const sw of sweeps) expect(sw.frequency.calls.at(-1)!.value!).toBeCloseTo(startFreq(chime), 6);
     });
 
-    it("voices the Resonator as a copper triad with ±2.5 Hz sympathetic beating", () => {
+    it("voices the Resonator as an electric arc crackle into a buzzing bandpass-swept coil hum", () => {
       const { engine, getCtx } = createHarness();
       engine.unlock();
       const ctx = getCtx()!;
-      engine.playResonate(1);
-      const freqs = ctx.oscillators.map(startFreq);
-      const root = freqs[0];
-      expect(root).toBeCloseTo(261.63, 2);
-      const has = (hz: number) => freqs.some((f) => Math.abs(f - hz) < 0.01);
-      expect(has(root + 2.5)).toBe(true); // sympathetic twin above the fundamental
-      expect(has(root * 1.5)).toBe(true); // perfect fifth
-      expect(has(root * 1.5 - 2.5)).toBe(true); // its twin below
-      expect(has(root * 2)).toBe(true); // upper-octave shimmer
-      expect(has(root / 2)).toBe(true); // warm ring tail
-      // Rings long, and a bigger value raises the register.
-      expect(ctx.oscillators[0].stoppedAt! - ctx.oscillators[0].startedAt!).toBeGreaterThan(0.6);
+      const oscBefore = ctx.oscillators.length;
+      const filterBefore = ctx.filters.length;
+      const noiseBefore = ctx.bufferSources.length;
+      engine.playResonate(1, 0.02);
+      const t = ctx.currentTime + 0.02;
+      const oscs = ctx.oscillators.slice(oscBefore);
+      const filters = ctx.filters.slice(filterBefore);
+      const root = RESONATOR_ROOT_HZ;
+
+      // Coil: the root sawtooth is created first; a detuned pair beats on the fundamental.
+      expect(oscs[0].type).toBe("sawtooth");
+      expect(oscs[0].frequency.calls.at(-1)!.value!).toBeCloseTo(root, 2);
+      const rootSaws = oscs.filter(
+        (o) => o.type === "sawtooth" && Math.abs(o.frequency.calls.at(-1)!.value! - root) < 0.01,
+      );
+      expect(rootSaws).toHaveLength(2);
+      expect(rootSaws.map((o) => o.detune.calls[0].value!).sort((a, b) => a - b)).toEqual([-7, 7]);
+      const settled = oscs.map((o) => o.frequency.calls.find((c) => c.method !== "setValueAtTime")?.value ?? startFreq(o));
+      const has = (hz: number) => settled.some((f) => Math.abs(f - hz) < 0.01);
+      expect(has(root * 1.5)).toBe(true); // bright fifth
+      expect(has(root * 2)).toBe(true); // octave shimmer
+      expect(oscs.some((o) => o.type === "sine" && startFreq(o) === root)).toBe(true); // pitch anchor
+
+      // Sweeping resonant bandpass 850 → 2400 → 1400 Hz.
+      const coilBand = filters.find(
+        (f) => f.type === "bandpass" && f.frequency.calls.filter((c) => c.method === "exponentialRampToValueAtTime").length === 2,
+      )!;
+      expect(coilBand).toBeDefined();
+      const sweep = coilBand.frequency.calls.map((c) => c.value!);
+      const b = sweep[0] / RESONATOR_BAND_HZ[0];
+      expect(sweep[1] / b).toBeCloseTo(RESONATOR_BAND_HZ[1], 6);
+      expect(sweep[2] / b).toBeCloseTo(RESONATOR_BAND_HZ[2], 6);
+      expect(sweep[1]).toBeGreaterThan(sweep[2]);
+      expect(sweep[2]).toBeGreaterThan(sweep[0]);
+      expect(coilBand.Q.calls[0].value!).toBeGreaterThan(2);
+
+      // 60–90 Hz electric buzz LFO modulating a gain param.
+      const buzz = oscs.find((o) => startFreq(o) >= RESONATOR_BUZZ_HZ[0] && startFreq(o) <= RESONATOR_BUZZ_HZ[1])!;
+      expect(buzz).toBeDefined();
+      expect(startFreq(buzz)).toBeCloseTo(RESONATOR_BUZZ_HZ[0], 6);
+      const buzzDepth = buzz.connections[0] as MockGainNode;
+      expect(buzzDepth.connections[0]).toBeInstanceOf(MockAudioParam);
+
+      // Arc transient: bandpassed noise spark in 2.2–4.0 kHz plus FM micro-zaps, all ~45 ms.
+      const sparks = ctx.bufferSources.slice(noiseBefore);
+      expect(sparks).toHaveLength(1);
+      expect(sparks[0].startedAt!).toBeCloseTo(t, 6);
+      expect(sparks[0].stoppedAt! - t).toBeCloseTo(RESONATOR_ARC_SEC + 0.02, 6);
+      const sparkBand = sparks[0].connections[0] as MockBiquadFilterNode;
+      expect(sparkBand.type).toBe("bandpass");
+      for (const c of sparkBand.frequency.calls) {
+        expect(c.value!).toBeGreaterThanOrEqual(2200);
+        expect(c.value!).toBeLessThanOrEqual(4000);
+      }
+      const zaps = oscs.filter((o) => o.type === "sawtooth" && startFreq(o) >= 2200);
+      expect(zaps.length).toBeGreaterThanOrEqual(3);
+      for (const z of zaps) {
+        expect(startFreq(z)).toBeLessThanOrEqual(4000);
+        expect(z.startedAt! - t).toBeLessThan(RESONATOR_ARC_SEC);
+        expect(z.stoppedAt! - t).toBeLessThanOrEqual(RESONATOR_ARC_SEC + 0.02 + 0.005);
+        // FM-modulated: something drives the carrier's frequency param.
+        expect(oscs.some((m) => m.type === "square" && (m.connections[0] as MockNode).connections.includes(z.frequency))).toBe(true);
+      }
+
+      // Tight: every voice ends within ~280 ms (+ stop padding).
+      for (const o of oscs) expect(o.stoppedAt! - t).toBeLessThanOrEqual(0.3);
+      expect(Math.max(...oscs.map((o) => o.stoppedAt! - t))).toBeGreaterThan(0.24);
+
+      // Bigger values raise the register, brighten the coil and quicken the buzz.
       const { engine: e2, getCtx: g2 } = createHarness();
       e2.unlock();
+      const c2 = g2()!;
+      const o2 = c2.oscillators.length;
+      const f2 = c2.filters.length;
       e2.playResonate(32);
-      expect(startFreq(g2()!.oscillators[0])).toBeGreaterThan(root);
+      const hot = c2.oscillators.slice(o2);
+      expect(hot[0].frequency.calls.at(-1)!.value!).toBeGreaterThan(root);
+      const hotBand = c2.filters
+        .slice(f2)
+        .find((f) => f.type === "bandpass" && f.frequency.calls.filter((c) => c.method === "exponentialRampToValueAtTime").length === 2)!;
+      expect(hotBand.frequency.calls[1].value!).toBeGreaterThan(sweep[1]);
+      expect(hot.some((o) => startFreq(o) === RESONATOR_BUZZ_HZ[1])).toBe(true);
     });
 
     it("voices Momentum rails as an induction click + zip landing on a ladder rung that climbs with streak", () => {

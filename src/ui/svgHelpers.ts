@@ -1437,11 +1437,11 @@ export const PALETTE = {
   split: "#4A5A6A",
   mana: "#0F766E",
   portal: "#A21CAF",
-  momentum: "#D97706",
+  momentum: "#C25B18",
   combiner: "#0D9488",
   sync: "#475569",
   resonator: "#B45309",
-  skimmer: "#92400E",
+  skimmer: "#B86A1E",
 } as const;
 
 export interface OrbVisualProfile {
@@ -1506,6 +1506,11 @@ export function isMachineTile(kind: TileKind): boolean {
   }
 }
 
+/** True for tiles that carry a subtle full-bleed ceramic tint + hairline border (machines, skimmer, momentum). */
+export function hasTintedSurface(kind: TileKind): boolean {
+  return isMachineTile(kind) || kind === "skimmer" || kind === "momentum";
+}
+
 /** Subtle recessed matte chassis fill tinted cleanly by machine archetype. */
 export function machineTintFill(kind: TileKind): string {
   switch (kind) {
@@ -1541,10 +1546,12 @@ export function machineTintFill(kind: TileKind): string {
       return "#EFEAFB";
     case "mana_sink":
       return "#E0F5F2";
+    case "skimmer":
+      return "#FAF4EA";
+    case "momentum":
+      return "#FBF4EC";
     case "conduit":
     case "crossover":
-    case "skimmer":
-    case "momentum":
     case "spacer":
       return PALETTE.slab;
   }

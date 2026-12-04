@@ -1,4 +1,4 @@
-import { createMemo, For, Match, Show, Switch } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch, untrack } from "solid-js";
 import {
   cellKey,
   DIRECTIONS,
@@ -53,6 +53,7 @@ import {
   easeOutCubic,
   echoToneColors,
   GUTTER,
+  hasTintedSurface,
   isMachineTile,
   lerp,
   machineTintFill,
@@ -213,23 +214,43 @@ interface FlowSplitFxItem {
 
 interface CausalBeamFxItem {
   id: string;
-  kind: "shield_beam" | "cryo_out" | "cryo_in" | "cryo_miss_pass";
+  kind: "shield_beam" | "damage_out" | "cryo_out" | "cryo_in" | "cryo_miss_pass";
   x: number;
   y: number;
   sweepT: number;
   flareT: number;
   opacity: number;
-  label?: string;
   hit?: boolean;
+}
+
+interface IncomingDamageFxItem {
+  id: string;
+  x: number;
+  sweepT: number;
+  flareT: number;
+  opacity: number;
+  raw: number;
+  blocked: number;
+  hpLoss: number;
+}
+
+interface FloatingCallout {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+  bg: string;
+  border: string;
+  color: string;
+  scale?: number;
 }
 
 interface ImpactFxItem {
   id: string;
-  kind: "damage" | "shield";
+  kind: "shield";
   x: number;
   y: number;
   t: number;
-  label?: string;
 }
 
 interface ForecastBeamItem {
@@ -1063,13 +1084,13 @@ export function PcbBoard(props: PcbBoardProps) {
       };
     }
 
-    // 1. Splitter Squeeze & Sync Gate Hydraulic Latch Release during `flow` [0..0.60]
+    // 1. Splitter Squeeze & Sync Gate Full-Flow Hydraulic Latch Release during `flow` [0.0..1.0]
     let splitterScale = 1;
     let splitterFlash = 0;
     let syncSnapT = 0;
     if (anim.phase === "flow") {
       const t = clamp01(anim.phaseProgress);
-      syncSnapT = clamp01(t / 0.6);
+      syncSnapT = t;
       if (t < 0.3) {
         const u = easeInOutQuad(t / 0.3);
         splitterScale = lerp(1.0, 0.9, u);
@@ -2441,9 +2462,9 @@ export function PcbBoard(props: PcbBoardProps) {
     const items: BeatFxItem[] = [];
 
     if (anim.phase === "flow") {
-      // Sync Gate hydraulic latch release flash + twin launch speed-lines [0..0.60]
-      if (anim.phaseProgress <= 0.6) {
-        const st = clamp01(anim.phaseProgress / 0.6);
+      // Sync Gate hydraulic latch release twin launch brackets & forward speed-streaks [0.0..0.78]
+      if (anim.phaseProgress <= 0.78) {
+        const st = clamp01(anim.phaseProgress / 0.78);
         anim.events.forEach((ev, idx) => {
           if (ev.type === "sync_release" && ev.side === side) {
             ev.cells.forEach((cell, ci) => {
@@ -2455,7 +2476,7 @@ export function PcbBoard(props: PcbBoardProps) {
           }
         });
       }
-      // Skimmer brass mechanical slicer shear flash + twin angled spark chevrons [0.10..0.85]
+      // Skimmer Layer-6 brass shear blade sweep across seam between main orb & peeling '1'-orb [0.10..0.85]
       if (anim.phaseProgress >= 0.1 && anim.phaseProgress <= 0.85) {
         const skt = clamp01((anim.phaseProgress - 0.1) / 0.75);
         anim.events.forEach((ev, idx) => {
@@ -2468,7 +2489,6 @@ export function PcbBoard(props: PcbBoardProps) {
               y: c.y,
               dir: ev.skimDir,
               outDir: ev.mainDir,
-              label: `${ev.skimValue}`,
               t: skt,
             });
           }
@@ -2540,7 +2560,6 @@ export function PcbBoard(props: PcbBoardProps) {
             x: c.x,
             y: c.y,
             accent: PALETTE.mana,
-            label: `+${ev.amount}▮`,
             t: mt,
           });
         }
@@ -2562,30 +2581,25 @@ export function PcbBoard(props: PcbBoardProps) {
               y: c.y,
               outDir,
               accent: PALETTE.momentum,
-              label: `+${ev.momentumStreak}`,
               streak: ev.momentumStreak,
               t,
             });
           } else if (ref?.cellDef.kind === "adder") {
-            const delta = getAdderConfig(ref.cellDef).delta;
             items.push({
               id: `fx-add-${idx}`,
               kind: "adder_surge",
               x: c.x,
               y: c.y,
               accent: PALETTE.adder,
-              label: `+${delta}`,
               t,
             });
           } else {
-            const factor = ref ? getMultiplierConfig(ref.cellDef).factor : 2;
             items.push({
               id: `fx-mul-${idx}`,
               kind: "multiplier_flash",
               x: c.x,
               y: c.y,
               accent: PALETTE.mult,
-              label: `×${factor}`,
               t,
             });
           }
@@ -2600,7 +2614,6 @@ export function PcbBoard(props: PcbBoardProps) {
             y: c.y,
             inputDirs,
             accent: PALETTE.combiner,
-            label: `=${ev.outputValue}`,
             t,
           });
         } else if (ev.type === "produce" && ev.side === side) {
@@ -2742,7 +2755,7 @@ export function PcbBoard(props: PcbBoardProps) {
         if (!fp) continue;
         const wc = cellCenter(fp.x, fp.y);
         const wingRef = map.get(cellKey(fp.x, fp.y));
-        const hasOrb = Boolean(wingRef?.state.orb || wingRef?.state.secondaryOrb);
+        const hasOrb = Boolean(wingRef?.state.orb != null && wingRef.state.orb.value > 0);
         if (wings.length === 0) {
           axisAngleDeg = (Math.atan2(rc.y - wc.y, rc.x - wc.x) * 180) / Math.PI;
         }
@@ -2795,14 +2808,28 @@ export function PcbBoard(props: PcbBoardProps) {
       });
     }
 
-    // 2. Outgoing Cryo Frost Lance on THIS board during own offense beat
+    // 2. Outgoing Rail Cannon & Cryo Frost Lance on THIS board during own offense beat
     const ownOffT = offensePhaseProgress(anim, side);
     if (ownOffT >= 0) {
+      const dmgSweepT = easeOutCubic(clamp01(ownOffT / 0.24));
+      const dmgFlareT = clamp01((ownOffT - 0.16) / 0.84);
+      const dmgOpacity = ownOffT < 0.05 ? clamp01(ownOffT / 0.05) : ownOffT > 0.78 ? clamp01((1 - ownOffT) / 0.22) : 1;
       const sweepT = easeOutCubic(clamp01(ownOffT / 0.28));
       const flareT = clamp01((ownOffT - 0.22) / 0.78);
       const opacity = ownOffT < 0.06 ? clamp01(ownOffT / 0.06) : ownOffT > 0.78 ? clamp01((1 - ownOffT) / 0.22) : 1;
       anim.events.forEach((ev, idx) => {
-        if (ev.type === "slow_hit" && ev.sourceSide === side) {
+        if (ev.type === "damage" && ev.sourceSide === side) {
+          const c = cellCenter(ev.x, ev.y);
+          out.push({
+            id: `cb-do-${idx}`,
+            kind: "damage_out",
+            x: c.x,
+            y: c.y,
+            sweepT: dmgSweepT,
+            flareT: dmgFlareT,
+            opacity: dmgOpacity,
+          });
+        } else if (ev.type === "slow_hit" && ev.sourceSide === side) {
           const c = cellCenter(ev.fromX, ev.fromY);
           out.push({
             id: `cb-co-h-${idx}`,
@@ -2850,7 +2877,6 @@ export function PcbBoard(props: PcbBoardProps) {
               sweepT,
               flareT,
               opacity,
-              label: `❄${ev.duration}`,
               hit: true,
             });
           }
@@ -2881,7 +2907,37 @@ export function PcbBoard(props: PcbBoardProps) {
     return out;
   });
 
-  // Impact FX: Shield wave & +N badge during `shields`; Cannon bolt & −N badge during own offense beat
+  // Incoming Rail Cannon Damage Rays terminating cleanly AT `shieldBarrierY()` with 3 outcome-specific impact animations!
+  const incomingDamageFx = createMemo<IncomingDamageFxItem[]>(() => {
+    const anim = animNow();
+    if (!anim) return [];
+    const side = props.side;
+    const opposingSide = side === "player" ? "enemy" : "player";
+    const oppOffT = offensePhaseProgress(anim, opposingSide);
+    if (oppOffT < 0.24 || oppOffT >= 1) return [];
+    const sweepT = easeOutCubic(clamp01((oppOffT - 0.24) / 0.14));
+    const flareT = clamp01((oppOffT - 0.3) / 0.7);
+    const opacity =
+      oppOffT < 0.29 ? clamp01((oppOffT - 0.24) / 0.05) : oppOffT > 0.82 ? clamp01((1 - oppOffT) / 0.18) : 1;
+    const out: IncomingDamageFxItem[] = [];
+    anim.events.forEach((ev, idx) => {
+      if (ev.type === "damage" && ev.targetSide === side) {
+        out.push({
+          id: `dmg-in-${idx}`,
+          x: columnCenterX(ev.x),
+          sweepT,
+          flareT,
+          opacity,
+          raw: ev.raw,
+          blocked: ev.blocked,
+          hpLoss: ev.hpLoss,
+        });
+      }
+    });
+    return out;
+  });
+
+  // Impact FX: Shield Sink wave ring during `shields` (damage lances & lingering callouts live in Layer 6C/6D!)
   const impactFxItems = createMemo<ImpactFxItem[]>(() => {
     const anim = animNow();
     if (!anim) return [];
@@ -2893,17 +2949,7 @@ export function PcbBoard(props: PcbBoardProps) {
       anim.events.forEach((ev, idx) => {
         if (ev.type === "shield" && ev.side === side) {
           const c = cellCenter(ev.x, ev.y);
-          items.push({ id: `i-sh-${idx}`, kind: "shield", x: c.x, y: c.y, t, label: `+${ev.value}` });
-        }
-      });
-    }
-
-    const ownOffT = offensePhaseProgress(anim, side);
-    if (ownOffT >= 0) {
-      anim.events.forEach((ev, idx) => {
-        if (ev.type === "damage" && ev.sourceSide === side) {
-          const c = cellCenter(ev.x, ev.y);
-          items.push({ id: `i-dm-${idx}`, kind: "damage", x: c.x, y: c.y, t: ownOffT, label: `−${ev.raw}` });
+          items.push({ id: `i-sh-${idx}`, kind: "shield", x: c.x, y: c.y, t });
         }
       });
     }
@@ -3007,18 +3053,22 @@ export function PcbBoard(props: PcbBoardProps) {
     !animNow() &&
     !props.isForecastScrub;
 
-  // Front-edge live shield barrier state driven by true engine order (`shields` lock-in → opposing `offense` deflection → `machine` fade if unused)
+  // Front-edge live shield barrier state driven by true engine order:
+  // - Planning & `flow` (before `shields`): `solidT = 0` (dashed preview stays visible — ZERO blink on STEP!)
+  // - `shields`: seamlessly solidifies (`solidT: 0 → 1`) right as the cobalt beam lands on the barrier!
+  // - Opposing `offense_*`: flashes & shimmers cleanly when blocking incoming railgun fire!
+  // - `machine` / `shift`: softly fades out if unused (`blocked === 0`) or during shift!
   const liveShieldPhaseInfo = createMemo(() => {
     const anim = animNow();
-    if (!anim) return { visible: true, lockPulseT: 0, deflectT: 0, unusedFadeT: 0 };
+    if (!anim) return { solidT: 0, lockPulseT: 0, deflectT: 0, unusedFadeT: 0 };
     const opposingSide = props.side === "player" ? "enemy" : "player";
     if (!phaseReached(anim, "shields")) {
-      return { visible: false, lockPulseT: 0, deflectT: 0, unusedFadeT: 0 };
+      return { solidT: 0, lockPulseT: 0, deflectT: 0, unusedFadeT: 0 };
     }
     if (anim.phase === "shields") {
       const t = clamp01(anim.phaseProgress);
       return {
-        visible: t >= 0.22,
+        solidT: easeOutCubic(clamp01((t - 0.22) / 0.23)),
         lockPulseT: clamp01((t - 0.22) / 0.78),
         deflectT: 0,
         unusedFadeT: 0,
@@ -3027,7 +3077,7 @@ export function PcbBoard(props: PcbBoardProps) {
     const oppOffT = offensePhaseProgress(anim, opposingSide);
     if (oppOffT >= 0) {
       return {
-        visible: true,
+        solidT: 1,
         lockPulseT: 0,
         deflectT: oppOffT,
         unusedFadeT: 0,
@@ -3035,17 +3085,292 @@ export function PcbBoard(props: PcbBoardProps) {
     }
     if (anim.phase === "machine") {
       return {
-        visible: true,
+        solidT: 1,
         lockPulseT: 0,
         deflectT: 0,
         unusedFadeT: clamp01(anim.phaseProgress),
       };
     }
     if (phasePassed(anim, "machine")) {
-      return { visible: true, lockPulseT: 0, deflectT: 0, unusedFadeT: 1 };
+      return { solidT: 1, lockPulseT: 0, deflectT: 0, unusedFadeT: 1 };
     }
-    return { visible: true, lockPulseT: 0, deflectT: 0, unusedFadeT: 0 };
+    return { solidT: 1, lockPulseT: 0, deflectT: 0, unusedFadeT: 0 };
   });
+
+  // ---------------------------------------------------------------------------
+  // Persistent Floating Callout Badges (Decoupled from Short Tick Beats!)
+  // NEVER read `callouts()` inside any memo (zero EFFECT_RELAY_TEAR!).
+  // ---------------------------------------------------------------------------
+  const [callouts, setCallouts] = createSignal<FloatingCallout[]>([]);
+  let calloutSeq = 0;
+  let lastCalloutSpawnKey = "";
+  const calloutTimers = new Set<ReturnType<typeof setTimeout>>();
+
+  const clearAllCallouts = () => {
+    for (const timer of calloutTimers) clearTimeout(timer);
+    calloutTimers.clear();
+    lastCalloutSpawnKey = "";
+    setCallouts([]);
+  };
+
+  const spawnCallouts = (batch: Array<Omit<FloatingCallout, "id">>) => {
+    if (batch.length === 0) return;
+    const spawned: FloatingCallout[] = batch.map((item) => ({
+      ...item,
+      id: `fc-${props.side}-${++calloutSeq}`,
+    }));
+    const idSet = new Set(spawned.map((c) => c.id));
+    setCallouts((prev) => [...prev, ...spawned]);
+    const timer = setTimeout(() => {
+      calloutTimers.delete(timer);
+      setCallouts((prev) => prev.filter((c) => !idSet.has(c.id)));
+    }, 1320);
+    calloutTimers.add(timer);
+  };
+
+  onSettled(() => () => {
+    for (const timer of calloutTimers) clearTimeout(timer);
+    calloutTimers.clear();
+  });
+
+  // Clear callouts whenever switching encounter or resetting cleanly to Turn 1 idle
+  createEffect(
+    () => `${props.encounterId ?? ""}:${props.turn === 1 && !animNow() ? "1" : "0"}`,
+    (curr, prev) => {
+      if (prev === undefined) return;
+      const [encNow, resetNow] = curr.split(":");
+      const [encPrev, resetPrev] = prev.split(":");
+      if (encNow !== encPrev || (resetNow === "1" && resetPrev !== "1")) {
+        clearAllCallouts();
+      }
+    },
+  );
+
+  // Spawn readable 1.25s floating callouts ONCE per `(tickId, phase)` transition
+  createEffect(
+    () => {
+      const anim = animNow();
+      return anim ? `${anim.tickId}:${anim.phase}` : "";
+    },
+    (spawnKey) => {
+      if (!spawnKey || spawnKey === lastCalloutSpawnKey) return;
+      const snap = untrack(() => ({
+        anim: props.animation,
+        side: props.side,
+        pieceDefs: props.pieceDefs,
+        width: vb().width,
+        barrierY: shieldBarrierY(),
+      }));
+      const anim = snap.anim;
+      if (!anim) return;
+      lastCalloutSpawnKey = spawnKey;
+
+      const side = snap.side;
+      const opposingSide = side === "player" ? "enemy" : "player";
+      const phase = anim.phase;
+      const w = snap.width;
+      const clampX = (x: number) => Math.max(30, Math.min(w - 30, x));
+      const batch: Array<Omit<FloatingCallout, "id">> = [];
+
+      if (phase === "flow") {
+        for (const ev of anim.events) {
+          if (ev.type === "skim" && ev.side === side) {
+            const c = cellCenter(ev.x, ev.y);
+            const d = DIR_DELTA[ev.skimDir];
+            batch.push({
+              x: clampX(c.x + d.dx * 24),
+              y: c.y + d.dy * 20 - 14,
+              text: `${ev.skimValue}`,
+              bg: PALETTE.skimmer,
+              border: "#FDE68A",
+              color: "#FEF3C7",
+            });
+          }
+        }
+      } else if (phase === "shields") {
+        for (const ev of anim.events) {
+          if (ev.type === "shield" && ev.side === side) {
+            const c = cellCenter(ev.x, ev.y);
+            batch.push({
+              x: clampX(c.x),
+              y: c.y - 24,
+              text: `+${ev.value}`,
+              bg: PALETTE.shield,
+              border: PALETTE.slab,
+              color: PALETTE.slab,
+            });
+          }
+        }
+      } else if (isOffensePhaseFor(anim, opposingSide)) {
+        const bY = snap.barrierY + (side === "player" ? 12 : -12);
+        const colHits = new Map<number, number>();
+        for (const ev of anim.events) {
+          if (ev.type === "damage" && ev.targetSide === side) {
+            const count = colHits.get(ev.x) ?? 0;
+            colHits.set(ev.x, count + 1);
+            const staggerY = count * (side === "player" ? 22 : -22);
+            const cx = clampX(columnCenterX(ev.x));
+            if (ev.blocked > 0 && ev.hpLoss === 0) {
+              batch.push({
+                x: cx,
+                y: bY + staggerY,
+                text: `⛨−${ev.blocked}`,
+                bg: PALETTE.shield,
+                border: PALETTE.slab,
+                color: PALETTE.slab,
+              });
+            } else if (ev.blocked === 0 && ev.hpLoss > 0) {
+              batch.push({
+                x: cx,
+                y: bY + staggerY,
+                text: `−${ev.hpLoss}`,
+                bg: PALETTE.dmg,
+                border: PALETTE.slab,
+                color: PALETTE.slab,
+              });
+            } else if (ev.blocked > 0 && ev.hpLoss > 0) {
+              batch.push({
+                x: clampX(cx - 26),
+                y: bY + staggerY,
+                text: `⛨−${ev.blocked}`,
+                bg: PALETTE.shield,
+                border: PALETTE.slab,
+                color: PALETTE.slab,
+              });
+              batch.push({
+                x: clampX(cx + 26),
+                y: bY + staggerY,
+                text: `−${ev.hpLoss}`,
+                bg: PALETTE.dmg,
+                border: PALETTE.slab,
+                color: PALETTE.slab,
+              });
+            }
+          } else if (ev.type === "slow_hit" && ev.targetSide === side) {
+            const c = cellCenter(ev.targetX, ev.targetY);
+            batch.push({
+              x: clampX(c.x),
+              y: c.y - 24,
+              text: `❄${ev.duration}`,
+              bg: PALETTE.slow,
+              border: PALETTE.slab,
+              color: PALETTE.slab,
+            });
+          }
+        }
+      }
+
+      if (phase === manaGainPhase(anim)) {
+        for (const ev of anim.events) {
+          if (ev.type === "mana_gain" && ev.side === side) {
+            const c = cellCenter(ev.x, ev.y);
+            batch.push({
+              x: clampX(c.x),
+              y: c.y - 24,
+              text: `+${ev.amount}▮`,
+              bg: PALETTE.mana,
+              border: PALETTE.slab,
+              color: "#FDE68A",
+            });
+          }
+        }
+      }
+
+      if (phase === "machine") {
+        const nextMap = getBoardCellMap(anim.nextState[side].board, snap.pieceDefs);
+        const prevMap = getBoardCellMap(anim.prevState[side].board, snap.pieceDefs);
+        for (const ev of anim.events) {
+          if (ev.type === "transform" && ev.side === side) {
+            const c = cellCenter(ev.x, ev.y);
+            const ref = nextMap.get(cellKey(ev.x, ev.y)) ?? prevMap.get(cellKey(ev.x, ev.y));
+            if (ev.momentumStreak != null) {
+              const s = ev.momentumStreak;
+              batch.push({
+                x: clampX(c.x),
+                y: c.y - 24,
+                text: `+${s}`,
+                bg: s >= 3 ? "#C2410C" : s === 2 ? "#EA580C" : PALETTE.momentum,
+                border: s >= 2 ? "#FDE68A" : PALETTE.slab,
+                color: s >= 3 ? "#FEF3C7" : PALETTE.slab,
+                scale: s >= 3 ? 1.12 : s === 2 ? 1.06 : 1,
+              });
+            } else if (ref?.cellDef.kind === "adder") {
+              batch.push({
+                x: clampX(c.x),
+                y: c.y - 24,
+                text: `+${getAdderConfig(ref.cellDef).delta}`,
+                bg: PALETTE.adder,
+                border: PALETTE.slab,
+                color: PALETTE.slab,
+              });
+            } else {
+              const factor = ref ? getMultiplierConfig(ref.cellDef).factor : 2;
+              batch.push({
+                x: clampX(c.x),
+                y: c.y - 24,
+                text: `×${factor}`,
+                bg: PALETTE.mult,
+                border: PALETTE.slab,
+                color: PALETTE.slab,
+              });
+            }
+          } else if (ev.type === "combine" && ev.side === side) {
+            const c = cellCenter(ev.x, ev.y);
+            batch.push({
+              x: clampX(c.x),
+              y: c.y - 24,
+              text: `+${ev.outputValue}`,
+              bg: PALETTE.combiner,
+              border: PALETTE.slab,
+              color: PALETTE.slab,
+            });
+          } else if (ev.type === "produce" && ev.side === side) {
+            const c = cellCenter(ev.x, ev.y);
+            if (ev.source === "retaliation") {
+              batch.push({
+                x: clampX(c.x),
+                y: c.y - 24,
+                text: `+${ev.value}`,
+                bg: PALETTE.dmg,
+                border: "#FDE68A",
+                color: "#FEF3C7",
+              });
+            } else if (ev.source === "overflow") {
+              batch.push({
+                x: clampX(c.x),
+                y: c.y - 24,
+                text: `+${ev.value}`,
+                bg: PALETTE.shield,
+                border: "#FDE68A",
+                color: "#FEF3C7",
+              });
+            } else if (ev.source === "resonator") {
+              batch.push({
+                x: clampX(c.x),
+                y: c.y - 24,
+                text: `+${ev.value}`,
+                bg: PALETTE.resonator,
+                border: "#FDE68A",
+                color: "#FEF3C7",
+              });
+            }
+          } else if (ev.type === "accumulate_release" && ev.side === side) {
+            const c = cellCenter(ev.x, ev.y);
+            batch.push({
+              x: clampX(c.x),
+              y: c.y - 24,
+              text: `+${ev.value}`,
+              bg: PALETTE.acc,
+              border: "#FDE68A",
+              color: "#FEF3C7",
+            });
+          }
+        }
+      }
+
+      spawnCallouts(batch);
+    },
+  );
 
   const matFill = () => (props.side === "player" ? PALETTE.mat : PALETTE.matRival);
 
@@ -3338,24 +3663,27 @@ export function PcbBoard(props: PcbBoardProps) {
                 energized: boolean;
                 flashing: boolean;
               }> = [];
+              const inMachine = animNow()?.phase === "machine";
               for (const ref of grp().cells) {
                 if (ref.cellDef.kind !== "resonator") continue;
                 const rk = cellKey(ref.x, ref.y);
                 const rc = cellCenter(ref.x, ref.y);
-                const flashing = resonatorFlashKeys().has(rk);
+                const isCoreFlashing = resonatorFlashKeys().has(rk);
                 for (const wi of getResonatorWings(ref.def, ref.cellIndex)) {
                   const wing = grp().cells.find((w) => w.cellIndex === wi);
                   if (!wing) continue;
                   const wc = cellCenter(wing.x, wing.y);
-                  const wingOrb = orbOccupiedCells().has(cellKey(wing.x, wing.y));
+                  const wingOrb = inMachine
+                    ? Boolean(wing.state.orb != null && wing.state.orb.value > 0)
+                    : orbOccupiedCells().has(cellKey(wing.x, wing.y));
                   out.push({
                     key: `rc-${rk}-${wi}`,
                     fromX: wc.x,
                     fromY: wc.y,
                     dist: Math.hypot(rc.x - wc.x, rc.y - wc.y),
                     angleDeg: (Math.atan2(rc.y - wc.y, rc.x - wc.x) * 180) / Math.PI,
-                    energized: wingOrb || flashing,
-                    flashing,
+                    energized: wingOrb,
+                    flashing: isCoreFlashing && wingOrb,
                   });
                 }
               }
@@ -3474,6 +3802,19 @@ export function PcbBoard(props: PcbBoardProps) {
                         return st && st.orb !== null && st.frozenTurns === 0;
                       });
                     };
+                    const isSyncArmed = () => {
+                      if (kind() !== "sync_gate" || !ref().state.orb || frozen()) return false;
+                      if (componentActionAnim().syncReleaseCellKeys.has(k())) return false;
+                      const gates = ref().def.cells.flatMap((cd, i) => (cd.kind === "sync_gate" ? [i] : []));
+                      return gates.every((i) => {
+                        const st = ref().piece.cellStates[i];
+                        return st && st.orb !== null && st.frozenTurns === 0;
+                      });
+                    };
+                    const isSyncReleasing = () =>
+                      kind() === "sync_gate" && componentActionAnim().syncReleaseCellKeys.has(k());
+                    const isSkimSlicing = () => kind() === "skimmer" && activeSkimMap().has(k());
+                    const isMomentumFlash = () => kind() === "momentum" && momentumFlashKeys().has(k());
 
                     const containerFill = () => {
                       const kd = kind();
@@ -3486,7 +3827,13 @@ export function PcbBoard(props: PcbBoardProps) {
                       if (kd === "accumulator") return isAccumCharging() ? "#FDF2D8" : machineTintFill(kd);
                       if (kd === "splitter") return isSplitterFlash() ? "#F6ECFD" : machineTintFill(kd);
                       if (kd === "resonator") return isResFlash() ? "#FEF3C7" : machineTintFill(kd);
-                      if (kd === "sync_gate") return isSyncWaiting() ? "#FEF7E6" : machineTintFill(kd);
+                      if (kd === "sync_gate") {
+                        if (isSyncReleasing()) return "#FEF3C7";
+                        if (isSyncArmed()) return "#E6F5EC";
+                        return isSyncWaiting() ? "#FEF7E6" : machineTintFill(kd);
+                      }
+                      if (kd === "skimmer") return isSkimSlicing() ? "#FEF1DA" : machineTintFill(kd);
+                      if (kd === "momentum") return isMomentumFlash() ? "#FEEBD2" : machineTintFill(kd);
                       if (kd === "reactive_producer") {
                         const isOverflow = getReactiveProducerConfig(ref().cellDef).trigger === "shield_wasted";
                         if (isOverflow) return isStamp() ? "#DBEAFE" : "#E8EFFC";
@@ -3503,7 +3850,11 @@ export function PcbBoard(props: PcbBoardProps) {
                           ? PALETTE.shield
                           : PALETTE.dmg;
                       }
-                      if (kd === "sync_gate" && isSyncWaiting()) return PALETTE.momentum;
+                      if (kd === "sync_gate") {
+                        if (isSyncReleasing()) return "#F59E0B";
+                        if (isSyncArmed()) return PALETTE.mult;
+                        if (isSyncWaiting()) return PALETTE.momentum;
+                      }
                       if (kd === "resonator" && isResFlash()) return "#F59E0B";
                       if (kd === "splitter" && isSplitterFlash()) return PALETTE.slow;
                       if (kd === "accumulator" && isAccumCharging()) return PALETTE.orb;
@@ -3518,7 +3869,11 @@ export function PcbBoard(props: PcbBoardProps) {
                       isAccumCharging() ||
                       isSplitterFlash() ||
                       isRetalCharging() ||
-                      isSyncWaiting();
+                      isSyncWaiting() ||
+                      isSyncArmed() ||
+                      isSyncReleasing() ||
+                      isSkimSlicing() ||
+                      isMomentumFlash();
 
                     const accumFillH = () => {
                       if (kind() !== "accumulator") return 0;
@@ -3541,8 +3896,8 @@ export function PcbBoard(props: PcbBoardProps) {
                           />
                         </Show>
 
-                        {/* Full-bleed 92×92 machine container sitting flush inside ceramic slab border */}
-                        <Show when={isMachineTile(kind())}>
+                        {/* Full-bleed 92×92 tinted ceramic container sitting flush inside ceramic slab border */}
+                        <Show when={hasTintedSurface(kind())}>
                           <rect
                             x={c().x - MACHINE_HALF}
                             y={c().y - MACHINE_HALF}
@@ -3552,7 +3907,7 @@ export function PcbBoard(props: PcbBoardProps) {
                             fill={containerFill()}
                             stroke={containerAccent()}
                             stroke-width={isHot() ? 1.8 : 1.2}
-                            stroke-opacity={isHot() ? 0.92 : 0.42}
+                            stroke-opacity={isHot() ? 0.92 : 0.44}
                           />
                           {/* Accumulator full-bleed rising amber reservoir fill gauge */}
                           <Show when={kind() === "accumulator" && (ref().state.storedValue > 0 || isAccumCharging())}>
@@ -3675,37 +4030,27 @@ export function PcbBoard(props: PcbBoardProps) {
                             const segPowered = () => isSegPowered(seg().lane);
                             const inactive = () => Boolean(seg().inactive);
                             const isSkimSpur = () => Boolean(seg().skimSpur);
-                            const isMomentum = () => kind() === "momentum";
-                            const momFlash = () => isMomentum() && momentumFlashKeys().has(k());
                             const strokeCol = () =>
                               isSkimSpur()
                                 ? segPowered()
                                   ? PALETTE.skimmer
-                                  : "#9A8268"
-                                : isMomentum()
-                                  ? momFlash()
-                                    ? "#F59E0B"
-                                    : segPowered()
-                                      ? "#784C24"
-                                      : "#5C432D"
-                                  : inactive()
-                                    ? PALETTE.ink3
-                                    : segPowered()
-                                      ? PALETTE.ink
-                                      : PALETTE.ink3;
+                                  : "#A6825A"
+                                : inactive()
+                                  ? PALETTE.ink3
+                                  : segPowered()
+                                    ? PALETTE.ink
+                                    : PALETTE.ink3;
                             const strokeW = () =>
                               isSkimSpur()
                                 ? segPowered()
                                   ? 4.4
                                   : 3.4
-                                : isMomentum()
-                                  ? 11
-                                  : inactive()
-                                    ? 4.4
-                                    : segPowered()
-                                      ? 6.5
-                                      : 5;
-                            const segOp = () => (inactive() ? 0.52 : segPowered() || isMomentum() ? 1 : 0.56);
+                                : inactive()
+                                  ? 4.4
+                                  : segPowered()
+                                    ? 6.5
+                                    : 5;
+                            const segOp = () => (inactive() ? 0.52 : segPowered() ? 1 : 0.56);
                             const flowOn = () => segPowered() && !inactive() && !frozen();
                             return (
                               <g>
@@ -3759,18 +4104,6 @@ export function PcbBoard(props: PcbBoardProps) {
                                   </g>
                                 </Show>
 
-                                {/* Momentum Rail: recessed dark-copper electromagnetic accelerator trough */}
-                                <Show when={isMomentum()}>
-                                  <path
-                                    d={seg().d}
-                                    fill="none"
-                                    stroke={momFlash() ? "#4A2D14" : "#34261B"}
-                                    stroke-width={34}
-                                    stroke-linecap="butt"
-                                    stroke-linejoin="round"
-                                  />
-                                </Show>
-
                                 <path
                                   d={seg().d}
                                   fill="none"
@@ -3791,212 +4124,261 @@ export function PcbBoard(props: PcbBoardProps) {
                           }}
                         </For>
 
-                        {/* Momentum Rail: sculpted flanking copper induction busbars + entry/exit fins + 3 sequential accelerator chevrons */}
+                        {/* Momentum Rail: Braun ceramic fine-line copper induction coils, 3 flanking copper chevrons & '+↗' corner crest */}
                         <Show when={momentumMeta()}>
                           {(mm) => {
                             const powered = () => isSegPowered();
-                            const busColor = () =>
+                            const railColor = () =>
                               mm().pulse
-                                ? "#F59E0B"
+                                ? "#EA580C"
                                 : mm().streak > 0
-                                  ? "#F59E0B"
+                                  ? "#EA580C"
                                   : powered()
                                     ? PALETTE.momentum
-                                    : "#9A6E3E";
-                            const finColor = () => (mm().pulse || mm().streak > 0 ? "#FDE68A" : busColor());
+                                    : "#B98A63";
+                            const coilColor = () => (mm().pulse || mm().streak > 0 ? "#F59E0B" : railColor());
                             const chevronState = (idx: number) => {
                               const p = mm().pulse;
                               if (p) {
-                                // Sequential cascade: chevrons 0 → 1 → 2 peak in travel order!
+                                // Sequential cascade: chevrons 0 → 1 → 2 flash crisply in travel order!
                                 const peak = 0.18 + idx * 0.24;
                                 const dist = Math.abs(p.t - peak);
                                 const wave = clamp01(1 - dist / 0.24);
                                 return {
-                                  color: wave > 0.35 ? "#FFFBEB" : "#FDE68A",
-                                  width: lerp(2.4, 4.2, wave),
-                                  opacity: lerp(0.55, 1, wave),
+                                  color: wave > 0.35 ? "#F59E0B" : "#EA580C",
+                                  width: lerp(2.0, 3.2, wave),
+                                  opacity: lerp(0.58, 1, wave),
                                 };
                               }
                               const hot = mm().streak > idx;
                               return {
-                                color: hot ? "#FDE68A" : powered() ? "#F59E0B" : "#C4955E",
-                                width: hot ? 3.2 : 2.5,
-                                opacity: hot ? 1 : powered() ? 0.88 : 0.55,
+                                color: hot ? "#EA580C" : powered() ? PALETTE.momentum : "#C29570",
+                                width: hot ? 2.5 : 1.9,
+                                opacity: hot ? 1 : powered() ? 0.88 : 0.58,
+                              };
+                            };
+                            // Place crisp '+↗' corner crest in a guaranteed open corner (TL for straight; outer bend corner for 90° bend)
+                            const crestPos = () => {
+                              if (mm().straight) {
+                                return { x: c().x - 31.5, y: c().y - 35.5 };
+                              }
+                              const dIn = DIR_DELTA[mm().inDir];
+                              const dOut = DIR_DELTA[mm().outDir];
+                              const ox = -(dIn.dx + dOut.dx);
+                              const oy = -(dIn.dy + dOut.dy);
+                              return {
+                                x: c().x + ox * 31.5,
+                                y: c().y + oy * 35.5,
                               };
                             };
                             return (
-                              <Show
-                                when={mm().straight}
-                                fallback={(() => {
-                                  const geom = () => buildMomentumElbowGeometry(c().x, c().y, mm().inDir, mm().outDir, 1);
-                                  return (
-                                    <g>
-                                      {/* Curved parallel metallic copper induction busbars */}
-                                      <path
-                                        d={geom().outerRail}
-                                        fill="none"
-                                        stroke={busColor()}
-                                        stroke-width={3.2}
-                                        stroke-linecap="round"
-                                        stroke-linejoin="round"
-                                      />
-                                      <path
-                                        d={geom().innerRail}
-                                        fill="none"
-                                        stroke={busColor()}
-                                        stroke-width={3.2}
-                                        stroke-linecap="round"
-                                        stroke-linejoin="round"
-                                      />
-                                      {/* Subtle specular inner highlight along powered copper busbars */}
-                                      <Show when={powered() || mm().pulse}>
-                                        <path d={geom().outerRail} fill="none" stroke="#FDE68A" stroke-width={1} stroke-opacity={0.55} />
-                                        <path d={geom().innerRail} fill="none" stroke="#FDE68A" stroke-width={1} stroke-opacity={0.55} />
-                                      </Show>
-                                      {/* Entry & exit copper induction fins */}
-                                      <g transform={`translate(${geom().inFin.x.toFixed(1)}, ${geom().inFin.y.toFixed(1)}) rotate(${geom().inFin.angle.toFixed(1)})`}>
-                                        <line x1={0} y1={-19} x2={0} y2={-13} stroke={finColor()} stroke-width={2.4} stroke-linecap="round" />
-                                        <line x1={0} y1={13} x2={0} y2={19} stroke={finColor()} stroke-width={2.4} stroke-linecap="round" />
-                                      </g>
-                                      <g transform={`translate(${geom().outFin.x.toFixed(1)}, ${geom().outFin.y.toFixed(1)}) rotate(${geom().outFin.angle.toFixed(1)})`}>
-                                        <line x1={0} y1={-19} x2={0} y2={-13} stroke={finColor()} stroke-width={2.4} stroke-linecap="round" />
-                                        <line x1={0} y1={13} x2={0} y2={19} stroke={finColor()} stroke-width={2.4} stroke-linecap="round" />
-                                      </g>
-                                      {/* 3 nested accelerator chevrons along curved centerline */}
-                                      <For each={geom().chevrons} keyed={(ch) => ch.idx}>
-                                        {(ch) => {
-                                          const st = () => chevronState(ch().idx);
-                                          return (
-                                            <g transform={`translate(${ch().x.toFixed(1)}, ${ch().y.toFixed(1)}) rotate(${ch().angle.toFixed(1)})`}>
-                                              <polyline
-                                                points="-4.8,-9.2 5,0 -4.8,9.2"
-                                                fill="none"
-                                                stroke={st().color}
-                                                stroke-width={st().width}
-                                                stroke-linecap="round"
-                                                stroke-linejoin="round"
-                                                opacity={st().opacity}
-                                              />
-                                            </g>
-                                          );
-                                        }}
-                                      </For>
-                                    </g>
-                                  );
-                                })()}
-                              >
-                                <g transform={`translate(${c().x.toFixed(1)}, ${c().y.toFixed(1)}) rotate(${dirAngleDeg(mm().outDir)})`}>
-                                  {/* Sculpted flanking metallic copper busbars */}
-                                  <line x1={-44} y1={-15} x2={44} y2={-15} stroke={busColor()} stroke-width={3.4} stroke-linecap="round" />
-                                  <line x1={-44} y1={15} x2={44} y2={15} stroke={busColor()} stroke-width={3.4} stroke-linecap="round" />
-                                  <Show when={powered() || mm().pulse}>
-                                    <line x1={-42} y1={-15} x2={42} y2={-15} stroke="#FDE68A" stroke-width={1.1} stroke-opacity={0.55} />
-                                    <line x1={-42} y1={15} x2={42} y2={15} stroke="#FDE68A" stroke-width={1.1} stroke-opacity={0.55} />
-                                  </Show>
-                                  {/* Copper induction collar fins at entry & exit */}
-                                  <line x1={-36} y1={-20} x2={-36} y2={-13} stroke={finColor()} stroke-width={2.6} stroke-linecap="round" />
-                                  <line x1={-36} y1={13} x2={-36} y2={20} stroke={finColor()} stroke-width={2.6} stroke-linecap="round" />
-                                  <line x1={36} y1={-20} x2={36} y2={-13} stroke={finColor()} stroke-width={2.6} stroke-linecap="round" />
-                                  <line x1={36} y1={13} x2={36} y2={20} stroke={finColor()} stroke-width={2.6} stroke-linecap="round" />
-                                  {/* 3 crisp nested accelerator chevrons embedded down centerline */}
-                                  <For each={MOMENTUM_CHEVRON_XS} keyed={false}>
-                                    {(xPos, i) => {
-                                      const st = () => chevronState(i);
-                                      return (
-                                        <polyline
-                                          points={`${xPos() - 5.5},-9.5 ${xPos() + 5},0 ${xPos() - 5.5},9.5`}
+                              <g>
+                                <Show
+                                  when={mm().straight}
+                                  fallback={(() => {
+                                    const geom = () => buildMomentumElbowGeometry(c().x, c().y, mm().inDir, mm().outDir, 1);
+                                    return (
+                                      <g>
+                                        {/* Precision curved fine-line copper induction rails flanking the standard ink track */}
+                                        <path
+                                          d={geom().outerRail}
                                           fill="none"
-                                          stroke={st().color}
-                                          stroke-width={st().width}
+                                          stroke={railColor()}
+                                          stroke-width={mm().pulse ? 2.1 : 1.65}
                                           stroke-linecap="round"
                                           stroke-linejoin="round"
-                                          opacity={st().opacity}
+                                          opacity={powered() || mm().pulse ? 0.92 : 0.65}
                                         />
-                                      );
-                                    }}
-                                  </For>
-                                </g>
-                              </Show>
-                            );
-                          }}
-                        </Show>
+                                        <path
+                                          d={geom().innerRail}
+                                          fill="none"
+                                          stroke={railColor()}
+                                          stroke-width={mm().pulse ? 2.1 : 1.65}
+                                          stroke-linecap="round"
+                                          stroke-linejoin="round"
+                                          opacity={powered() || mm().pulse ? 0.92 : 0.65}
+                                        />
+                                        {/* Entry & exit precision copper coil ribs */}
+                                        <g transform={`translate(${geom().inFin.x.toFixed(1)}, ${geom().inFin.y.toFixed(1)}) rotate(${geom().inFin.angle.toFixed(1)})`}>
+                                          <line x1={0} y1={-19.5} x2={0} y2={-14.5} stroke={coilColor()} stroke-width={1.7} stroke-linecap="round" />
+                                          <line x1={0} y1={14.5} x2={0} y2={19.5} stroke={coilColor()} stroke-width={1.7} stroke-linecap="round" />
+                                        </g>
+                                        <g transform={`translate(${geom().outFin.x.toFixed(1)}, ${geom().outFin.y.toFixed(1)}) rotate(${geom().outFin.angle.toFixed(1)})`}>
+                                          <line x1={0} y1={-19.5} x2={0} y2={-14.5} stroke={coilColor()} stroke-width={1.7} stroke-linecap="round" />
+                                          <line x1={0} y1={14.5} x2={0} y2={19.5} stroke={coilColor()} stroke-width={1.7} stroke-linecap="round" />
+                                        </g>
+                                        {/* 3 sleek paired copper accelerator chevrons flanking the curved ink track */}
+                                        <For each={geom().chevrons} keyed={(ch) => ch.idx}>
+                                          {(ch) => {
+                                            const st = () => chevronState(ch().idx);
+                                            return (
+                                              <g transform={`translate(${ch().x.toFixed(1)}, ${ch().y.toFixed(1)}) rotate(${ch().angle.toFixed(1)})`}>
+                                                <polyline
+                                                  points="-4.2,-12 3.4,-6.8"
+                                                  fill="none"
+                                                  stroke={st().color}
+                                                  stroke-width={st().width}
+                                                  stroke-linecap="round"
+                                                  opacity={st().opacity}
+                                                />
+                                                <polyline
+                                                  points="-4.2,12 3.4,6.8"
+                                                  fill="none"
+                                                  stroke={st().color}
+                                                  stroke-width={st().width}
+                                                  stroke-linecap="round"
+                                                  opacity={st().opacity}
+                                                />
+                                              </g>
+                                            );
+                                          }}
+                                        </For>
+                                      </g>
+                                    );
+                                  })()}
+                                >
+                                  <g transform={`translate(${c().x.toFixed(1)}, ${c().y.toFixed(1)}) rotate(${dirAngleDeg(mm().outDir)})`}>
+                                    {/* Twin fine-line copper induction rails flanking the standard dark-ink track */}
+                                    <line x1={-42} y1={-14} x2={42} y2={-14} stroke={railColor()} stroke-width={mm().pulse ? 2.1 : 1.65} stroke-linecap="round" opacity={powered() || mm().pulse ? 0.92 : 0.65} />
+                                    <line x1={-42} y1={14} x2={42} y2={14} stroke={railColor()} stroke-width={mm().pulse ? 2.1 : 1.65} stroke-linecap="round" opacity={powered() || mm().pulse ? 0.92 : 0.65} />
+                                    {/* Precision copper induction coil ribs along both sides */}
+                                    <line x1={-32} y1={-19.5} x2={-32} y2={-14} stroke={coilColor()} stroke-width={1.65} stroke-linecap="round" opacity={0.8} />
+                                    <line x1={-32} y1={14} x2={-32} y2={19.5} stroke={coilColor()} stroke-width={1.65} stroke-linecap="round" opacity={0.8} />
+                                    <line x1={0} y1={-19.5} x2={0} y2={-14} stroke={coilColor()} stroke-width={1.65} stroke-linecap="round" opacity={0.8} />
+                                    <line x1={0} y1={14} x2={0} y2={19.5} stroke={coilColor()} stroke-width={1.65} stroke-linecap="round" opacity={0.8} />
+                                    <line x1={32} y1={-19.5} x2={32} y2={-14} stroke={coilColor()} stroke-width={1.65} stroke-linecap="round" opacity={0.8} />
+                                    <line x1={32} y1={14} x2={32} y2={19.5} stroke={coilColor()} stroke-width={1.65} stroke-linecap="round" opacity={0.8} />
+                                    {/* 3 sleek paired copper accelerator chevrons flanking the ink track (travel order!) */}
+                                    <For each={MOMENTUM_CHEVRON_XS} keyed={false}>
+                                      {(xPos, i) => {
+                                        const st = () => chevronState(i);
+                                        return (
+                                          <g>
+                                            <polyline
+                                              points={`${xPos() - 4.4},-12 ${xPos() + 3.4},-6.8`}
+                                              fill="none"
+                                              stroke={st().color}
+                                              stroke-width={st().width}
+                                              stroke-linecap="round"
+                                              opacity={st().opacity}
+                                            />
+                                            <polyline
+                                              points={`${xPos() - 4.4},12 ${xPos() + 3.4},6.8`}
+                                              fill="none"
+                                              stroke={st().color}
+                                              stroke-width={st().width}
+                                              stroke-linecap="round"
+                                              opacity={st().opacity}
+                                            />
+                                          </g>
+                                        );
+                                      }}
+                                    </For>
+                                  </g>
+                                </Show>
 
-                        {/* Skimmer: brass rotary slicer collar + actively pivoting mechanical diverter blade + '1' tap badge */}
-                        <Show when={skimmerMeta()}>
-                          {(sm) => {
-                            const dSkim = () => DIR_DELTA[sm().skimDir];
-                            const dMain = () => DIR_DELTA[sm().mainDir];
-                            const tapX = () => c().x + dSkim().dx * 27 - dMain().dx * 17;
-                            const tapY = () => c().y + dSkim().dy * 27 - dMain().dy * 17;
-                            const restBladeAngle = () => dirAngleDeg(sm().skimDir) - 24;
-                            const bladeAngle = () => {
-                              const act = sm().active;
-                              if (!act) return restBladeAngle();
-                              // Pivot brass diverter blade crisply across junction and snap back!
-                              return restBladeAngle() + act.swing * 46;
-                            };
-                            const slicing = () => Boolean(sm().active);
-                            return (
-                              <g>
-                                {/* Recessed brass slicer housing collar */}
-                                <circle
-                                  cx={c().x}
-                                  cy={c().y}
-                                  r={11.5}
-                                  fill={slicing() ? "#FEF3C7" : "#FAF3E4"}
-                                  stroke={slicing() ? "#F59E0B" : PALETTE.skimmer}
-                                  stroke-width={slicing() ? 2.8 : 2.2}
-                                />
-                                {/* Active pivoting brass diverter / slicer vane */}
-                                <g transform={`translate(${c().x.toFixed(1)}, ${c().y.toFixed(1)}) rotate(${bladeAngle().toFixed(1)})`}>
-                                  <polygon
-                                    points="-5,-3.6 15,-2.2 19,0 15,2.2 -5,3.6"
-                                    fill={slicing() ? "#D97706" : PALETTE.skimmer}
-                                    stroke={PALETTE.slab}
-                                    stroke-width={0.9}
-                                    stroke-linejoin="round"
-                                  />
-                                  <line
-                                    x1={-1}
-                                    y1={0}
-                                    x2={14.5}
-                                    y2={0}
-                                    stroke={slicing() ? "#FFFBEB" : "#FDE68A"}
-                                    stroke-width={1.4}
-                                    stroke-linecap="round"
-                                  />
-                                </g>
-                                {/* Center brass pivot pin */}
-                                <circle
-                                  cx={c().x}
-                                  cy={c().y}
-                                  r={4}
-                                  fill={PALETTE.slab}
-                                  stroke={PALETTE.skimmer}
-                                  stroke-width={1.9}
-                                />
-                                {/* Crisp '1' side-tap badge */}
+                                {/* Crisp copper '+↗' corner crest (always readable even beneath a resting orb!) */}
                                 <rect
-                                  x={tapX() - 8.5}
-                                  y={tapY() - 8.5}
-                                  width={17}
-                                  height={17}
+                                  x={crestPos().x - 11.5}
+                                  y={crestPos().y - 7.5}
+                                  width={23}
+                                  height={15}
                                   rx={3.5}
-                                  fill={slicing() ? "#D97706" : PALETTE.skimmer}
-                                  stroke={PALETTE.slab}
-                                  stroke-width={1.1}
+                                  fill={mm().pulse ? "#EA580C" : PALETTE.momentum}
                                 />
                                 <text
-                                  x={tapX()}
-                                  y={tapY() + 0.5}
+                                  x={crestPos().x}
+                                  y={crestPos().y + 0.4}
                                   text-anchor="middle"
                                   dominant-baseline="central"
                                   fill={PALETTE.slab}
                                   font-family="var(--font-mono)"
-                                  font-size="10.5"
+                                  font-size="9.5"
                                   font-weight={800}
                                 >
-                                  {sm().amount}
+                                  +↗
+                                </text>
+                              </g>
+                            );
+                          }}
+                        </Show>
+
+                        {/* Skimmer: external brass peeler chisel & collar ON SIDE SPUR SHOULDER (+22..+38px, NEVER hidden under orb!) + open-corner '−1' badge */}
+                        <Show when={skimmerMeta()}>
+                          {(sm) => {
+                            const dSkim = () => DIR_DELTA[sm().skimDir];
+                            const dMain = () => DIR_DELTA[sm().mainDir];
+                            const badgeX = () => c().x - dSkim().dx * 31.5 + dMain().dx * 31.5;
+                            const badgeY = () => c().y - dSkim().dy * 31.5 + dMain().dy * 31.5;
+                            const slicing = () => Boolean(sm().active);
+                            const chiselSwing = () => (sm().active ? sm().active!.swing * 22 : 0);
+                            return (
+                              <g>
+                                {/* External brass peeler collar & diverter chisel mounted cleanly on side spur shoulder (+22..+38px along skimDir!) */}
+                                <g transform={`translate(${c().x.toFixed(1)}, ${c().y.toFixed(1)}) rotate(${dirAngleDeg(sm().skimDir)})`}>
+                                  {/* Machined brass spur sleeve collar */}
+                                  <rect
+                                    x={23}
+                                    y={-9}
+                                    width={15}
+                                    height={18}
+                                    rx={3}
+                                    fill={slicing() ? "#FEF3C7" : "#FBF1E0"}
+                                    stroke={slicing() ? "#F59E0B" : PALETTE.skimmer}
+                                    stroke-width={slicing() ? 2.2 : 1.7}
+                                  />
+                                  {/* Side-tap extraction chevron inside collar */}
+                                  <polyline
+                                    points="28.5,-4.5 34,0 28.5,4.5"
+                                    fill="none"
+                                    stroke={slicing() ? "#D97706" : PALETTE.skimmer}
+                                    stroke-width={2}
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                  />
+                                  {/* Angled brass peeler chisel jaws mounted on the shoulder (pivots cleanly on skim!) */}
+                                  <g transform={`translate(23, 0) rotate(${(-chiselSwing()).toFixed(1)})`}>
+                                    <polygon
+                                      points="-3,-13.5 5.5,-8.5 5.5,-4 -1.5,-7.5"
+                                      fill={slicing() ? "#F59E0B" : PALETTE.skimmer}
+                                      stroke={PALETTE.slab}
+                                      stroke-width={0.9}
+                                      stroke-linejoin="round"
+                                    />
+                                  </g>
+                                  <g transform={`translate(23, 0) rotate(${chiselSwing().toFixed(1)})`}>
+                                    <polygon
+                                      points="-3,13.5 5.5,8.5 5.5,4 -1.5,7.5"
+                                      fill={slicing() ? "#F59E0B" : PALETTE.skimmer}
+                                      stroke={PALETTE.slab}
+                                      stroke-width={0.9}
+                                      stroke-linejoin="round"
+                                    />
+                                  </g>
+                                  {/* Shoulder pivot rivets */}
+                                  <circle cx={25.5} cy={-6.5} r={1.6} fill={PALETTE.slab} stroke={PALETTE.skimmer} stroke-width={1} />
+                                  <circle cx={25.5} cy={6.5} r={1.6} fill={PALETTE.slab} stroke={PALETTE.skimmer} stroke-width={1} />
+                                </g>
+                                {/* Crisp '−1' brass corner badge in open corner opposite skimDir (always legible even under orb!) */}
+                                <rect
+                                  x={badgeX() - 11.5}
+                                  y={badgeY() - 7.5}
+                                  width={23}
+                                  height={15}
+                                  rx={3.5}
+                                  fill={slicing() ? "#D97706" : PALETTE.skimmer}
+                                />
+                                <text
+                                  x={badgeX()}
+                                  y={badgeY() + 0.4}
+                                  text-anchor="middle"
+                                  dominant-baseline="central"
+                                  fill={PALETTE.slab}
+                                  font-family="var(--font-mono)"
+                                  font-size="9.5"
+                                  font-weight={800}
+                                >
+                                  {`−${sm().amount}`}
                                 </text>
                               </g>
                             );
@@ -4838,7 +5220,7 @@ export function PcbBoard(props: PcbBoardProps) {
                             })()}
                           </Match>
 
-                          {/* SYNC GATE: Full-bleed steel bay + active mechanical clamp jaws (gripping when waiting, snapping WIDE OPEN on release!) */}
+                          {/* SYNC GATE: Full-bleed steel bay + active mechanical clamp jaws (amber waiting, emerald armed, big smooth hydraulic release & re-close!) */}
                           <Match when={kind() === "sync_gate"}>
                             {(() => {
                               const gates = () => ref().def.cells.flatMap((cd, i) => (cd.kind === "sync_gate" ? [i] : []));
@@ -4849,14 +5231,48 @@ export function PcbBoard(props: PcbBoardProps) {
                                   return st && st.orb !== null && st.frozenTurns === 0;
                                 });
                               const waiting = () => loaded() && !partnerReady() && !frozen();
+                              const bothReady = () => loaded() && partnerReady() && !frozen();
                               const releasing = () => componentActionAnim().syncReleaseCellKeys.has(k());
-                              const snapT = () => (releasing() ? easeOutBack(clamp01(componentActionAnim().syncSnapT / 0.55), 1.6) : 0);
+                              const rt = () => (releasing() ? componentActionAnim().syncSnapT : 0);
                               const outDir = () => DIRECTIONS.find((d) => ref().ports[d] === "output") ?? "N";
                               const outAngle = () => dirAngleDeg(outDir()) + 90;
-                              // Clamp jaw spread: clamped tight (±19.5) when waiting, snapped wide open (±31, rotated ±32°) on release!
-                              const jawSpread = () => (releasing() ? lerp(19.5, 31, snapT()) : waiting() ? 19.5 : 25.5);
-                              const jawRot = () => (releasing() ? lerp(0, 32, snapT()) : 0);
-                              const jawColor = () => (releasing() ? "#F59E0B" : waiting() ? PALETTE.momentum : PALETTE.sync);
+                              // 3-stage smooth hydraulic jaw choreography across full flow [0..1]:
+                              // [0..0.30]: slam wide open (±19.5 → ±34, 0° → 38°); [0.30..0.68]: hold wide open; [0.68..1.0]: smooth pneumatic re-close (ZERO jump cut!)
+                              const jawSpread = () => {
+                                if (!releasing()) return 19.5;
+                                const t = rt();
+                                if (t < 0.3) return lerp(19.5, 34, easeOutBack(clamp01(t / 0.3), 1.5));
+                                if (t < 0.68) return 34;
+                                return lerp(34, 24, easeInOutQuad(clamp01((t - 0.68) / 0.32)));
+                              };
+                              const jawRot = () => {
+                                if (!releasing()) return 0;
+                                const t = rt();
+                                if (t < 0.3) return lerp(0, 38, easeOutBack(clamp01(t / 0.3), 1.5));
+                                if (t < 0.68) return 38;
+                                return lerp(38, 0, easeInOutQuad(clamp01((t - 0.68) / 0.32)));
+                              };
+                              const jawOpacity = () => {
+                                if (!releasing()) return 1;
+                                const t = rt();
+                                return t < 0.68 ? 1 : lerp(1, 0, easeInOutQuad(clamp01((t - 0.68) / 0.32)));
+                              };
+                              const jawColor = () =>
+                                releasing()
+                                  ? "#F59E0B"
+                                  : bothReady()
+                                    ? PALETTE.mult
+                                    : waiting()
+                                      ? PALETTE.momentum
+                                      : PALETTE.sync;
+                              const ringColor = () =>
+                                releasing()
+                                  ? "#F59E0B"
+                                  : bothReady()
+                                    ? PALETTE.mult
+                                    : waiting()
+                                      ? PALETTE.momentum
+                                      : PALETTE.sync;
                               return (
                                 <g transform={`translate(${c().x.toFixed(1)}, ${c().y.toFixed(1)})`}>
                                   <For each={CHASSIS_RIVETS} keyed={(rv) => rv.key}>
@@ -4877,9 +5293,9 @@ export function PcbBoard(props: PcbBoardProps) {
                                     cy={0}
                                     r={CHAMBER_R}
                                     fill={PALETTE.slab}
-                                    stroke={releasing() ? "#F59E0B" : waiting() ? PALETTE.momentum : PALETTE.sync}
-                                    stroke-width={waiting() || releasing() ? 2.4 : 1.9}
-                                    stroke-opacity={0.85}
+                                    stroke={ringColor()}
+                                    stroke-width={waiting() || bothReady() || releasing() ? 2.5 : 1.9}
+                                    stroke-opacity={0.88}
                                   />
                                   <Show when={!hasOrbHere()}>
                                     <g opacity={0.72}>
@@ -4888,33 +5304,40 @@ export function PcbBoard(props: PcbBoardProps) {
                                       <line x1={-9} y1={0} x2={9} y2={0} stroke={PALETTE.momentum} stroke-width={2.4} stroke-linecap="round" />
                                     </g>
                                   </Show>
-                                  {/* Twin angled mechanical clamp jaws flanking the orb bay (visibly gripping held orb when waiting, snapping open on release!) */}
-                                  <Show when={waiting() || releasing()}>
-                                    <g transform={`rotate(${outAngle()})`}>
+                                  {/* Twin angled mechanical clamp jaws: amber waiting, emerald armed, big golden hydraulic throw & smooth re-close! */}
+                                  <Show when={waiting() || bothReady() || releasing()}>
+                                    <g transform={`rotate(${outAngle()})`} opacity={jawOpacity()}>
                                       {/* Left clamp jaw */}
                                       <g transform={`translate(${(-jawSpread()).toFixed(1)}, 0) rotate(${(-jawRot()).toFixed(1)})`}>
                                         <path
-                                          d="M -6,-13 L 3,-8 L 3,8 L -6,13 L -9,9 L -2,6 L -2,-6 L -9,-9 Z"
+                                          d="M -6,-13.5 L 3.5,-8.5 L 3.5,8.5 L -6,13.5 L -9.5,9.5 L -2,6.2 L -2,-6.2 L -9.5,-9.5 Z"
                                           fill={jawColor()}
                                           stroke={PALETTE.slab}
-                                          stroke-width={1.1}
+                                          stroke-width={1.15}
                                           stroke-linejoin="round"
                                         />
                                       </g>
                                       {/* Right clamp jaw */}
                                       <g transform={`translate(${jawSpread().toFixed(1)}, 0) rotate(${jawRot().toFixed(1)})`}>
                                         <path
-                                          d="M 6,-13 L -3,-8 L -3,8 L 6,13 L 9,9 L 2,6 L 2,-6 L 9,-9 Z"
+                                          d="M 6,-13.5 L -3.5,-8.5 L -3.5,8.5 L 6,13.5 L 9.5,9.5 L 2,6.2 L 2,-6.2 L 9.5,-9.5 Z"
                                           fill={jawColor()}
                                           stroke={PALETTE.slab}
-                                          stroke-width={1.1}
+                                          stroke-width={1.15}
                                           stroke-linejoin="round"
                                         />
                                       </g>
                                     </g>
                                   </Show>
                                   {/* TL Corner: ⇶ latch crest */}
-                                  <rect x={-43} y={-43} width={20} height={15} rx={3.5} fill={releasing() || waiting() ? PALETTE.momentum : PALETTE.sync} />
+                                  <rect
+                                    x={-43}
+                                    y={-43}
+                                    width={20}
+                                    height={15}
+                                    rx={3.5}
+                                    fill={releasing() ? "#F59E0B" : bothReady() ? PALETTE.mult : waiting() ? PALETTE.momentum : PALETTE.sync}
+                                  />
                                   <text
                                     x={-33}
                                     y={-35.2}
@@ -5342,12 +5765,26 @@ export function PcbBoard(props: PcbBoardProps) {
                       {(sb) => {
                         const halfSpan = () => sb().dist * 0.34;
                         const waitingTension = () => !sb().releasing && sb().loadedA !== sb().loadedB;
-                        const popT = () => clamp01(sb().snapT / 0.35);
-                        const retractT = () => easeOutBack(clamp01(sb().snapT / 0.65), 1.4);
-                        const splitGap = () => (sb().releasing ? lerp(0, 17, retractT()) : 0);
+                        // Full-flow [0.0..1.0] hydraulic release:
+                        // [0..0.30]: slam wide apart (0 → 20px) + readable molten gold surge & lock-pop [0..0.58]
+                        // [0.30..0.68]: hold wide open (20px)
+                        // [0.68..1.0]: smooth pneumatic re-close (20 → 0px) — ZERO jump cut!
+                        const rt = () => sb().snapT;
+                        const popT = () => clamp01(rt() / 0.58);
+                        const splitGap = () => {
+                          if (!sb().releasing) return 0;
+                          const t = rt();
+                          if (t < 0.3) return lerp(0, 20, easeOutBack(clamp01(t / 0.3), 1.45));
+                          if (t < 0.68) return 20;
+                          return lerp(20, 0, easeInOutQuad(clamp01((t - 0.68) / 0.32)));
+                        };
+                        const recloseClaspOp = () =>
+                          sb().releasing ? easeInOutQuad(clamp01((rt() - 0.78) / 0.22)) : 0;
                         const pinColorA = () =>
                           sb().releasing
-                            ? "#F59E0B"
+                            ? rt() < 0.72
+                              ? "#F59E0B"
+                              : PALETTE.slab
                             : sb().bothReady
                               ? PALETTE.mult
                               : sb().loadedA
@@ -5355,13 +5792,16 @@ export function PcbBoard(props: PcbBoardProps) {
                                 : PALETTE.slab;
                         const pinColorB = () =>
                           sb().releasing
-                            ? "#F59E0B"
+                            ? rt() < 0.72
+                              ? "#F59E0B"
+                              : PALETTE.slab
                             : sb().bothReady
                               ? PALETTE.mult
                               : sb().loadedB
                                 ? "#F59E0B"
                                 : PALETTE.slab;
-                        const lockDia = () => lerp(6, 20, easeOutCubic(popT()));
+                        const lockDia = () => lerp(7, 28, easeOutCubic(popT()));
+                        const shockRingR = () => lerp(8, 34, easeOutCubic(popT()));
                         return (
                           <g transform={`translate(${sb().midX.toFixed(1)}, ${sb().midY.toFixed(1)}) rotate(${sb().angleDeg.toFixed(1)})`}>
                             <Show
@@ -5376,8 +5816,8 @@ export function PcbBoard(props: PcbBoardProps) {
                                     height={11.6}
                                     rx={3.2}
                                     fill={waitingTension() ? "#334155" : PALETTE.sync}
-                                    stroke={waitingTension() ? "#F59E0B" : PALETTE.slab}
-                                    stroke-width={waitingTension() ? 1.8 : 1.4}
+                                    stroke={waitingTension() ? "#F59E0B" : sb().bothReady ? PALETTE.mult : PALETTE.slab}
+                                    stroke-width={waitingTension() || sb().bothReady ? 1.8 : 1.4}
                                   />
                                   {/* Taut pulsing amber tension wire stretching across the bridge toward waiting twin */}
                                   <Show
@@ -5389,9 +5829,9 @@ export function PcbBoard(props: PcbBoardProps) {
                                         x2={halfSpan() - 7}
                                         y2={0}
                                         stroke={sb().bothReady ? "#6EE7B7" : PALETTE.slab}
-                                        stroke-width={1.9}
+                                        stroke-width={sb().bothReady ? 2.4 : 1.9}
                                         stroke-linecap="round"
-                                        opacity={0.82}
+                                        opacity={sb().bothReady ? 0.95 : 0.82}
                                       />
                                     }
                                   >
@@ -5428,73 +5868,93 @@ export function PcbBoard(props: PcbBoardProps) {
                                     stroke={PALETTE.slab}
                                     stroke-width={1.2}
                                   />
-                                  <Show when={waitingTension()}>
-                                    <circle cx={0} cy={0} r={2.4} fill="#FEF3C7" />
+                                  <Show when={waitingTension() || sb().bothReady}>
+                                    <circle cx={0} cy={0} r={2.4} fill={sb().bothReady ? "#D1FAE5" : "#FEF3C7"} />
                                   </Show>
                                 </g>
                               }
                             >
-                              {/* Molten gold hydraulic release + retracting steel latch halves + crisp central lock-pop diamond! */}
+                              {/* Big hydraulic unclamp [0..0.30] → hold wide open [0.30..0.68] → smooth pneumatic re-close [0.68..1.0]! */}
                               <g>
-                                {/* Molten gold flash bar fading rapidly during [0..0.35] */}
+                                {/* Molten gold bridge surge + expanding central lock-pop diamond & shock ring [0..0.58] (~200ms readable!) */}
                                 <Show when={popT() < 1}>
                                   <line
-                                    x1={-halfSpan() - 4}
+                                    x1={-halfSpan() - 8}
                                     y1={0}
-                                    x2={halfSpan() + 4}
+                                    x2={halfSpan() + 8}
                                     y2={0}
                                     stroke="#F59E0B"
-                                    stroke-width={lerp(14, 4, popT())}
-                                    stroke-opacity={(1 - popT()) * 0.55}
+                                    stroke-width={lerp(18, 4, easeOutCubic(popT()))}
+                                    stroke-opacity={(1 - popT()) * 0.62}
                                     stroke-linecap="round"
                                   />
                                   <line
-                                    x1={-halfSpan()}
+                                    x1={-halfSpan() - 2}
                                     y1={0}
-                                    x2={halfSpan()}
+                                    x2={halfSpan() + 2}
                                     y2={0}
                                     stroke="#FEF3C7"
-                                    stroke-width={lerp(5, 1.5, popT())}
+                                    stroke-width={lerp(7, 1.5, easeOutCubic(popT()))}
                                     stroke-opacity={1 - popT()}
                                     stroke-linecap="round"
                                   />
-                                </Show>
-                                {/* Retracting twin latch halves */}
-                                <rect
-                                  x={-halfSpan() - splitGap() * 0.45}
-                                  y={-5.8}
-                                  width={Math.max(10, halfSpan() - splitGap() * 0.52)}
-                                  height={11.6}
-                                  rx={3}
-                                  fill={popT() < 0.65 ? "#D97706" : PALETTE.sync}
-                                  stroke={PALETTE.slab}
-                                  stroke-width={1.3}
-                                />
-                                <rect
-                                  x={splitGap() * 0.92}
-                                  y={-5.8}
-                                  width={Math.max(10, halfSpan() - splitGap() * 0.52)}
-                                  height={11.6}
-                                  rx={3}
-                                  fill={popT() < 0.65 ? "#D97706" : PALETTE.sync}
-                                  stroke={PALETTE.slab}
-                                  stroke-width={1.3}
-                                />
-                                {/* Crisp central lock-pop diamond [0..0.35] */}
-                                <Show when={popT() < 1}>
+                                  <circle
+                                    cx={0}
+                                    cy={0}
+                                    r={shockRingR()}
+                                    fill="none"
+                                    stroke="#F59E0B"
+                                    stroke-width={lerp(3.2, 1, popT())}
+                                    stroke-opacity={(1 - popT()) * 0.85}
+                                  />
                                   <polygon
                                     points={`0,${-lockDia()} ${lockDia() * 0.92},0 0,${lockDia()} ${-lockDia() * 0.92},0`}
                                     fill="#FEF3C7"
-                                    fill-opacity={(1 - popT()) * 0.72}
+                                    fill-opacity={(1 - popT()) * 0.78}
                                     stroke="#F59E0B"
-                                    stroke-width={lerp(3, 1.2, popT())}
+                                    stroke-width={lerp(3.4, 1.2, popT())}
                                     stroke-linejoin="round"
                                     opacity={1 - popT()}
                                   />
                                 </Show>
+                                {/* Retracting & smoothly re-closing twin steel latch halves (symmetric around center!) */}
+                                <rect
+                                  x={-halfSpan() - splitGap() * 0.35}
+                                  y={-5.8}
+                                  width={Math.max(11, halfSpan() - splitGap() * 0.65)}
+                                  height={11.6}
+                                  rx={3}
+                                  fill={popT() < 0.72 ? "#D97706" : PALETTE.sync}
+                                  stroke={PALETTE.slab}
+                                  stroke-width={1.3}
+                                />
+                                <rect
+                                  x={splitGap()}
+                                  y={-5.8}
+                                  width={Math.max(11, halfSpan() - splitGap() * 0.65)}
+                                  height={11.6}
+                                  rx={3}
+                                  fill={popT() < 0.72 ? "#D97706" : PALETTE.sync}
+                                  stroke={PALETTE.slab}
+                                  stroke-width={1.3}
+                                />
+                                {/* Center lock clasp smoothly fades back in as the halves re-seat [0.78..1.0] */}
+                                <Show when={recloseClaspOp() > 0.01}>
+                                  <rect
+                                    x={-6}
+                                    y={-7.5}
+                                    width={12}
+                                    height={15}
+                                    rx={2.5}
+                                    fill="#334155"
+                                    stroke={PALETTE.slab}
+                                    stroke-width={1.2}
+                                    opacity={recloseClaspOp()}
+                                  />
+                                </Show>
                               </g>
                             </Show>
-                            {/* Left & Right Chamber Lock Pins (light up bright amber when waiting, molten gold on release!) */}
+                            {/* Left & Right Chamber Lock Pins */}
                             <circle
                               cx={-halfSpan() + 5}
                               cy={0}
@@ -6288,13 +6748,12 @@ export function PcbBoard(props: PcbBoardProps) {
                     })()}
                   </Show>
 
-                  {/* Multiplier (2×): bold emerald expanding diamond + twin-prism flash + crisp ×2 pop */}
+                  {/* Multiplier (2×): bold emerald expanding diamond + twin-prism flash */}
                   <Show when={fx().kind === "multiplier_flash"}>
                     {(() => {
                       const e = () => easeOutCubic(t());
                       const dia = () => lerp(20, 44, e());
                       const inner = () => lerp(14, 30, e());
-                      const floatY = () => fx().y - 18 - e() * 22;
                       return (
                         <g>
                           {/* Outer emerald prism diamond */}
@@ -6318,93 +6777,39 @@ export function PcbBoard(props: PcbBoardProps) {
                             stroke-width={2.2}
                             opacity={(1 - e()) * 0.9}
                           />
-                          {/* Floating ×2 emerald pill */}
-                          <Show when={fx().label}>
-                            <rect
-                              x={fx().x - 16}
-                              y={floatY() - 9.5}
-                              width={32}
-                              height={19}
-                              rx={4}
-                              fill={PALETTE.mult}
-                              stroke={PALETTE.slab}
-                              stroke-width={1.3}
-                            />
-                            <text
-                              x={fx().x}
-                              y={floatY() + 0.6}
-                              text-anchor="middle"
-                              dominant-baseline="central"
-                              fill={PALETTE.slab}
-                              font-family="var(--font-sans)"
-                              font-size="11.5"
-                              font-weight={800}
-                            >
-                              {fx().label}
-                            </text>
-                          </Show>
                         </g>
                       );
                     })()}
                   </Show>
 
-                  {/* Adder (+2): teal coil-arc side surge waves + crisp +2 pop */}
+                  {/* Adder (+2): teal coil-arc side surge waves */}
                   <Show when={fx().kind === "adder_surge"}>
                     {(() => {
                       const e = () => easeOutCubic(t());
                       const spread = () => lerp(16, 40, e());
                       const arcH = () => lerp(14, 24, e());
-                      const floatY = () => fx().y - 18 - e() * 22;
                       return (
-                        <g>
-                          {/* Left & Right teal curved induction coil surge arcs */}
-                          <g fill="none" stroke-linecap="round" opacity={1 - e()}>
-                            <path
-                              d={`M ${(fx().x - spread() * 0.7).toFixed(1)},${(fx().y - arcH()).toFixed(1)} Q ${(fx().x - spread() * 1.15).toFixed(1)},${fx().y.toFixed(1)} ${(fx().x - spread() * 0.7).toFixed(1)},${(fx().y + arcH()).toFixed(1)}`}
-                              stroke={PALETTE.adder}
-                              stroke-width={lerp(3.6, 1.3, e())}
-                            />
-                            <path
-                              d={`M ${(fx().x + spread() * 0.7).toFixed(1)},${(fx().y - arcH()).toFixed(1)} Q ${(fx().x + spread() * 1.15).toFixed(1)},${fx().y.toFixed(1)} ${(fx().x + spread() * 0.7).toFixed(1)},${(fx().y + arcH()).toFixed(1)}`}
-                              stroke={PALETTE.adder}
-                              stroke-width={lerp(3.6, 1.3, e())}
-                            />
-                            <path
-                              d={`M ${(fx().x - spread() * 0.48).toFixed(1)},${(fx().y - arcH() * 0.72).toFixed(1)} Q ${(fx().x - spread() * 0.85).toFixed(1)},${fx().y.toFixed(1)} ${(fx().x - spread() * 0.48).toFixed(1)},${(fx().y + arcH() * 0.72).toFixed(1)}`}
-                              stroke="#5EEAD4"
-                              stroke-width={2}
-                            />
-                            <path
-                              d={`M ${(fx().x + spread() * 0.48).toFixed(1)},${(fx().y - arcH() * 0.72).toFixed(1)} Q ${(fx().x + spread() * 0.85).toFixed(1)},${fx().y.toFixed(1)} ${(fx().x + spread() * 0.48).toFixed(1)},${(fx().y + arcH() * 0.72).toFixed(1)}`}
-                              stroke="#5EEAD4"
-                              stroke-width={2}
-                            />
-                          </g>
-                          {/* Floating +2 teal pill */}
-                          <Show when={fx().label}>
-                            <rect
-                              x={fx().x - 16}
-                              y={floatY() - 9.5}
-                              width={32}
-                              height={19}
-                              rx={4}
-                              fill={PALETTE.adder}
-                              stroke={PALETTE.slab}
-                              stroke-width={1.3}
-                            />
-                            <text
-                              x={fx().x}
-                              y={floatY() + 0.6}
-                              text-anchor="middle"
-                              dominant-baseline="central"
-                              fill={PALETTE.slab}
-                              font-family="var(--font-sans)"
-                              font-size="11.5"
-                              font-weight={800}
-                            >
-                              {fx().label}
-                            </text>
-                          </Show>
+                        <g fill="none" stroke-linecap="round" opacity={1 - e()}>
+                          <path
+                            d={`M ${(fx().x - spread() * 0.7).toFixed(1)},${(fx().y - arcH()).toFixed(1)} Q ${(fx().x - spread() * 1.15).toFixed(1)},${fx().y.toFixed(1)} ${(fx().x - spread() * 0.7).toFixed(1)},${(fx().y + arcH()).toFixed(1)}`}
+                            stroke={PALETTE.adder}
+                            stroke-width={lerp(3.6, 1.3, e())}
+                          />
+                          <path
+                            d={`M ${(fx().x + spread() * 0.7).toFixed(1)},${(fx().y - arcH()).toFixed(1)} Q ${(fx().x + spread() * 1.15).toFixed(1)},${fx().y.toFixed(1)} ${(fx().x + spread() * 0.7).toFixed(1)},${(fx().y + arcH()).toFixed(1)}`}
+                            stroke={PALETTE.adder}
+                            stroke-width={lerp(3.6, 1.3, e())}
+                          />
+                          <path
+                            d={`M ${(fx().x - spread() * 0.48).toFixed(1)},${(fx().y - arcH() * 0.72).toFixed(1)} Q ${(fx().x - spread() * 0.85).toFixed(1)},${fx().y.toFixed(1)} ${(fx().x - spread() * 0.48).toFixed(1)},${(fx().y + arcH() * 0.72).toFixed(1)}`}
+                            stroke="#5EEAD4"
+                            stroke-width={2}
+                          />
+                          <path
+                            d={`M ${(fx().x + spread() * 0.48).toFixed(1)},${(fx().y - arcH() * 0.72).toFixed(1)} Q ${(fx().x + spread() * 0.85).toFixed(1)},${fx().y.toFixed(1)} ${(fx().x + spread() * 0.48).toFixed(1)},${(fx().y + arcH() * 0.72).toFixed(1)}`}
+                            stroke="#5EEAD4"
+                            stroke-width={2}
+                          />
                         </g>
                       );
                     })()}
@@ -6511,11 +6916,10 @@ export function PcbBoard(props: PcbBoardProps) {
                     })()}
                   </Show>
 
-                  {/* Dynamo (mana_sink): upward teal-gold energy spark burst + floating +1▮ badge */}
+                  {/* Dynamo (mana_sink): upward teal-gold energy spark burst */}
                   <Show when={fx().kind === "mana_spark"}>
                     {(() => {
                       const rise = () => easeOutCubic(t());
-                      const floatY = () => fx().y - 18 - rise() * 22;
                       return (
                         <g>
                           <circle
@@ -6530,149 +6934,131 @@ export function PcbBoard(props: PcbBoardProps) {
                           <line x1={fx().x} y1={fx().y - 12} x2={fx().x} y2={fx().y - 26 - rise() * 18} stroke="#F59E0B" stroke-width={3} stroke-linecap="round" />
                           <line x1={fx().x - 10} y1={fx().y - 10} x2={fx().x - 16 - rise() * 8} y2={fx().y - 22 - rise() * 14} stroke={PALETTE.mana} stroke-width={2.4} stroke-linecap="round" />
                           <line x1={fx().x + 10} y1={fx().y - 10} x2={fx().x + 16 + rise() * 8} y2={fx().y - 22 - rise() * 14} stroke={PALETTE.mana} stroke-width={2.4} stroke-linecap="round" />
-                          <Show when={fx().label}>
-                            <rect x={fx().x - 21} y={floatY() - 10} width={42} height={20} rx={4} fill={PALETTE.mana} stroke={PALETTE.slab} stroke-width={1.4} />
-                            <text x={fx().x} y={floatY() + 0.6} text-anchor="middle" dominant-baseline="central" fill="#FDE68A" font-family="var(--font-mono)" font-size="11.5" font-weight={800}>
-                              {fx().label}
-                            </text>
-                          </Show>
                         </g>
                       );
                     })()}
                   </Show>
 
-                  {/* Momentum Rail: sleek directional copper speed-streaks + escalating +N pill! */}
+                  {/* Momentum Rail: sleek copper speed-ticks racing along the track */}
                   <Show when={fx().kind === "momentum_boost"}>
                     {(() => {
                       const rise = () => easeOutCubic(t());
-                      const streak = () => fx().streak ?? 1;
-                      const pillScale = () => (streak() >= 3 ? 1.14 : streak() === 2 ? 1.07 : 1);
-                      const pillBg = () => (streak() >= 3 ? "#C2410C" : streak() === 2 ? "#EA580C" : PALETTE.momentum);
-                      const pillBorder = () => (streak() >= 2 ? "#FDE68A" : PALETTE.slab);
-                      const floatY = () => fx().y - 18 - rise() * 22;
                       const angle = () => dirAngleDeg(fx().outDir ?? "N");
-                      const streakHead = () => lerp(-18, 42, rise());
-                      const streakTail = () => lerp(-36, 12, rise());
+                      const streakHead = () => lerp(-18, 44, rise());
+                      const streakTail = () => lerp(-38, 12, rise());
                       return (
-                        <g>
-                          {/* Directional copper speed-streaks racing down the rail */}
-                          <g transform={`translate(${fx().x.toFixed(1)}, ${fx().y.toFixed(1)}) rotate(${angle()})`} opacity={1 - rise() * 0.85}>
-                            <line x1={streakTail()} y1={-11} x2={streakHead()} y2={-11} stroke="#F59E0B" stroke-width={2.8} stroke-linecap="round" />
-                            <line x1={streakTail() + 6} y1={0} x2={streakHead() + 6} y2={0} stroke="#FEF3C7" stroke-width={3.2} stroke-linecap="round" />
-                            <line x1={streakTail()} y1={11} x2={streakHead()} y2={11} stroke="#F59E0B" stroke-width={2.8} stroke-linecap="round" />
-                          </g>
-                          <Show when={fx().label}>
-                            <g transform={`translate(${fx().x.toFixed(1)}, ${floatY().toFixed(1)}) scale(${pillScale().toFixed(2)})`}>
-                              <rect x={-17} y={-10} width={34} height={20} rx={4} fill={pillBg()} stroke={pillBorder()} stroke-width={1.5} />
-                              <text x={0} y={0.6} text-anchor="middle" dominant-baseline="central" fill={streak() >= 3 ? "#FEF3C7" : PALETTE.slab} font-family="var(--font-mono)" font-size="11.5" font-weight={800}>
-                                {fx().label}
-                              </text>
-                            </g>
-                          </Show>
+                        <g transform={`translate(${fx().x.toFixed(1)}, ${fx().y.toFixed(1)}) rotate(${angle()})`} opacity={1 - rise() * 0.88}>
+                          <line x1={streakTail()} y1={-12} x2={streakHead()} y2={-12} stroke="#EA580C" stroke-width={2.4} stroke-linecap="round" />
+                          <line x1={streakTail() + 6} y1={0} x2={streakHead() + 6} y2={0} stroke="#F59E0B" stroke-width={2.8} stroke-linecap="round" />
+                          <line x1={streakTail()} y1={12} x2={streakHead()} y2={12} stroke="#EA580C" stroke-width={2.4} stroke-linecap="round" />
                         </g>
                       );
                     })()}
                   </Show>
 
-                  {/* Sync Gate: bilateral golden bracket flashes + twin forward launch speed-lines in lockstep! */}
+                  {/* Sync Gate: BIG bilateral golden launch brackets + triple forward hydraulic speed-streaks propelling both orbs out in lockstep! */}
                   <Show when={fx().kind === "sync_snap"}>
                     {(() => {
                       const e = () => easeOutCubic(t());
                       const outAng = () => dirAngleDeg(fx().outDir ?? "N");
-                      const bSpread = () => lerp(22, 39, e());
-                      const launchHead = () => lerp(14, 48, e());
-                      const launchTail = () => lerp(6, 28, e());
+                      const bSpread = () => lerp(22, 43, e());
+                      const launchHead = () => lerp(14, 54, e());
+                      const launchTail = () => lerp(4, 30, e());
                       return (
                         <g transform={`translate(${fx().x.toFixed(1)}, ${fx().y.toFixed(1)}) rotate(${outAng()})`} opacity={1 - e()}>
-                          {/* Bilateral bracket flashes snapping outward on left & right of bay */}
+                          {/* Bold bilateral golden launch brackets snapping outward */}
                           <polyline
-                            points={`-12,${(-bSpread() + 4).toFixed(1)} 0,${(-bSpread()).toFixed(1)} 12,${(-bSpread() + 4).toFixed(1)}`}
+                            points={`-15,${(-bSpread() + 5).toFixed(1)} 0,${(-bSpread()).toFixed(1)} 15,${(-bSpread() + 5).toFixed(1)}`}
                             fill="none"
                             stroke="#F59E0B"
-                            stroke-width={3.2}
+                            stroke-width={3.8}
                             stroke-linecap="round"
                             stroke-linejoin="round"
                           />
                           <polyline
-                            points={`-12,${(bSpread() - 4).toFixed(1)} 0,${bSpread().toFixed(1)} 12,${(bSpread() - 4).toFixed(1)}`}
+                            points={`-15,${(bSpread() - 5).toFixed(1)} 0,${bSpread().toFixed(1)} 15,${(bSpread() - 5).toFixed(1)}`}
                             fill="none"
                             stroke="#F59E0B"
-                            stroke-width={3.2}
+                            stroke-width={3.8}
                             stroke-linecap="round"
                             stroke-linejoin="round"
                           />
-                          {/* Twin forward hydraulic launch speed-lines shooting out the output! */}
-                          <line x1={launchTail()} y1={-8} x2={launchHead()} y2={-8} stroke="#F59E0B" stroke-width={3} stroke-linecap="round" />
-                          <line x1={launchTail()} y1={8} x2={launchHead()} y2={8} stroke="#F59E0B" stroke-width={3} stroke-linecap="round" />
-                          <line x1={launchTail() + 4} y1={0} x2={launchHead() + 5} y2={0} stroke="#FEF3C7" stroke-width={2.4} stroke-linecap="round" />
+                          {/* Triple forward hydraulic launch speed-streaks shooting out the output! */}
+                          <line x1={launchTail()} y1={-10} x2={launchHead()} y2={-10} stroke="#F59E0B" stroke-width={3.4} stroke-linecap="round" />
+                          <line x1={launchTail()} y1={10} x2={launchHead()} y2={10} stroke="#F59E0B" stroke-width={3.4} stroke-linecap="round" />
+                          <line x1={launchTail() + 5} y1={0} x2={launchHead() + 6} y2={0} stroke="#FEF3C7" stroke-width={3} stroke-linecap="round" />
                         </g>
                       );
                     })()}
                   </Show>
 
-                  {/* Skimmer: directional brass shear cleave flash + twin angled spark chevrons + floating '1' glint */}
+                  {/* Skimmer (LAYER 6 — ABOVE ALL ORBS!): bright angled brass shear blade sweeping cleanly across the seam between main orb & peeling '1'-orb + golden spur sparks! */}
                   <Show when={fx().kind === "skim_tap"}>
                     {(() => {
                       const e = () => easeOutCubic(t());
                       const skimAng = () => dirAngleDeg(fx().dir ?? "E");
-                      const d = () => DIR_DELTA[fx().dir ?? "E"];
-                      const chev1 = () => lerp(12, 30, e());
-                      const chev2 = () => lerp(20, 42, e());
-                      const glintX = () => fx().x + d().dx * lerp(14, 34, e());
-                      const glintY = () => fx().y + d().dy * lerp(14, 34, e()) - 12 * e();
+                      const dSkim = () => DIR_DELTA[fx().dir ?? "E"];
+                      const dMain = () => DIR_DELTA[fx().outDir ?? "N"];
+                      // Seam between departing main orb and peeling '1'-orb along skimDir
+                      const seamX = () => fx().x + dSkim().dx * lerp(14, 24, e()) + dMain().dx * lerp(2, 12, e());
+                      const seamY = () => fx().y + dSkim().dy * lerp(14, 24, e()) + dMain().dy * lerp(2, 12, e());
+                      const sliceSweep = () => easeInOutQuad(clamp01(t() / 0.65));
+                      const bladeRot = () => lerp(-36, 36, sliceSweep());
+                      const bladeFade = () => 1 - clamp01((t() - 0.55) / 0.45);
+                      const sp1 = () => lerp(16, 40, e());
+                      const sp2 = () => lerp(22, 48, e());
                       return (
                         <g>
-                          {/* Directional brass shear cleave slash across junction */}
-                          <g transform={`translate(${fx().x.toFixed(1)}, ${fx().y.toFixed(1)}) rotate(${skimAng()})`}>
-                            <line
-                              x1={-12}
-                              y1={-15}
-                              x2={14}
-                              y2={15}
+                          {/* Bright angled brass shear blade sweeping cleanly across the gap/seam (painted ABOVE orbs!) */}
+                          <g
+                            transform={`translate(${seamX().toFixed(1)}, ${seamY().toFixed(1)}) rotate(${skimAng()})`}
+                            opacity={bladeFade()}
+                          >
+                            {/* Luminous golden cleave arc */}
+                            <path
+                              d={`M -4,-22 Q 11,0 -4,22`}
+                              fill="none"
                               stroke="#FEF3C7"
                               stroke-width={lerp(5.5, 1.5, e())}
                               stroke-linecap="round"
-                              opacity={1 - e()}
+                              opacity={1 - e() * 0.85}
                             />
-                            <line
-                              x1={-12}
-                              y1={-15}
-                              x2={14}
-                              y2={15}
-                              stroke="#D97706"
-                              stroke-width={lerp(3.2, 1, e())}
-                              stroke-linecap="round"
-                              opacity={1 - e()}
-                            />
-                            {/* Twin angled brass spark chevrons firing cleanly toward skimDir */}
-                            <polyline
-                              points={`${(chev1() - 6).toFixed(1)},-9 ${chev1().toFixed(1)},0 ${(chev1() - 6).toFixed(1)},9`}
+                            <path
+                              d={`M -4,-22 Q 11,0 -4,22`}
                               fill="none"
                               stroke="#F59E0B"
-                              stroke-width={2.8}
+                              stroke-width={lerp(3.2, 1, e())}
+                              stroke-linecap="round"
+                              opacity={1 - e() * 0.85}
+                            />
+                            {/* Sweeping metallic brass shear chisel blade */}
+                            <g transform={`rotate(${bladeRot().toFixed(1)})`}>
+                              <polygon
+                                points="-6,-18 4,-12 7,0 4,12 -6,18 -2,0"
+                                fill="#F59E0B"
+                                stroke="#FEF3C7"
+                                stroke-width={1.4}
+                                stroke-linejoin="round"
+                              />
+                              <line x1={-1} y1={-13} x2={3.5} y2={0} stroke="#FFFBEB" stroke-width={1.6} stroke-linecap="round" />
+                              <line x1={-1} y1={13} x2={3.5} y2={0} stroke="#FFFBEB" stroke-width={1.6} stroke-linecap="round" />
+                            </g>
+                          </g>
+                          {/* Crisp golden sparks & twin chevrons shooting cleanly down the side spur! */}
+                          <g transform={`translate(${fx().x.toFixed(1)}, ${fx().y.toFixed(1)}) rotate(${skimAng()})`}>
+                            <line x1={sp1() - 6} y1={-5} x2={sp1() + 6} y2={-9} stroke="#F59E0B" stroke-width={2.6} stroke-linecap="round" opacity={1 - e()} />
+                            <line x1={sp1() - 6} y1={5} x2={sp1() + 6} y2={9} stroke="#F59E0B" stroke-width={2.6} stroke-linecap="round" opacity={1 - e()} />
+                            <line x1={sp1() - 4} y1={0} x2={sp2()} y2={0} stroke="#FEF3C7" stroke-width={2.8} stroke-linecap="round" opacity={1 - e()} />
+                            <polyline
+                              points={`${(sp2() - 6).toFixed(1)},-7.5 ${sp2().toFixed(1)},0 ${(sp2() - 6).toFixed(1)},7.5`}
+                              fill="none"
+                              stroke="#F59E0B"
+                              stroke-width={2.6}
                               stroke-linecap="round"
                               stroke-linejoin="round"
                               opacity={1 - e() * 0.85}
                             />
-                            <polyline
-                              points={`${(chev2() - 5).toFixed(1)},-7 ${chev2().toFixed(1)},0 ${(chev2() - 5).toFixed(1)},7`}
-                              fill="none"
-                              stroke={PALETTE.skimmer}
-                              stroke-width={2.2}
-                              stroke-linecap="round"
-                              stroke-linejoin="round"
-                              opacity={1 - e()}
-                            />
                           </g>
-                          {/* Crisp tiny floating '1' brass shear glint */}
-                          <Show when={fx().label}>
-                            <g transform={`translate(${glintX().toFixed(1)}, ${glintY().toFixed(1)})`} opacity={1 - e() * 0.7}>
-                              <rect x={-9} y={-9} width={18} height={18} rx={4} fill={PALETTE.skimmer} stroke="#FDE68A" stroke-width={1.4} />
-                              <text x={0} y={0.5} text-anchor="middle" dominant-baseline="central" fill="#FEF3C7" font-family="var(--font-mono)" font-size="10.5" font-weight={800}>
-                                {fx().label}
-                              </text>
-                            </g>
-                          </Show>
                         </g>
                       );
                     })()}
@@ -6819,8 +7205,6 @@ export function PcbBoard(props: PcbBoardProps) {
                       const headPt = () => quadBezierPoint(fx().from, fx().ctrl, fx().to, arcSweep());
                       const impactFade = () => 1 - clamp01((t() - 0.34) / 0.24);
                       const chevReach = () => lerp(22, 43, eIg());
-                      const floatY = () => fx().to.y - 22 - eIg() * 20;
-                      const impactTagY = () => (props.side === "player" ? fx().from.y + 15 : fx().from.y - 15);
                       return (
                         <g>
                           {/* Subtle curved vermilion trajectory guide */}
@@ -6895,7 +7279,7 @@ export function PcbBoard(props: PcbBoardProps) {
                             </Show>
                           </Show>
 
-                          {/* Front-edge −N impact flare at struck column */}
+                          {/* Front-edge impact flare at struck column */}
                           <Show when={impactFade() > 0.02}>
                             <g opacity={impactFade()}>
                               <line
@@ -6908,32 +7292,10 @@ export function PcbBoard(props: PcbBoardProps) {
                                 stroke-linecap="round"
                                 stroke-opacity={0.75}
                               />
-                              <rect
-                                x={fx().from.x - 18}
-                                y={impactTagY() - 9}
-                                width={36}
-                                height={18}
-                                rx={4}
-                                fill={PALETTE.dmg}
-                                stroke={PALETTE.slab}
-                                stroke-width={1.3}
-                              />
-                              <text
-                                x={fx().from.x}
-                                y={impactTagY() + 0.6}
-                                text-anchor="middle"
-                                dominant-baseline="central"
-                                fill={PALETTE.slab}
-                                font-family="var(--font-mono)"
-                                font-size="10.5"
-                                font-weight={800}
-                              >
-                                {`−${fx().impactAmount ?? fx().value}`}
-                              </text>
                             </g>
                           </Show>
 
-                          {/* Core ignition [0.36..1.0]: 4 outward vermilion counter-chevrons + crimson-amber +N surge pill! */}
+                          {/* Core ignition [0.36..1.0]: 4 outward vermilion counter-chevrons */}
                           <Show when={igniteT() > 0}>
                             <g opacity={1 - clamp01((igniteT() - 0.55) / 0.45)}>
                               <circle
@@ -6963,29 +7325,6 @@ export function PcbBoard(props: PcbBoardProps) {
                                   </g>
                                 )}
                               </For>
-                              {/* Floating crimson-amber +N counter surge pill */}
-                              <rect
-                                x={fx().to.x - 18}
-                                y={floatY() - 10}
-                                width={36}
-                                height={20}
-                                rx={4}
-                                fill={PALETTE.dmg}
-                                stroke="#FDE68A"
-                                stroke-width={1.6}
-                              />
-                              <text
-                                x={fx().to.x}
-                                y={floatY() + 0.6}
-                                text-anchor="middle"
-                                dominant-baseline="central"
-                                fill="#FEF3C7"
-                                font-family="var(--font-mono)"
-                                font-size="11.5"
-                                font-weight={800}
-                              >
-                                {`+${fx().value}`}
-                              </text>
                             </g>
                           </Show>
                         </g>
@@ -7003,7 +7342,6 @@ export function PcbBoard(props: PcbBoardProps) {
                       const barrierSpan = () => lerp(14, 54, easeOutCubic(drainT()));
                       const spinDeg = () => spinT() * 210;
                       const arcR = () => lerp(24, 34, eSp());
-                      const floatY = () => fx().to.y - 22 - eSp() * 20;
                       return (
                         <g>
                           {/* Glowing cobalt flare along front-edge Shield Barrier + curved siphon ribbon & droplets [0..0.45] */}
@@ -7063,7 +7401,7 @@ export function PcbBoard(props: PcbBoardProps) {
                             </g>
                           </Show>
 
-                          {/* Core condensation [0.35..1.0]: twin spinning cobalt recycling arcs + cobalt-amber +N surge pill! */}
+                          {/* Core condensation [0.35..1.0]: twin spinning cobalt recycling arcs */}
                           <Show when={spinT() > 0}>
                             <g opacity={1 - clamp01((spinT() - 0.55) / 0.45)}>
                               <g transform={`translate(${fx().to.x.toFixed(1)}, ${fx().to.y.toFixed(1)}) rotate(${spinDeg().toFixed(1)})`} opacity={1 - eSp() * 0.8}>
@@ -7098,29 +7436,6 @@ export function PcbBoard(props: PcbBoardProps) {
                                   stroke-linecap="round"
                                 />
                               </g>
-                              {/* Floating cobalt-amber +N surge pill */}
-                              <rect
-                                x={fx().to.x - 18}
-                                y={floatY() - 10}
-                                width={36}
-                                height={20}
-                                rx={4}
-                                fill={PALETTE.shield}
-                                stroke="#FDE68A"
-                                stroke-width={1.6}
-                              />
-                              <text
-                                x={fx().to.x}
-                                y={floatY() + 0.6}
-                                text-anchor="middle"
-                                dominant-baseline="central"
-                                fill="#FEF3C7"
-                                font-family="var(--font-mono)"
-                                font-size="11.5"
-                                font-weight={800}
-                              >
-                                {`+${fx().value}`}
-                              </text>
                             </g>
                           </Show>
                         </g>
@@ -7134,7 +7449,7 @@ export function PcbBoard(props: PcbBoardProps) {
         </g>
       </Show>
 
-      {/* Resonator True Harmonic Standing-Wave FX: Real Sinusoidal Bridge Waves + Dual Wing Pulses + Elliptical Bloom! */}
+      {/* Resonator True Harmonic Standing-Wave FX: ONLY on wing(s) that ACTUALLY have an orb! */}
       <Show when={resonatorWaveFx().length > 0}>
         <g pointer-events="none">
           <For each={resonatorWaveFx()} keyed={(fx) => fx.id}>
@@ -7145,10 +7460,9 @@ export function PcbBoard(props: PcbBoardProps) {
               const pulseU = () => easeInOutQuad(clamp01(t() / 0.45));
               const bloomT = () => clamp01((t() - 0.3) / 0.7);
               const eBl = () => easeOutCubic(bloomT());
-              const floatY = () => fx().cy - 22 - eBl() * 20;
               return (
                 <g>
-                  {/* Animated sinusoidal standing waves + inward golden induction pulses on BOTH wings */}
+                  {/* Animated sinusoidal standing waves + inward golden induction pulses ONLY on occupied wing(s)! */}
                   <For each={fx().wings} keyed={(w) => w.key}>
                     {(wing) => {
                       const fromPt = () => {
@@ -7167,30 +7481,29 @@ export function PcbBoard(props: PcbBoardProps) {
                       const waveCounter = () => buildStandingWavePath(fromPt(), toPt(), -8.5 * env() * osc(), 3, 22);
                       const pulseX = () => lerp(wing().wx, fx().cx, pulseU());
                       const pulseY = () => lerp(wing().wy, fx().cy, pulseU());
-                      const activeWing = () => wing().hasOrb || fx().wings.every((w) => !w.hasOrb);
                       return (
-                        <g>
-                          {/* Primary & counter-phase standing wave oscillations along copper bridge */}
-                          <path
-                            d={wavePrimary()}
-                            fill="none"
-                            stroke="#F59E0B"
-                            stroke-width={3.2}
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            opacity={env() * 0.95}
-                          />
-                          <path
-                            d={waveCounter()}
-                            fill="none"
-                            stroke="#FDE68A"
-                            stroke-width={2}
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            opacity={env() * 0.85}
-                          />
-                          {/* Contributing wing orb harmonic shimmer ring + inward golden induction pulse [0..0.45] */}
-                          <Show when={activeWing()}>
+                        <Show when={wing().hasOrb}>
+                          <g>
+                            {/* Primary & counter-phase standing wave oscillations along copper bridge */}
+                            <path
+                              d={wavePrimary()}
+                              fill="none"
+                              stroke="#F59E0B"
+                              stroke-width={3.2}
+                              stroke-linecap="round"
+                              stroke-linejoin="round"
+                              opacity={env() * 0.95}
+                            />
+                            <path
+                              d={waveCounter()}
+                              fill="none"
+                              stroke="#FDE68A"
+                              stroke-width={2}
+                              stroke-linecap="round"
+                              stroke-linejoin="round"
+                              opacity={env() * 0.85}
+                            />
+                            {/* Contributing wing orb harmonic shimmer ring + inward golden induction pulse [0..0.45] */}
                             <circle
                               cx={wing().wx}
                               cy={wing().wy}
@@ -7206,60 +7519,36 @@ export function PcbBoard(props: PcbBoardProps) {
                                 <circle cx={pulseX()} cy={pulseY()} r={5.2} fill="#F59E0B" stroke={PALETTE.slab} stroke-width={1.5} />
                               </g>
                             </Show>
-                          </Show>
-                        </g>
+                          </g>
+                        </Show>
                       );
                     }}
                   </For>
 
-                  {/* Center Core Harmonic Bloom [0.30..1.0]: twin elliptical wave-rings + crisp golden +N pill */}
+                  {/* Center Core Harmonic Bloom [0.30..1.0]: twin elliptical wave-rings */}
                   <Show when={bloomT() > 0}>
-                    <g opacity={1 - clamp01((bloomT() - 0.55) / 0.45)}>
-                      <g
-                        transform={`translate(${fx().cx.toFixed(1)}, ${fx().cy.toFixed(1)}) rotate(${fx().axisAngleDeg.toFixed(1)})`}
-                        opacity={1 - eBl()}
-                      >
-                        <ellipse
-                          cx={0}
-                          cy={0}
-                          rx={lerp(22, 48, eBl())}
-                          ry={lerp(15, 32, eBl())}
-                          fill="rgba(245, 158, 11, 0.14)"
-                          stroke="#F59E0B"
-                          stroke-width={lerp(3.4, 1.1, eBl())}
-                        />
-                        <ellipse
-                          cx={0}
-                          cy={0}
-                          rx={lerp(14, 34, eBl())}
-                          ry={lerp(10, 22, eBl())}
-                          fill="none"
-                          stroke="#FDE68A"
-                          stroke-width={2.2}
-                        />
-                      </g>
-                      <rect
-                        x={fx().cx - 18}
-                        y={floatY() - 10}
-                        width={36}
-                        height={20}
-                        rx={4}
-                        fill={PALETTE.resonator}
-                        stroke="#FDE68A"
-                        stroke-width={1.5}
+                    <g
+                      transform={`translate(${fx().cx.toFixed(1)}, ${fx().cy.toFixed(1)}) rotate(${fx().axisAngleDeg.toFixed(1)})`}
+                      opacity={1 - eBl()}
+                    >
+                      <ellipse
+                        cx={0}
+                        cy={0}
+                        rx={lerp(22, 48, eBl())}
+                        ry={lerp(15, 32, eBl())}
+                        fill="rgba(245, 158, 11, 0.14)"
+                        stroke="#F59E0B"
+                        stroke-width={lerp(3.4, 1.1, eBl())}
                       />
-                      <text
-                        x={fx().cx}
-                        y={floatY() + 0.6}
-                        text-anchor="middle"
-                        dominant-baseline="central"
-                        fill="#FEF3C7"
-                        font-family="var(--font-mono)"
-                        font-size="11.5"
-                        font-weight={800}
-                      >
-                        {`+${fx().value}`}
-                      </text>
+                      <ellipse
+                        cx={0}
+                        cy={0}
+                        rx={lerp(14, 34, eBl())}
+                        ry={lerp(10, 22, eBl())}
+                        fill="none"
+                        stroke="#FDE68A"
+                        stroke-width={2.2}
+                      />
                     </g>
                   </Show>
                 </g>
@@ -7342,6 +7631,56 @@ export function PcbBoard(props: PcbBoardProps) {
                     })()}
                   </Show>
 
+                  {/* Outgoing Rail Cannon Vermilion Lance sweeping cleanly from firing cannon to `boardEdgeY()` (into EngagementBus!) */}
+                  <Show when={beam().kind === "damage_out"}>
+                    {(() => {
+                      const edgeY = () => boardEdgeY();
+                      const headY = () => lerp(by(), edgeY(), beam().sweepT);
+                      const muzzleR = () => lerp(16, 28, easeOutCubic(beam().sweepT));
+                      return (
+                        <g>
+                          <line
+                            x1={bx()}
+                            y1={by()}
+                            x2={bx()}
+                            y2={headY()}
+                            stroke={PALETTE.dmg}
+                            stroke-width={10}
+                            stroke-opacity={0.28}
+                            stroke-linecap="round"
+                          />
+                          <line
+                            x1={bx()}
+                            y1={by()}
+                            x2={bx()}
+                            y2={headY()}
+                            stroke={PALETTE.dmg}
+                            stroke-width={4.2}
+                            stroke-linecap="round"
+                          />
+                          <line
+                            x1={bx()}
+                            y1={by()}
+                            x2={bx()}
+                            y2={headY()}
+                            stroke={PALETTE.slab}
+                            stroke-width={1.6}
+                            stroke-linecap="round"
+                          />
+                          <circle
+                            cx={bx()}
+                            cy={by()}
+                            r={muzzleR()}
+                            fill="none"
+                            stroke={PALETTE.dmg}
+                            stroke-width={2.4}
+                            opacity={1 - clamp01(beam().flareT)}
+                          />
+                        </g>
+                      );
+                    })()}
+                  </Show>
+
                   <Show when={beam().kind === "cryo_out"}>
                     {(() => {
                       const edgeY = () => boardEdgeY();
@@ -7398,7 +7737,6 @@ export function PcbBoard(props: PcbBoardProps) {
                       const ft = () => beam().flareT;
                       const burstSize = () => lerp(14, 34, easeOutCubic(ft()));
                       const bracketOffset = () => lerp(34, 22, easeOutBack(clamp01(ft() / 0.55)));
-                      const floatY = () => by() - 22 - easeOutCubic(ft()) * 16;
                       return (
                         <g>
                           <line
@@ -7453,30 +7791,6 @@ export function PcbBoard(props: PcbBoardProps) {
                                   }}
                                 </For>
                               </g>
-                              <Show when={beam().label}>
-                                <rect
-                                  x={bx() - 20}
-                                  y={floatY() - 10}
-                                  width={40}
-                                  height={20}
-                                  rx={4}
-                                  fill={PALETTE.ice}
-                                  stroke={PALETTE.slab}
-                                  stroke-width={1.4}
-                                />
-                                <text
-                                  x={bx()}
-                                  y={floatY() + 0.8}
-                                  text-anchor="middle"
-                                  dominant-baseline="central"
-                                  fill={PALETTE.slab}
-                                  font-family="var(--font-mono)"
-                                  font-size="11.5"
-                                  font-weight={700}
-                                >
-                                  {beam().label}
-                                </text>
-                              </Show>
                             </g>
                           </Show>
                         </g>
@@ -7563,93 +7877,26 @@ export function PcbBoard(props: PcbBoardProps) {
         </g>
       </Show>
 
-      {/* Impact FX: Shield Plate Wave (`shields`) & Cannon Pulse Bolt (`offense_*`) */}
+      {/* Impact FX: Shield Plate Wave (`shields`) */}
       <Show when={impactFxItems().length > 0}>
         <g pointer-events="none">
           <For each={impactFxItems()} keyed={(fx) => fx.id}>
             {(fx) => {
               const t = () => fx().t;
               const fade = () => 1 - clamp01((t() - 0.65) / 0.35);
-              const floatY = () => fx().y - 20 - easeOutCubic(t()) * 18;
               return (
                 <g opacity={fade()}>
-                  <Show when={fx().kind === "damage"}>
-                    <g>
-                      <line
-                        x1={fx().x}
-                        y1={fx().y}
-                        x2={fx().x}
-                        y2={lerp(fx().y, frontEdgeY(), easeOutCubic(clamp01(t() * 1.45)))}
-                        stroke={PALETTE.dmg}
-                        stroke-width={5.5}
-                        stroke-linecap="round"
-                        stroke-opacity={0.35}
-                      />
-                      <line
-                        x1={fx().x}
-                        y1={lerp(fx().y, frontEdgeY(), easeOutCubic(clamp01(t() * 1.45 - 0.35)))}
-                        x2={fx().x}
-                        y2={lerp(fx().y, frontEdgeY(), easeOutCubic(clamp01(t() * 1.45)))}
-                        stroke={PALETTE.dmg}
-                        stroke-width={3.4}
-                        stroke-linecap="round"
-                      />
-                      <rect
-                        x={fx().x - 22}
-                        y={floatY() - 11}
-                        width={44}
-                        height={22}
-                        rx={4}
-                        fill={PALETTE.dmg}
-                      />
-                      <text
-                        x={fx().x}
-                        y={floatY() + 0.8}
-                        text-anchor="middle"
-                        dominant-baseline="central"
-                        fill={PALETTE.slab}
-                        font-family="var(--font-sans)"
-                        font-size="13"
-                        font-weight={800}
-                      >
-                        {fx().label}
-                      </text>
-                    </g>
-                  </Show>
-
                   <Show when={fx().kind === "shield"}>
-                    <g>
-                      <rect
-                        x={fx().x - 26 - easeOutCubic(t()) * 14}
-                        y={fx().y - 26 - easeOutCubic(t()) * 14}
-                        width={52 + easeOutCubic(t()) * 28}
-                        height={52 + easeOutCubic(t()) * 28}
-                        rx={8}
-                        fill="rgba(36, 86, 214, 0.12)"
-                        stroke={PALETTE.shield}
-                        stroke-width={2.6}
-                      />
-                      <rect
-                        x={fx().x - 21}
-                        y={floatY() - 11}
-                        width={42}
-                        height={22}
-                        rx={4}
-                        fill={PALETTE.shield}
-                      />
-                      <text
-                        x={fx().x}
-                        y={floatY() + 0.8}
-                        text-anchor="middle"
-                        dominant-baseline="central"
-                        fill={PALETTE.slab}
-                        font-family="var(--font-sans)"
-                        font-size="13"
-                        font-weight={800}
-                      >
-                        {fx().label}
-                      </text>
-                    </g>
+                    <rect
+                      x={fx().x - 26 - easeOutCubic(t()) * 14}
+                      y={fx().y - 26 - easeOutCubic(t()) * 14}
+                      width={52 + easeOutCubic(t()) * 28}
+                      height={52 + easeOutCubic(t()) * 28}
+                      rx={8}
+                      fill="rgba(36, 86, 214, 0.12)"
+                      stroke={PALETTE.shield}
+                      stroke-width={2.6}
+                    />
                   </Show>
                 </g>
               );
@@ -7778,11 +8025,13 @@ export function PcbBoard(props: PcbBoardProps) {
       </Show>
 
       {/* =====================================================================
-          LAYER 6B: Front-Edge Cobalt Shield Barrier (Locks in during `shields`!)
+          LAYER 6B: Unified Front-Edge Cobalt Shield Barrier
+          - Preview (planning & `flow` before `shields`): ALWAYS crisp DASHED cobalt barrier on BOTH boards!
+          - Live (`shields` onward): seamlessly solidifies into BOLD SOLID chamfered cobalt armor plate on BOTH boards (even if unused!), flashing on block!
          ===================================================================== */}
       <Show when={props.shieldBanner}>
         {(banner) => {
-          const isActive = () => banner().blocked > 0 || banner().incomingRaw > 0;
+          const isContested = () => banner().blocked > 0 || banner().incomingRaw > 0;
           const isLive = () => banner().mode === "live";
           const cx = () => vb().width / 2;
           const by = () => shieldBarrierY();
@@ -7803,139 +8052,133 @@ export function PcbBoard(props: PcbBoardProps) {
           const spInfo = () => liveShieldPhaseInfo();
           const inShift = () => Boolean(animNow()?.hasShift && animNow()?.phase === "shift");
           const shiftFade = () => (inShift() ? 1 - clamp01(shiftProgress() / 0.28) : 1);
+          const solidT = () => (isLive() ? spInfo().solidT : 0);
 
           const groupOpacity = () => {
             if (!isLive()) return 1;
             const info = spInfo();
-            if (!info.visible) return 0;
-            const lockIn = info.lockPulseT > 0 ? clamp01(info.lockPulseT / 0.28) : 1;
-            if (!isActive() && info.unusedFadeT > 0) {
-              return lerp(1, 0.25, easeOutCubic(info.unusedFadeT)) * shiftFade();
+            if (!isContested() && info.unusedFadeT > 0) {
+              return lerp(1, 0.22, easeOutCubic(info.unusedFadeT)) * shiftFade();
             }
-            return lockIn * shiftFade();
+            return shiftFade();
           };
 
-          const labelText = () => {
+          const previewLabelText = () => {
             const b = banner();
-            if (isActive()) {
-              if (b.mode === "live") return `⛨ ${b.blocked}`;
-              return b.blocked < b.incomingRaw
-                ? `⛨ ${b.blocked}/${b.incomingRaw}`
-                : `⛨ ${b.blocked}`;
-            }
-            return `⛨ ${b.amount} ⊘`;
+            return isContested() ? `⛨ ${b.amount}` : `⛨ ${b.amount} ⊘`;
           };
+          const liveLabelText = () => `⛨ ${banner().amount}`;
 
           const ariaText = () => {
             const b = banner();
-            if (isActive()) {
+            if (isContested()) {
               return b.blocked < b.incomingRaw
-                ? `Shield blocks ${b.blocked} of ${b.incomingRaw} damage`
-                : `Shield blocks ${b.blocked} damage`;
+                ? `Shield ${b.amount} blocks ${b.blocked} of ${b.incomingRaw} damage`
+                : `Shield ${b.amount} blocks ${b.blocked} damage`;
             }
-            return `Shield ${b.amount} unused`;
+            return `Shield ${b.amount} uncontested`;
           };
 
-          const pillW = () => Math.max(54, Math.min(barW() - 16, Math.round(labelText().length * 8.4 + 22)));
-          const pillLeft = () => cx() - pillW() / 2;
+          const previewPillW = () => Math.max(52, Math.min(barW() - 16, Math.round(previewLabelText().length * 8.4 + 22)));
+          const livePillW = () => Math.max(52, Math.min(barW() - 16, Math.round(liveLabelText().length * 8.4 + 22)));
+          const hitShimmer = () => spInfo().deflectT > 0 && banner().blocked > 0;
 
           return (
             <Show when={groupOpacity() > 0.01}>
               <g pointer-events="none" opacity={groupOpacity()} aria-label={ariaText()}>
-                <Show
-                  when={isActive()}
-                  fallback={
-                    <g>
-                      <rect
-                        x={barX0()}
-                        y={by() - 3}
-                        width={barW()}
-                        height={6}
-                        rx={1.5}
-                        fill="rgba(36, 86, 214, 0.09)"
-                        stroke={PALETTE.shield}
-                        stroke-width={1.6}
-                        stroke-dasharray="7 5"
-                        stroke-opacity={0.82}
-                      />
-                      <rect
-                        x={pillLeft()}
-                        y={by() - 10}
-                        width={pillW()}
-                        height={20}
-                        rx={4}
-                        fill="#F4F6FC"
-                        stroke={PALETTE.shield}
-                        stroke-width={1.5}
-                        stroke-dasharray="4.5 3"
-                        stroke-opacity={0.88}
-                      />
-                      <text
-                        x={cx()}
-                        y={by() + 0.6}
-                        text-anchor="middle"
-                        dominant-baseline="central"
-                        fill="#3B5EA6"
-                        font-family="var(--font-sans)"
-                        font-size="11.5"
-                        font-weight={800}
-                        letter-spacing="0.02em"
-                      >
-                        {labelText()}
-                      </text>
-                    </g>
-                  }
-                >
-                  <g>
-                    {/* Live lock-in glow (`shields`) & deflection ripple (opposing `offense_*`) */}
-                    <Show when={isLive()}>
+                {/* DASHED PREVIEW LAYER (planning & `flow`; cross-fades cleanly out as solid barrier locks in!) */}
+                <Show when={solidT() < 0.99}>
+                  <g opacity={1 - solidT()}>
+                    <rect
+                      x={barX0()}
+                      y={by() - 3}
+                      width={barW()}
+                      height={6}
+                      rx={1.5}
+                      fill="rgba(36, 86, 214, 0.09)"
+                      stroke={PALETTE.shield}
+                      stroke-width={1.6}
+                      stroke-dasharray="7 5"
+                      stroke-opacity={0.86}
+                    />
+                    <rect
+                      x={cx() - previewPillW() / 2}
+                      y={by() - 10}
+                      width={previewPillW()}
+                      height={20}
+                      rx={4}
+                      fill="#F4F6FC"
+                      stroke={PALETTE.shield}
+                      stroke-width={1.5}
+                      stroke-dasharray="4.5 3"
+                      stroke-opacity={0.92}
+                    />
+                    <text
+                      x={cx()}
+                      y={by() + 0.6}
+                      text-anchor="middle"
+                      dominant-baseline="central"
+                      fill="#2B52B8"
+                      font-family="var(--font-sans)"
+                      font-size="11.5"
+                      font-weight={800}
+                      letter-spacing="0.02em"
+                    >
+                      {previewLabelText()}
+                    </text>
+                  </g>
+                </Show>
+
+                {/* SOLID APPLIED LAYER (locks in SOLID during `shields` for BOTH Player & Rival, even if unused!) */}
+                <Show when={solidT() > 0.01}>
+                  <g opacity={solidT()}>
+                    {/* Live lock-in glow (`shields`) & impact deflection shimmer (opposing `offense_*`) */}
+                    <line
+                      x1={barX0() + 4}
+                      y1={by()}
+                      x2={barX1() - 4}
+                      y2={by()}
+                      stroke={hitShimmer() ? "#60A5FA" : PALETTE.shield}
+                      stroke-width={
+                        hitShimmer()
+                          ? lerp(16, 8, easeOutCubic(spInfo().deflectT))
+                          : spInfo().lockPulseT > 0
+                            ? lerp(16, 9, easeOutCubic(spInfo().lockPulseT))
+                            : 9
+                      }
+                      stroke-opacity={
+                        hitShimmer()
+                          ? lerp(0.58, 0.2, spInfo().deflectT)
+                          : spInfo().lockPulseT > 0
+                            ? lerp(0.54, 0.24, spInfo().lockPulseT)
+                            : 0.22
+                      }
+                      stroke-linecap="round"
+                    />
+                    <Show when={hitShimmer() && spInfo().deflectT < 1}>
                       <line
-                        x1={barX0() + 4}
-                        y1={by()}
-                        x2={barX1() - 4}
-                        y2={by()}
-                        stroke={PALETTE.shield}
-                        stroke-width={
-                          spInfo().deflectT > 0
-                            ? lerp(14, 7, easeOutCubic(spInfo().deflectT))
-                            : spInfo().lockPulseT > 0
-                              ? lerp(15, 9, easeOutCubic(spInfo().lockPulseT))
-                              : 9
-                        }
-                        stroke-opacity={
-                          spInfo().deflectT > 0
-                            ? lerp(0.46, 0.16, spInfo().deflectT)
-                            : spInfo().lockPulseT > 0
-                              ? lerp(0.5, 0.24, spInfo().lockPulseT)
-                              : 0.24
-                        }
+                        x1={cx() - (barW() * lerp(0.55, 1.06, easeOutCubic(spInfo().deflectT))) / 2}
+                        y1={by() + outSign() * lerp(3, 15, easeOutCubic(spInfo().deflectT))}
+                        x2={cx() + (barW() * lerp(0.55, 1.06, easeOutCubic(spInfo().deflectT))) / 2}
+                        y2={by() + outSign() * lerp(3, 15, easeOutCubic(spInfo().deflectT))}
+                        stroke="#93C5FD"
+                        stroke-width={lerp(3, 1, easeOutCubic(spInfo().deflectT))}
+                        stroke-opacity={(1 - spInfo().deflectT) * 0.88}
                         stroke-linecap="round"
                       />
-                      <Show when={spInfo().deflectT > 0 && spInfo().deflectT < 1}>
-                        <line
-                          x1={cx() - (barW() * lerp(0.55, 1.08, easeOutCubic(spInfo().deflectT))) / 2}
-                          y1={by() + outSign() * lerp(3, 16, easeOutCubic(spInfo().deflectT))}
-                          x2={cx() + (barW() * lerp(0.55, 1.08, easeOutCubic(spInfo().deflectT))) / 2}
-                          y2={by() + outSign() * lerp(3, 16, easeOutCubic(spInfo().deflectT))}
-                          stroke={PALETTE.shield}
-                          stroke-width={lerp(2.8, 1.0, easeOutCubic(spInfo().deflectT))}
-                          stroke-opacity={(1 - spInfo().deflectT) * 0.82}
-                          stroke-linecap="round"
-                        />
-                      </Show>
                     </Show>
 
                     <path
                       d={solidPlatePath()}
                       fill={PALETTE.shield}
-                      stroke={PALETTE.slab}
-                      stroke-width={1}
+                      stroke={hitShimmer() ? "#DBEAFE" : PALETTE.slab}
+                      stroke-width={hitShimmer() ? 1.4 : 1}
                       stroke-linejoin="round"
                     />
                     <rect
-                      x={pillLeft()}
+                      x={cx() - livePillW() / 2}
                       y={by() - 10}
-                      width={pillW()}
+                      width={livePillW()}
                       height={20}
                       rx={4}
                       fill={PALETTE.shield}
@@ -7953,7 +8196,7 @@ export function PcbBoard(props: PcbBoardProps) {
                       font-weight={800}
                       letter-spacing="0.02em"
                     >
-                      {labelText()}
+                      {liveLabelText()}
                     </text>
                   </g>
                 </Show>
@@ -7961,6 +8204,329 @@ export function PcbBoard(props: PcbBoardProps) {
             </Show>
           );
         }}
+      </Show>
+
+      {/* =====================================================================
+          LAYER 6C: Incoming Rail Cannon Damage Rays Ending AT `shieldBarrierY()`
+          with 3 Outcome-Specific Impact Animations (Blocked / Direct Hit / Partial Block)!
+         ===================================================================== */}
+      <Show when={incomingDamageFx().length > 0}>
+        <g pointer-events="none">
+          <For each={incomingDamageFx()} keyed={(fx) => fx.id}>
+            {(fx) => {
+              const bx = () => fx().x;
+              const edgeY = () => boardEdgeY();
+              const barrierY = () => shieldBarrierY();
+              // Points INWARD into this board from `boardEdgeY()` past `shieldBarrierY()`
+              const inSign = () => (props.side === "player" ? 1 : -1);
+              const outSign = () => -inSign();
+              const isFullBlock = () => fx().blocked > 0 && fx().hpLoss === 0;
+              const isPartial = () => fx().blocked > 0 && fx().hpLoss > 0;
+              const isDirectHit = () => fx().blocked === 0 && fx().hpLoss > 0;
+              const ft = () => fx().flareT;
+              const eF = () => easeOutCubic(ft());
+              const headY = () => lerp(edgeY(), barrierY(), fx().sweepT);
+              const impactFade = () => 1 - clamp01((ft() - 0.58) / 0.42);
+              return (
+                <g opacity={fx().opacity}>
+                  {/* Incoming crimson railgun lance entering from EngagementBus cleanly to `shieldBarrierY()` */}
+                  <line
+                    x1={bx()}
+                    y1={edgeY()}
+                    x2={bx()}
+                    y2={headY()}
+                    stroke={PALETTE.dmg}
+                    stroke-width={10}
+                    stroke-opacity={0.28}
+                    stroke-linecap="round"
+                  />
+                  <line
+                    x1={bx()}
+                    y1={edgeY()}
+                    x2={bx()}
+                    y2={headY()}
+                    stroke={PALETTE.dmg}
+                    stroke-width={4.2}
+                    stroke-linecap="round"
+                  />
+                  <line
+                    x1={bx()}
+                    y1={edgeY()}
+                    x2={bx()}
+                    y2={headY()}
+                    stroke={PALETTE.slab}
+                    stroke-width={1.6}
+                    stroke-linecap="round"
+                  />
+
+                  <Show when={ft() > 0}>
+                    <g opacity={impactFade()}>
+                      {/* 1. FULLY BLOCKED: beam stops dead AT `shieldBarrierY()`, wide glowing cobalt deflection arc + twin horizontal ricochet sparks! */}
+                      <Show when={isFullBlock()}>
+                        {(() => {
+                          const arcW = () => lerp(18, 48, eF());
+                          const skidStart = () => lerp(8, 28, eF());
+                          const skidEnd = () => lerp(22, 56, eF());
+                          return (
+                            <g>
+                              {/* Wide glowing cobalt deflection arc bowing against the incoming lance */}
+                              <path
+                                d={`M ${(bx() - arcW()).toFixed(1)},${(barrierY() + inSign() * 3).toFixed(1)} Q ${bx().toFixed(1)},${(barrierY() + outSign() * lerp(8, 16, eF())).toFixed(1)} ${(bx() + arcW()).toFixed(1)},${(barrierY() + inSign() * 3).toFixed(1)}`}
+                                fill="none"
+                                stroke={PALETTE.shield}
+                                stroke-width={lerp(7, 2.2, eF())}
+                                stroke-opacity={0.78}
+                                stroke-linecap="round"
+                              />
+                              <path
+                                d={`M ${(bx() - arcW() * 0.78).toFixed(1)},${(barrierY() + inSign() * 1.5).toFixed(1)} Q ${bx().toFixed(1)},${(barrierY() + outSign() * lerp(6, 12, eF())).toFixed(1)} ${(bx() + arcW() * 0.78).toFixed(1)},${(barrierY() + inSign() * 1.5).toFixed(1)}`}
+                                fill="none"
+                                stroke="#DBEAFE"
+                                stroke-width={lerp(3, 1, eF())}
+                                stroke-linecap="round"
+                              />
+                              {/* Twin horizontal cobalt-white ricochet sparks skidding sideways along the shield barrier */}
+                              <line
+                                x1={Math.max(BOARD_PAD, bx() - skidStart())}
+                                y1={barrierY()}
+                                x2={Math.max(BOARD_PAD, bx() - skidEnd())}
+                                y2={barrierY()}
+                                stroke="#93C5FD"
+                                stroke-width={3.2}
+                                stroke-linecap="round"
+                              />
+                              <line
+                                x1={Math.min(vb().width - BOARD_PAD, bx() + skidStart())}
+                                y1={barrierY()}
+                                x2={Math.min(vb().width - BOARD_PAD, bx() + skidEnd())}
+                                y2={barrierY()}
+                                stroke="#93C5FD"
+                                stroke-width={3.2}
+                                stroke-linecap="round"
+                              />
+                              {/* Glancing angled sparks deflecting back out */}
+                              <line
+                                x1={bx() - 8}
+                                y1={barrierY()}
+                                x2={bx() - lerp(14, 30, eF())}
+                                y2={barrierY() + outSign() * lerp(4, 13, eF())}
+                                stroke={PALETTE.slab}
+                                stroke-width={2}
+                                stroke-linecap="round"
+                              />
+                              <line
+                                x1={bx() + 8}
+                                y1={barrierY()}
+                                x2={bx() + lerp(14, 30, eF())}
+                                y2={barrierY() + outSign() * lerp(4, 13, eF())}
+                                stroke={PALETTE.slab}
+                                stroke-width={2}
+                                stroke-linecap="round"
+                              />
+                              {/* Crisp white-cobalt impact anchor diamond */}
+                              <polygon
+                                points={`${bx()},${barrierY() - 7} ${bx() + 9},${barrierY()} ${bx()},${barrierY() + 7} ${bx() - 9},${barrierY()}`}
+                                fill="#EFF6FF"
+                                stroke={PALETTE.shield}
+                                stroke-width={2}
+                              />
+                            </g>
+                          );
+                        })()}
+                      </Show>
+
+                      {/* 2. DIRECT UNBLOCKED HIT: sharp vermilion impact shock-cone + radial crimson flare & front-edge hull hit pulse! */}
+                      <Show when={isDirectHit()}>
+                        {(() => {
+                          const barSpan = () => lerp(14, 54, eF());
+                          const spikeLen = () => lerp(10, 28, eF());
+                          const dia = () => lerp(8, 22, eF());
+                          return (
+                            <g>
+                              {/* Front-edge hull hit pulse bar along `shieldBarrierY()` */}
+                              <line
+                                x1={Math.max(BOARD_PAD, bx() - barSpan())}
+                                y1={barrierY()}
+                                x2={Math.min(vb().width - BOARD_PAD, bx() + barSpan())}
+                                y2={barrierY()}
+                                stroke={PALETTE.dmg}
+                                stroke-width={lerp(8.5, 2.5, eF())}
+                                stroke-opacity={0.75}
+                                stroke-linecap="round"
+                              />
+                              {/* Sharp vermilion inward shock-cone arc */}
+                              <path
+                                d={`M ${(bx() - lerp(12, 34, eF())).toFixed(1)},${(barrierY() + inSign() * 3).toFixed(1)} Q ${bx().toFixed(1)},${(barrierY() + inSign() * lerp(14, 30, eF())).toFixed(1)} ${(bx() + lerp(12, 34, eF())).toFixed(1)},${(barrierY() + inSign() * 3).toFixed(1)}`}
+                                fill="rgba(222, 59, 38, 0.2)"
+                                stroke={PALETTE.dmg}
+                                stroke-width={lerp(3.6, 1.2, eF())}
+                                stroke-linecap="round"
+                              />
+                              {/* 3 diverging crimson impact shock spikes punching inward */}
+                              <line x1={bx()} y1={barrierY()} x2={bx()} y2={barrierY() + inSign() * spikeLen()} stroke="#FEF3C7" stroke-width={2.6} stroke-linecap="round" />
+                              <line x1={bx()} y1={barrierY()} x2={bx() - spikeLen() * 0.72} y2={barrierY() + inSign() * spikeLen() * 0.78} stroke={PALETTE.dmg} stroke-width={2.8} stroke-linecap="round" />
+                              <line x1={bx()} y1={barrierY()} x2={bx() + spikeLen() * 0.72} y2={barrierY() + inSign() * spikeLen() * 0.78} stroke={PALETTE.dmg} stroke-width={2.8} stroke-linecap="round" />
+                              {/* Radial crimson shock diamond */}
+                              <polygon
+                                points={`${bx()},${barrierY() - dia() * 0.65} ${bx() + dia()},${barrierY()} ${bx()},${barrierY() + dia() * 0.85} ${bx() - dia()},${barrierY()}`}
+                                fill="#FEE2E2"
+                                fill-opacity={0.72 * (1 - eF() * 0.5)}
+                                stroke={PALETTE.dmg}
+                                stroke-width={2.2}
+                              />
+                            </g>
+                          );
+                        })()}
+                      </Show>
+
+                      {/* 3. PARTIAL BLOCK ("a bit of both"): cobalt shield-shatter crack + flying blue shards AT `shieldBarrierY()` AND narrowed vermilion breakthrough lance piercing +14px inward! */}
+                      <Show when={isPartial()}>
+                        {(() => {
+                          const shardSpread = () => lerp(12, 44, eF());
+                          const pierceY = () => barrierY() + inSign() * lerp(4, 15, easeOutCubic(clamp01(ft() / 0.45)));
+                          const redBurst = () => lerp(7, 20, eF());
+                          return (
+                            <g>
+                              {/* Cobalt shield-shatter crack lines flanking impact at `shieldBarrierY()` */}
+                              <polyline
+                                points={`${(bx() - 28).toFixed(1)},${(barrierY() + outSign() * 3).toFixed(1)} ${(bx() - 15).toFixed(1)},${(barrierY() + inSign() * 4).toFixed(1)} ${(bx() - 6).toFixed(1)},${barrierY().toFixed(1)}`}
+                                fill="none"
+                                stroke="#93C5FD"
+                                stroke-width={2.6}
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                              />
+                              <polyline
+                                points={`${(bx() + 28).toFixed(1)},${(barrierY() + outSign() * 3).toFixed(1)} ${(bx() + 15).toFixed(1)},${(barrierY() + inSign() * 4).toFixed(1)} ${(bx() + 6).toFixed(1)},${barrierY().toFixed(1)}`}
+                                fill="none"
+                                stroke="#93C5FD"
+                                stroke-width={2.6}
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                              />
+                              {/* Deflecting blue barrier diamond shards scattering sideways */}
+                              <polygon
+                                points={`${bx() - shardSpread()},${barrierY() - 5} ${bx() - shardSpread() + 5},${barrierY()} ${bx() - shardSpread()},${barrierY() + 5} ${bx() - shardSpread() - 5},${barrierY()}`}
+                                fill="#DBEAFE"
+                                stroke={PALETTE.shield}
+                                stroke-width={1.5}
+                              />
+                              <polygon
+                                points={`${bx() + shardSpread()},${barrierY() - 5} ${bx() + shardSpread() + 5},${barrierY()} ${bx() + shardSpread()},${barrierY() + 5} ${bx() + shardSpread() - 5},${barrierY()}`}
+                                fill="#DBEAFE"
+                                stroke={PALETTE.shield}
+                                stroke-width={1.5}
+                              />
+                              <line
+                                x1={bx() - shardSpread() * 0.65}
+                                y1={barrierY() + outSign() * 2}
+                                x2={bx() - shardSpread() * 1.05}
+                                y2={barrierY() + outSign() * lerp(5, 14, eF())}
+                                stroke={PALETTE.shield}
+                                stroke-width={2.4}
+                                stroke-linecap="round"
+                              />
+                              <line
+                                x1={bx() + shardSpread() * 0.65}
+                                y1={barrierY() + outSign() * 2}
+                                x2={bx() + shardSpread() * 1.05}
+                                y2={barrierY() + outSign() * lerp(5, 14, eF())}
+                                stroke={PALETTE.shield}
+                                stroke-width={2.4}
+                                stroke-linecap="round"
+                              />
+                              {/* Narrowed high-intensity vermilion breakthrough lance piercing slightly past cracked barrier (+14px inward!) */}
+                              <line
+                                x1={bx()}
+                                y1={barrierY()}
+                                x2={bx()}
+                                y2={pierceY()}
+                                stroke={PALETTE.dmg}
+                                stroke-width={5.6}
+                                stroke-opacity={0.45}
+                                stroke-linecap="round"
+                              />
+                              <line
+                                x1={bx()}
+                                y1={barrierY()}
+                                x2={bx()}
+                                y2={pierceY()}
+                                stroke={PALETTE.dmg}
+                                stroke-width={2.8}
+                                stroke-linecap="round"
+                              />
+                              <line
+                                x1={bx()}
+                                y1={barrierY()}
+                                x2={bx()}
+                                y2={pierceY()}
+                                stroke="#FFFBEB"
+                                stroke-width={1.2}
+                                stroke-linecap="round"
+                              />
+                              {/* Sharp red breakthrough impact burst at tip */}
+                              <polygon
+                                points={`${bx()},${pierceY() - redBurst() * 0.55} ${bx() + redBurst() * 0.85},${pierceY()} ${bx()},${pierceY() + redBurst() * 0.7} ${bx() - redBurst() * 0.85},${pierceY()}`}
+                                fill="#FEE2E2"
+                                fill-opacity={0.78 * (1 - eF() * 0.45)}
+                                stroke={PALETTE.dmg}
+                                stroke-width={2}
+                              />
+                            </g>
+                          );
+                        })()}
+                      </Show>
+                    </g>
+                  </Show>
+                </g>
+              );
+            }}
+          </For>
+        </g>
+      </Show>
+
+      {/* =====================================================================
+          LAYER 6D: Lingering, Readable Floating Callout Badges (1.25s CSS Float)
+         ===================================================================== */}
+      <Show when={callouts().length > 0}>
+        <g pointer-events="none">
+          <For each={callouts()} keyed={(c) => c.id}>
+            {(co) => {
+              const pillW = () => Math.max(30, Math.round(co().text.length * 7.8 + 16));
+              const sc = () => co().scale ?? 1;
+              return (
+                <g transform={`translate(${co().x.toFixed(1)}, ${co().y.toFixed(1)})`}>
+                  <g class="pcb-callout">
+                    <g transform={sc() !== 1 ? `scale(${sc().toFixed(2)})` : undefined}>
+                      <rect
+                        x={-pillW() / 2}
+                        y={-10.5}
+                        width={pillW()}
+                        height={21}
+                        rx={4.5}
+                        fill={co().bg}
+                        stroke={co().border}
+                        stroke-width={1.5}
+                      />
+                      <text
+                        x={0}
+                        y={0.6}
+                        text-anchor="middle"
+                        dominant-baseline="central"
+                        fill={co().color}
+                        font-family="var(--font-mono)"
+                        font-size="11.5"
+                        font-weight={800}
+                      >
+                        {co().text}
+                      </text>
+                    </g>
+                  </g>
+                </g>
+              );
+            }}
+          </For>
+        </g>
       </Show>
 
       {/* =====================================================================
@@ -8026,8 +8592,8 @@ export function PcbBoard(props: PcbBoardProps) {
                   };
                   return (
                     <g opacity={0.84}>
-                      {/* Full-bleed machine surface beneath ghost tracks */}
-                      <Show when={isMachineTile(kind())}>
+                      {/* Full-bleed tinted ceramic surface beneath ghost tracks */}
+                      <Show when={hasTintedSurface(kind())}>
                         <rect
                           x={c().x - MACHINE_HALF}
                           y={c().y - MACHINE_HALF}
@@ -8059,9 +8625,7 @@ export function PcbBoard(props: PcbBoardProps) {
                                   ? PALETTE.dmg
                                   : seg().skimSpur
                                     ? PALETTE.skimmer
-                                    : kind() === "momentum"
-                                      ? PALETTE.momentum
-                                      : PALETTE.ink
+                                    : PALETTE.ink
                               }
                               stroke-width={seg().skimSpur ? 3.8 : seg().inactive ? 3.8 : 5.5}
                               stroke-dasharray={seg().inactive ? "5 5" : undefined}

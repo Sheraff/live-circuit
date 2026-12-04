@@ -389,14 +389,20 @@ function FighterStrip(props: FighterStripProps) {
         <Show when={props.shield}>
           {(sh) => (
             <span
-              class={["shield-tag", { "shield-tag--unused": sh().blocked <= 0 }]}
+              class={[
+                "shield-tag",
+                {
+                  "shield-tag--preview": sh().mode === "preview",
+                  "shield-tag--unused": sh().mode === "preview" && sh().blocked <= 0,
+                },
+              ]}
               title={
                 sh().blocked > 0
                   ? `Shield ${sh().amount} · blocks ${sh().blocked} of ${sh().incomingRaw}`
                   : `Shield ${sh().amount} · nothing to block`
               }
             >
-              {sh().blocked > 0 ? `⛨ ${sh().amount}` : `⛨ ${sh().amount} ⊘`}
+              {sh().mode === "live" || sh().blocked > 0 ? `⛨ ${sh().amount}` : `⛨ ${sh().amount} ⊘`}
             </span>
           )}
         </Show>
@@ -489,6 +495,7 @@ export function App() {
   const [toast, setToast] = createSignal<Toast | null>(null);
 
   let rafId = 0;
+  let tickSeq = 0;
   let toastSeq = 0;
   let rotSeq = 0;
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -813,19 +820,26 @@ export function App() {
     return { player: t ? -t.delta.playerHpDelta : 0, enemy: t ? -t.delta.enemyHpDelta : 0 };
   });
 
-  /** Shield pills / board barriers: live during a tick (from the `shields` beat), else the next-tick forecast. */
+  /**
+   * Shield pills / board barriers:
+   * - Planning & `flow` beat BEFORE `shields` fires → `"preview"` (clean dashed barrier — zero blink on STEP!).
+   * - Starting the instant `shields` fires → `"live"` (seamlessly solidifies into bold cobalt armor plate!).
+   */
   const shieldBanners = createMemo<Record<Side, ShieldBanner | null>>(() => {
     const live = animDelta();
     if (live) {
-      const up = shieldsUp();
+      const mode: ShieldBanner["mode"] = shieldsUp() ? "live" : "preview";
       return {
-        player: up ? shieldBannerFor(live, "player", "live") : null,
-        enemy: up ? shieldBannerFor(live, "enemy", "live") : null,
+        player: shieldBannerFor(live, "player", mode),
+        enemy: shieldBannerFor(live, "enemy", mode),
       };
     }
     const t = previewTick();
     if (!t) return { player: null, enemy: null };
-    return { player: shieldBannerFor(t.delta, "player", "forecast"), enemy: shieldBannerFor(t.delta, "enemy", "forecast") };
+    return {
+      player: shieldBannerFor(t.delta, "player", "preview"),
+      enemy: shieldBannerFor(t.delta, "enemy", "preview"),
+    };
   });
 
   /** Upcoming scripted column event 1–2 turns away, flagged on the EngagementBus. */
@@ -1358,7 +1372,9 @@ export function App() {
       return (elapsed - held) / durationMs;
     };
 
+    const tickId = ++tickSeq;
     const frameState = (progress: number): TickAnimationState => ({
+      tickId,
       prevState: tick.prevState,
       nextState: tick.nextState,
       events: tick.events,
@@ -1931,6 +1947,8 @@ export function App() {
                   scrubTrails={enemyTrails()}
                   animation={animation()}
                   shieldBanner={shieldBanners().enemy}
+                  encounterId={encounter().id}
+                  turn={combatState().turn}
                   showRotateAffordance={false}
                   onCellPointerDown={(_x, _y, e) => {
                     if (e.button !== 0) return;
@@ -1997,6 +2015,8 @@ export function App() {
                   scrubTrails={playerTrails()}
                   animation={animation()}
                   shieldBanner={shieldBanners().player}
+                  encounterId={encounter().id}
+                  turn={combatState().turn}
                   showRotateAffordance={!locked()}
                   onCellPointerDown={(x, y, e) => onPlayerCellPointerDown(x, y, e)}
                   onCellPointerEnter={(x, y) => setHover({ kind: "cell", side: "player", x, y })}

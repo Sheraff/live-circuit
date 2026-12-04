@@ -55,6 +55,8 @@ export const TICK_PHASE_ORDER: readonly TickAnimationPhase[] = [
 ] as const;
 
 export interface TickAnimationState {
+  /** Monotonic per-playback sequence id (unique even on Replays) for triggering one-shot callouts. */
+  tickId: number;
   prevState: CombatState;
   nextState: CombatState;
   events: TickEvent[];
@@ -164,7 +166,7 @@ export interface ShieldBanner {
   blocked: number;
   /** Raw incoming damage aimed at this board's owner this tick (before shields). */
   incomingRaw: number;
-  mode: "forecast" | "live";
+  mode: "preview" | "live";
 }
 
 /** Multi-turn projected orb journey from `NOW` to `+2`/`+3` when scrubbing future boards. */
@@ -212,8 +214,11 @@ export interface PcbBoardProps {
   scrubTrails?: readonly OrbBreadcrumbTrail[];
   animation?: TickAnimationState | null;
   showRotateAffordance?: boolean;
-  /** Shield raised by this board's owner on the upcoming (forecast) or animating (live) tick. */
+  /** Shield raised by this board's owner on the upcoming (preview) or animating (live) tick. */
   shieldBanner?: ShieldBanner | null;
+  /** Encounter id & turn number so lingering floating callouts clear cleanly on encounter switch/reset. */
+  encounterId?: string;
+  turn?: number;
   onCellPointerDown?: (x: number, y: number, e: PointerEvent) => void;
   onCellPointerEnter?: (x: number, y: number, e: PointerEvent) => void;
   onCellContextMenu?: (x: number, y: number, e: MouseEvent) => void;

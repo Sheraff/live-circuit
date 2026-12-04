@@ -22,6 +22,7 @@ import {
   buildMomentumElbowGeometry,
   buildPolyominoSlabPath,
   dirAngleDeg,
+  hasTintedSurface,
   isMachineTile,
   machineTintFill,
   PALETTE,
@@ -274,7 +275,7 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
             return tileAccentColor(kind());
           };
           return (
-            <Show when={kind() === "spacer" || isMachineTile(kind())}>
+            <Show when={kind() === "spacer" || hasTintedSurface(kind())}>
               <rect
                 x={orig().x + 2}
                 y={orig().y + 2}
@@ -282,8 +283,8 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
                 height={MINI_CELL - 4}
                 rx={3.5}
                 fill={fill()}
-                stroke={isMachineTile(kind()) ? accent() : "none"}
-                stroke-width={isMachineTile(kind()) ? 0.95 : 0}
+                stroke={hasTintedSurface(kind()) ? accent() : "none"}
+                stroke-width={hasTintedSurface(kind()) ? 0.95 : 0}
                 stroke-opacity={0.48}
               />
             </Show>
@@ -392,37 +393,22 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
                         />
                       </g>
                     </Show>
-                    {/* Momentum Rail: sculpted recessed dark-copper accelerator trough */}
-                    <Show when={kind() === "momentum"}>
-                      <path
-                        d={seg().d}
-                        fill="none"
-                        stroke="#34261B"
-                        stroke-width={14.2}
-                        stroke-linecap="butt"
-                        stroke-linejoin="round"
-                      />
-                    </Show>
                     <path
                       d={seg().d}
                       fill="none"
                       stroke={
                         seg().skimSpur
                           ? PALETTE.skimmer
-                          : kind() === "momentum"
-                            ? "#5B3E26"
-                            : seg().inactive
-                              ? PALETTE.ink3
-                              : PALETTE.ink
+                          : seg().inactive
+                            ? PALETTE.ink3
+                            : PALETTE.ink
                       }
                       stroke-width={
                         seg().skimSpur
-                          ? 2.2
-                          : kind() === "momentum"
-                            ? 6.4
-                            : seg().inactive
-                              ? 2.4
-                              : 3.4
+                          ? 2.4
+                          : seg().inactive
+                            ? 2.4
+                            : 3.4
                       }
                       stroke-dasharray={seg().inactive ? "3 2.5" : undefined}
                       stroke-linecap="round"
@@ -432,7 +418,7 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
                   </>
                 )}
               </For>
-              {/* Momentum Rail: sculpted flanking copper induction busbars + 3 nested accelerator chevrons */}
+              {/* Momentum Rail: precision Braun ceramic fine-line copper induction coils & flanking chevrons */}
               <Show when={momentumAngles()}>
                 {(ma) => (
                   <Show
@@ -446,28 +432,36 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
                             d={geom().outerRail}
                             fill="none"
                             stroke={PALETTE.momentum}
-                            stroke-width={1.5}
+                            stroke-width={1.15}
                             stroke-linecap="round"
                             stroke-linejoin="round"
+                            opacity={0.85}
                           />
                           <path
                             d={geom().innerRail}
                             fill="none"
                             stroke={PALETTE.momentum}
-                            stroke-width={1.5}
+                            stroke-width={1.15}
                             stroke-linecap="round"
                             stroke-linejoin="round"
+                            opacity={0.85}
                           />
                           <For each={geom().chevrons} keyed={(ch) => ch.idx}>
                             {(ch) => (
                               <g transform={`translate(${ch().x.toFixed(1)}, ${ch().y.toFixed(1)}) rotate(${ch().angle.toFixed(1)})`}>
                                 <polyline
-                                  points="-2.1,-3.8 2.1,0 -2.1,3.8"
+                                  points="-1.8,-5.5 1.8,-3.1"
                                   fill="none"
-                                  stroke="#FDE68A"
-                                  stroke-width={1.65}
+                                  stroke={PALETTE.momentum}
+                                  stroke-width={1.35}
                                   stroke-linecap="round"
-                                  stroke-linejoin="round"
+                                />
+                                <polyline
+                                  points="-1.8,5.5 1.8,3.1"
+                                  fill="none"
+                                  stroke={PALETTE.momentum}
+                                  stroke-width={1.35}
+                                  stroke-linecap="round"
                                 />
                               </g>
                             )}
@@ -477,64 +471,76 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
                     })()}
                   >
                     <g transform={`translate(${cx().toFixed(1)}, ${cy().toFixed(1)}) rotate(${dirAngleDeg(ma().outDir)})`}>
-                      {/* Flanking copper induction busbars */}
-                      <line x1={-19} y1={-6.4} x2={19} y2={-6.4} stroke={PALETTE.momentum} stroke-width={1.5} stroke-linecap="round" />
-                      <line x1={-19} y1={6.4} x2={19} y2={6.4} stroke={PALETTE.momentum} stroke-width={1.5} stroke-linecap="round" />
-                      {/* Entry & exit copper fins */}
-                      <line x1={-15.5} y1={-8.2} x2={-15.5} y2={-5.2} stroke="#F59E0B" stroke-width={1.3} stroke-linecap="round" />
-                      <line x1={-15.5} y1={5.2} x2={-15.5} y2={8.2} stroke="#F59E0B" stroke-width={1.3} stroke-linecap="round" />
-                      <line x1={15.5} y1={-8.2} x2={15.5} y2={-5.2} stroke="#F59E0B" stroke-width={1.3} stroke-linecap="round" />
-                      <line x1={15.5} y1={5.2} x2={15.5} y2={8.2} stroke="#F59E0B" stroke-width={1.3} stroke-linecap="round" />
-                      {/* 3 nested accelerator chevrons */}
-                      <polyline points="-10,-3.8 -5.8,0 -10,3.8" fill="none" stroke="#FDE68A" stroke-width={1.55} stroke-linecap="round" stroke-linejoin="round" />
-                      <polyline points="-2.2,-4.1 2.2,0 -2.2,4.1" fill="none" stroke="#FDE68A" stroke-width={1.7} stroke-linecap="round" stroke-linejoin="round" />
-                      <polyline points="5.8,-3.8 10,0 5.8,3.8" fill="none" stroke="#FDE68A" stroke-width={1.55} stroke-linecap="round" stroke-linejoin="round" />
+                      {/* Twin fine-line copper induction hairlines flanking the standard ink track */}
+                      <line x1={-18} y1={-6.2} x2={18} y2={-6.2} stroke={PALETTE.momentum} stroke-width={1.15} stroke-linecap="round" opacity={0.85} />
+                      <line x1={-18} y1={6.2} x2={18} y2={6.2} stroke={PALETTE.momentum} stroke-width={1.15} stroke-linecap="round" opacity={0.85} />
+                      {/* Precision copper coil ticks */}
+                      <line x1={-13} y1={-8.4} x2={-13} y2={-6.2} stroke={PALETTE.momentum} stroke-width={1.05} stroke-linecap="round" opacity={0.72} />
+                      <line x1={-13} y1={6.2} x2={-13} y2={8.4} stroke={PALETTE.momentum} stroke-width={1.05} stroke-linecap="round" opacity={0.72} />
+                      <line x1={0} y1={-8.4} x2={0} y2={-6.2} stroke={PALETTE.momentum} stroke-width={1.05} stroke-linecap="round" opacity={0.72} />
+                      <line x1={0} y1={6.2} x2={0} y2={8.4} stroke={PALETTE.momentum} stroke-width={1.05} stroke-linecap="round" opacity={0.72} />
+                      <line x1={13} y1={-8.4} x2={13} y2={-6.2} stroke={PALETTE.momentum} stroke-width={1.05} stroke-linecap="round" opacity={0.72} />
+                      <line x1={13} y1={6.2} x2={13} y2={8.4} stroke={PALETTE.momentum} stroke-width={1.05} stroke-linecap="round" opacity={0.72} />
+                      {/* 3 sleek paired copper accelerator chevrons flanking the ink track */}
+                      <polyline points="-11,-5.4 -7.4,-3" fill="none" stroke={PALETTE.momentum} stroke-width={1.35} stroke-linecap="round" />
+                      <polyline points="-11,5.4 -7.4,3" fill="none" stroke={PALETTE.momentum} stroke-width={1.35} stroke-linecap="round" />
+                      <polyline points="-1.8,-5.6 2,-3" fill="none" stroke={PALETTE.momentum} stroke-width={1.45} stroke-linecap="round" />
+                      <polyline points="-1.8,5.6 2,3" fill="none" stroke={PALETTE.momentum} stroke-width={1.45} stroke-linecap="round" />
+                      <polyline points="7.4,-5.4 11,-3" fill="none" stroke={PALETTE.momentum} stroke-width={1.35} stroke-linecap="round" />
+                      <polyline points="7.4,5.4 11,3" fill="none" stroke={PALETTE.momentum} stroke-width={1.35} stroke-linecap="round" />
                     </g>
                   </Show>
                 )}
               </Show>
-              {/* Skimmer: brass rotary slicer collar + physical diverter blade + crisp '1' tap mark */}
+              {/* Skimmer: external brass peeler chisel & collar on the side spur shoulder + open-corner '-1' brass badge */}
               <Show when={skimmerMeta()}>
                 {(sm) => {
                   const dSkim = () => DIR_DELTA[sm().skimDir];
                   const dMain = () => DIR_DELTA[sm().mainDir];
-                  const badgeX = () => cx() + dSkim().dx * 11.5 - dMain().dx * 9.5;
-                  const badgeY = () => cy() + dSkim().dy * 11.5 - dMain().dy * 9.5;
-                  const bladeAngle = () => dirAngleDeg(sm().skimDir) - 24;
+                  const badgeX = () => cx() - dSkim().dx * 12.2 + dMain().dx * 12.2;
+                  const badgeY = () => cy() - dSkim().dy * 12.2 + dMain().dy * 12.2;
                   return (
                     <g>
-                      <circle
-                        cx={cx()}
-                        cy={cy()}
-                        r={5}
-                        fill="#FEF3C7"
-                        stroke={PALETTE.skimmer}
-                        stroke-width={1.5}
-                      />
-                      {/* Angled brass diverter slicer blade */}
-                      <g transform={`translate(${cx().toFixed(1)}, ${cy().toFixed(1)}) rotate(${bladeAngle()})`}>
-                        <polygon points="-2,-1.5 7.5,-0.9 8.8,0 7.5,0.9 -2,1.5" fill={PALETTE.skimmer} />
+                      {/* External brass peeler collar & chisel mounted cleanly on side spur shoulder */}
+                      <g transform={`translate(${cx().toFixed(1)}, ${cy().toFixed(1)}) rotate(${dirAngleDeg(sm().skimDir)})`}>
+                        <rect
+                          x={9.5}
+                          y={-4}
+                          width={7.5}
+                          height={8}
+                          rx={1.5}
+                          fill="#FBF1E0"
+                          stroke={PALETTE.skimmer}
+                          stroke-width={1.2}
+                        />
+                        <polygon
+                          points="8.5,-5.8 14.2,-1.5 14.2,1.5 8.5,5.8 7.5,3.2 11.4,0 7.5,-3.2"
+                          fill={PALETTE.skimmer}
+                          stroke={PALETTE.slab}
+                          stroke-width={0.5}
+                          stroke-linejoin="round"
+                        />
                       </g>
-                      <circle cx={cx()} cy={cy()} r={1.8} fill={PALETTE.slab} stroke={PALETTE.skimmer} stroke-width={1} />
+                      {/* Crisp '-1' brass corner badge in open corner opposite skimDir */}
                       <rect
-                        x={badgeX() - 4.8}
-                        y={badgeY() - 4.8}
-                        width={9.6}
-                        height={9.6}
+                        x={badgeX() - 6.2}
+                        y={badgeY() - 4.6}
+                        width={12.4}
+                        height={9.2}
                         rx={2}
                         fill={PALETTE.skimmer}
                       />
                       <text
                         x={badgeX()}
-                        y={badgeY() + 0.4}
+                        y={badgeY() + 0.3}
                         text-anchor="middle"
                         dominant-baseline="central"
                         fill={PALETTE.slab}
                         font-family="var(--font-mono)"
-                        font-size="6.8"
+                        font-size="6.4"
                         font-weight={800}
                       >
-                        {sm().amount}
+                        {`-${sm().amount}`}
                       </text>
                     </g>
                   );

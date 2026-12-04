@@ -21,7 +21,7 @@ interface CryoBeamItem {
   duration: number;
 }
 
-interface DamageScorchPip {
+interface DamageBeamItem {
   id: string;
   column: number;
   sourceSide: Side;
@@ -85,10 +85,10 @@ export function EngagementBus(props: EngagementBusProps) {
     return out;
   });
 
-  const liveDamagePips = createMemo<DamageScorchPip[]>(() => {
+  const liveDamageBeams = createMemo<DamageBeamItem[]>(() => {
     const anim = props.animation;
     if (!anim) return [];
-    const out: DamageScorchPip[] = [];
+    const out: DamageBeamItem[] = [];
     anim.events.forEach((ev, idx) => {
       if (ev.type === "damage") {
         out.push({
@@ -120,14 +120,17 @@ export function EngagementBus(props: EngagementBusProps) {
     if (t > 0.78) return clamp01((1 - t) / 0.22);
     return 1;
   };
-  const scorchOpacity = (source: Side) => {
+  // Continuous crimson railgun beam sweeps smoothly across EngagementBus right after leaving the firing Rail Cannon
+  const dmgSweepT = (source: Side) => easeOutCubic(clamp01((offenseRawT(source) - 0.14) / 0.18));
+  const dmgBeamOpacity = (source: Side) => {
     const t = offenseRawT(source);
-    if (t < 0.2 || t >= 1) return 0;
+    if (t < 0.14 || t >= 1) return 0;
+    if (t < 0.19) return clamp01((t - 0.14) / 0.05);
     if (t > 0.78) return clamp01((1 - t) / 0.22);
-    return clamp01((t - 0.2) / 0.16);
+    return 1;
   };
   const anyBeam = () => beamOpacity("player") > 0 || beamOpacity("enemy") > 0;
-  const anyScorch = () => scorchOpacity("player") > 0 || scorchOpacity("enemy") > 0;
+  const anyDmgBeam = () => dmgBeamOpacity("player") > 0 || dmgBeamOpacity("enemy") > 0;
 
   return (
     <div class="engagement-bus" role="presentation">
@@ -365,45 +368,48 @@ export function EngagementBus(props: EngagementBusProps) {
           </For>
         </Show>
 
-        {/* Subtle Damage Impact Scorch Pips on Struck Front Edge during Impact Beat */}
-        <Show when={isAnimating() && anyScorch()}>
-          <For each={liveDamagePips()} keyed={(pip) => pip.id}>
-            {(pip) => {
-              const cx = () => columnCenterX(pip().column);
-              const strikingRival = () => pip().sourceSide === "player";
-              const edgeY = () => (strikingRival() ? 10 : BUS_HEIGHT - 10);
+        {/* Live Continuous Vermilion Railgun Beams crossing EngagementBus into Opponent's Shield Barrier */}
+        <Show when={isAnimating() && anyDmgBeam()}>
+          <For each={liveDamageBeams()} keyed={(beam) => beam.id}>
+            {(beam) => {
+              const cx = () => columnCenterX(beam().column);
+              const goingUp = () => beam().sourceSide === "player";
+              const yFrom = () => (goingUp() ? BUS_HEIGHT : 0);
+              const yTo = () => (goingUp() ? 0 : BUS_HEIGHT);
+              const headY = () => lerp(yFrom(), yTo(), dmgSweepT(beam().sourceSide));
               return (
-                <g opacity={scorchOpacity(pip().sourceSide)} pointer-events="none">
-                  {/* Scorch bar right against the struck front edge */}
+                <g opacity={dmgBeamOpacity(beam().sourceSide)} pointer-events="none">
+                  {/* Outer vermilion railgun glow */}
                   <line
-                    x1={cx() - 18}
-                    y1={strikingRival() ? 1.5 : BUS_HEIGHT - 1.5}
-                    x2={cx() + 18}
-                    y2={strikingRival() ? 1.5 : BUS_HEIGHT - 1.5}
+                    x1={cx()}
+                    y1={yFrom()}
+                    x2={cx()}
+                    y2={headY()}
                     stroke={PALETTE.dmg}
-                    stroke-width={3}
+                    stroke-width={10}
+                    stroke-opacity={0.28}
                     stroke-linecap="round"
                   />
-                  <rect
-                    x={cx() - 16}
-                    y={edgeY() - 8}
-                    width={32}
-                    height={16}
-                    rx={3}
-                    fill={PALETTE.dmg}
+                  {/* Crisp crimson core lance */}
+                  <line
+                    x1={cx()}
+                    y1={yFrom()}
+                    x2={cx()}
+                    y2={headY()}
+                    stroke={PALETTE.dmg}
+                    stroke-width={4.2}
+                    stroke-linecap="round"
                   />
-                  <text
-                    x={cx()}
-                    y={edgeY() + 0.5}
-                    text-anchor="middle"
-                    dominant-baseline="central"
-                    fill={PALETTE.slab}
-                    font-family="var(--font-sans)"
-                    font-size="10.5"
-                    font-weight={800}
-                  >
-                    {`−${pip().raw}`}
-                  </text>
+                  {/* White-hot center filament */}
+                  <line
+                    x1={cx()}
+                    y1={yFrom()}
+                    x2={cx()}
+                    y2={headY()}
+                    stroke={PALETTE.slab}
+                    stroke-width={1.6}
+                    stroke-linecap="round"
+                  />
                 </g>
               );
             }}

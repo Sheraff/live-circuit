@@ -2481,6 +2481,52 @@ button:focus-visible {
   }
 }
 
+@keyframes pcbCalloutFloat {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.84);
+  }
+  12% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.06);
+  }
+  22% {
+    opacity: 1;
+    transform: translateY(-4px) scale(1);
+  }
+  74% {
+    opacity: 1;
+    transform: translateY(-11px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-17px) scale(0.95);
+  }
+}
+
+@keyframes pcbCalloutFadeReduced {
+  0% {
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Lingering readable floating callout badges (decoupled from short tick beats) */
+.pcb-callout {
+  transform-box: fill-box;
+  transform-origin: center center;
+  will-change: transform, opacity;
+  animation: pcbCalloutFloat 1.25s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 /* Subtle continuous inward vortex rotation inside Portal In chambers */
 .pcb-portal-swirl {
   transform-origin: 0px 0px;
@@ -2583,6 +2629,10 @@ button:focus-visible {
 
   .pcb-alt-arm {
     transition: none;
+  }
+
+  .pcb-callout {
+    animation: pcbCalloutFadeReduced 1.25s linear forwards;
   }
 }
 
