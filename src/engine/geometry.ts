@@ -111,6 +111,46 @@ export function rotateOffset(dx: number, dy: number, rotation: Rotation): { dx: 
   return { dx: rx + 0, dy: ry + 0 };
 }
 
+// ---------------------------------------------------------------------------
+// Pose transforms: horizontal mirror (`flipped`) then clockwise rotation
+// ---------------------------------------------------------------------------
+
+/** Mirrors a direction horizontally: `E ↔ W`, `N` and `S` unchanged. */
+export function flipDirX(dir: Direction): Direction {
+  return dir === "E" ? "W" : dir === "W" ? "E" : dir;
+}
+
+/**
+ * Local → world direction for pose `(rotation, flipped)`: mirror horizontally in local space
+ * first (when `flipped`), then rotate clockwise by `rotation` quarter turns.
+ */
+export function transformDir(dir: Direction, rotation: Rotation, flipped = false): Direction {
+  return rotateDir(flipped ? flipDirX(dir) : dir, rotation);
+}
+
+/** Local → world cell offset for pose `(rotation, flipped)` (mirror `dx → -dx` first, then rotate). */
+export function transformOffset(dx: number, dy: number, rotation: Rotation, flipped = false): { dx: number; dy: number } {
+  return rotateOffset(flipped ? -dx : dx, dy, rotation);
+}
+
+/** World-frame ports of a cell whose local ports are `ports`, for pose `(rotation, flipped)`. */
+export function transformPorts(ports: Ports, rotation: Rotation, flipped = false): Ports {
+  const out: Ports = { N: "closed", E: "closed", S: "closed", W: "closed" };
+  for (const dir of DIRECTIONS) {
+    out[transformDir(dir, rotation, flipped)] = ports[dir];
+  }
+  return out;
+}
+
+/**
+ * Pose after a screen-space horizontal mirror of pose `(rotation, flipped)`:
+ * `M · R^r · M^f = R^(-r) · M^(!f)`. An involution; rotating clockwise afterwards is still
+ * `addRotation(rotation, 1)` with `flipped` unchanged.
+ */
+export function flipPose(rotation: Rotation, flipped = false): { rotation: Rotation; flipped: boolean } {
+  return { rotation: normalizeRotation(-rotation), flipped: !flipped };
+}
+
 export function cellKey(x: number, y: number): string {
   return `${x},${y}`;
 }
@@ -128,22 +168,31 @@ export interface FootprintCell {
   ports: Ports;
 }
 
-/** World-frame cells a piece definition would occupy when anchored at `(x, y)` with `rotation`. */
-export function getFootprint(def: PieceDefinition, x: number, y: number, rotation: Rotation): FootprintCell[] {
+/**
+ * World-frame cells a piece definition would occupy when anchored at `(x, y)` with pose
+ * `(rotation, flipped)`.
+ */
+export function getFootprint(
+  def: PieceDefinition,
+  x: number,
+  y: number,
+  rotation: Rotation,
+  flipped = false,
+): FootprintCell[] {
   return def.cells.map((cellDef, cellIndex) => {
-    const off = rotateOffset(cellDef.dx, cellDef.dy, rotation);
+    const off = transformOffset(cellDef.dx, cellDef.dy, rotation, flipped);
     return {
       x: x + off.dx,
       y: y + off.dy,
       cellIndex,
       cellDef,
-      ports: rotatePorts(cellDef.ports, rotation),
+      ports: transformPorts(cellDef.ports, rotation, flipped),
     };
   });
 }
 
 export function getPieceCells(piece: PlacedPiece, def: PieceDefinition): FootprintCell[] {
-  return getFootprint(def, piece.x, piece.y, piece.rotation);
+  return getFootprint(def, piece.x, piece.y, piece.rotation, Boolean(piece.flipped));
 }
 
 /**
@@ -257,10 +306,15 @@ export function getCrossoverConfig(cell: PieceCellDef): CrossoverConfig {
  * World-frame lane an orb joins when it enters a crossover through world side `entrySide`
  * (the side of the crossover cell facing the sender), or `null` if no lane starts there.
  */
-export function crossoverLaneForEntry(cell: PieceCellDef, rotation: Rotation, entrySide: Direction): CrossoverLaneId | null {
+export function crossoverLaneForEntry(
+  cell: PieceCellDef,
+  rotation: Rotation,
+  entrySide: Direction,
+  flipped = false,
+): CrossoverLaneId | null {
   const cfg = getCrossoverConfig(cell);
-  if (rotateDir(cfg.laneA.in, rotation) === entrySide) return "A";
-  if (rotateDir(cfg.laneB.in, rotation) === entrySide) return "B";
+  if (transformDir(cfg.laneA.in, rotation, flipped) === entrySide) return "A";
+  if (transformDir(cfg.laneB.in, rotation, flipped) === entrySide) return "B";
   return null;
 }
 
@@ -303,9 +357,17 @@ export function ports(partial: Partial<Ports> = {}): Ports {
  * exact same physical module as a player piece, pre-rotated to flow South.
  */
 export function rotateCellDef(cell: PieceCellDef, rotation: Rotation): PieceCellDef {
-  const off = rotateOffset(cell.dx, cell.dy, rotation);
-  const turn = (d: Direction) => rotateDir(d, rotation);
-  const out: PieceCellDef = { ...cell, dx: off.dx, dy: off.dy, ports: rotatePorts(cell.ports, rotation) };
+  return transformCellDef(cell, rotation, false);
+}
+
+/**
+ * Re-authors a cell in the world frame of pose `(rotation, flipped)`: offset, ports and router
+ * configs (alternator / splitter outputs, skimmer dirs, crossover lanes) are all transformed.
+ */
+export function transformCellDef(cell: PieceCellDef, rotation: Rotation, flipped = false): PieceCellDef {
+  const off = transformOffset(cell.dx, cell.dy, rotation, flipped);
+  const turn = (d: Direction) => transformDir(d, rotation, flipped);
+  const out: PieceCellDef = { ...cell, dx: off.dx, dy: off.dy, ports: transformPorts(cell.ports, rotation, flipped) };
   if (cell.alternator) out.alternator = { outputs: [turn(cell.alternator.outputs[0]), turn(cell.alternator.outputs[1])] };
   if (cell.skimmer) out.skimmer = { ...cell.skimmer, primaryDir: turn(cell.skimmer.primaryDir), skimDir: turn(cell.skimmer.skimDir) };
   if (cell.splitter) out.splitter = { outputs: [turn(cell.splitter.outputs[0]), turn(cell.splitter.outputs[1])] };
@@ -317,4 +379,44 @@ export function rotateCellDef(cell: PieceCellDef, rotation: Rotation): PieceCell
     };
   }
   return out;
+}
+
+/** Router configs a cell's behaviour actually uses, with defaults made explicit. */
+function withEffectiveRouting(cell: PieceCellDef): PieceCellDef {
+  switch (cell.kind) {
+    case "alternator":
+    case "rotary_producer":
+      return { ...cell, alternator: { outputs: getAlternatorOutputs(cell) } };
+    case "splitter":
+      return { ...cell, splitter: { outputs: getSplitterOutputs(cell) } };
+    case "skimmer":
+      return { ...cell, skimmer: getSkimmerConfig(cell) };
+    case "crossover":
+      return { ...cell, crossover: getCrossoverConfig(cell) };
+    default:
+      return cell;
+  }
+}
+
+function poseCellKeys(def: PieceDefinition, rotation: Rotation, flipped: boolean): string[] {
+  return def.cells.map((c) => JSON.stringify(transformCellDef(withEffectiveRouting(c), rotation, flipped))).sort();
+}
+
+/**
+ * Whether two poses of `def` are physically indistinguishable: the same world-frame cell offsets,
+ * kinds, ports and router configs (alternator / splitter output order, skimmer dirs, crossover
+ * lanes). Cells are compared as a set, so mirror-symmetric multi-tile pieces (e.g. a Resonator,
+ * whose identical wings swap) count as equivalent.
+ */
+export function isPoseEquivalent(
+  def: PieceDefinition,
+  rotA: Rotation,
+  flipA: boolean,
+  rotB: Rotation,
+  flipB: boolean,
+): boolean {
+  if (rotA === rotB && Boolean(flipA) === Boolean(flipB)) return true;
+  const a = poseCellKeys(def, rotA, Boolean(flipA));
+  const b = poseCellKeys(def, rotB, Boolean(flipB));
+  return a.every((key, i) => key === b[i]);
 }

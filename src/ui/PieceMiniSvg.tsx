@@ -12,7 +12,7 @@ import {
   getResonatorWings,
   getSkimmerConfig,
   opposite,
-  rotateDir,
+  transformDir,
 } from "../engine/geometry";
 import type { FootprintCell } from "../engine/geometry";
 import type { Direction } from "../engine/types";
@@ -75,10 +75,11 @@ interface MiniResonatorCoil {
 
 export function PieceMiniSvg(props: PieceMiniSvgProps) {
   const rotation = () => props.rotation ?? 0;
+  const flipped = () => Boolean(props.flipped);
   const size = () => props.size ?? 68;
 
   const layout = createMemo(() => {
-    const cells = getFootprint(props.def, 0, 0, rotation());
+    const cells = getFootprint(props.def, 0, 0, rotation(), flipped());
     let minX = Infinity;
     let maxX = -Infinity;
     let minY = Infinity;
@@ -312,6 +313,7 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
                 kind: kind(),
                 cellDef: cell().cellDef,
                 rotation: rotation(),
+                flipped: flipped(),
                 altIndex: 0,
               },
             );
@@ -319,8 +321,8 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
             if (kind() !== "crossover") return null;
             const cfg = getCrossoverConfig(cell().cellDef);
             return {
-              overAngle: dirAngleDeg(rotateDir(cfg.laneA.out, rotation())),
-              underAngle: dirAngleDeg(rotateDir(cfg.laneB.out, rotation())),
+              overAngle: dirAngleDeg(transformDir(cfg.laneA.out, rotation(), flipped())),
+              underAngle: dirAngleDeg(transformDir(cfg.laneB.out, rotation(), flipped())),
             };
           };
           const showQuietTick = () => !isMachineTile(kind()) && kind() !== "momentum" && kind() !== "skimmer";
@@ -334,8 +336,8 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
           const skimmerMeta = () => {
             if (kind() !== "skimmer") return null;
             const cfg = getSkimmerConfig(cell().cellDef);
-            const mainDir = rotateDir(cfg.primaryDir, rotation());
-            const skimDir = rotateDir(cfg.skimDir, rotation());
+            const mainDir = transformDir(cfg.primaryDir, rotation(), flipped());
+            const skimDir = transformDir(cfg.skimDir, rotation(), flipped());
             return { mainDir, skimDir, amount: cfg.skimAmount };
           };
           return (
@@ -889,7 +891,7 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
               <Match when={kind() === "alternator"}>
                 {(() => {
                   const armAngle = () =>
-                    alternatorArmAngle(getAlternatorOutputs(cell().cellDef), rotation(), 0);
+                    alternatorArmAngle(getAlternatorOutputs(cell().cellDef), rotation(), 0, flipped());
                   return (
                     <g transform={`translate(${cx().toFixed(1)}, ${cy().toFixed(1)})`}>
                       <circle
@@ -949,7 +951,7 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
               <Match when={kind() === "rotary_producer"}>
                 {(() => {
                   const armAngle = () =>
-                    alternatorArmAngle(getAlternatorOutputs(cell().cellDef), rotation(), 0);
+                    alternatorArmAngle(getAlternatorOutputs(cell().cellDef), rotation(), 0, flipped());
                   return (
                     <g transform={`translate(${cx().toFixed(1)}, ${cy().toFixed(1)})`}>
                       <circle cx={0} cy={-0.5} r={10.8} fill="#2B2926" stroke={PALETTE.ink} stroke-width={1.3} />

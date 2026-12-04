@@ -527,7 +527,7 @@ function aimTarget(
   const def = pieceDefs[change.defId];
   if (!def) return null;
   const map = getBoardCellMap(board, pieceDefs);
-  for (const cell of getFootprint(def, change.x, change.y, change.toRotation)) {
+  for (const cell of getFootprint(def, change.x, change.y, change.toRotation, Boolean(change.toFlipped))) {
     for (const dir of DIRECTIONS) {
       if (cell.ports[dir] !== "output") continue;
       const nx = cell.x + DIR_DELTA[dir].dx;
@@ -608,7 +608,8 @@ function scriptedCells(
     const def = pieceDefs[a.defId];
     if (!def) continue;
     const rotation = a.kind === "rotate" ? a.toRotation : a.rotation;
-    for (const c of getFootprint(def, a.x, a.y, rotation)) out.add(cellKey(c.x, c.y));
+    const flipped = a.kind === "rotate" ? Boolean(a.toFlipped) : Boolean(a.flipped);
+    for (const c of getFootprint(def, a.x, a.y, rotation, flipped)) out.add(cellKey(c.x, c.y));
   }
   if (out.size > 0) return [...out];
   const ids = new Set<string>();
@@ -630,7 +631,7 @@ function scriptedColumns(event: Extract<TickEvent, { type: "script_event" }>, pi
   for (const a of event.actions ?? []) {
     if (a.kind !== "rotate") continue;
     const def = pieceDefs[a.defId];
-    if (def) for (const c of getFootprint(def, a.x, a.y, a.toRotation)) cols.add(c.x);
+    if (def) for (const c of getFootprint(def, a.x, a.y, a.toRotation, Boolean(a.toFlipped))) cols.add(c.x);
   }
   return [...cols];
 }

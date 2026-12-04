@@ -11,7 +11,10 @@ import {
   canUndo,
   cellKey,
   createCombatState,
+  flipPiece,
+  flipPose,
   getBoardCellMap,
+  isPoseEquivalent,
   movePiece,
   placePiece,
   removePiece,
@@ -183,6 +186,7 @@ const IMPACT_FX_MS = 260;
 const TOAST_MS = 1700;
 const SNAP_MS = 220;
 const ROTATE_HINT_MS = 160;
+const FLIP_HINT_MS = 190;
 const DOCK_DRAG_THRESHOLD = 5;
 const BOARD_DRAG_THRESHOLD = 6;
 const GHOST_SIZE = 76;
@@ -198,6 +202,7 @@ interface DockGesture {
   trayId: string;
   defId: string;
   rotation: Rotation;
+  flipped: boolean;
   startX: number;
   startY: number;
   dragging: boolean;
@@ -210,7 +215,9 @@ interface BoardGesture {
   origX: number;
   origY: number;
   origRotation: Rotation;
+  origFlipped: boolean;
   rotation: Rotation;
+  flipped: boolean;
   grabDx: number;
   grabDy: number;
   startX: number;
@@ -224,6 +231,7 @@ interface PickedTray {
   trayId: string;
   defId: string;
   rotation: Rotation;
+  flipped: boolean;
 }
 
 type HoverTarget =
@@ -479,6 +487,8 @@ export function App() {
   const [dragTarget, dragTargetNow, setDragTarget] = createMirror<DragTarget>(NO_TARGET);
   const [pointer, setPointer] = createSignal<CellPos>({ x: 0, y: 0 });
   const [justPlacedId, setJustPlacedId] = createSignal<string | null>(null);
+  const [justFlippedId, setJustFlippedId] = createSignal<string | null>(null);
+  const [justFlippedSeq, setJustFlippedSeq] = createSignal(0);
   const [rotatingHint, setRotatingHint] = createSignal<RotatingHint | null>(null);
   const [impactFx, setImpactFx] = createSignal<ImpactFx | null>(null);
 
@@ -498,8 +508,10 @@ export function App() {
   let tickSeq = 0;
   let toastSeq = 0;
   let rotSeq = 0;
+  let flipSeq = 0;
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
   let snapTimer: ReturnType<typeof setTimeout> | undefined;
+  let flipTimer: ReturnType<typeof setTimeout> | undefined;
   let rotateTimer: ReturnType<typeof setTimeout> | undefined;
   let impactTimer: ReturnType<typeof setTimeout> | undefined;
   let autoTimer: ReturnType<typeof setTimeout> | undefined;
@@ -603,19 +615,20 @@ export function App() {
     let previewState = state;
     let cost = 0;
 
-    const previewPlace = (trayId: string, defId: string, at: CellPos, rotation: Rotation) => {
-      const check = canPlacePiece(state, PIECE_DEFS, trayId, at.x, at.y, rotation);
+    const previewPlace = (trayId: string, defId: string, at: CellPos, rotation: Rotation, flipped: boolean) => {
+      const check = canPlacePiece(state, PIECE_DEFS, trayId, at.x, at.y, rotation, flipped);
       ghost = {
         defId,
         x: at.x,
         y: at.y,
         rotation,
+        flipped,
         valid: check.ok,
         reason: check.ok ? undefined : check.reason,
         mode: "place",
       };
       if (check.ok) {
-        const res = placePiece(state, PIECE_DEFS, trayId, at.x, at.y, rotation);
+        const res = placePiece(state, PIECE_DEFS, trayId, at.x, at.y, rotation, flipped);
         if (res.ok) {
           previewState = res.state;
           cost = check.cost;
@@ -627,25 +640,26 @@ export function App() {
     if (g && g.dragging) {
       const target = dragTarget();
       if (g.source === "dock") {
-        if (target.cell) previewPlace(g.trayId, g.defId, target.cell, g.rotation);
+        if (target.cell) previewPlace(g.trayId, g.defId, target.cell, g.rotation, g.flipped);
       } else if (target.cell) {
         const toX = target.cell.x - g.grabDx;
         const toY = target.cell.y - g.grabDy;
-        if (toX === g.origX && toY === g.origY && g.rotation === g.origRotation) {
-          ghost = { defId: g.defId, x: toX, y: toY, rotation: g.rotation, valid: true, mode: "move" };
+        if (toX === g.origX && toY === g.origY && g.rotation === g.origRotation && g.flipped === g.origFlipped) {
+          ghost = { defId: g.defId, x: toX, y: toY, rotation: g.rotation, flipped: g.flipped, valid: true, mode: "move" };
         } else {
-          const check = canMovePiece(state, PIECE_DEFS, g.instanceId, toX, toY, g.rotation);
+          const check = canMovePiece(state, PIECE_DEFS, g.instanceId, toX, toY, g.rotation, g.flipped);
           ghost = {
             defId: g.defId,
             x: toX,
             y: toY,
             rotation: g.rotation,
+            flipped: g.flipped,
             valid: check.ok,
             reason: check.ok ? undefined : check.reason,
             mode: "move",
           };
           if (check.ok) {
-            const res = movePiece(state, PIECE_DEFS, g.instanceId, toX, toY, g.rotation);
+            const res = movePiece(state, PIECE_DEFS, g.instanceId, toX, toY, g.rotation, g.flipped);
             if (res.ok) {
               previewState = res.state;
               cost = check.cost;
@@ -664,7 +678,7 @@ export function App() {
     } else if (!g) {
       const pick = pickedTray();
       const at = pick ? playerHoverCell() : null;
-      if (pick && at) previewPlace(pick.trayId, pick.defId, at, pick.rotation);
+      if (pick && at) previewPlace(pick.trayId, pick.defId, at, pick.rotation, pick.flipped);
     }
 
     const ticks =
@@ -923,7 +937,9 @@ export function App() {
     if (h.kind === "dock") {
       const def = PIECE_DEFS[h.defId];
       if (!def) return null;
-      return { content: dockPieceTooltip(h.trayId, def, state.player.mana), anchor: h.rect };
+      const tip = dockPieceTooltip(h.trayId, def, state.player.mana);
+      const hint = def.cost <= state.player.mana ? `${tip.hint} · F flip` : tip.hint;
+      return { content: { ...tip, hint }, anchor: h.rect };
     }
     if (pickedTray()) return null;
     const shown = projectedState() ?? state;
@@ -940,7 +956,14 @@ export function App() {
       const drop = canRemovePiece(state, PIECE_DEFS, ref.piece.instanceId);
       if (drop.ok) removeCost = drop.cost;
     }
-    return { content: boardPieceTooltip(h.side, ref.piece, def, rotateCost, removeCost), anchor };
+    const tip = boardPieceTooltip(h.side, ref.piece, def, rotateCost, removeCost);
+    const canShowFlipHint =
+      h.side === "player" &&
+      !projectedState() &&
+      !ref.piece.locked &&
+      ref.piece.cellStates.every((c) => c.frozenTurns === 0);
+    const hint = canShowFlipHint ? `${tip.hint} · F flip` : tip.hint;
+    return { content: { ...tip, hint }, anchor };
   });
 
   const dragGhost = createMemo(() => {
@@ -949,16 +972,19 @@ export function App() {
     const pick = pickedTray();
     let defId: string;
     let rotation: Rotation;
+    let flipped: boolean;
     let overCell: boolean;
     if (g && g.dragging) {
       defId = g.defId;
       rotation = g.rotation;
+      flipped = g.flipped;
       overCell = dragTarget().cell !== null;
     } else if (!g && pick) {
       // Click-pick mode: carry the part with the cursor until it hovers the board.
       if (playerHoverCell()) return null;
       defId = pick.defId;
       rotation = pick.rotation;
+      flipped = pick.flipped;
       overCell = false;
     } else {
       return null;
@@ -966,7 +992,7 @@ export function App() {
     const def = PIECE_DEFS[defId];
     if (!def) return null;
     const ghost = hypothetical().ghost;
-    return { def, rotation, overCell, invalid: overCell && ghost !== null && !ghost.valid };
+    return { def, rotation, flipped, overCell, invalid: overCell && ghost !== null && !ghost.valid };
   });
 
   // -------------------------------------------------------------------------
@@ -1007,6 +1033,17 @@ export function App() {
     }, ROTATE_HINT_MS);
   }
 
+  function flipPulse(instanceId: string) {
+    flipSeq += 1;
+    setJustFlippedSeq(flipSeq);
+    setJustFlippedId(instanceId);
+    if (flipTimer !== undefined) clearTimeout(flipTimer);
+    flipTimer = setTimeout(() => {
+      flipTimer = undefined;
+      setJustFlippedId(null);
+    }, FLIP_HINT_MS);
+  }
+
   function cancelInteraction() {
     setGesture(null);
     setPickedTray(null);
@@ -1024,8 +1061,8 @@ export function App() {
     afterEdit();
   }
 
-  function tryPlace(trayId: string, x: number, y: number, rotation: Rotation): boolean {
-    const res = placePiece(stateNow(), PIECE_DEFS, trayId, x, y, rotation);
+  function tryPlace(trayId: string, x: number, y: number, rotation: Rotation, flipped = false): boolean {
+    const res = placePiece(stateNow(), PIECE_DEFS, trayId, x, y, rotation, flipped);
     if (!res.ok) {
       reject(res.reason);
       return false;
@@ -1038,8 +1075,8 @@ export function App() {
     return true;
   }
 
-  function tryMove(instanceId: string, toX: number, toY: number, rotation: Rotation) {
-    const res = movePiece(stateNow(), PIECE_DEFS, instanceId, toX, toY, rotation);
+  function tryMove(instanceId: string, toX: number, toY: number, rotation: Rotation, flipped?: boolean) {
+    const res = movePiece(stateNow(), PIECE_DEFS, instanceId, toX, toY, rotation, flipped);
     if (!res.ok) {
       reject(res.reason);
       return;
@@ -1070,6 +1107,17 @@ export function App() {
     springRotate(instanceId, deltaSteps);
   }
 
+  function tryFlip(instanceId: string) {
+    const res = flipPiece(stateNow(), PIECE_DEFS, instanceId);
+    if (!res.ok) {
+      reject(res.reason);
+      return;
+    }
+    commitEdit(res.state);
+    soundEngine.playRotate();
+    flipPulse(instanceId);
+  }
+
   /** Rotates whatever is being carried (drag or click-pick). Returns `false` if nothing is carried. */
   function rotateCarried(delta: 1 | 3): boolean {
     const g = gestureNow();
@@ -1081,6 +1129,35 @@ export function App() {
     const pick = pickNow();
     if (pick && !g) {
       setPickedTray({ ...pick, rotation: addRotation(pick.rotation, delta) });
+      soundEngine.playRotate();
+      return true;
+    }
+    return false;
+  }
+
+  /** Horizontally mirrors whatever is being carried (drag or click-pick). Returns `false` if nothing is carried. */
+  function flipCarried(): boolean {
+    const g = gestureNow();
+    if (g && (g.dragging || g.source === "dock")) {
+      const next = flipPose(g.rotation, g.flipped);
+      const def = PIECE_DEFS[g.defId];
+      if (def && isPoseEquivalent(def, g.rotation, g.flipped, next.rotation, next.flipped)) {
+        soundEngine.playHover();
+        return true;
+      }
+      setGesture({ ...g, rotation: next.rotation, flipped: next.flipped });
+      soundEngine.playRotate();
+      return true;
+    }
+    const pick = pickNow();
+    if (pick && !g) {
+      const next = flipPose(pick.rotation, pick.flipped);
+      const def = PIECE_DEFS[pick.defId];
+      if (def && isPoseEquivalent(def, pick.rotation, pick.flipped, next.rotation, next.flipped)) {
+        soundEngine.playHover();
+        return true;
+      }
+      setPickedTray({ ...pick, rotation: next.rotation, flipped: next.flipped });
       soundEngine.playRotate();
       return true;
     }
@@ -1101,13 +1178,21 @@ export function App() {
     if (piece) tryRotate(piece.instanceId, delta);
   }
 
+  function flipCommand() {
+    if (busy()) return;
+    if (flipCarried()) return;
+    if (gestureNow()) return;
+    const piece = hoveredPlayerPieceNow();
+    if (piece) tryFlip(piece.instanceId);
+  }
+
   function removeHovered() {
     if (busy() || gestureNow() || pickNow()) return;
     const piece = hoveredPlayerPieceNow();
     if (piece) tryRemove(piece.instanceId);
   }
 
-  function togglePick(trayId: string, defId: string, rotation: Rotation = 0) {
+  function togglePick(trayId: string, defId: string, rotation: Rotation = 0, flipped = false) {
     if (busy()) return;
     const cur = pickNow();
     if (cur && cur.trayId === trayId) {
@@ -1123,7 +1208,7 @@ export function App() {
       return;
     }
     exitScrub();
-    setPickedTray({ trayId, defId, rotation });
+    setPickedTray({ trayId, defId, rotation, flipped });
     soundEngine.playPickup();
   }
 
@@ -1491,6 +1576,7 @@ export function App() {
       trayId,
       defId,
       rotation: pick && pick.trayId === trayId ? pick.rotation : 0,
+      flipped: pick && pick.trayId === trayId ? pick.flipped : false,
       startX: e.clientX,
       startY: e.clientY,
       dragging: false,
@@ -1515,7 +1601,7 @@ export function App() {
     }
     const pick = pickNow();
     if (pick) {
-      if (tryPlace(pick.trayId, x, y, pick.rotation)) setPickedTray(null);
+      if (tryPlace(pick.trayId, x, y, pick.rotation, pick.flipped)) setPickedTray(null);
       return;
     }
     const piece = getBoardCellMap(stateNow().player.board, PIECE_DEFS).get(cellKey(x, y))?.piece;
@@ -1529,7 +1615,9 @@ export function App() {
       origX: piece.x,
       origY: piece.y,
       origRotation: piece.rotation,
+      origFlipped: Boolean(piece.flipped),
       rotation: piece.rotation,
+      flipped: Boolean(piece.flipped),
       grabDx: x - piece.x,
       grabDy: y - piece.y,
       startX: e.clientX,
@@ -1557,9 +1645,9 @@ export function App() {
     if (g.source === "dock") {
       if (g.dragging) {
         const cell = clientPointToPlayerCell(e.clientX, e.clientY);
-        if (cell) tryPlace(g.trayId, cell.x, cell.y, g.rotation);
+        if (cell) tryPlace(g.trayId, cell.x, cell.y, g.rotation, g.flipped);
       } else {
-        togglePick(g.trayId, g.defId, g.rotation);
+        togglePick(g.trayId, g.defId, g.rotation, g.flipped);
       }
       return;
     }
@@ -1578,8 +1666,8 @@ export function App() {
     }
     const toX = cell.x - g.grabDx;
     const toY = cell.y - g.grabDy;
-    if (toX === g.origX && toY === g.origY && g.rotation === g.origRotation) return;
-    tryMove(g.instanceId, toX, toY, g.rotation);
+    if (toX === g.origX && toY === g.origY && g.rotation === g.origRotation && g.flipped === g.origFlipped) return;
+    tryMove(g.instanceId, toX, toY, g.rotation, g.flipped);
   }
 
   function handleEscape() {
@@ -1722,6 +1810,9 @@ export function App() {
         case "q":
           rotateCommand(3);
           return;
+        case "f":
+          flipCommand();
+          return;
         case "delete":
         case "backspace":
           e.preventDefault();
@@ -1769,7 +1860,7 @@ export function App() {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
       if (rafId) cancelAnimationFrame(rafId);
-      for (const t of [toastTimer, snapTimer, rotateTimer, impactTimer, autoTimer, lapTimer]) {
+      for (const t of [toastTimer, snapTimer, flipTimer, rotateTimer, impactTimer, autoTimer, lapTimer]) {
         if (t !== undefined) clearTimeout(t);
       }
     };
@@ -1799,6 +1890,11 @@ export function App() {
     const g = gesture();
     if (g && g.source === "dock") return g.rotation;
     return pickedTray()?.rotation ?? 0;
+  });
+  const carriedFlipped = createMemo<boolean>(() => {
+    const g = gesture();
+    if (g && g.source === "dock") return g.flipped;
+    return pickedTray()?.flipped ?? false;
   });
 
   return (
@@ -1883,6 +1979,7 @@ export function App() {
           pickedTrayId={pickedTray()?.trayId ?? null}
           draggingTrayId={draggingTrayId()}
           carriedRotation={carriedRotation()}
+          carriedFlipped={carriedFlipped()}
           removeZone={isBoardDrag()}
           removeCost={dragRemoveCost()}
           locked={locked()}
@@ -2004,6 +2101,8 @@ export function App() {
                   hoveredInstanceId={isCarrying() || isScrubbing() ? null : hoveredPlayerPieceId()}
                   hiddenInstanceId={hiddenInstanceId()}
                   justPlacedId={justPlacedId()}
+                  justFlippedId={justFlippedId()}
+                  justFlippedSeq={justFlippedSeq()}
                   rotatingHint={rotatingHint()}
                   hoveredCell={isDragging() ? dragTarget().cell : playerHoverCell()}
                   ghostFootprint={hypothetical().ghost}
@@ -2189,7 +2288,7 @@ export function App() {
               opacity: gh().overCell ? 0.24 : 1,
             }}
           >
-            <PieceMiniSvg def={gh().def} rotation={gh().rotation} size={GHOST_SIZE} />
+            <PieceMiniSvg def={gh().def} rotation={gh().rotation} flipped={gh().flipped} size={GHOST_SIZE} />
           </div>
         )}
       </Show>

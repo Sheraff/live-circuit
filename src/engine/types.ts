@@ -227,6 +227,11 @@ export interface PlacedPiece {
   x: number;
   y: number;
   rotation: Rotation;
+  /**
+   * Horizontal mirror, applied in local space before `rotation` (`dx → -dx`, `E ↔ W`).
+   * Omitted when `false`.
+   */
+  flipped?: boolean;
   locked?: boolean;
   /** Indexed 1:1 with `def.cells`. */
   cellStates: CellRuntimeState[];
@@ -274,12 +279,20 @@ export interface PiecePlacementSpec {
   x: number;
   y: number;
   rotation: Rotation;
+  /** Horizontal mirror applied before `rotation` (see {@link PlacedPiece.flipped}). Defaults to `false`. */
+  flipped?: boolean;
   initialOrbs?: InitialOrb[];
   locked?: boolean;
 }
 
 export type ScriptedEnemyAction =
-  | { type: "rotate_piece"; instanceId: string; rotation: Rotation }
+  | {
+      type: "rotate_piece";
+      instanceId: string;
+      rotation: Rotation;
+      /** New mirror state; omitted keeps the piece's current `flipped`. */
+      flipped?: boolean;
+    }
   | { type: "place_piece"; piece: PiecePlacementSpec }
   | { type: "remove_piece"; instanceId: string };
 
@@ -293,9 +306,12 @@ export type ScriptedChange =
       y: number;
       fromRotation: Rotation;
       toRotation: Rotation;
+      /** Mirror state before / after (omitted when `false`). */
+      fromFlipped?: boolean;
+      toFlipped?: boolean;
     }
-  | { kind: "place"; instanceId: string; defId: string; x: number; y: number; rotation: Rotation }
-  | { kind: "remove"; instanceId: string; defId: string; x: number; y: number; rotation: Rotation };
+  | { kind: "place"; instanceId: string; defId: string; x: number; y: number; rotation: Rotation; flipped?: boolean }
+  | { kind: "remove"; instanceId: string; defId: string; x: number; y: number; rotation: Rotation; flipped?: boolean };
 
 export interface ScriptedEnemyEvent {
   /** Fires when the combat reaches this turn number (i.e. right after tick `turn - 1`). */
@@ -568,8 +584,9 @@ export type CombatOutcome = "ongoing" | "victory" | "defeat" | "draw";
  */
 export type TurnPieceEdit =
   | { kind: "placed"; paidCost: number }
-  | { kind: "rotated"; origRotation: Rotation; paidCost: number }
-  | { kind: "moved"; origX: number; origY: number; origRotation: Rotation; paidCost: number };
+  /** In-place orientation edit (rotate and/or flip); `origFlipped` omitted = `false`. */
+  | { kind: "rotated"; origRotation: Rotation; origFlipped?: boolean; paidCost: number }
+  | { kind: "moved"; origX: number; origY: number; origRotation: Rotation; origFlipped?: boolean; paidCost: number };
 
 /** Mutable action-phase state, captured without circular history references. */
 export interface CombatSnapshot {

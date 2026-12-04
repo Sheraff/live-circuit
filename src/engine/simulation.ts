@@ -22,7 +22,7 @@ import {
   isSinkKind,
   opposingSide,
   opposite,
-  rotateDir,
+  transformDir,
   slowFreezeDuration,
   splitValue,
   getFootprint,
@@ -68,7 +68,7 @@ export interface BoardCellRef {
   cellIndex: number;
   def: PieceDefinition;
   cellDef: PieceCellDef;
-  /** World-frame ports (rotation applied). */
+  /** World-frame ports (pose — flip then rotation — applied). */
   ports: Ports;
   /** Live reference to `piece.cellStates[cellIndex]`. Treat as read-only outside the engine. */
   state: CellRuntimeState;
@@ -183,7 +183,7 @@ export function instantiatePlacement(
   if (board.pieces.some((p) => p.instanceId === spec.instanceId)) {
     return { ok: false, reason: `Duplicate instance id "${spec.instanceId}"` };
   }
-  const fit = validateFootprint(board, pieceDefs, getFootprint(def, spec.x, spec.y, spec.rotation));
+  const fit = validateFootprint(board, pieceDefs, getFootprint(def, spec.x, spec.y, spec.rotation, Boolean(spec.flipped)));
   if (!fit.ok) return fit;
   const cellStates = createCellStates(def);
   let orbId = nextOrbId;
@@ -198,6 +198,7 @@ export function instantiatePlacement(
     x: spec.x,
     y: spec.y,
     rotation: spec.rotation,
+    ...(spec.flipped ? { flipped: true } : {}),
     cellStates,
   };
   if (spec.locked) piece.locked = true;
@@ -291,10 +292,18 @@ function applyScriptedAction(
       const piece = board.pieces[idx];
       const def = pieceDefs[piece.defId];
       if (!def) return noop;
-      const fit = validateFootprint(board, pieceDefs, getFootprint(def, piece.x, piece.y, action.rotation), piece.instanceId);
+      const fromFlipped = Boolean(piece.flipped);
+      const toFlipped = action.flipped ?? fromFlipped;
+      const fit = validateFootprint(
+        board,
+        pieceDefs,
+        getFootprint(def, piece.x, piece.y, action.rotation, toFlipped),
+        piece.instanceId,
+      );
       if (!fit.ok) return noop;
       const pieces = board.pieces.slice();
-      pieces[idx] = { ...piece, rotation: action.rotation };
+      const { flipped: _wasFlipped, ...rest } = piece;
+      pieces[idx] = { ...rest, rotation: action.rotation, ...(toFlipped ? { flipped: true } : {}) };
       return {
         board: { ...board, pieces },
         nextOrbId,
@@ -306,17 +315,19 @@ function applyScriptedAction(
           y: piece.y,
           fromRotation: piece.rotation,
           toRotation: action.rotation,
+          ...(fromFlipped ? { fromFlipped: true } : {}),
+          ...(toFlipped ? { toFlipped: true } : {}),
         },
       };
     }
     case "place_piece": {
       const res = instantiatePlacement(board, pieceDefs, action.piece, nextOrbId);
       if (!res.ok) return noop;
-      const { instanceId, defId, x, y, rotation } = res.piece;
+      const { instanceId, defId, x, y, rotation, flipped } = res.piece;
       return {
         board: { ...board, pieces: [...board.pieces, res.piece] },
         nextOrbId: res.nextOrbId,
-        change: { kind: "place", instanceId, defId, x, y, rotation },
+        change: { kind: "place", instanceId, defId, x, y, rotation, ...(flipped ? { flipped: true } : {}) },
       };
     }
     case "remove_piece": {
@@ -332,6 +343,7 @@ function applyScriptedAction(
           x: piece.x,
           y: piece.y,
           rotation: piece.rotation,
+          ...(piece.flipped ? { flipped: true } : {}),
         },
       };
     }
@@ -409,15 +421,18 @@ function collectExits(
   const st = ref.state;
   const cellDef = ref.cellDef;
   const rot = ref.piece.rotation;
+  const flipped = Boolean(ref.piece.flipped);
+  /** Local → world direction for this piece's pose. */
+  const toWorld = (dir: Direction) => transformDir(dir, rot, flipped);
   if (cellDef.kind === "crossover") {
     const cfg = getCrossoverConfig(cellDef);
     const exits: Exit[] = [];
     if (st.orb !== null) {
-      exits.push({ orb: st.orb, dir: rotateDir(cfg.laneA.out, rot) });
+      exits.push({ orb: st.orb, dir: toWorld(cfg.laneA.out) });
       st.orb = null;
     }
     if (st.secondaryOrb !== null) {
-      exits.push({ orb: st.secondaryOrb, dir: rotateDir(cfg.laneB.out, rot) });
+      exits.push({ orb: st.secondaryOrb, dir: toWorld(cfg.laneB.out) });
       st.secondaryOrb = null;
     }
     return exits;
@@ -435,18 +450,18 @@ function collectExits(
       const pair = getAlternatorOutputs(cellDef);
       const fromIndex = st.altIndex;
       const toIndex: 0 | 1 = fromIndex === 0 ? 1 : 0;
-      const firedDir = rotateDir(pair[fromIndex], rot);
-      const nextDir = rotateDir(pair[toIndex], rot);
+      const firedDir = toWorld(pair[fromIndex]);
+      const nextDir = toWorld(pair[toIndex]);
       st.altIndex = toIndex;
       events.push({ type: "alt_flip", side, x: ref.x, y: ref.y, orbId: orb.id, firedDir, nextDir, fromIndex, toIndex });
       return [{ orb, dir: firedDir }];
     }
     case "splitter": {
       const [primary, secondary] = getSplitterOutputs(cellDef);
-      const primaryDir = rotateDir(primary, rot);
+      const primaryDir = toWorld(primary);
       const [high, low] = splitValue(orb.value);
       if (low <= 0) return [{ orb, dir: primaryDir }];
-      const secondaryDir = rotateDir(secondary, rot);
+      const secondaryDir = toWorld(secondary);
       const lowOrb: Orb = { id: allocOrbId(), value: low };
       events.push({
         type: "split",
@@ -468,10 +483,10 @@ function collectExits(
     }
     case "skimmer": {
       const cfg = getSkimmerConfig(cellDef);
-      const mainDir = rotateDir(cfg.primaryDir, rot);
+      const mainDir = toWorld(cfg.primaryDir);
       const [mainValue, skimmed] = skimValue(orb.value, cfg.skimAmount);
       if (skimmed <= 0) return [{ orb: plainOrb(orb), dir: mainDir }];
-      const skimDir = rotateDir(cfg.skimDir, rot);
+      const skimDir = toWorld(cfg.skimDir);
       const skimOrb: Orb = { id: allocOrbId(), value: skimmed };
       events.push({
         type: "skim",
@@ -615,7 +630,7 @@ export function stepTick(
         }
         let lane: CrossoverLaneId | undefined;
         if (dest.cellDef.kind === "crossover") {
-          lane = crossoverLaneForEntry(dest.cellDef, dest.piece.rotation, entrySide) ?? undefined;
+          lane = crossoverLaneForEntry(dest.cellDef, dest.piece.rotation, entrySide, Boolean(dest.piece.flipped)) ?? undefined;
           if (!lane) {
             spill("port_mismatch");
             continue;

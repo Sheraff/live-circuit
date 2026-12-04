@@ -1,4 +1,4 @@
-import { addRotation, createCellStates, getFootprint, validateFootprint } from "./geometry";
+import { addRotation, createCellStates, flipPose, getFootprint, isPoseEquivalent, validateFootprint } from "./geometry";
 import { takeSnapshot } from "./simulation";
 import type {
   ActionResult,
@@ -12,6 +12,7 @@ import type {
 
 export const ROTATE_COST = 1;
 export const MOVE_COST = 1;
+export const FLIP_COST = 1;
 export const REMOVE_COST = 0;
 
 type Fail = { ok: false; reason: string };
@@ -73,6 +74,12 @@ function withPlayerPieces(state: CombatState, pieces: PlacedPiece[], cost: numbe
   };
 }
 
+/** `piece` in pose `(rotation, flipped)`; `flipped` is omitted when `false` to keep snapshots tidy. */
+function withPose(piece: PlacedPiece, rotation: Rotation, flipped: boolean): PlacedPiece {
+  const { flipped: _old, ...rest } = piece;
+  return flipped ? { ...rest, rotation, flipped: true } : { ...rest, rotation };
+}
+
 function needMana(state: CombatState, cost: number): Fail | null {
   return cost > 0 && state.player.mana < cost ? fail(`Not enough mana (need ${cost}, have ${state.player.mana})`) : null;
 }
@@ -97,6 +104,7 @@ export function canPlacePiece(
   x: number,
   y: number,
   rotation: Rotation,
+  flipped = false,
 ): { ok: true; cost: number } | Fail {
   const over = checkOngoing(state);
   if (over) return over;
@@ -106,7 +114,7 @@ export function canPlacePiece(
   if (!def) return fail(`Unknown piece definition "${item.defId}"`);
   if (def.owner === "enemy") return fail("Enemy pieces cannot be placed by the player");
   if (state.player.mana < def.cost) return fail(`Not enough mana (need ${def.cost}, have ${state.player.mana})`);
-  const fit = validateFootprint(state.player.board, pieceDefs, getFootprint(def, x, y, rotation));
+  const fit = validateFootprint(state.player.board, pieceDefs, getFootprint(def, x, y, rotation, flipped));
   if (!fit.ok) return fit;
   return { ok: true, cost: def.cost };
 }
@@ -118,8 +126,9 @@ export function placePiece(
   x: number,
   y: number,
   rotation: Rotation,
+  flipped = false,
 ): ActionResult {
-  const check = canPlacePiece(state, pieceDefs, trayId, x, y, rotation);
+  const check = canPlacePiece(state, pieceDefs, trayId, x, y, rotation, flipped);
   if (!check.ok) return { ok: false, reason: check.reason, state };
   const item = state.tray.find((t) => t.trayId === trayId)!;
   const def = pieceDefs[item.defId];
@@ -129,6 +138,7 @@ export function placePiece(
     x,
     y,
     rotation,
+    ...(flipped ? { flipped: true } : {}),
     cellStates: createCellStates(def),
   };
   const next = withPlayerPieces(state, [...state.player.board.pieces, piece], check.cost);
@@ -144,73 +154,85 @@ export function placePiece(
 }
 
 // ---------------------------------------------------------------------------
-// Rotate (preserves all cell runtime state: resting orbs, crossover lanes, alternator switch)
+// Rotate / flip (preserve all cell runtime state: resting orbs, crossover lanes, alternator switch)
 // ---------------------------------------------------------------------------
 
-function rotateEconomy(
+/**
+ * Economy of an in-place orientation edit (rotate or flip) to pose `(nextRotation, nextFlipped)`.
+ * `firstCost` is what the edit costs on a piece untouched this turn.
+ */
+function orientEconomy(
   edit: TurnPieceEdit | undefined,
   piece: PlacedPiece,
+  def: PieceDefinition,
   nextRotation: Rotation,
+  nextFlipped: boolean,
+  firstCost: number,
 ): { cost: number; update: EditUpdate } {
   if (!edit) {
+    const origFlipped = Boolean(piece.flipped);
     return {
-      cost: ROTATE_COST,
-      update: { op: "set", edit: { kind: "rotated", origRotation: piece.rotation, paidCost: ROTATE_COST } },
+      cost: firstCost,
+      update: {
+        op: "set",
+        edit: { kind: "rotated", origRotation: piece.rotation, ...(origFlipped ? { origFlipped } : {}), paidCost: firstCost },
+      },
     };
   }
   if (edit.kind === "placed") return { cost: 0, update: { op: "keep" } };
-  const home =
-    edit.kind === "rotated"
-      ? nextRotation === edit.origRotation
-      : piece.x === edit.origX && piece.y === edit.origY && nextRotation === edit.origRotation;
+  const homePose = isPoseEquivalent(def, nextRotation, nextFlipped, edit.origRotation, Boolean(edit.origFlipped));
+  const home = edit.kind === "rotated" ? homePose : piece.x === edit.origX && piece.y === edit.origY && homePose;
   return home ? { cost: -edit.paidCost, update: { op: "delete" } } : { cost: 0, update: { op: "keep" } };
 }
 
-/**
- * Unified per-piece edit economy (see {@link TurnPieceEdit}): the first rotation of an untouched
- * piece costs {@link ROTATE_COST}; rotating a piece already placed, rotated or moved this turn is
- * free (even at 0 mana), and rotating it back to its turn-start pose refunds the paid mana
- * (`cost < 0`).
- */
-export function canRotatePiece(
+type OrientCheck = { ok: true; cost: number; nextRotation: Rotation; nextFlipped: boolean } | Fail;
+
+function canOrientPiece(
   state: CombatState,
   pieceDefs: PieceDefs,
   instanceId: string,
-  deltaSteps: 1 | 3 = 1,
-): { ok: true; cost: number; nextRotation: Rotation } | Fail {
+  pose: (piece: PlacedPiece) => { rotation: Rotation; flipped: boolean },
+  firstCost: number,
+  rejectSymmetric: boolean,
+): OrientCheck {
   const over = checkOngoing(state);
   if (over) return over;
   const found = findPlayerPiece(state, pieceDefs, instanceId);
   if (!found.ok) return found;
-  if (found.piece.locked) return fail("Piece is locked");
-  const blocked = statusBlock(found.piece);
+  const { piece, def } = found;
+  if (piece.locked) return fail("Piece is locked");
+  const blocked = statusBlock(piece);
   if (blocked) return fail(blocked);
-  const nextRotation = addRotation(found.piece.rotation, deltaSteps);
-  const { cost } = rotateEconomy(state.turnEdits[instanceId], found.piece, nextRotation);
+  const { rotation: nextRotation, flipped: nextFlipped } = pose(piece);
+  if (rejectSymmetric && isPoseEquivalent(def, piece.rotation, Boolean(piece.flipped), nextRotation, nextFlipped)) {
+    return fail("Piece is symmetric");
+  }
+  const { cost } = orientEconomy(state.turnEdits[instanceId], piece, def, nextRotation, nextFlipped, firstCost);
   const broke = needMana(state, cost);
   if (broke) return broke;
   const fit = validateFootprint(
     state.player.board,
     pieceDefs,
-    getFootprint(found.def, found.piece.x, found.piece.y, nextRotation),
+    getFootprint(def, piece.x, piece.y, nextRotation, nextFlipped),
     instanceId,
   );
   if (!fit.ok) return fit;
-  return { ok: true, cost, nextRotation };
+  return { ok: true, cost, nextRotation, nextFlipped };
 }
 
-export function rotatePiece(
+function orientPiece(
   state: CombatState,
   pieceDefs: PieceDefs,
   instanceId: string,
-  deltaSteps: 1 | 3 = 1,
+  check: OrientCheck,
+  firstCost: number,
 ): ActionResult {
-  const check = canRotatePiece(state, pieceDefs, instanceId, deltaSteps);
   if (!check.ok) return { ok: false, reason: check.reason, state };
   const found = state.player.board.pieces.find((p) => p.instanceId === instanceId)!;
-  const { update } = rotateEconomy(state.turnEdits[instanceId], found, check.nextRotation);
+  const def = pieceDefs[found.defId];
+  const { update } = orientEconomy(state.turnEdits[instanceId], found, def, check.nextRotation, check.nextFlipped, firstCost);
   const pieces = state.player.board.pieces.map((p) =>
-    p.instanceId === instanceId ? { ...p, rotation: check.nextRotation } : p,
+    p.instanceId === instanceId ? withPose(p, check.nextRotation, check.nextFlipped) : p,
   );
   return {
     ok: true,
@@ -221,6 +243,63 @@ export function rotatePiece(
   };
 }
 
+/**
+ * Unified per-piece edit economy (see {@link TurnPieceEdit}): the first rotation of an untouched
+ * piece costs {@link ROTATE_COST}; rotating a piece already placed, rotated, flipped or moved this
+ * turn is free (even at 0 mana), and rotating it back to (a pose equivalent to) its turn-start pose
+ * refunds the paid mana (`cost < 0`). The piece's mirror state is preserved.
+ */
+export function canRotatePiece(
+  state: CombatState,
+  pieceDefs: PieceDefs,
+  instanceId: string,
+  deltaSteps: 1 | 3 = 1,
+): { ok: true; cost: number; nextRotation: Rotation } | Fail {
+  const check = rotateCheck(state, pieceDefs, instanceId, deltaSteps);
+  return check.ok ? { ok: true, cost: check.cost, nextRotation: check.nextRotation } : check;
+}
+
+function rotateCheck(state: CombatState, pieceDefs: PieceDefs, instanceId: string, deltaSteps: 1 | 3): OrientCheck {
+  return canOrientPiece(
+    state,
+    pieceDefs,
+    instanceId,
+    (p) => ({ rotation: addRotation(p.rotation, deltaSteps), flipped: Boolean(p.flipped) }),
+    ROTATE_COST,
+    false,
+  );
+}
+
+export function rotatePiece(
+  state: CombatState,
+  pieceDefs: PieceDefs,
+  instanceId: string,
+  deltaSteps: 1 | 3 = 1,
+): ActionResult {
+  return orientPiece(state, pieceDefs, instanceId, rotateCheck(state, pieceDefs, instanceId, deltaSteps), ROTATE_COST);
+}
+
+/**
+ * Mirrors a piece horizontally on screen (see {@link flipPose}), with the same unified per-piece
+ * economy as rotation: {@link FLIP_COST} on an untouched piece, free on a piece already edited
+ * this turn, refunded when the piece returns to its turn-start pose. Fails on a mirror-symmetric
+ * piece (the flip would be a no-op).
+ */
+export function canFlipPiece(state: CombatState, pieceDefs: PieceDefs, instanceId: string): OrientCheck {
+  return canOrientPiece(
+    state,
+    pieceDefs,
+    instanceId,
+    (p) => flipPose(p.rotation, Boolean(p.flipped)),
+    FLIP_COST,
+    true,
+  );
+}
+
+export function flipPiece(state: CombatState, pieceDefs: PieceDefs, instanceId: string): ActionResult {
+  return orientPiece(state, pieceDefs, instanceId, canFlipPiece(state, pieceDefs, instanceId), FLIP_COST);
+}
+
 // ---------------------------------------------------------------------------
 // Move (drops resting orbs, accumulator charge, and resets alternator switches)
 // ---------------------------------------------------------------------------
@@ -228,35 +307,53 @@ export function rotatePiece(
 function moveEconomy(
   edit: TurnPieceEdit | undefined,
   piece: PlacedPiece,
+  def: PieceDefinition,
   toX: number,
   toY: number,
   nextRotation: Rotation,
+  nextFlipped: boolean,
 ): { cost: number; update: EditUpdate } {
   if (!edit) {
+    const origFlipped = Boolean(piece.flipped);
     return {
       cost: MOVE_COST,
       update: {
         op: "set",
-        edit: { kind: "moved", origX: piece.x, origY: piece.y, origRotation: piece.rotation, paidCost: MOVE_COST },
+        edit: {
+          kind: "moved",
+          origX: piece.x,
+          origY: piece.y,
+          origRotation: piece.rotation,
+          ...(origFlipped ? { origFlipped } : {}),
+          paidCost: MOVE_COST,
+        },
       },
     };
   }
   if (edit.kind === "placed") return { cost: 0, update: { op: "keep" } };
+  const homePose = isPoseEquivalent(def, nextRotation, nextFlipped, edit.origRotation, Boolean(edit.origFlipped));
   if (edit.kind === "rotated") {
     // A "move" that only restores the turn-start pose is an undo: refund.
-    if (toX === piece.x && toY === piece.y && nextRotation === edit.origRotation) {
+    if (toX === piece.x && toY === piece.y && homePose) {
       return { cost: -edit.paidCost, update: { op: "delete" } };
     }
-    // Rotate-then-move costs the same single edit as move-then-rotate.
+    // Rotate/flip-then-move costs the same single edit as move-then-rotate.
     return {
       cost: 0,
       update: {
         op: "set",
-        edit: { kind: "moved", origX: piece.x, origY: piece.y, origRotation: edit.origRotation, paidCost: edit.paidCost },
+        edit: {
+          kind: "moved",
+          origX: piece.x,
+          origY: piece.y,
+          origRotation: edit.origRotation,
+          ...(edit.origFlipped ? { origFlipped: true } : {}),
+          paidCost: edit.paidCost,
+        },
       },
     };
   }
-  const home = toX === edit.origX && toY === edit.origY && nextRotation === edit.origRotation;
+  const home = toX === edit.origX && toY === edit.origY && homePose;
   return home ? { cost: -edit.paidCost, update: { op: "delete" } } : { cost: 0, update: { op: "keep" } };
 }
 
@@ -267,6 +364,7 @@ export function canMovePiece(
   toX: number,
   toY: number,
   rotation?: Rotation,
+  flipped?: boolean,
 ): { ok: true; cost: number } | Fail {
   const over = checkOngoing(state);
   if (over) return over;
@@ -277,11 +375,19 @@ export function canMovePiece(
   const blocked = statusBlock(piece);
   if (blocked) return fail(blocked);
   const nextRotation = rotation ?? piece.rotation;
-  if (toX === piece.x && toY === piece.y && nextRotation === piece.rotation) return fail("Piece is already there");
-  const { cost } = moveEconomy(state.turnEdits[instanceId], piece, toX, toY, nextRotation);
+  const nextFlipped = flipped ?? Boolean(piece.flipped);
+  if (toX === piece.x && toY === piece.y && nextRotation === piece.rotation && nextFlipped === Boolean(piece.flipped)) {
+    return fail("Piece is already there");
+  }
+  const { cost } = moveEconomy(state.turnEdits[instanceId], piece, def, toX, toY, nextRotation, nextFlipped);
   const broke = needMana(state, cost);
   if (broke) return broke;
-  const fit = validateFootprint(state.player.board, pieceDefs, getFootprint(def, toX, toY, nextRotation), instanceId);
+  const fit = validateFootprint(
+    state.player.board,
+    pieceDefs,
+    getFootprint(def, toX, toY, nextRotation, nextFlipped),
+    instanceId,
+  );
   if (!fit.ok) return fit;
   return { ok: true, cost };
 }
@@ -293,18 +399,21 @@ export function movePiece(
   toX: number,
   toY: number,
   rotation?: Rotation,
+  flipped?: boolean,
 ): ActionResult {
-  const check = canMovePiece(state, pieceDefs, instanceId, toX, toY, rotation);
+  const check = canMovePiece(state, pieceDefs, instanceId, toX, toY, rotation, flipped);
   if (!check.ok) return { ok: false, reason: check.reason, state };
   const found = state.player.board.pieces.find((p) => p.instanceId === instanceId)!;
-  const { update } = moveEconomy(state.turnEdits[instanceId], found, toX, toY, rotation ?? found.rotation);
+  const def = pieceDefs[found.defId];
+  const nextRotation = rotation ?? found.rotation;
+  const nextFlipped = flipped ?? Boolean(found.flipped);
+  const { update } = moveEconomy(state.turnEdits[instanceId], found, def, toX, toY, nextRotation, nextFlipped);
   const pieces = state.player.board.pieces.map((p) =>
     p.instanceId === instanceId
       ? {
-          ...p,
+          ...withPose(p, nextRotation, nextFlipped),
           x: toX,
           y: toY,
-          rotation: rotation ?? p.rotation,
           cellStates: p.cellStates.map((c) => ({ ...c, orb: null, secondaryOrb: null, storedValue: 0, altIndex: 0 as const })),
         }
       : p,

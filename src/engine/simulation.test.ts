@@ -4,17 +4,24 @@ import { canMovePiece, canRemovePiece, canRotatePiece, rotatePiece } from "./act
 import {
   addRotation,
   cellKey,
+  flipDirX,
+  flipPose,
   getFootprint,
+  isPoseEquivalent,
   normalizeRotation,
   ports,
   rotateDir,
   rotateOffset,
   rotatePorts,
+  transformDir,
+  transformOffset,
+  transformPorts,
 } from "./geometry";
 import { CRUCIBLE, METRONOME } from "../content/encounters";
 import { createCombatState, getBoardCellMap, simulateAhead, stepTick } from "./simulation";
 import type {
   CombatState,
+  Rotation,
   EncounterDefinition,
   PieceDefs,
   PiecePlacementSpec,
@@ -1672,5 +1679,335 @@ describe("infinite HP (sandbox)", () => {
     expect(orbValue(r.nextState, "player", 0, 3)).toBe(48);
     expect(r.nextState.player.hp).toBe(5);
     expect(r.nextState.outcome).toBe("ongoing");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Horizontal flip (mirror in local space, then rotate)
+// ---------------------------------------------------------------------------
+
+const ROTATIONS: readonly Rotation[] = [0, 1, 2, 3];
+
+/** `at(...)` mirrored horizontally. */
+const flippedAt = (instanceId: string, defId: string, x: number, y: number, rotation: Rotation = 0): PiecePlacementSpec => ({
+  ...at(instanceId, defId, x, y, rotation),
+  flipped: true,
+});
+
+describe("flip geometry", () => {
+  it("mirrors directions, offsets and ports before rotating", () => {
+    expect(["N", "E", "S", "W"].map((d) => flipDirX(d as "N"))).toEqual(["N", "W", "S", "E"]);
+    expect(transformDir("E", 0, true)).toBe("W");
+    expect(transformDir("E", 1, true)).toBe("N"); // E → W (mirror) → N (one CW turn)
+    expect(transformDir("W", 1, true)).toBe("S");
+    expect(transformDir("N", 1, true)).toBe("E");
+    for (const r of ROTATIONS) {
+      for (const d of ["N", "E", "S", "W"] as const) expect(transformDir(d, r, false)).toBe(rotateDir(d, r));
+    }
+    expect(transformOffset(1, 0, 0, true)).toEqual({ dx: -1, dy: 0 });
+    expect(transformOffset(0, 0, 2, true)).toEqual({ dx: 0, dy: 0 });
+    expect(transformOffset(0, -1, 0, true)).toEqual({ dx: 0, dy: -1 });
+    expect(transformOffset(1, 0, 1, true)).toEqual({ dx: 0, dy: -1 });
+    const elbow = ports({ S: "input", E: "output" });
+    expect(transformPorts(elbow, 0, true)).toEqual(ports({ S: "input", W: "output" }));
+    expect(transformPorts(elbow, 1, false)).toEqual(rotatePorts(elbow, 1));
+  });
+
+  it("flipPose is an involution and CW rotation after a flip keeps the mirror", () => {
+    for (const r of ROTATIONS) {
+      for (const f of [false, true]) {
+        const once = flipPose(r, f);
+        expect(once.flipped).toBe(!f);
+        expect(flipPose(once.rotation, once.flipped)).toEqual({ rotation: r, flipped: f });
+      }
+    }
+    // Screen-space mirror (x → -x) of every local direction, for every pose.
+    const screenMirror = (d: "N" | "E" | "S" | "W") => flipDirX(d);
+    for (const r of ROTATIONS) {
+      for (const f of [false, true]) {
+        const m = flipPose(r, f);
+        for (const d of ["N", "E", "S", "W"] as const) {
+          expect(transformDir(d, m.rotation, m.flipped)).toBe(screenMirror(transformDir(d, r, f)));
+          // Rotating CW on screen after a flip is plain `addRotation(r, 1)` with the same mirror.
+          expect(transformDir(d, addRotation(m.rotation, 1), m.flipped)).toBe(rotateDir(transformDir(d, m.rotation, m.flipped), 1));
+        }
+        for (const [dx, dy] of [[1, 0], [0, -1], [-1, 2]]) {
+          const a = transformOffset(dx, dy, r, f);
+          expect(transformOffset(dx, dy, m.rotation, m.flipped)).toEqual({ dx: -a.dx + 0, dy: a.dy });
+        }
+      }
+    }
+  });
+
+  it("mirrors an Elbow Pipe at rotation 1 (W → S) into E → S", () => {
+    const m = flipPose(1, false);
+    expect(m).toEqual({ rotation: 3, flipped: true });
+    expect(transformDir("S", 3, true)).toBe("E");
+    expect(transformDir("E", 3, true)).toBe("S");
+    const [c] = getFootprint(DEFS.elbow_pipe, 0, 0, m.rotation, m.flipped);
+    expect(c.ports).toEqual(ports({ E: "input", S: "output" }));
+  });
+
+  it("mirrors multi-tile footprints and router configs (Overclock Arm, Sync Gate)", () => {
+    const arm = getFootprint(DEFS.overclock_arm, 2, 2, 0, true);
+    expect(arm.map((c) => [c.x, c.y, c.cellDef.kind])).toEqual([
+      [2, 2, "multiplier"],
+      [1, 2, "conduit"],
+      [2, 1, "spacer"],
+    ]);
+    expect(arm[0].ports).toEqual(ports({ E: "input", S: "input", W: "output" }));
+    expect(arm[1].ports).toEqual(ports({ E: "input", S: "output" }));
+    // Unflipped default stays identical to the plain rotation.
+    expect(getFootprint(DEFS.overclock_arm, 2, 2, 3)).toEqual(getFootprint(DEFS.overclock_arm, 2, 2, 3, false));
+    expect(getFootprint(DEFS.sync_gate, 2, 2, 0, true).map((c) => [c.x, c.y])).toEqual([
+      [2, 2],
+      [1, 2],
+    ]);
+  });
+
+  const SYMMETRIC = [
+    "straight_pipe",
+    "pulse_core",
+    "heavy_core",
+    "rail_cannon",
+    "aegis_clamp",
+    "cryo_rail",
+    "armor_block",
+    "mana_sink",
+    "retaliation_core",
+    "overflow_core",
+    "portal_in",
+    "portal_out",
+    "momentum_straight",
+    "momentum_bar",
+    "booster_coil",
+    "boost_cannon",
+    "overflow_cannon",
+    "resonator",
+  ];
+  const CHIRAL = [
+    "elbow_pipe",
+    "momentum_elbow",
+    "skim_pipe",
+    "combiner",
+    "capacitor",
+    "alternator_gate",
+    "splitter_wedge",
+    "rotary_core",
+    "crossover_bridge",
+    "overclock_arm",
+    "t_regulator",
+    "split_guard",
+    "boost_elbow",
+    "core_elbow",
+    "cap_elbow",
+    "twin_bus",
+    "skim_dynamo",
+    "forge_junction",
+    "retaliation_elbow",
+    "sync_gate",
+  ];
+
+  it.each(SYMMETRIC)("%s is mirror-symmetric when upright (rotation 0 / 2)", (id) => {
+    for (const r of [0, 2] as const) {
+      for (const f of [false, true]) {
+        const m = flipPose(r, f);
+        expect(isPoseEquivalent(DEFS[id], r, f, m.rotation, m.flipped)).toBe(true);
+      }
+    }
+  });
+
+  it("a sideways symmetric piece still flips for real (the screen mirror reverses its flow)", () => {
+    // Straight Pipe at rotation 1 flows W → E; its screen mirror flows E → W (same as rotating 180°).
+    const m = flipPose(1, false);
+    expect(isPoseEquivalent(DEFS.straight_pipe, 1, false, m.rotation, m.flipped)).toBe(false);
+    expect(isPoseEquivalent(DEFS.straight_pipe, m.rotation, m.flipped, 3, false)).toBe(true);
+    // A port-less spacer is symmetric in every pose.
+    for (const r of ROTATIONS) {
+      const n = flipPose(r, false);
+      expect(isPoseEquivalent(DEFS.armor_block, r, false, n.rotation, n.flipped)).toBe(true);
+    }
+  });
+
+  it.each(CHIRAL)("%s is chiral: flipping changes it in every pose", (id) => {
+    for (const r of ROTATIONS) {
+      for (const f of [false, true]) {
+        const m = flipPose(r, f);
+        expect(isPoseEquivalent(DEFS[id], r, f, m.rotation, m.flipped)).toBe(false);
+      }
+    }
+  });
+
+  it("isPoseEquivalent: identical poses match, distinct rotations of a directed piece do not", () => {
+    expect(isPoseEquivalent(DEFS.elbow_pipe, 2, true, 2, true)).toBe(true);
+    expect(isPoseEquivalent(DEFS.straight_pipe, 0, false, 2, false)).toBe(false);
+    expect(isPoseEquivalent(DEFS.armor_block, 0, false, 3, true)).toBe(true);
+    // A flipped elbow at rotation 1 (S → W rotated: W → N) differs from every unflipped pose.
+    for (const r of ROTATIONS) expect(isPoseEquivalent(DEFS.elbow_pipe, 1, true, r, false)).toBe(false);
+  });
+});
+
+describe("flipped pieces in simulation", () => {
+  it("a flipped Elbow Pipe turns S → W", () => {
+    const state = makeState({
+      player: [primed("feed", "straight_pipe", 2, 3, 3), flippedAt("elbow", "elbow_pipe", 2, 2), at("cannon", "rail_cannon", 1, 2, 3)],
+    });
+    expect(state.player.board.pieces.find((p) => p.instanceId === "elbow")).toMatchObject({ rotation: 0, flipped: true });
+    expect("flipped" in state.player.board.pieces.find((p) => p.instanceId === "feed")!).toBe(false);
+    const { results } = run(state, 2);
+    expect(ofType(results[1].events, "orb_move").find((m) => m.fromX === 2 && m.fromY === 2)).toMatchObject({ dir: "W" });
+    expect(ofType(results[1].events, "damage").map((d) => d.raw)).toEqual([3]);
+  });
+
+  it("a flipped Momentum Bend turns S → W and keeps the streak", () => {
+    const state = makeState({
+      player: [
+        primed("feed", "straight_pipe", 2, 4, 2),
+        at("m1", "momentum_straight", 2, 3),
+        flippedAt("bend", "momentum_elbow", 2, 2),
+        at("m2", "momentum_straight", 1, 2, 3),
+        at("cannon", "rail_cannon", 0, 2, 3),
+      ],
+    });
+    const { results } = run(state, 4);
+    expect(ofType(results[2].events, "orb_move").find((m) => m.fromX === 2 && m.fromY === 2)).toMatchObject({ dir: "W" });
+    expect(ofType(results[3].events, "damage").map((d) => d.raw)).toEqual([8]);
+  });
+
+  it("a flipped Skim Pipe peels its skim out West", () => {
+    let state = makeState({
+      player: [flippedAt("skim", "skim_pipe", 2, 2), at("cannon", "rail_cannon", 2, 1), at("clamp", "aegis_clamp", 1, 2, 3)],
+    });
+    state = patchPlayerCell(state, "skim", { orb: { id: 500, value: 5 } });
+    const r = stepTick(state, DEFS);
+    expect(ofType(r.events, "skim")[0]).toMatchObject({ mainDir: "N", skimDir: "W", mainValue: 4, skimValue: 1 });
+    expect(ofType(r.events, "damage").map((d) => d.raw)).toEqual([4]);
+    expect(ofType(r.events, "shield").map((s) => s.value)).toEqual([1]);
+  });
+
+  it("a flipped Combiner merges S + W → N", () => {
+    const state = makeState({
+      player: [
+        flippedAt("join", "combiner", 2, 2),
+        primed("feed-s", "straight_pipe", 2, 3, 3),
+        primed("feed-w", "straight_pipe", 1, 2, 4, 1),
+        at("cannon", "rail_cannon", 2, 1),
+      ],
+    });
+    const { results } = run(state, 2);
+    expect(ofType(results[0].events, "orb_clash")).toEqual([]);
+    expect(ofType(results[0].events, "combine")[0]).toMatchObject({ x: 2, y: 2, outputValue: 7 });
+    expect(ofType(results[1].events, "damage").map((d) => d.raw)).toEqual([7]);
+  });
+
+  it("a flipped Alternator Gate alternates N / W", () => {
+    const state = makeState({
+      player: [
+        { instanceId: "core", defId: "pulse_core", x: 2, y: 4, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 2 }] },
+        flippedAt("alt", "alternator_gate", 2, 3),
+        at("cannon", "rail_cannon", 2, 2),
+        at("clamp", "aegis_clamp", 1, 3, 3),
+      ],
+    });
+    const { results } = run(state, 8);
+    const flips = results.flatMap((r) => ofType(r.events, "alt_flip"));
+    expect(flips.map((f) => [f.firedDir, f.nextDir])).toEqual([
+      ["N", "W"],
+      ["W", "N"],
+      ["N", "W"],
+      ["W", "N"],
+    ]);
+    const dmgTicks = results.flatMap((r, i) => (ofType(r.events, "damage").length ? [i + 1] : []));
+    const shdTicks = results.flatMap((r, i) => (ofType(r.events, "shield").length ? [i + 1] : []));
+    expect(dmgTicks).toEqual([2, 6]);
+    expect(shdTicks).toEqual([4, 8]);
+  });
+
+  it("a flipped Splitter sends the high half East and the low half West", () => {
+    const state = makeState({
+      player: [
+        primed("feed", "straight_pipe", 2, 3, 5),
+        flippedAt("split", "splitter_wedge", 2, 2),
+        at("cannon", "rail_cannon", 1, 2, 3),
+        at("clamp", "aegis_clamp", 3, 2, 1),
+      ],
+    });
+    const { results } = run(state, 2);
+    expect(orbValue(results[0].nextState, "player", 2, 2)).toBe(5);
+    expect(ofType(results[1].events, "split")[0]).toMatchObject({ primaryDir: "E", secondaryDir: "W", primaryValue: 3, secondaryValue: 2 });
+    expect(ofType(results[1].events, "shield").map((s) => s.value)).toEqual([3]);
+    expect(ofType(results[1].events, "damage").map((d) => d.raw)).toEqual([2]);
+  });
+
+  it("a flipped Crossover runs lane B East → West", () => {
+    const state = makeState({
+      player: [
+        primed("pipe", "straight_pipe", 2, 3, 3),
+        primed("east", "straight_pipe", 3, 2, 5, 3),
+        flippedAt("x", "crossover_bridge", 2, 2),
+        at("cannon", "rail_cannon", 2, 1),
+        at("clamp", "aegis_clamp", 1, 2, 3),
+      ],
+    });
+    const { results } = run(state, 2);
+    expect(ofType(results[0].events, "orb_clash")).toEqual([]);
+    expect(cell(results[0].nextState, "player", 2, 2)).toMatchObject({ orb: { value: 3 }, secondaryOrb: { value: 5 } });
+    const moves = ofType(results[1].events, "orb_move").filter((m) => m.fromX === 2 && m.fromY === 2);
+    expect(moves.map((m) => [m.value, m.dir])).toEqual([
+      [3, "N"],
+      [5, "W"],
+    ]);
+    expect(ofType(results[1].events, "damage")[0]).toMatchObject({ raw: 3 });
+    expect(ofType(results[1].events, "shield")[0]).toMatchObject({ value: 5 });
+  });
+
+  it("a flipped Crossover rejects the old West entry of lane B", () => {
+    const state = makeState({
+      player: [primed("elbow", "elbow_pipe", 1, 2, 6), flippedAt("x", "crossover_bridge", 2, 2)],
+    });
+    const r = stepTick(state, DEFS);
+    expect(ofType(r.events, "orb_spill").map((e) => [e.value, e.reason])).toEqual([[6, "port_mismatch"]]);
+  });
+
+  it("a flipped Overclock Arm doubles and routes through its mirrored elbow (E/S in → W → S)", () => {
+    const state = makeState({
+      player: [
+        primed("feed", "straight_pipe", 2, 4, 3),
+        flippedAt("arm", "overclock_arm", 2, 3),
+        at("cannon", "rail_cannon", 1, 4, 2),
+      ],
+    });
+    const { results } = run(state, 4);
+    const fromArm = results.flatMap((r) => ofType(r.events, "orb_move")).filter((m) => m.fromX === 2 && m.fromY === 3);
+    expect(fromArm.map((m) => [m.value, m.dir])).toEqual([[6, "W"]]);
+    const dmg = results.flatMap((r) => ofType(r.events, "damage")).map((d) => d.raw);
+    expect(dmg).toEqual([6]);
+  });
+
+  it("scripted rotations keep the mirror; scripted placements and rotations report it", () => {
+    const encounter = makeEncounter({
+      enemy: [{ ...at("e-elbow", "elbow_pipe", 2, 2), flipped: true }],
+      scripted: [
+        { turn: 2, announcement: "spin", action: { type: "rotate_piece", instanceId: "e-elbow", rotation: 1 } },
+        { turn: 2, announcement: "drop", action: { type: "place_piece", piece: flippedAt("e-new", "elbow_pipe", 0, 0) } },
+        { turn: 3, announcement: "unflip", action: { type: "rotate_piece", instanceId: "e-elbow", rotation: 1, flipped: false } },
+      ],
+    });
+    const s0 = createCombatState(encounter, DEFS);
+    const r1 = stepTick(s0, DEFS, encounter);
+    const elbow1 = r1.nextState.enemy.board.pieces.find((p) => p.instanceId === "e-elbow")!;
+    expect(elbow1).toMatchObject({ rotation: 1, flipped: true });
+    const changes1 = ofType(r1.events, "script_event").flatMap((e) => e.actions);
+    expect(changes1).toEqual([
+      expect.objectContaining({ kind: "rotate", fromRotation: 0, toRotation: 1, fromFlipped: true, toFlipped: true }),
+      expect.objectContaining({ kind: "place", instanceId: "e-new", flipped: true }),
+    ]);
+    const r2 = stepTick(r1.nextState, DEFS, encounter);
+    const elbow2 = r2.nextState.enemy.board.pieces.find((p) => p.instanceId === "e-elbow")!;
+    expect(elbow2.rotation).toBe(1);
+    expect("flipped" in elbow2).toBe(false);
+    const [change2] = ofType(r2.events, "script_event").flatMap((e) => e.actions);
+    expect(change2).toMatchObject({ kind: "rotate", fromFlipped: true });
+    expect("toFlipped" in change2).toBe(false);
   });
 });

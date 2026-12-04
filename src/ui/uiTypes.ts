@@ -16,6 +16,7 @@ export interface GhostFootprint {
   x: number;
   y: number;
   rotation: Rotation;
+  flipped?: boolean;
   valid: boolean;
   reason?: string;
   mode: "place" | "move";
@@ -197,6 +198,8 @@ export interface PcbBoardProps {
   hoveredInstanceId?: string | null;
   hiddenInstanceId?: string | null;
   justPlacedId?: string | null;
+  justFlippedId?: string | null;
+  justFlippedSeq?: number;
   rotatingHint?: RotatingHint | null;
   hoveredCell?: { x: number; y: number } | null;
   ghostFootprint?: GhostFootprint | null;
@@ -238,5 +241,6 @@ export interface EngagementBusProps {
 export interface PieceMiniSvgProps {
   def: PieceDefinition;
   rotation?: Rotation;
+  flipped?: boolean;
   size?: number;
 }

@@ -32,6 +32,8 @@ export interface PieceDockProps {
   draggingTrayId: string | null;
   /** Rotation of the carried part, mirrored on its card icon. */
   carriedRotation?: Rotation;
+  /** Horizontal flip of the carried part, mirrored on its card icon. */
+  carriedFlipped?: boolean;
   /** A placed board piece is being dragged: the bin becomes a "return" drop zone. */
   removeZone: boolean;
   /** Engine cost of returning the dragged piece (`< 0` = refund, e.g. a piece placed this turn). */
@@ -109,6 +111,7 @@ export function PieceDock(props: PieceDockProps) {
             const isPicked = () => props.pickedTrayId === item().trayId;
             const isDragging = () => props.draggingTrayId === item().trayId;
             const iconRotation = (): Rotation => (isPicked() || isDragging() ? (props.carriedRotation ?? 0) : 0);
+            const iconFlipped = (): boolean => (isPicked() || isDragging() ? Boolean(props.carriedFlipped) : false);
             const costSegs = () => Array.from({ length: def()?.cost ?? 0 }, (_, i) => i);
             return (
               <Show when={def()}>
@@ -144,7 +147,7 @@ export function PieceDock(props: PieceDockProps) {
                       </span>
                     </Show>
                     <span class="part-card-icon">
-                      <PieceMiniSvg def={d()} rotation={iconRotation()} size={CARD_ICON_SIZE} />
+                      <PieceMiniSvg def={d()} rotation={iconRotation()} flipped={iconFlipped()} size={CARD_ICON_SIZE} />
                     </span>
                     <span class="part-card-footer" aria-hidden="true">
                       <span class="part-cost-segs">

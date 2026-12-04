@@ -12,7 +12,7 @@ import {
   getSkimmerConfig,
   getSplitterOutputs,
   opposite,
-  rotateDir,
+  transformDir,
 } from "../engine/geometry";
 import { getBoardCellMap } from "../engine/simulation";
 import type { BoardCellRef } from "../engine/simulation";
@@ -356,10 +356,11 @@ export function isCellOutputPowered(
   const k = cellKey(ref.x, ref.y);
   if (ref.cellDef.kind === "crossover") {
     const cfg = getCrossoverConfig(ref.cellDef);
-    if (rotateDir(cfg.laneA.out, ref.piece.rotation) === dir) {
+    const flipped = Boolean(ref.piece.flipped);
+    if (transformDir(cfg.laneA.out, ref.piece.rotation, flipped) === dir) {
       return poweredCells.has(crossoverLaneKey(ref.x, ref.y, "A"));
     }
-    if (rotateDir(cfg.laneB.out, ref.piece.rotation) === dir) {
+    if (transformDir(cfg.laneB.out, ref.piece.rotation, flipped) === dir) {
       return poweredCells.has(crossoverLaneKey(ref.x, ref.y, "B"));
     }
     return false;
@@ -450,7 +451,7 @@ export function computePoweredCells(
     if (curr.cellDef.kind === "crossover" && lane) {
       const cfg = getCrossoverConfig(curr.cellDef);
       const localOut = lane === "A" ? cfg.laneA.out : cfg.laneB.out;
-      outDirs = [rotateDir(localOut, curr.piece.rotation)];
+      outDirs = [transformDir(localOut, curr.piece.rotation, Boolean(curr.piece.flipped))];
     } else {
       outDirs = DIRECTIONS.filter((d) => curr.ports[d] === "output");
     }
@@ -465,7 +466,12 @@ export function computePoweredCells(
       if (neighbor.ports[entrySide] !== "input") continue;
 
       if (neighbor.cellDef.kind === "crossover") {
-        const nLane = crossoverLaneForEntry(neighbor.cellDef, neighbor.piece.rotation, entrySide);
+        const nLane = crossoverLaneForEntry(
+          neighbor.cellDef,
+          neighbor.piece.rotation,
+          entrySide,
+          Boolean(neighbor.piece.flipped),
+        );
         if (!nLane) continue;
         const laneKey = crossoverLaneKey(nx, ny, nLane);
         if (visited.has(laneKey)) continue;
@@ -562,8 +568,9 @@ export function computeBoardSeams(
   const hasOrbForOutput = (ref: BoardCellRef, dir: Direction): boolean => {
     if (ref.cellDef.kind === "crossover") {
       const cfg = getCrossoverConfig(ref.cellDef);
-      if (rotateDir(cfg.laneA.out, ref.piece.rotation) === dir) return ref.state.orb !== null;
-      if (rotateDir(cfg.laneB.out, ref.piece.rotation) === dir) return ref.state.secondaryOrb !== null;
+      const flipped = Boolean(ref.piece.flipped);
+      if (transformDir(cfg.laneA.out, ref.piece.rotation, flipped) === dir) return ref.state.orb !== null;
+      if (transformDir(cfg.laneB.out, ref.piece.rotation, flipped) === dir) return ref.state.secondaryOrb !== null;
       return false;
     }
     return ref.state.orb !== null;
@@ -572,7 +579,7 @@ export function computeBoardSeams(
   const isAlternatorInactiveOut = (ref: BoardCellRef, dir: Direction): boolean => {
     if (ref.cellDef.kind !== "alternator" && ref.cellDef.kind !== "rotary_producer") return false;
     const pair = getAlternatorOutputs(ref.cellDef);
-    const activeDir = rotateDir(pair[ref.state.altIndex], ref.piece.rotation);
+    const activeDir = transformDir(pair[ref.state.altIndex], ref.piece.rotation, Boolean(ref.piece.flipped));
     return dir !== activeDir;
   };
 
@@ -746,6 +753,7 @@ export interface CellTrackOptions {
   kind?: TileKind;
   cellDef?: PieceCellDef;
   rotation?: Rotation;
+  flipped?: boolean;
   altIndex?: 0 | 1;
 }
 
@@ -811,14 +819,15 @@ export function buildCellTracks(
 
   const kind = options?.kind ?? options?.cellDef?.kind;
   const rot = options?.rotation ?? 0;
+  const flipped = Boolean(options?.flipped);
   const segments: CellTrackSegment[] = [];
 
   if (kind === "crossover") {
     const cfg = options?.cellDef ? getCrossoverConfig(options.cellDef) : DEFAULT_CROSSOVER;
-    const aIn = rotateDir(cfg.laneA.in, rot);
-    const aOut = rotateDir(cfg.laneA.out, rot);
-    const bIn = rotateDir(cfg.laneB.in, rot);
-    const bOut = rotateDir(cfg.laneB.out, rot);
+    const aIn = transformDir(cfg.laneA.in, rot, flipped);
+    const aOut = transformDir(cfg.laneA.out, rot, flipped);
+    const bIn = transformDir(cfg.laneB.in, rot, flipped);
+    const bOut = transformDir(cfg.laneB.out, rot, flipped);
 
     // Draw Lane B (underpass) first, then Lane A (overpass) on top with clearance halo
     segments.push({ key: "lane-B", d: connectDirs(bIn, bOut), lane: "B", bridgeOver: false });
@@ -848,9 +857,9 @@ export function buildCellTracks(
       ? getAlternatorOutputs(options.cellDef)
       : ([outputs[0], outputs[1]] as DirectionPair);
     const altIdx = options?.altIndex ?? 0;
-    const activeOut = options?.cellDef ? rotateDir(pair[altIdx], rot) : outputs[altIdx] ?? outputs[0];
+    const activeOut = options?.cellDef ? transformDir(pair[altIdx], rot, flipped) : outputs[altIdx] ?? outputs[0];
     const inactiveOut = options?.cellDef
-      ? rotateDir(pair[altIdx === 0 ? 1 : 0], rot)
+      ? transformDir(pair[altIdx === 0 ? 1 : 0], rot, flipped)
       : outputs[altIdx === 0 ? 1 : 0] ?? outputs[1];
 
     // Inactive alternate output branch from center -> port (drawn muted/dashed underneath)
@@ -891,9 +900,9 @@ export function buildCellTracks(
       ? getAlternatorOutputs(options.cellDef)
       : ([outputs[0], outputs[1]] as DirectionPair);
     const altIdx = options?.altIndex ?? 0;
-    const activeOut = options?.cellDef ? rotateDir(pair[altIdx], rot) : outputs[altIdx] ?? outputs[0];
+    const activeOut = options?.cellDef ? transformDir(pair[altIdx], rot, flipped) : outputs[altIdx] ?? outputs[0];
     const inactiveOut = options?.cellDef
-      ? rotateDir(pair[altIdx === 0 ? 1 : 0], rot)
+      ? transformDir(pair[altIdx === 0 ? 1 : 0], rot, flipped)
       : outputs[altIdx === 0 ? 1 : 0] ?? outputs[1];
 
     const pInactive = portPoint(inactiveOut);
@@ -928,8 +937,8 @@ export function buildCellTracks(
 
   if (kind === "skimmer" && inputs.length > 0 && outputs.length >= 2) {
     const cfg = options?.cellDef ? getSkimmerConfig(options.cellDef) : DEFAULT_SKIMMER;
-    const mainOut = rotateDir(cfg.primaryDir, rot);
-    const skimOut = rotateDir(cfg.skimDir, rot);
+    const mainOut = transformDir(cfg.primaryDir, rot, flipped);
+    const skimOut = transformDir(cfg.skimDir, rot, flipped);
     const pSkim = portPoint(skimOut);
 
     // Side-tap siphon spur drawn first (thinner brass spur branching cleanly from center)
@@ -967,7 +976,9 @@ export function buildCellTracks(
     const pair = options?.cellDef
       ? getSplitterOutputs(options.cellDef)
       : ([outputs[0], outputs[1]] as DirectionPair);
-    const outList = options?.cellDef ? [rotateDir(pair[0], rot), rotateDir(pair[1], rot)] : outputs;
+    const outList = options?.cellDef
+      ? [transformDir(pair[0], rot, flipped), transformDir(pair[1], rot, flipped)]
+      : outputs;
     for (const iDir of inputs) {
       for (const oDir of outList) {
         segments.push({
@@ -1022,9 +1033,14 @@ export function buildCellTracks(
  * Computes a continuous rotation angle (in degrees) for an alternator's hinged diverter arm
  * so flipping between `altIndex === 0` and `altIndex === 1` ALWAYS swings via the shortest arc.
  */
-export function alternatorArmAngle(outputs: DirectionPair, rotation: Rotation, altIndex: 0 | 1): number {
-  const a0 = dirAngleDeg(rotateDir(outputs[0], rotation));
-  const a1Raw = dirAngleDeg(rotateDir(outputs[1], rotation));
+export function alternatorArmAngle(
+  outputs: DirectionPair,
+  rotation: Rotation,
+  altIndex: 0 | 1,
+  flipped = false,
+): number {
+  const a0 = dirAngleDeg(transformDir(outputs[0], rotation, flipped));
+  const a1Raw = dirAngleDeg(transformDir(outputs[1], rotation, flipped));
   const diff = ((((a1Raw - a0 + 540) % 360) + 360) % 360) - 180;
   return altIndex === 0 ? a0 : a0 + diff;
 }
@@ -1706,17 +1722,18 @@ export function crossoverDualOrbSeat(
   cellDef: PieceCellDef,
   rotation: Rotation,
   lane: CrossoverLaneId,
+  flipped = false,
 ): { x: number; y: number; radius: number } {
   const cfg = getCrossoverConfig(cellDef);
   if (lane === "A") {
-    const d = DIR_DELTA[rotateDir(cfg.laneA.out, rotation)];
+    const d = DIR_DELTA[transformDir(cfg.laneA.out, rotation, flipped)];
     return {
       x: cx + d.dx * CROSSOVER_DUAL_A_OFFSET,
       y: cy + d.dy * CROSSOVER_DUAL_A_OFFSET,
       radius: CROSSOVER_DUAL_A_R,
     };
   }
-  const d = DIR_DELTA[rotateDir(cfg.laneB.in, rotation)];
+  const d = DIR_DELTA[transformDir(cfg.laneB.in, rotation, flipped)];
   return {
     x: cx + d.dx * CROSSOVER_DUAL_B_OFFSET,
     y: cy + d.dy * CROSSOVER_DUAL_B_OFFSET,

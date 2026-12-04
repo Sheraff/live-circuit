@@ -17,7 +17,7 @@ import {
   getSkimmerConfig,
   inBounds,
   opposite,
-  rotateDir,
+  transformDir,
 } from "../engine/geometry";
 import { getBoardCellMap } from "../engine/simulation";
 import type { BoardCellRef } from "../engine/simulation";
@@ -1231,7 +1231,8 @@ export function PcbBoard(props: PcbBoardProps) {
       const def = props.pieceDefs[ch.defId];
       if (!def) continue;
       const rot = ch.kind === "rotate" ? ch.toRotation : ch.rotation;
-      for (const c of getFootprint(def, ch.x, ch.y, rot)) {
+      const flipped = ch.kind === "rotate" ? Boolean(ch.toFlipped) : Boolean(ch.flipped);
+      for (const c of getFootprint(def, ch.x, ch.y, rot, flipped)) {
         map.set(cellKey(c.x, c.y), ch.instanceId);
       }
     }
@@ -1277,7 +1278,7 @@ export function PcbBoard(props: PcbBoardProps) {
         if (c.kind !== "place") return false;
         const pDef = props.pieceDefs[c.defId];
         if (!pDef) return c.x === ch.x && c.y === ch.y;
-        return getFootprint(pDef, c.x, c.y, c.rotation).some((fc) => fc.x === ch.x && fc.y === ch.y);
+        return getFootprint(pDef, c.x, c.y, c.rotation, Boolean(c.flipped)).some((fc) => fc.x === ch.x && fc.y === ch.y);
       });
       out.push({
         instanceId: piece.instanceId,
@@ -1301,7 +1302,7 @@ export function PcbBoard(props: PcbBoardProps) {
       if (ch.kind === "rotate") {
         const c = cellCenter(ch.x, ch.y);
         const def = props.pieceDefs[ch.defId];
-        const fp = def ? getFootprint(def, ch.x, ch.y, ch.toRotation) : [];
+        const fp = def ? getFootprint(def, ch.x, ch.y, ch.toRotation, Boolean(ch.toFlipped)) : [];
         let endDir: Direction = "S";
         outer: for (const cell of fp) {
           for (const d of DIRECTIONS) {
@@ -1332,7 +1333,7 @@ export function PcbBoard(props: PcbBoardProps) {
         });
       } else if (ch.kind === "place") {
         const def = props.pieceDefs[ch.defId];
-        const fp = def ? getFootprint(def, ch.x, ch.y, ch.rotation) : [];
+        const fp = def ? getFootprint(def, ch.x, ch.y, ch.rotation, Boolean(ch.flipped)) : [];
         let sumX = 0;
         let sumY = 0;
         for (const cell of fp) {
@@ -1359,7 +1360,7 @@ export function PcbBoard(props: PcbBoardProps) {
           if (other.kind !== "place") return false;
           const pDef = props.pieceDefs[other.defId];
           if (!pDef) return other.x === ch.x && other.y === ch.y;
-          return getFootprint(pDef, other.x, other.y, other.rotation).some((fc) => fc.x === ch.x && fc.y === ch.y);
+          return getFootprint(pDef, other.x, other.y, other.rotation, Boolean(other.flipped)).some((fc) => fc.x === ch.x && fc.y === ch.y);
         });
         if (!replaced) {
           const c = cellCenter(ch.x, ch.y);
@@ -1584,8 +1585,8 @@ export function PcbBoard(props: PcbBoardProps) {
       const orbA = ref.state.orb;
       const orbB = ref.cellDef.kind === "crossover" ? ref.state.secondaryOrb : null;
       if (orbA && orbB) {
-        const seatB = crossoverDualOrbSeat(c.x, c.y, ref.cellDef, ref.piece.rotation, "B");
-        const seatA = crossoverDualOrbSeat(c.x, c.y, ref.cellDef, ref.piece.rotation, "A");
+        const seatB = crossoverDualOrbSeat(c.x, c.y, ref.cellDef, ref.piece.rotation, "B", Boolean(ref.piece.flipped));
+        const seatA = crossoverDualOrbSeat(c.x, c.y, ref.cellDef, ref.piece.rotation, "A", Boolean(ref.piece.flipped));
         orbs.push({
           key: `sho-${orbB.id}-${k}-B`,
           cellKeyStr: k,
@@ -1669,8 +1670,8 @@ export function PcbBoard(props: PcbBoardProps) {
           : null;
 
       if (orbA && orbB) {
-        const seatB = crossoverDualOrbSeat(c.x, c.y, ref.cellDef, ref.piece.rotation, "B");
-        const seatA = crossoverDualOrbSeat(c.x, c.y, ref.cellDef, ref.piece.rotation, "A");
+        const seatB = crossoverDualOrbSeat(c.x, c.y, ref.cellDef, ref.piece.rotation, "B", Boolean(ref.piece.flipped));
+        const seatA = crossoverDualOrbSeat(c.x, c.y, ref.cellDef, ref.piece.rotation, "A", Boolean(ref.piece.flipped));
         // Render Lane B (underpass) first, then Lane A (elevated overpass) on top!
         out.push({
           key: `${prefix}-${orbB.id}-${k}-B`,
@@ -1783,7 +1784,14 @@ export function PcbBoard(props: PcbBoardProps) {
         const fromMachine = ref ? isMachineTile(ref.cellDef.kind) : false;
         if (ref && ref.cellDef.kind === "crossover" && ref.state.orb && ref.state.secondaryOrb) {
           const isA = ref.state.orb.id === orbId;
-          const seat = crossoverDualOrbSeat(c.x, c.y, ref.cellDef, ref.piece.rotation, isA ? "A" : "B");
+          const seat = crossoverDualOrbSeat(
+            c.x,
+            c.y,
+            ref.cellDef,
+            ref.piece.rotation,
+            isA ? "A" : "B",
+            Boolean(ref.piece.flipped),
+          );
           return {
             x: seat.x,
             y: seat.y,
@@ -1806,11 +1814,25 @@ export function PcbBoard(props: PcbBoardProps) {
         const toMachine = ref ? isMachineTile(ref.cellDef.kind) : false;
         if (nextRef && nextRef.cellDef.kind === "crossover" && nextRef.state.orb && nextRef.state.secondaryOrb) {
           if (nextRef.state.orb.id === orbId) {
-            const seat = crossoverDualOrbSeat(c.x, c.y, nextRef.cellDef, nextRef.piece.rotation, "A");
+            const seat = crossoverDualOrbSeat(
+              c.x,
+              c.y,
+              nextRef.cellDef,
+              nextRef.piece.rotation,
+              "A",
+              Boolean(nextRef.piece.flipped),
+            );
             return { x: seat.x, y: seat.y, toMachine: false, toDualR: seat.radius, layer: "overpass" };
           }
           if (nextRef.state.secondaryOrb.id === orbId) {
-            const seat = crossoverDualOrbSeat(c.x, c.y, nextRef.cellDef, nextRef.piece.rotation, "B");
+            const seat = crossoverDualOrbSeat(
+              c.x,
+              c.y,
+              nextRef.cellDef,
+              nextRef.piece.rotation,
+              "B",
+              Boolean(nextRef.piece.flipped),
+            );
             return { x: seat.x, y: seat.y, toMachine: false, toDualR: seat.radius, layer: "underpass" };
           }
         }
@@ -2383,7 +2405,7 @@ export function PcbBoard(props: PcbBoardProps) {
     if (ghost && ghost.valid) {
       const def = props.pieceDefs[ghost.defId];
       if (def) {
-        for (const c of getFootprint(def, ghost.x, ghost.y, ghost.rotation)) {
+        for (const c of getFootprint(def, ghost.x, ghost.y, ghost.rotation, Boolean(ghost.flipped))) {
           if (c.cellDef.kind === "portal_in" || c.cellDef.kind === "portal_out") {
             const ch = getPortalChannel(c.cellDef);
             activeChannels.add(ch);
@@ -2989,7 +3011,7 @@ export function PcbBoard(props: PcbBoardProps) {
     if (!ghost) return null;
     const def = props.pieceDefs[ghost.defId];
     if (!def) return null;
-    const cells = getFootprint(def, ghost.x, ghost.y, ghost.rotation);
+    const cells = getFootprint(def, ghost.x, ghost.y, ghost.rotation, Boolean(ghost.flipped));
     const slabPath = buildPolyominoSlabPath(cells, cellOrigin, CELL_SIZE, GUTTER, 7);
     const map = cellMap();
     const hiddenId = props.hiddenInstanceId;
@@ -3559,6 +3581,12 @@ export function PcbBoard(props: PcbBoardProps) {
               shiftRole() === "remove" ? preShiftEnemyPowered() : poweredCells();
             const isHovered = () => !isShiftAnimated() && props.hoveredInstanceId === grp().instanceId;
             const isJustPlaced = () => !isShiftAnimated() && props.justPlacedId === grp().instanceId;
+            const flipClass = () => {
+              if (isShiftAnimated()) return undefined;
+              if (props.justFlippedId !== grp().instanceId) return undefined;
+              const parity = (props.justFlippedSeq ?? 0) % 2 === 0 ? "a" : "b";
+              return `pcb-piece-just-flipped pcb-piece-just-flipped-${parity}`;
+            };
             const twistClass = () => {
               if (isShiftAnimated()) return undefined;
               const hint = props.rotatingHint;
@@ -3737,8 +3765,9 @@ export function PcbBoard(props: PcbBoardProps) {
                 class={[
                   "pcb-piece-group",
                   twistClass(),
+                  flipClass(),
                   {
-                    "pcb-snap-pop": isJustPlaced() && !twistClass(),
+                    "pcb-snap-pop": isJustPlaced() && !twistClass() && !flipClass(),
                   },
                 ]}
                 transform={shiftTransform()}
@@ -3966,6 +3995,7 @@ export function PcbBoard(props: PcbBoardProps) {
                           kind: kind(),
                           cellDef: ref().cellDef,
                           rotation: ref().piece.rotation,
+                          flipped: Boolean(ref().piece.flipped),
                           altIndex: ref().state.altIndex,
                         },
                       );
@@ -3976,9 +4006,10 @@ export function PcbBoard(props: PcbBoardProps) {
                     const crossoverMeta = () => {
                       if (kind() !== "crossover") return null;
                       const cfg = getCrossoverConfig(ref().cellDef);
+                      const flipped = Boolean(ref().piece.flipped);
                       return {
-                        overAngle: dirAngleDeg(rotateDir(cfg.laneA.out, ref().piece.rotation)),
-                        underAngle: dirAngleDeg(rotateDir(cfg.laneB.out, ref().piece.rotation)),
+                        overAngle: dirAngleDeg(transformDir(cfg.laneA.out, ref().piece.rotation, flipped)),
+                        underAngle: dirAngleDeg(transformDir(cfg.laneB.out, ref().piece.rotation, flipped)),
                       };
                     };
                     // Show quiet directional tick ONLY on unpowered plain conduits/crossovers (zero arrow soup!)
@@ -4001,8 +4032,9 @@ export function PcbBoard(props: PcbBoardProps) {
                     const skimmerMeta = () => {
                       if (kind() !== "skimmer") return null;
                       const cfg = getSkimmerConfig(ref().cellDef);
-                      const mainDir = rotateDir(cfg.primaryDir, ref().piece.rotation);
-                      const skimDir = rotateDir(cfg.skimDir, ref().piece.rotation);
+                      const flipped = Boolean(ref().piece.flipped);
+                      const mainDir = transformDir(cfg.primaryDir, ref().piece.rotation, flipped);
+                      const skimDir = transformDir(cfg.skimDir, ref().piece.rotation, flipped);
                       const active = activeSkimMap().get(k());
                       return { mainDir, skimDir, amount: cfg.skimAmount, active };
                     };
@@ -4538,13 +4570,14 @@ export function PcbBoard(props: PcbBoardProps) {
 
                     const liveAltArmAngle = () => {
                       const outputs = getAlternatorOutputs(ref().cellDef);
+                      const flipped = Boolean(ref().piece.flipped);
                       const flip = activeAltFlipMap().get(k());
                       if (flip) {
-                        const aFrom = alternatorArmAngle(outputs, ref().piece.rotation, flip.fromIndex);
-                        const aTo = alternatorArmAngle(outputs, ref().piece.rotation, flip.toIndex);
+                        const aFrom = alternatorArmAngle(outputs, ref().piece.rotation, flip.fromIndex, flipped);
+                        const aTo = alternatorArmAngle(outputs, ref().piece.rotation, flip.toIndex, flipped);
                         return lerp(aFrom, aTo, easeOutBack(flip.t, 1.8));
                       }
-                      return alternatorArmAngle(outputs, ref().piece.rotation, ref().state.altIndex);
+                      return alternatorArmAngle(outputs, ref().piece.rotation, ref().state.altIndex, flipped);
                     };
 
                     return (
@@ -8556,12 +8589,13 @@ export function PcbBoard(props: PcbBoardProps) {
                       kind: kind(),
                       cellDef: cell().cellDef,
                       rotation: gd().ghost.rotation,
+                      flipped: Boolean(gd().ghost.flipped),
                       altIndex: 0,
                     });
                   const crossoverOverAngle = () => {
                     if (kind() !== "crossover") return 0;
                     const cfg = getCrossoverConfig(cell().cellDef);
-                    return dirAngleDeg(rotateDir(cfg.laneA.out, gd().ghost.rotation));
+                    return dirAngleDeg(transformDir(cfg.laneA.out, gd().ghost.rotation, Boolean(gd().ghost.flipped)));
                   };
                   const openPorts = () => {
                     const out: Array<{ key: string; dir: Direction; mode: "input" | "output" }> = [];

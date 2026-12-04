@@ -50,6 +50,7 @@ const GESTURES: Array<{ keys: string[]; label: string }> = [
   { keys: ["A"], label: "▶▶ Auto-run · any edit pauses" },
   { keys: ["P"], label: "Replay last tick" },
   { keys: ["R", "Q"], label: "Rotate carried / hovered" },
+  { keys: ["F"], label: "Flip carried / hovered horizontally" },
   { keys: ["1", "…", "8"], label: "Pick a part" },
   { keys: ["Tab"], label: "Hold to peek +3" },
   { keys: ["Z", "X"], label: "Undo / reset turn · free" },

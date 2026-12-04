@@ -3,13 +3,16 @@ import { BRIDGE, CRUCIBLE, FOUNDRY, METRONOME, WORKBENCH } from "../content/enco
 import { AUTOMATION_PIECE_IDS } from "../content/pieces";
 import { PIECE_DEFS } from "../content/pieces";
 import {
+  FLIP_COST,
   MOVE_COST,
   REMOVE_COST,
   ROTATE_COST,
+  canFlipPiece,
   canMovePiece,
   canPlacePiece,
   canRemovePiece,
   canRotatePiece,
+  flipPiece,
   movePiece,
   placePiece,
   removePiece,
@@ -19,7 +22,7 @@ import {
 } from "./actions";
 import { cellKey } from "./geometry";
 import { createCombatState, getBoardCellMap, stepTick } from "./simulation";
-import type { ActionResult, CombatState, EncounterDefinition } from "./types";
+import type { ActionResult, CombatState, EncounterDefinition, PiecePlacementSpec } from "./types";
 
 const DEFS = PIECE_DEFS;
 
@@ -697,5 +700,211 @@ describe("non-square boards & obstacles", () => {
     expect(canMovePiece(s, DEFS, id, 3, 2).ok).toBe(false);
     // Placed this turn: repositioning it is free.
     expect(canMovePiece(s, DEFS, id, 4, 1)).toEqual({ ok: true, cost: 0 });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Flip (horizontal mirror) — unified per-piece turn-edit economy
+// ---------------------------------------------------------------------------
+
+describe("flipPiece", () => {
+  // Custom 5×5 layout on the Metronome rival: an elbow holding an orb, an alternator mid-switch,
+  // a straight pipe (symmetric), an arm on the west edge, and a pre-flipped elbow.
+  const starters: PiecePlacementSpec[] = [
+    { instanceId: "elbow", defId: "elbow_pipe", x: 2, y: 2, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 4 }] },
+    { instanceId: "alt", defId: "alternator_gate", x: 4, y: 2, rotation: 0 },
+    { instanceId: "pipe", defId: "straight_pipe", x: 4, y: 4, rotation: 0 },
+    { instanceId: "arm", defId: "overclock_arm", x: 0, y: 4, rotation: 0 },
+    { instanceId: "mirror", defId: "elbow_pipe", x: 2, y: 0, rotation: 0, flipped: true },
+  ];
+  const setup = () => fresh({ playerStarterPieces: starters, playerTrayDefIds: ["elbow_pipe", "overclock_arm"] });
+
+  it("exposes FLIP_COST = 1 and stores the mirror only when set", () => {
+    expect(FLIP_COST).toBe(1);
+    const s = setup();
+    expect(piece(s, "mirror").flipped).toBe(true);
+    expect("flipped" in piece(s, "elbow")).toBe(false);
+  });
+
+  it("an untouched piece costs 1M to flip, keeps its runtime state, and flipping back refunds", () => {
+    let s = setup();
+    s = {
+      ...s,
+      player: {
+        ...s.player,
+        board: {
+          ...s.player.board,
+          pieces: s.player.board.pieces.map((p) =>
+            p.instanceId === "alt" ? { ...p, cellStates: [{ ...p.cellStates[0], altIndex: 1 as const }] } : p,
+          ),
+        },
+      },
+    };
+    expect(canFlipPiece(s, DEFS, "elbow")).toEqual({ ok: true, cost: 1, nextRotation: 0, nextFlipped: true });
+    s = ok(flipPiece(s, DEFS, "elbow"));
+    expect(s.player.mana).toBe(2);
+    expect(piece(s, "elbow")).toMatchObject({ rotation: 0, flipped: true });
+    expect(piece(s, "elbow").cellStates[0].orb?.value).toBe(4);
+    expect(s.turnEdits).toEqual({ elbow: { kind: "rotated", origRotation: 0, paidCost: 1 } });
+    // World ports follow the mirror: S → W.
+    const ref = getBoardCellMap(s.player.board, DEFS).get(cellKey(2, 2))!;
+    expect(ref.ports).toMatchObject({ S: "input", W: "output", E: "closed" });
+
+    // Alternator keeps its switch position through a flip.
+    s = ok(flipPiece(s, DEFS, "alt"));
+    expect(cellAt(s, 4, 2)?.altIndex).toBe(1);
+    expect(s.player.mana).toBe(1);
+
+    // Flipping the elbow back is the undo: refund 1M, forget the edit, drop the `flipped` key.
+    expect(canFlipPiece(s, DEFS, "elbow")).toEqual({ ok: true, cost: -1, nextRotation: 0, nextFlipped: false });
+    s = ok(flipPiece(s, DEFS, "elbow"));
+    expect(s.player.mana).toBe(2);
+    expect("flipped" in piece(s, "elbow")).toBe(false);
+    expect(Object.keys(s.turnEdits)).toEqual(["alt"]);
+  });
+
+  it("a piece placed this turn flips for free; placement can be flipped up front", () => {
+    let s = setup();
+    s = ok(placePiece(s, DEFS, trayId(s, "elbow_pipe"), 0, 0, 0));
+    expect(s.player.mana).toBe(2);
+    const id = s.player.board.pieces.at(-1)!.instanceId;
+    s = { ...s, player: { ...s.player, mana: 0 } };
+    expect(canFlipPiece(s, DEFS, id)).toMatchObject({ ok: true, cost: 0 });
+    s = ok(flipPiece(s, DEFS, id));
+    expect(piece(s, id)).toMatchObject({ x: 0, y: 0, rotation: 0, flipped: true });
+    expect(s.turnEdits[id]).toEqual({ kind: "placed", paidCost: 1 });
+
+    // Placing an arm flipped validates the mirrored footprint: at (0, 4) its elbow swings off-board.
+    const fresh2 = setup();
+    const armTray = trayId(fresh2, "overclock_arm");
+    expect(canPlacePiece(fresh2, DEFS, armTray, 1, 1, 0).ok).toBe(true);
+    expect(canPlacePiece(fresh2, DEFS, armTray, 1, 1, 0, true).ok).toBe(true);
+    const placed = ok(placePiece(fresh2, DEFS, armTray, 1, 1, 0, true));
+    expect(placed.player.board.pieces.at(-1)).toMatchObject({ defId: "overclock_arm", flipped: true });
+    expect(canPlacePiece(fresh2, DEFS, armTray, 0, 1, 0, true)).toEqual({ ok: false, reason: "Cell (-1, 1) is out of bounds" });
+  });
+
+  it("rotate + flip + move on the same piece costs 1M total, and returning home refunds it", () => {
+    let s = setup();
+    s = ok(rotatePiece(s, DEFS, "elbow"));
+    expect(s.player.mana).toBe(2);
+    s = { ...s, player: { ...s.player, mana: 0 } };
+    s = ok(flipPiece(s, DEFS, "elbow"));
+    expect(piece(s, "elbow")).toMatchObject({ rotation: 3, flipped: true });
+    s = ok(movePiece(s, DEFS, "elbow", 1, 2));
+    expect(piece(s, "elbow")).toMatchObject({ x: 1, y: 2, rotation: 3, flipped: true });
+    expect(s.player.mana).toBe(0);
+    expect(s.turnEdits.elbow).toEqual({ kind: "moved", origX: 2, origY: 2, origRotation: 0, paidCost: 1 });
+    // Home position + the turn-start pose: refund.
+    expect(canMovePiece(s, DEFS, "elbow", 2, 2, 0, false)).toEqual({ ok: true, cost: -1 });
+    s = ok(movePiece(s, DEFS, "elbow", 2, 2, 0, false));
+    expect(s.player.mana).toBe(1);
+    expect(s.turnEdits).toEqual({});
+    expect("flipped" in piece(s, "elbow")).toBe(false);
+  });
+
+  it("flip then rotations then flip back to the turn-start pose refunds", () => {
+    let s = setup();
+    s = ok(flipPiece(s, DEFS, "elbow")); // (0, flipped)
+    s = ok(rotatePiece(s, DEFS, "elbow", 1)); // (1, flipped)
+    expect(s.player.mana).toBe(2);
+    s = ok(rotatePiece(s, DEFS, "elbow", 3)); // (0, flipped)
+    expect(canFlipPiece(s, DEFS, "elbow")).toMatchObject({ ok: true, cost: -1 });
+    s = ok(flipPiece(s, DEFS, "elbow"));
+    expect(s.player.mana).toBe(3);
+    expect(s.turnEdits).toEqual({});
+
+    // rotate (1) → flip (3, flipped) → flip (1) → rotate CCW (0): also home.
+    s = ok(rotatePiece(s, DEFS, "elbow", 1));
+    s = ok(flipPiece(s, DEFS, "elbow"));
+    s = ok(flipPiece(s, DEFS, "elbow"));
+    expect(piece(s, "elbow")).toMatchObject({ rotation: 1 });
+    expect(canRotatePiece(s, DEFS, "elbow", 3)).toMatchObject({ ok: true, cost: -1 });
+    s = ok(rotatePiece(s, DEFS, "elbow", 3));
+    expect(s.player.mana).toBe(3);
+    expect(s.turnEdits).toEqual({});
+  });
+
+  it("a turn-start mirrored piece records origFlipped and keeps its mirror through rotate / move", () => {
+    let s = setup();
+    s = ok(rotatePiece(s, DEFS, "mirror"));
+    expect(piece(s, "mirror")).toMatchObject({ rotation: 1, flipped: true });
+    expect(s.turnEdits.mirror).toEqual({ kind: "rotated", origRotation: 0, origFlipped: true, paidCost: 1 });
+    s = ok(movePiece(s, DEFS, "mirror", 3, 0));
+    expect(piece(s, "mirror")).toMatchObject({ x: 3, y: 0, rotation: 1, flipped: true });
+    expect(s.turnEdits.mirror).toEqual({ kind: "moved", origX: 2, origY: 0, origRotation: 0, origFlipped: true, paidCost: 1 });
+    // Back home but unflipped is NOT the turn-start pose: no refund.
+    expect(canMovePiece(s, DEFS, "mirror", 2, 0, 0, false)).toEqual({ ok: true, cost: 0 });
+    expect(canMovePiece(s, DEFS, "mirror", 2, 0, 0)).toEqual({ ok: true, cost: -1 });
+
+    // Unflipping an untouched mirrored piece costs 1M; flipping it back refunds.
+    let t = setup();
+    t = ok(flipPiece(t, DEFS, "mirror"));
+    expect("flipped" in piece(t, "mirror")).toBe(false);
+    expect(t.turnEdits.mirror).toEqual({ kind: "rotated", origRotation: 0, origFlipped: true, paidCost: 1 });
+    t = ok(flipPiece(t, DEFS, "mirror"));
+    expect(t.player.mana).toBe(3);
+    expect(t.turnEdits).toEqual({});
+  });
+
+  it("flipping a move-only edit at the original spot back into the turn-start pose refunds", () => {
+    let s = setup();
+    s = ok(movePiece(s, DEFS, "elbow", 1, 2, 0, true));
+    expect(s.player.mana).toBe(2);
+    s = ok(movePiece(s, DEFS, "elbow", 2, 2));
+    expect(piece(s, "elbow")).toMatchObject({ flipped: true });
+    expect(canFlipPiece(s, DEFS, "elbow")).toMatchObject({ ok: true, cost: -1 });
+    s = ok(flipPiece(s, DEFS, "elbow"));
+    expect(s.player.mana).toBe(3);
+    expect(s.turnEdits).toEqual({});
+    // Changing only the mirror counts as a move target.
+    expect(canMovePiece(s, DEFS, "elbow", 2, 2, 0, true)).toEqual({ ok: true, cost: 1 });
+    expect(canMovePiece(s, DEFS, "elbow", 2, 2, 0, false)).toEqual({ ok: false, reason: "Piece is already there" });
+  });
+
+  it("rejects symmetric, locked, frozen, out-of-bounds and unaffordable flips without spending mana", () => {
+    const base = setup();
+    expect(canFlipPiece(base, DEFS, "pipe")).toEqual({ ok: false, reason: "Piece is symmetric" });
+    const sym = flipPiece(base, DEFS, "pipe");
+    expect(sym.ok).toBe(false);
+    expect(sym.state).toBe(base);
+
+    const patched = (patch: (p: CombatState["player"]["board"]["pieces"][number]) => object): CombatState => ({
+      ...base,
+      player: {
+        ...base.player,
+        board: {
+          ...base.player.board,
+          pieces: base.player.board.pieces.map((p) => (p.instanceId === "elbow" ? { ...p, ...patch(p) } : p)),
+        },
+      },
+    });
+    expect(canFlipPiece(patched(() => ({ locked: true })), DEFS, "elbow")).toEqual({ ok: false, reason: "Piece is locked" });
+    expect(
+      canFlipPiece(patched((p) => ({ cellStates: [{ ...p.cellStates[0], frozenTurns: 1 }] })), DEFS, "elbow"),
+    ).toEqual({ ok: false, reason: "Piece is frozen" });
+
+    // The arm at (0, 4) would mirror its elbow onto (-1, 4).
+    expect(canFlipPiece(base, DEFS, "arm")).toEqual({ ok: false, reason: "Cell (-1, 4) is out of bounds" });
+
+    const broke: CombatState = { ...base, player: { ...base.player, mana: 0 } };
+    const res = canFlipPiece(broke, DEFS, "elbow");
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.reason).toMatch(/mana/i);
+    const attempt = flipPiece(broke, DEFS, "elbow");
+    expect(attempt.ok).toBe(false);
+    expect(attempt.state.player.mana).toBe(0);
+    expect(canFlipPiece(base, DEFS, "nope")).toEqual({ ok: false, reason: 'No player piece "nope"' });
+    expect(canFlipPiece({ ...base, outcome: "victory" }, DEFS, "elbow")).toEqual({ ok: false, reason: "Combat is over" });
+  });
+
+  it("flips are undoable like any other action", () => {
+    const s0 = setup();
+    const s1 = ok(flipPiece(s0, DEFS, "elbow"));
+    expect(s1.actionHistory).toHaveLength(1);
+    const back = undoAction(s1);
+    expect(back.player.mana).toBe(3);
+    expect("flipped" in piece(back, "elbow")).toBe(false);
+    expect(back.turnEdits).toEqual({});
   });
 });
