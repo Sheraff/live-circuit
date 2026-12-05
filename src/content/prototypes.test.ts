@@ -109,7 +109,7 @@ describe("Loop Prototype Lab", () => {
     expect(hits).toContain(90);
   });
 
-  it("Proto 3 (3-Tile Wrapper): hot-swapping socket to Momentum Rail preserves streak (+1 then +2 = +3)", () => {
+  it("Proto 3 (3-Tile Wrapper): hot-swapping socket to Momentum Rail obeys decaying momentum (+1, hop −1 → 0, +1 = +2)", () => {
     const res = runTicks(PROTO_WRAPPER, 14, (s) => {
       if (s.turn !== 1) return s;
       const rm = removePiece(s, PIECE_DEFS, "p2-socket-doubler");
@@ -126,7 +126,7 @@ describe("Loop Prototype Lab", () => {
         .map((e) => ({ tick: t.tick, from: e.fromValue, to: e.toValue, streak: e.momentumStreak })),
     );
     expect(transforms[0]).toEqual({ tick: 3, from: 3, to: 4, streak: 1 });
-    expect(transforms[1]).toEqual({ tick: 5, from: 4, to: 6, streak: 2 });
+    expect(transforms[1]).toEqual({ tick: 5, from: 4, to: 5, streak: 1 });
   });
 
   it("Proto 3 (3-Tile Wrapper): side-exiting Alternator Gate or Skim Pipe in socket never leaks echoedFromPieceId", () => {

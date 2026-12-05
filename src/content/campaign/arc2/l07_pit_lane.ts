@@ -19,8 +19,8 @@ import type { EncounterDefinition, ScriptedEnemyAction } from "../../../engine/t
  * The Heavy seed fires on ticks 3, 6, 9… so ANY 2-tile lane in front of it lands its orb in the
  * third tile on ticks 6, 9, 12… — THE BEAT (tick ≡ 0 mod 3). A bare Heavy → Aegis Clamp (the
  * Arc 1 reflex) shields 3 on ticks 4, 7, 10… — off the beat. Two momentum steps make it ⛨ 6 on the
- * beat (Rail Spur, or Rail + Bend: 3 → 4 → 6). An Echo Frame around a Rail runs the same Rail twice
- * (3 → 4 → 6) over a 6-tick path — still on the beat, but only from tick 9.
+ * beat (Rail Spur, or Rail + Bend: 3 → 4 → 6). Under decaying momentum, Echo Frame[Rail] alone
+ * ticks down to 0 on the hop (3 → 4 → 5), so ⛨ 5 leaks 1 per slam and dies on tick 15.
  *
  * Bin (11): Rail Spur, Momentum Rail, 2 Momentum Bends, Skim Pipe, Shuttle 2×, Echo Frame,
  * Alternator Gate, Splitter, Rail Cannon, Aegis Clamp. ONE cannon, ONE clamp: the Spur, Rail and
@@ -57,9 +57,9 @@ import type { EncounterDefinition, ScriptedEnemyAction } from "../../../engine/t
  *   B · SHARED SHUTTLE (static): Pulse → Bend → Bend → Shuttle 2× (left track) → Rail Cannon,
  *       Heavy → Rail → Shuttle 2× (right track) → Aegis Clamp. The Pulse's orbs swing the head back
  *       for every Heavy orb: ⛨ 4 → 8 on the beat, and hits of 10 / 5. Tick 24, 6 HP.
- *   E · ECHO SHIELD (static): Pulse → Rail Spur → Bend → Bend → Rail Cannon (12), Heavy → Echo
- *       Frame[Rail] → Aegis Clamp (⛨ 6 on ticks 9, 12…). The Frame must be down by turn 4.
- *       Tick 19, 3 HP.
+ *   E · SPUR OFFENSE + RAIL-BEND SHIELD (static): Pulse → Rail Spur → Bend → Rail Cannon (8 from
+ *       tick 4), Heavy → Rail → Bend → Aegis Clamp (⛨ 6 on the beat from tick 6). Swaps where the
+ *       Rail Spur goes relative to A. Tick 24, 6 HP.
  *   C · ADAPTIVE RE-TUNE: A's count line plus the Arc 1 reflex Heavy → Aegis Clamp (3, off the
  *       beat). When the Spine shows the Capacitor, ONE clutch turn (turns 3–7): move the clamp two
  *       tiles North and slot the Rail Spur in front of it (1 + 2 mana). Tick 24, 6 HP.
@@ -88,7 +88,7 @@ export const PIT_LANE: EncounterDefinition = {
   levelKind: "mid",
   hints: [
     "Pure offense dies on tick 9. Watch the Time Spine: on turn 6 the Pit Boss bolts on a Capacitor that banks both lanes into a 6-slam every 3 ticks (ticks 9, 12, 15…) — the exact rhythm of your Heavy Core.",
-    "A bare Heavy Core → Aegis Clamp is off the beat and only raises ⛨ 3. Put exactly two momentum steps between them — the Rail Spur, or a Momentum Rail + Bend — and the Clamp raises ⛨ 6 on every slam (an Echo Frame around a Momentum Rail works too, if it is down by turn 4). Every momentum tile you give the shield is one your Pulse Core's Rail Cannon doesn't get.",
+    "A bare Heavy Core → Aegis Clamp is off the beat and only raises ⛨ 3. Put exactly two momentum steps between them — the Rail Spur, or a Momentum Rail + Bend — and the Clamp raises ⛨ 6 on every slam (or share a Shuttle 2× between both cores for ⛨ 8). Every momentum tile you give the shield is one your Pulse Core's Rail Cannon doesn't get.",
     "Verified build: on your left Pulse Core, a Momentum Rail straight North, a Momentum Bend turning East, a second Momentum Bend (mirrored) turning back North, and the Rail Cannon on top (8 dmg every 2 ticks). On your right Heavy Core, the Rail Spur straight North into the Aegis Clamp (⛨ 6 on every slam). Lay the Pulse line first and the Spur shield right after (all done by turn 3): wins on tick 24 with 6 HP.",
   ],
   description:

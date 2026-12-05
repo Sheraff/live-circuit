@@ -1683,6 +1683,76 @@ describe("momentum rails", () => {
     expect(ofType(results[3].events, "damage").map((d) => d.raw)).toEqual([4]);
   });
 
+  it("decays momentum by 1 on every non-momentum tile: »1 fades to 0, »2 coasts across 1 tile, »3 coasts across 2", () => {
+    // 2 rails (»2) → plain pipe (coasts to »1) → rail (»2, +2!) → cannon
+    const coast1 = makeState({
+      width: 5,
+      height: 6,
+      player: [
+        primed("feed", "straight_pipe", 1, 5, 2),
+        at("m1", "momentum_straight", 1, 4), // 2 → 3 (»1)
+        at("m2", "momentum_straight", 1, 3), // 3 → 5 (»2)
+        at("pipe", "straight_pipe", 1, 2), // coasts: 5 (»1)
+        at("m3", "momentum_straight", 1, 1), // 5 → 7 (»2)
+        at("cannon", "rail_cannon", 1, 0),
+      ],
+    });
+    const r1 = run(coast1, 5);
+    expect(cell(r1.results[2].nextState, "player", 1, 2).orb).toMatchObject({ value: 5, momentumStreak: 1 });
+    expect(r1.results.flatMap((r) => ofType(r.events, "transform")).map((t) => [t.fromValue, t.toValue, t.momentumStreak])).toEqual([
+      [2, 3, 1],
+      [3, 5, 2],
+      [5, 7, 2],
+    ]);
+    expect(ofType(r1.results[4].events, "damage").map((d) => d.raw)).toEqual([7]);
+
+    // 3 rails (»3) → 2 plain pipes (»2 → »1) → rail (»2, +2)
+    const coast2 = makeState({
+      width: 7,
+      height: 7,
+      player: [
+        primed("feed", "straight_pipe", 1, 6, 2),
+        at("m1", "momentum_straight", 1, 5), // 3 (»1)
+        at("m2", "momentum_straight", 1, 4), // 5 (»2)
+        at("m3", "momentum_straight", 1, 3), // 8 (»3)
+        at("p1", "straight_pipe", 1, 2), // 8 (»2)
+        at("p2", "straight_pipe", 1, 1), // 8 (»1)
+        at("m4", "momentum_straight", 1, 0), // 10 (»2)
+      ],
+    });
+    const r2 = run(coast2, 6);
+    expect(cell(r2.results[3].nextState, "player", 1, 2).orb).toMatchObject({ value: 8, momentumStreak: 2 });
+    expect(cell(r2.results[4].nextState, "player", 1, 1).orb).toMatchObject({ value: 8, momentumStreak: 1 });
+    expect(cell(r2.results[5].nextState, "player", 1, 0).orb).toMatchObject({ value: 10, momentumStreak: 2 });
+  });
+
+  it("Echo Frame obeys decaying momentum (no special exception): »2 coasts across +IN and hop", () => {
+    // 2 rails (»2) → Echo Frame[Rail]: +IN decays 2→1, pass 1 gives 1→2 (+2), hop decays 2→1, pass 2 gives 1→2 (+2)
+    const state = makeState({
+      width: 7,
+      height: 4,
+      player: [
+        primed("feed", "straight_pipe", 0, 2, 3, 1),
+        at("m1", "momentum_straight", 1, 2, 1), // 3 → 4 (»1)
+        at("m2", "momentum_straight", 2, 2, 1), // 4 → 6 (»2)
+        at("echo", "echo_frame", 3, 2, 1), // +IN (3,2) decays »2→»1; ⟲×2 (5,2) hop decays »2→»1
+        at("sock", "momentum_straight", 4, 2, 1), // pass 1: 6→8 (»2); pass 2: 8→10 (»2)
+        at("cannon", "rail_cannon", 6, 2, 1),
+      ],
+    });
+    const { results } = run(state, 9);
+    const transforms = results.flatMap((r) =>
+      ofType(r.events, "transform").map((t) => [t.x, t.fromValue, t.toValue, t.momentumStreak]),
+    );
+    expect(transforms).toEqual([
+      [1, 3, 4, 1],
+      [2, 4, 6, 2],
+      [4, 6, 8, 2],
+      [4, 8, 10, 2],
+    ]);
+    expect(ofType(results[7].events, "damage").map((d) => d.raw)).toEqual([10]);
+  });
+
   it("keep the streak around a Momentum Bend", () => {
     const state = makeState({
       player: [

@@ -55,15 +55,15 @@ Count check: 15 Arc 1 + 8 Arc 2 + 9 Arc 3 + 6 Arc 4 + 6 retired = **44** ✓.
 
 ## 3. Verified Engine Truths & Reactor Math
 
-### 3.1 Engine Safeguards (Phase 0)
+### 3.1 Engine Safeguards & Decaying Momentum (Phase 0)
+- **Decaying Momentum (`src/engine/simulation.ts`):** Entering a Momentum tile increments momentum by `+1` and boosts the orb by its momentum (`+1, +2, +3…`). Entering **any** non-Momentum tile ticks momentum down by `1` (`m → max(0, m − 1)`), with **zero arbitrary exceptions** (fast orbs coast further than slow ones; `»1` fades to `0`, `»2` coasts across 1 tile, `»3` coasts across 2). Merging two orbs (`Combiner` or `Echo +IN` merge) resets momentum to `0`.
 - **No free move-back reset (`src/engine/actions.ts`):** Returning a moved `Shuttle 2×` or `Alternator` to its exact turn-start cell & pose refunds mana **and restores its turn-start `cellStates` (`altIndex`)**. Genuine moves to another cell still cost `1M` and reset `altIndex` to `0`.
 - **Clean tiles (no extra tile chrome):** Valve flips use the existing **`F`** keybind (same verb as Arc 1 L3 & L5) — no clickable `F` button/chip added to tiles.
-- **Unsettled Momentum:** Moving/rotating a Momentum tile acts as a plain pipe for that tick (prevents leapfrog streak farming).
+- **Unsettled Momentum:** Moving/rotating a Momentum tile acts as a plain pipe (`+0`, resets streak) for that tick (prevents leapfrog streak farming).
 
 ### 3.2 Echo Frame (`echo_frame`)
-- **Lone echo (Heavy, cadence 3):** `Rail → Echo[Rail] → Rail` = **`13` / 3t** (four rail passes from three Rails; streak survives the hop). Requires a **7-tile straight axis** (`7×4` board) or a bent path with a `Momentum Bend` (`Heavy → Rail → Echo[Rail] → Bend → Cannon`).
-- **Frameless ceiling check:** `Heavy 3 + 3 contiguous Rails (+6) + Booster (+2) = 11` (and `Heavy → Rail → Booster → Rail → Rail = 10`). Therefore **L06 *Encore*** must set its barrier to **`⛨ 11` or `⛨ 12`** so frameless straight lines bounce while `13` pierces cleanly!
-- **Merge echo (Pulse, cadence 2):** returning echo meets the next fresh orb on `+IN` and merges (`sum`, streak dropped), running the socket once more before exiting (`Echo[Pipe]` = `4`/4t; `Echo[Booster]` = `8`/4t; `Rail → Echo[Rail] → Rail` = `11`/4t).
+- **Zero Momentum special-casing:** `Echo Frame` caps (`+IN` / `⟲×2`) follow the exact same decaying-momentum law (`−1` per tick) as every other non-Momentum tile.
+- **Core identity — Replay + `+IN` Merge:** With a `Pulse Core` (cadence 2), the returning echo arrives at `+IN` on the same tick as the next fresh orb and merges (`sum`, streak `0`), running the socket one more time before exiting (`Echo[Pipe]` = `4`/4t; `Echo[Booster]` = `2 → 4 → +2 merge = 6 → 8`/4t!). With a `Heavy Core` (cadence 3), orbs echo solo without merging (`Echo[Booster]` = `7`/3t).
 
 ### 3.3 Shuttle 2× & Reactors ✅
 - **Single-track Shuttle:** `4, 2, 2, 2…` (one-shot; head parks on dead track).
@@ -98,10 +98,10 @@ Replaced `enemy_overclock_arm` at `(2,3)` with two chained `enemy_momentum_elbow
 |---:|---|---|:-:|:-:|---|---|
 | 1 | **Rolling Start** *(keep)* | Intro | XS | 4–8t | `Momentum Rail` (streak + seam) | *Pace Car*: `enemy_rail_spur` |
 | 2 | **Long Way Round** *(keep)* | Intro | S | 6–12t | `Momentum Bend` (longer = harder & later) | *Hairpin*: period-3 barrier, `enemy_momentum_*` |
-| 3 | **Off the Top** *(keep)* | Intro | S | 8–12t | `Skim Pipe` (`3 → 2 + 1`, the 1 gets the full ride) | *The Skimmer*: `enemy_skim_pipe` |
-| 4 | **Head Swap** *(new)* | Intro | S | 10–15t | `Shuttle 2×`: feed both tracks (`Alternator Gate`) | *The Stutter*: single-track `enemy_shuttle_doubler` (one-shot `4, 2, 2…`) |
-| 5 | **Ping-Pong** *(new)* | Intro | S/M | 14–20t | `Skim` → `Shuttle 2×`: one core, doubled attack & shield | *Counterweight*: strict beat; runs its own `enemy_skim_pipe` + `enemy_shuttle_doubler` |
-| 6 | **Encore** *(new)* | Intro | S/M | 14–18t | `Echo Frame`: replay + surviving streak (`13` vs `⛨ 11–13`) | *Call & Response*: Pulse-fed `enemy_echo_frame` showing `+IN` merges |
+| 3 | **Off the Top** *(non-spoiler rival)* | Intro | S | 8–12t | `Skim Pipe` (`3 → 2 + 1`, the 1 gets the full ride) | *The Split-Beat*: Arc 1 Splitters & Booster (no Skim spoiler) |
+| 4 | **Head Swap** *(non-spoiler rival)* | Intro | S | 10–15t | `Shuttle 2×`: feed both tracks (`Alternator Gate`) | *Twin-Beat*: flat `⛨ 2` guard + teases L06 `enemy_echo_frame` (`+IN` merge) |
+| 5 | **Ping-Pong** *(non-spoiler rival)* | Intro | S/M | 14–20t | `Skim` → `Shuttle 2×`: one core, doubled attack & shield | *Counterweight*: `⛨ 6/6/8` armor + `4`-hit beat (no Skim/Shuttle spoiler) |
+| 6 | **Encore** *(rebuilt)* | Intro | S | 10–18t | `Echo Frame`: socket replay + `+IN` merge (`Echo[Booster]` = `8`) | *Call & Response*: non-spoiler barrier + teases L08 `enemy_combiner` |
 | 7 | **Pit Lane ★** *(rebuild Bin)* | **Mid-Arc** | M | 18–26t | Open synthesis + `Rail Spur` weld (zero Overclock/Combiner) | *The Pit Boss*: Swarm → scripted real `enemy_capacitor` (Arc 3 tease) |
 | 8 | **Flywheel** *(new)* | Intro Open | M | 30–48t | `Combiner`: 1-Combiner 8t or 2-Combiner 10/12t reactor + one-flip `F` valve | *The Spinner*: pre-spun ring + **scripted valve flip** into its clamp |
 | 9 | **Redline** *(new)* | **Pre-Boss Showpiece** | M/L | 30–45t | Reactor duel: mega-orb as sword, shield, `Split Guard`, or `Twin Echo` | *Redline*: visible rival reactor cascading at you on a forecast tick |

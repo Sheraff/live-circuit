@@ -156,6 +156,20 @@ interface RenderOrb {
   headings: readonly OrbHeadingForecast[] | null;
   layer?: "overpass" | "underpass";
   momentumStreak?: number;
+  /** Direction of travel in degrees (0°=E, 90°=S, -90°=N, 180°=W) for moving Momentum speed wakes. */
+  motionAngleDeg?: number;
+  /** Normalized 0..1 visibility envelope for moving Momentum speed wake. */
+  motionWakeAlpha?: number;
+}
+
+interface MomentumDecayInfo {
+  id: string;
+  orbId: number;
+  x: number;
+  y: number;
+  prevStreak: number;
+  nextStreak: number;
+  source: "machine" | "portal" | "echo" | "echo_merge";
 }
 
 interface BeatFxItem {
@@ -164,6 +178,8 @@ interface BeatFxItem {
     | "multiplier_flash"
     | "adder_surge"
     | "momentum_boost"
+    | "momentum_coast"
+    | "momentum_expire"
     | "combine"
     | "mana_spark"
     | "sync_snap"
@@ -186,6 +202,7 @@ interface BeatFxItem {
   accent?: string;
   label?: string;
   streak?: number;
+  prevStreak?: number;
 }
 
 interface ReactiveArcFxItem {
@@ -614,6 +631,8 @@ function OrbNode(props: {
   counterRotateDeg?: number;
   layer?: "overpass" | "underpass";
   momentumStreak?: number;
+  motionAngleDeg?: number;
+  motionWakeAlpha?: number;
 }) {
   const profile = () => orbColorProfile(props.value);
   const scale = () => props.scale ?? 1;
@@ -624,9 +643,20 @@ function OrbNode(props: {
   const notchReach = () => (compact() ? 5.2 : 7.5);
   const notchHalf = () => (compact() ? 4.0 : 5.5);
   const streak = () => props.momentumStreak ?? 0;
-  const streakFill = () => (streak() >= 3 ? "#C2410C" : streak() === 2 ? "#EA580C" : PALETTE.momentum);
+  const showMomentum = () => streak() > 0 && r() >= 9.5;
+  const compactBadge = () => r() < 13.5;
+  const streakRimColor = () => (streak() >= 3 ? "#C2410C" : streak() === 2 ? "#EA580C" : PALETTE.momentum);
+  const streakBadgeFill = () => (streak() >= 3 ? "#9A3412" : streak() === 2 ? "#C2410C" : PALETTE.momentum);
+  const streakHaloFill = () =>
+    streak() >= 3 ? "rgba(234, 88, 12, 0.24)" : streak() === 2 ? "rgba(234, 88, 12, 0.20)" : "rgba(234, 88, 12, 0.16)";
+  const streakHaloR = () => r() + (streak() >= 3 ? 6.6 : streak() === 2 ? 5.2 : 4.2);
   const streakLabel = () => `»${streak()}`;
-  const streakPillW = () => Math.max(17, streakLabel().length * 5.8 + 6);
+  const streakPillH = () => (compactBadge() ? 13 : 15);
+  const streakPillW = () =>
+    compactBadge()
+      ? Math.max(17.5, streakLabel().length * 5.6 + 6.5)
+      : Math.max(21, streakLabel().length * 6.5 + 8);
+  const streakFontSize = () => (compactBadge() ? "8.2" : "9.5");
   const fontSize = () => {
     if (r() < 12) return props.value >= 10 ? "9.5" : "11";
     if (r() <= 13.5) return props.value >= 10 ? "10.5" : "12";
@@ -657,18 +687,75 @@ function OrbNode(props: {
       </Show>
 
       <g opacity={contentOpacity()}>
-        {/* Crisp warm copper speed rim around streaking Momentum orbs */}
-        <Show when={streak() > 0 && r() >= 11}>
+        {/* Crisp 1–2 chevron copper speed wake + subtle slipstream afterimage when streaking orb is in motion */}
+        <Show when={showMomentum() && props.motionAngleDeg != null && (props.motionWakeAlpha ?? 0) > 0.02}>
+          {(() => {
+            const wakeOp = () => clamp01(props.motionWakeAlpha ?? 0);
+            const chev1X = () => -(r() + 4.5);
+            const chev2X = () => -(r() + 10.2);
+            const chevH1 = () => Math.max(4.4, r() * 0.36);
+            const chevD1 = () => Math.max(3.4, r() * 0.27);
+            const chevH2 = () => Math.max(3.6, r() * 0.29);
+            const chevD2 = () => Math.max(2.8, r() * 0.22);
+            return (
+              <g transform={`rotate(${(props.motionAngleDeg ?? 0).toFixed(1)})`}>
+                <circle
+                  cx={-(r() * 0.36)}
+                  cy={0}
+                  r={r() * 0.88}
+                  fill={streakHaloFill()}
+                  opacity={wakeOp() * 0.85}
+                />
+                <polyline
+                  points={`${(chev1X() - chevD1()).toFixed(1)},${(-chevH1()).toFixed(1)} ${chev1X().toFixed(1)},0 ${(chev1X() - chevD1()).toFixed(1)},${chevH1().toFixed(1)}`}
+                  fill="none"
+                  stroke={streak() >= 3 ? "#F59E0B" : streakRimColor()}
+                  stroke-width={streak() >= 2 ? 2.4 : 2.0}
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  opacity={wakeOp() * (streak() >= 2 ? 0.92 : 0.78)}
+                />
+                <Show when={streak() >= 2}>
+                  <polyline
+                    points={`${(chev2X() - chevD2()).toFixed(1)},${(-chevH2()).toFixed(1)} ${chev2X().toFixed(1)},0 ${(chev2X() - chevD2()).toFixed(1)},${chevH2().toFixed(1)}`}
+                    fill="none"
+                    stroke={streakRimColor()}
+                    stroke-width={streak() >= 3 ? 2.1 : 1.75}
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    opacity={wakeOp() * (streak() >= 3 ? 0.68 : 0.52)}
+                  />
+                </Show>
+              </g>
+            );
+          })()}
+        </Show>
+
+        {/* Warm amber-copper halo + tiered copper speed rim: »1 dashed, »2 solid, »3+ bold double-stroke hot copper */}
+        <Show when={showMomentum()}>
+          <circle cx={0} cy={0} r={streakHaloR()} fill={streakHaloFill()} />
           <circle
             cx={0}
             cy={0}
-            r={r() + 2.6}
+            r={r() + (streak() >= 3 ? 2.7 : 2.9)}
             fill="none"
-            stroke={streakFill()}
-            stroke-width={streak() >= 2 ? 2.2 : 1.7}
-            stroke-dasharray={streak() >= 3 ? undefined : "5 2.5"}
-            opacity={0.92}
+            stroke={streakRimColor()}
+            stroke-width={streak() >= 3 ? 2.7 : streak() === 2 ? 2.5 : 2.1}
+            stroke-dasharray={streak() === 1 ? "5.2 2.6" : undefined}
+            stroke-linecap={streak() === 1 ? "round" : undefined}
+            opacity={0.98}
           />
+          <Show when={streak() >= 3}>
+            <circle
+              cx={0}
+              cy={0}
+              r={r() + 5.6}
+              fill="none"
+              stroke="#F59E0B"
+              stroke-width={1.7}
+              opacity={0.94}
+            />
+          </Show>
         </Show>
 
         {/* Crisp Heading Notch(es), Flat Latch-Hold Bar (sync_gate), or Ice-Blue Stop Bar (⊤) on orb rim */}
@@ -758,8 +845,8 @@ function OrbNode(props: {
           {props.value}
         </text>
 
-        {/* Crisp Momentum streak micro-pill tucked cleanly on NE diagonal rim (clear of cardinal notches & corners) */}
-        <Show when={streak() > 0 && r() >= 11}>
+        {/* Crisp high-contrast Momentum streak pill tucked cleanly on NE diagonal rim (always visible down to r>=9.5) */}
+        <Show when={showMomentum()}>
           <g
             transform={`translate(${(r() * 0.72).toFixed(1)}, ${(-r() * 0.74).toFixed(1)})${
               props.counterRotateDeg && Math.abs(props.counterRotateDeg) > 0.05
@@ -769,23 +856,24 @@ function OrbNode(props: {
           >
             <rect
               x={-streakPillW() / 2}
-              y={-6.5}
+              y={-streakPillH() / 2}
               width={streakPillW()}
-              height={13}
-              rx={6.5}
-              fill={streakFill()}
+              height={streakPillH()}
+              rx={streakPillH() / 2}
+              fill={streakBadgeFill()}
               stroke={PALETTE.slab}
-              stroke-width={1.35}
+              stroke-width={compactBadge() ? 1.5 : 1.8}
             />
             <text
               x={0}
               y={0.4}
               text-anchor="middle"
               dominant-baseline="central"
-              fill={streak() >= 3 ? "#FEF3C7" : PALETTE.slab}
+              fill={streak() >= 3 ? "#FDE68A" : "#FFFFFF"}
               font-family="var(--font-mono)"
-              font-size="8.2"
+              font-size={streakFontSize()}
               font-weight={800}
+              letter-spacing="-0.02em"
             >
               {streakLabel()}
             </text>
@@ -1403,6 +1491,139 @@ export function PcbBoard(
   });
 
   const momentumFlashKeys = createMemo(() => new Set(momentumFlashMap().keys()));
+
+  const momentumTickKey = createMemo(() => {
+    const anim = animNow();
+    return anim ? `${anim.tickId}:${props.side}` : "";
+  });
+
+  // Per-tick Momentum streak transitions (computed once per tick): tracks carried prevStreak,
+  // post-tile nextStreak, coasting orbs (prev > next > 0), and expired orbs (prev > 0 -> 0).
+  const momentumTickMeta = createMemo(() => {
+    const prevStreakByOrbId = new Map<number, number>();
+    const nextStreakByOrbId = new Map<number, number>();
+    const coastingOrbIds = new Set<number>();
+    const decayEvents: MomentumDecayInfo[] = [];
+
+    if (!momentumTickKey()) {
+      return { prevStreakByOrbId, nextStreakByOrbId, coastingOrbIds, decayEvents };
+    }
+    const anim = untrack(animNow);
+    if (!anim) {
+      return { prevStreakByOrbId, nextStreakByOrbId, coastingOrbIds, decayEvents };
+    }
+
+    const side = props.side;
+    const prevBoard = anim.prevState[side].board;
+    const nextBoard = anim.nextState[side].board;
+    const events = anim.events;
+    const prevMap = getBoardCellMap(prevBoard, props.pieceDefs);
+    const nextMap = getBoardCellMap(nextBoard, props.pieceDefs);
+
+    for (const ref of prevMap.values()) {
+      if (ref.state.orb?.momentumStreak) prevStreakByOrbId.set(ref.state.orb.id, ref.state.orb.momentumStreak);
+      if (ref.state.secondaryOrb?.momentumStreak) {
+        prevStreakByOrbId.set(ref.state.secondaryOrb.id, ref.state.secondaryOrb.momentumStreak);
+      }
+    }
+
+    const portalWarpIds = new Set<number>();
+    const wrapperEchoIds = new Set<number>();
+    const wrapperEchoDestCells = new Set<string>();
+    const combineCells = new Map<string, number>();
+
+    for (const ev of events) {
+      if (ev.type === "split" && ev.side === side) {
+        const parentStreak = prevStreakByOrbId.get(ev.orbId);
+        if (parentStreak) prevStreakByOrbId.set(ev.secondaryOrbId, parentStreak);
+      } else if (ev.type === "portal_warp" && ev.side === side) {
+        portalWarpIds.add(ev.orbId);
+      } else if (ev.type === "wrapper_echo" && ev.side === side) {
+        wrapperEchoIds.add(ev.orbId);
+        wrapperEchoDestCells.add(cellKey(ev.toX, ev.toY));
+      } else if (ev.type === "combine" && ev.side === side) {
+        combineCells.set(cellKey(ev.x, ev.y), ev.orbId);
+      }
+    }
+
+    const wrapperEchoMergeCells = new Set<string>();
+    for (const k of combineCells.keys()) {
+      if (wrapperEchoDestCells.has(k)) wrapperEchoMergeCells.add(k);
+    }
+
+    const recordedCombineCells = new Set<string>();
+    const recordSurvivingOrb = (ref: BoardCellRef, orb: Orb, posX: number, posY: number, slotTag: string) => {
+      const k = cellKey(ref.x, ref.y);
+      const nextStreak = orb.momentumStreak ?? 0;
+      if (nextStreak > 0) nextStreakByOrbId.set(orb.id, nextStreak);
+      const prevStreak = prevStreakByOrbId.get(orb.id) ?? 0;
+      if (prevStreak > nextStreak) {
+        if (nextStreak > 0) coastingOrbIds.add(orb.id);
+        const source: MomentumDecayInfo["source"] = portalWarpIds.has(orb.id)
+          ? "portal"
+          : wrapperEchoIds.has(orb.id)
+            ? wrapperEchoMergeCells.has(k)
+              ? "echo_merge"
+              : "echo"
+            : "machine";
+        decayEvents.push({
+          id: `md-${orb.id}-${k}-${slotTag}`,
+          orbId: orb.id,
+          x: posX,
+          y: posY,
+          prevStreak,
+          nextStreak,
+          source,
+        });
+        if (combineCells.has(k)) recordedCombineCells.add(k);
+      }
+    };
+
+    for (const ref of nextMap.values()) {
+      const orbA = ref.state.orb;
+      const orbB = ref.cellDef.kind === "crossover" ? ref.state.secondaryOrb : null;
+      const c = cellCenter(ref.x, ref.y);
+      if (orbA && orbB) {
+        const seatA = crossoverDualOrbSeat(c.x, c.y, ref.cellDef, ref.piece.rotation, "A", Boolean(ref.piece.flipped));
+        const seatB = crossoverDualOrbSeat(c.x, c.y, ref.cellDef, ref.piece.rotation, "B", Boolean(ref.piece.flipped));
+        recordSurvivingOrb(ref, orbA, seatA.x, seatA.y, "A");
+        recordSurvivingOrb(ref, orbB, seatB.x, seatB.y, "B");
+      } else {
+        const single = orbA ?? orbB;
+        if (single) recordSurvivingOrb(ref, single, c.x, c.y, "S");
+      }
+    }
+
+    // Also catch merges where an absorbed orb carried Momentum and expired on combine
+    for (const ev of events) {
+      if (ev.type !== "combine" || ev.side !== side) continue;
+      const k = cellKey(ev.x, ev.y);
+      if (recordedCombineCells.has(k)) continue;
+      let maxPrev = 0;
+      for (const mv of events) {
+        if (mv.type === "orb_move" && mv.side === side && mv.toX === ev.x && mv.toY === ev.y) {
+          maxPrev = Math.max(maxPrev, prevStreakByOrbId.get(mv.orbId) ?? 0);
+        } else if (mv.type === "wrapper_echo" && mv.side === side && mv.toX === ev.x && mv.toY === ev.y) {
+          maxPrev = Math.max(maxPrev, prevStreakByOrbId.get(mv.orbId) ?? 0);
+        }
+      }
+      if (maxPrev > 0) {
+        const c = cellCenter(ev.x, ev.y);
+        decayEvents.push({
+          id: `md-cmb-${ev.orbId}-${k}`,
+          orbId: ev.orbId,
+          x: c.x,
+          y: c.y,
+          prevStreak: maxPrev,
+          nextStreak: 0,
+          source: wrapperEchoMergeCells.has(k) ? "echo_merge" : "machine",
+        });
+        recordedCombineCells.add(k);
+      }
+    }
+
+    return { prevStreakByOrbId, nextStreakByOrbId, coastingOrbIds, decayEvents };
+  });
 
   const resonatorFlashKeys = createMemo(() => {
     const anim = animNow();
@@ -2362,6 +2583,7 @@ export function PcbBoard(
               scale: 1,
               opacity: cellDimOpacity(k),
               headings: [{ dir: outDir, kind: "hold" }],
+              momentumStreak: ref.state.orb.momentumStreak,
             });
             continue;
           }
@@ -2386,13 +2608,8 @@ export function PcbBoard(
       const movedOrbIds = new Set<number>();
       const prevMap = getBoardCellMap(anim.prevState[side].board, props.pieceDefs);
       const nextMap = getBoardCellMap(anim.nextState[side].board, props.pieceDefs);
-      const prevStreakByOrbId = new Map<number, number>();
-      for (const ref of prevMap.values()) {
-        if (ref.state.orb?.momentumStreak) prevStreakByOrbId.set(ref.state.orb.id, ref.state.orb.momentumStreak);
-        if (ref.state.secondaryOrb?.momentumStreak) {
-          prevStreakByOrbId.set(ref.state.secondaryOrb.id, ref.state.secondaryOrb.momentumStreak);
-        }
-      }
+      const { prevStreakByOrbId, nextStreakByOrbId } = momentumTickMeta();
+      const hasMachinePhase = phaseIncluded(anim, "machine");
 
       const startInfoForOrb = (
         fromX: number,
@@ -2525,6 +2742,7 @@ export function PcbBoard(
               scale: 1,
               opacity: 1,
               headings: null,
+              momentumStreak: prevStreakByOrbId.get(ev.orbId),
             });
           }
         } else if (ev.type === "skim" && ev.side === side) {
@@ -2575,6 +2793,16 @@ export function PcbBoard(
           }
 
           const baseOpacity = isSkimChild ? clamp01(skimPeelRawT / 0.2) : 1;
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const dist = Math.hypot(dx, dy);
+          const motionAngleDeg = dist > 1 ? (Math.atan2(dy, dx) * 180) / Math.PI : undefined;
+          const motionWakeAlpha = dist > 1 ? Math.sin(tMove * Math.PI) : undefined;
+          const prevS = prevStreakByOrbId.get(ev.orbId);
+          const nextS = nextStreakByOrbId.get(ev.orbId);
+          const resolvedOnFlowLanding =
+            !hasMachinePhase && rawT >= 0.74 && prevS !== undefined && (nextS ?? 0) < prevS;
+          const shownStreak = resolvedOnFlowLanding ? (nextS && nextS > 0 ? nextS : undefined) : prevS;
           movingOrbs.push({
             key: `mv-${ev.orbId}-${idx}`,
             cellKeyStr: fk,
@@ -2586,7 +2814,9 @@ export function PcbBoard(
             opacity: isClashingOrb ? baseOpacity * clashOrbOpacity : baseOpacity,
             headings: null,
             layer: b.layer ?? (moveT < 0.4 ? a.layer : undefined),
-            momentumStreak: prevStreakByOrbId.get(ev.orbId),
+            momentumStreak: shownStreak,
+            motionAngleDeg,
+            motionWakeAlpha,
           });
         } else if (ev.type === "orb_spill" && ev.side === side) {
           const fk = cellKey(ev.fromX, ev.fromY);
@@ -2614,6 +2844,9 @@ export function PcbBoard(
             scale: lerp(1, 0.45, tMove),
             opacity: lerp(1, 0, tMove),
             headings: null,
+            momentumStreak: prevStreakByOrbId.get(ev.orbId),
+            motionAngleDeg: dirAngleDeg(ev.dir),
+            motionWakeAlpha: (1 - tMove) * 0.85,
           });
         } else if (ev.type === "orb_blocked" && ev.side === side) {
           const fk = cellKey(ev.fromX, ev.fromY);
@@ -2639,6 +2872,7 @@ export function PcbBoard(
             scale: lerp(1, 0.5, fade),
             opacity: 1 - fade,
             headings: null,
+            momentumStreak: prevStreakByOrbId.get(ev.orbId),
           });
         }
       });
@@ -2671,6 +2905,13 @@ export function PcbBoard(
         pushRefOrbs(orbs, ref, "st", {
           opacity: 1,
           skipIds: movedOrbIds,
+          streakForId:
+            !hasMachinePhase && rawT >= 0.74
+              ? (id, defStreak) => {
+                  const nextS = nextStreakByOrbId.get(id);
+                  return nextS && nextS > 0 ? nextS : defStreak && prevStreakByOrbId.has(id) ? undefined : defStreak;
+                }
+              : undefined,
         });
       }
 
@@ -2765,9 +3006,11 @@ export function PcbBoard(
     });
 
     const inMachine = anim.phase === "machine";
+    const hasMachinePhase = phaseIncluded(anim, "machine");
     const machineStarted = phaseReached(anim, "machine");
     const machineFinished = phasePassed(anim, "machine");
     const machineT = inMachine ? clamp01(anim.phaseProgress) : machineStarted ? 1 : 0;
+    const { prevStreakByOrbId, coastingOrbIds } = momentumTickMeta();
 
     // Hide newly produced / capacitor-released orbs until `machine` beat begins;
     // hide portal-warped orbs from normal `portal_out` until `machine` finishes so our vortex anim owns them!
@@ -2817,6 +3060,11 @@ export function PcbBoard(
         if (machineT < 0.22) return lerp(1, 0.88, easeOutCubic(machineT / 0.22));
         return lerp(1.3, 1, easeOutCubic(clamp01((machineT - 0.22) / 0.78)));
       }
+      if (coastingOrbIds.has(id) && inMachine && machineT >= 0.18 && machineT <= 0.5) {
+        // Subtle tactile settle dip when Momentum steps down a notch (»3→»2 or »2→»1)
+        const settleT = clamp01((machineT - 0.18) / 0.32);
+        return 1 - 0.055 * Math.sin(settleT * Math.PI);
+      }
       return 1;
     };
 
@@ -2834,6 +3082,11 @@ export function PcbBoard(
           return tr.momentumStreak > 1 ? tr.momentumStreak - 1 : undefined;
         }
         return tr.momentumStreak;
+      }
+      // Keep carried prevStreak until tile resolves at machineT = 0.22 (zero jump-cut on coast/expire!)
+      if (hasMachinePhase && (!machineStarted || (inMachine && machineT < 0.22))) {
+        const prev = prevStreakByOrbId.get(id);
+        if (prev && prev > 0) return prev;
       }
       return defaultStreak;
     };
@@ -2894,6 +3147,7 @@ export function PcbBoard(
       const destKey = cellKey(ev.toX, ev.toY);
       const c = cellCenter(ev.toX, ev.toY);
       const dimOp = cellDimOpacity(destKey);
+      const carriedStreak = prevStreakByOrbId.get(ev.orbId);
 
       // 1. Shield Sink breech consumption during `shields` phase
       if (shieldSinkCellKeys.has(destKey) && anim.phase === "shields") {
@@ -2909,6 +3163,7 @@ export function PcbBoard(
             scale: 1,
             opacity: dive.opacity * dimOp,
             headings: null,
+            momentumStreak: carriedStreak,
           });
         }
         return;
@@ -2927,6 +3182,7 @@ export function PcbBoard(
             scale: 1,
             opacity: dimOp,
             headings: null,
+            momentumStreak: carriedStreak,
           });
         } else if (offT >= 0) {
           const dive = sinkBreechDive(offT);
@@ -2941,6 +3197,7 @@ export function PcbBoard(
               scale: 1,
               opacity: dive.opacity * dimOp,
               headings: null,
+              momentumStreak: carriedStreak,
             });
           }
         }
@@ -2961,6 +3218,7 @@ export function PcbBoard(
             scale: 1,
             opacity: dimOp,
             headings: null,
+            momentumStreak: carriedStreak,
           });
         } else if (anim.phase === mgPhase) {
           const dive = sinkBreechDive(anim.phaseProgress);
@@ -2975,6 +3233,7 @@ export function PcbBoard(
               scale: 1,
               opacity: dive.opacity * dimOp,
               headings: null,
+              momentumStreak: carriedStreak,
             });
           }
         }
@@ -2994,6 +3253,7 @@ export function PcbBoard(
             scale: 1,
             opacity: dimOp,
             headings: null,
+            momentumStreak: carriedStreak,
           });
         } else if (inMachine) {
           const drainT = clamp01(machineT / 0.48);
@@ -3008,6 +3268,7 @@ export function PcbBoard(
               scale: 1,
               opacity: (1 - drainT) * dimOp,
               headings: null,
+              momentumStreak: carriedStreak,
             });
           }
         }
@@ -3032,6 +3293,7 @@ export function PcbBoard(
             scale: 1,
             opacity: cellDimOpacity(fromKey),
             headings: null,
+            momentumStreak: prevStreakByOrbId.get(pw.id),
           });
         } else if (inMachine) {
           if (machineT < 0.44) {
@@ -3046,6 +3308,7 @@ export function PcbBoard(
               scale: lerp(1, 0.2, shrinkT),
               opacity: lerp(1, 0.2, clamp01((machineT - 0.26) / 0.18)) * cellDimOpacity(fromKey),
               headings: null,
+              momentumStreak: prevStreakByOrbId.get(pw.id),
             });
           } else if (machineT >= 0.52) {
             // Check whether orb survived at exit (no clash)
@@ -3062,6 +3325,7 @@ export function PcbBoard(
                 scale: lerp(0.2, 1, easeOutBack(growT, 1.5)),
                 opacity: clamp01(growT / 0.22) * cellDimOpacity(toKey),
                 headings: null,
+                momentumStreak: exitRef.state.orb.momentumStreak,
               });
             }
           }
@@ -3088,6 +3352,11 @@ export function PcbBoard(
             ev.type === "combine" && ev.side === side && ev.x === we.toX && ev.y === we.toY && ev.orbId === we.id,
         );
 
+        const echoPrevStreak = prevStreakByOrbId.get(we.id);
+        const echoLandingRef = activeMap.get(toKey);
+        const echoNextStreak =
+          echoLandingRef?.state.orb?.id === we.id ? echoLandingRef.state.orb.momentumStreak : undefined;
+
         if (!machineStarted) {
           // Echo orb waits visibly in Exit cap
           orbs.push({
@@ -3100,6 +3369,7 @@ export function PcbBoard(
             scale: 1,
             opacity: cellDimOpacity(fromKey),
             headings: null,
+            momentumStreak: echoPrevStreak,
           });
           // Fresh orb stays visibly seated in +IN (no premature disappearance!)
           if (freshMove) {
@@ -3113,6 +3383,7 @@ export function PcbBoard(
               scale: 1,
               opacity: cellDimOpacity(toKey),
               headings: null,
+              momentumStreak: prevStreakByOrbId.get(freshMove.orbId),
             });
           }
         } else if (inMachine) {
@@ -3131,6 +3402,7 @@ export function PcbBoard(
                 scale: lerp(1, 0.55, easeInOutQuad(absorbT)),
                 opacity: (1 - absorbT) * cellDimOpacity(toKey),
                 headings: null,
+                momentumStreak: prevStreakByOrbId.get(freshMove.orbId),
               });
             }
             // Tight crisp hop right over the middle tile
@@ -3145,9 +3417,14 @@ export function PcbBoard(
             const inv = 1 - u;
             const arcX = inv * inv * fromC.x + 2 * inv * u * ctrlX + u * u * toC.x;
             const arcY = inv * inv * fromC.y + 2 * inv * u * ctrlY + u * u * toC.y;
+            const tanX = 2 * inv * (ctrlX - fromC.x) + 2 * u * (toC.x - ctrlX);
+            const tanY = 2 * inv * (ctrlY - fromC.y) + 2 * u * (toC.y - ctrlY);
+            const hopAngleDeg = Math.hypot(tanX, tanY) > 0.5 ? (Math.atan2(tanY, tanX) * 180) / Math.PI : undefined;
+            const hopWakeAlpha = Math.sin(u * Math.PI);
             const hopScale = 1 + 0.18 * Math.sin(Math.PI * u);
-            const survived = activeMap.get(toKey)?.state.orb?.id === we.id;
+            const survived = echoLandingRef?.state.orb?.id === we.id;
             const op = survived ? 1 : 1 - clamp01((machineT - 0.78) / 0.22);
+            const hopStreak = !mergeEv && u >= 0.86 ? echoNextStreak : echoPrevStreak;
             orbs.push({
               key: `we-hop-${we.id}-${we.idx}`,
               cellKeyStr: u < 0.5 ? fromKey : toKey,
@@ -3158,6 +3435,9 @@ export function PcbBoard(
               scale: hopScale,
               opacity: op * Math.max(cellDimOpacity(fromKey), cellDimOpacity(toKey)),
               headings: null,
+              momentumStreak: hopStreak,
+              motionAngleDeg: hopAngleDeg,
+              motionWakeAlpha: hopWakeAlpha,
             });
           } else if (mergeEv) {
             // Touchdown! Bloom smoothly into the single merged orb with the summed value!
@@ -3378,6 +3658,21 @@ export function PcbBoard(
           }
         });
       }
+      // If this tick has no `machine` beat (pure flow/coasting tick), play Momentum coast/expire feedback right on landing!
+      if (!phaseIncluded(anim, "machine") && anim.phaseProgress >= 0.68) {
+        const dt = clamp01((anim.phaseProgress - 0.68) / 0.32);
+        for (const decay of momentumTickMeta().decayEvents) {
+          items.push({
+            id: `fx-${decay.id}`,
+            kind: decay.nextStreak === 0 ? "momentum_expire" : "momentum_coast",
+            x: decay.x,
+            y: decay.y,
+            prevStreak: decay.prevStreak,
+            streak: decay.nextStreak,
+            t: dt,
+          });
+        }
+      }
     } else if (anim.phase === "shields") {
       const t = clamp01(anim.phaseProgress);
       anim.events.forEach((ev, idx) => {
@@ -3487,6 +3782,30 @@ export function PcbBoard(
           items.push({ id: `fx-ar-${idx}`, kind: "accumulate_release", x: c.x, y: c.y, t });
         }
       });
+
+      // Momentum decay (coasting »3→»2→»1) & expiration (»1→0) feedback synchronized to tile resolution!
+      for (const decay of momentumTickMeta().decayEvents) {
+        const startT =
+          decay.source === "portal"
+            ? 0.52
+            : decay.source === "echo"
+              ? 0.76
+              : decay.source === "echo_merge"
+                ? 0.74
+                : 0.18;
+        if (t >= startT) {
+          const dt = clamp01((t - startT) / (1 - startT));
+          items.push({
+            id: `fx-${decay.id}`,
+            kind: decay.nextStreak === 0 ? "momentum_expire" : "momentum_coast",
+            x: decay.x,
+            y: decay.y,
+            prevStreak: decay.prevStreak,
+            streak: decay.nextStreak,
+            t: dt,
+          });
+        }
+      }
     }
 
     return items;
@@ -8085,6 +8404,8 @@ export function PcbBoard(
               forecastScrub={props.isForecastScrub}
               layer={orb().layer}
               momentumStreak={orb().momentumStreak}
+              motionAngleDeg={orb().motionAngleDeg}
+              motionWakeAlpha={orb().motionWakeAlpha}
             />
           )}
         </For>
@@ -8828,18 +9149,142 @@ export function PcbBoard(
                     })()}
                   </Show>
 
-                  {/* Momentum Rail: sleek copper speed-ticks racing along the track */}
+                  {/* Momentum Rail boost: hot ignition ring + sleek copper speed-ticks racing along the track */}
                   <Show when={fx().kind === "momentum_boost"}>
                     {(() => {
                       const rise = () => easeOutCubic(t());
                       const angle = () => dirAngleDeg(fx().outDir ?? "N");
                       const streakHead = () => lerp(-18, 44, rise());
                       const streakTail = () => lerp(-38, 12, rise());
+                      const boostStreak = () => fx().streak ?? 1;
+                      const ringR = () => lerp(19, boostStreak() >= 3 ? 38 : 34, rise());
                       return (
-                        <g transform={`translate(${fx().x.toFixed(1)}, ${fx().y.toFixed(1)}) rotate(${angle()})`} opacity={1 - rise() * 0.88}>
-                          <line x1={streakTail()} y1={-12} x2={streakHead()} y2={-12} stroke="#EA580C" stroke-width={2.4} stroke-linecap="round" />
-                          <line x1={streakTail() + 6} y1={0} x2={streakHead() + 6} y2={0} stroke="#F59E0B" stroke-width={2.8} stroke-linecap="round" />
-                          <line x1={streakTail()} y1={12} x2={streakHead()} y2={12} stroke="#EA580C" stroke-width={2.4} stroke-linecap="round" />
+                        <g>
+                          <circle
+                            cx={fx().x}
+                            cy={fx().y}
+                            r={ringR()}
+                            fill="rgba(245, 158, 11, 0.14)"
+                            fill-opacity={(1 - rise()) * 0.9}
+                            stroke={boostStreak() >= 3 ? "#F59E0B" : "#EA580C"}
+                            stroke-width={lerp(boostStreak() >= 3 ? 3.4 : 2.8, 0.9, rise())}
+                            opacity={1 - rise()}
+                          />
+                          <g transform={`translate(${fx().x.toFixed(1)}, ${fx().y.toFixed(1)}) rotate(${angle()})`} opacity={1 - rise() * 0.88}>
+                            <line x1={streakTail()} y1={-12} x2={streakHead()} y2={-12} stroke="#EA580C" stroke-width={2.4} stroke-linecap="round" />
+                            <line x1={streakTail() + 6} y1={0} x2={streakHead() + 6} y2={0} stroke="#F59E0B" stroke-width={2.8} stroke-linecap="round" />
+                            <line x1={streakTail()} y1={12} x2={streakHead()} y2={12} stroke="#EA580C" stroke-width={2.4} stroke-linecap="round" />
+                          </g>
+                        </g>
+                      );
+                    })()}
+                  </Show>
+
+                  {/* Momentum Coasting (»3→»2 or »2→»1): subtle cooling bronze-copper ring pulse distinct from hot boost */}
+                  <Show when={fx().kind === "momentum_coast"}>
+                    {(() => {
+                      const e = () => easeOutCubic(t());
+                      const outerR = () => lerp(21, 31, e());
+                      const innerR = () => lerp(24.5, 20.5, e());
+                      return (
+                        <g pointer-events="none">
+                          <circle
+                            cx={fx().x}
+                            cy={fx().y}
+                            r={outerR()}
+                            fill="none"
+                            stroke="#C27B43"
+                            stroke-width={lerp(2.4, 0.9, e())}
+                            stroke-dasharray="6 4"
+                            stroke-linecap="round"
+                            opacity={(1 - e()) * 0.84}
+                          />
+                          <circle
+                            cx={fx().x}
+                            cy={fx().y}
+                            r={innerR()}
+                            fill="none"
+                            stroke="#D97706"
+                            stroke-width={1.25}
+                            opacity={(1 - e()) * 0.5}
+                          />
+                        </g>
+                      );
+                    })()}
+                  </Show>
+
+                  {/* Momentum Expired (»1→0 or reset on merge): expanding broken copper ring + radial dissolve ticks + fading '-»' puff */}
+                  <Show when={fx().kind === "momentum_expire"}>
+                    {(() => {
+                      const e = () => easeOutCubic(t());
+                      const ringR = () => lerp(21, 35, e());
+                      const segPeriod = () => (Math.PI * ringR()) / 2;
+                      const dashLen = () => Math.max(2.5, lerp(16, 4.5, e()));
+                      const gapLen = () => Math.max(4, segPeriod() - dashLen());
+                      const tickR0 = () => lerp(22, 33, e());
+                      const tickR1 = () => lerp(27, 36.5, e());
+                      const puffY = () => fx().y - 16 - lerp(0, 10, e());
+                      const puffOp = () => (1 - easeInOutQuad(clamp01((t() - 0.14) / 0.86))) * 0.94;
+                      const diagAngles = [45, 135, 225, 315] as const;
+                      return (
+                        <g pointer-events="none">
+                          {/* Expanding 4-arc broken copper ring that fractures and fades cleanly */}
+                          <circle
+                            cx={fx().x}
+                            cy={fx().y}
+                            r={ringR()}
+                            fill="none"
+                            stroke={PALETTE.momentum}
+                            stroke-width={lerp(2.7, 0.9, e())}
+                            stroke-dasharray={`${dashLen().toFixed(1)} ${gapLen().toFixed(1)}`}
+                            stroke-dashoffset={(segPeriod() * 0.18).toFixed(1)}
+                            stroke-linecap="round"
+                            opacity={(1 - e()) * 0.92}
+                          />
+                          {/* 4 crisp diagonal radial copper dissolve ticks */}
+                          <For each={diagAngles} keyed={(deg) => deg}>
+                            {(deg) => {
+                              const rad = () => (deg() * Math.PI) / 180;
+                              return (
+                                <line
+                                  x1={(fx().x + Math.cos(rad()) * tickR0()).toFixed(1)}
+                                  y1={(fx().y + Math.sin(rad()) * tickR0()).toFixed(1)}
+                                  x2={(fx().x + Math.cos(rad()) * tickR1()).toFixed(1)}
+                                  y2={(fx().y + Math.sin(rad()) * tickR1()).toFixed(1)}
+                                  stroke="#B46934"
+                                  stroke-width={lerp(2.0, 0.8, e())}
+                                  stroke-linecap="round"
+                                  opacity={(1 - e()) * 0.78}
+                                />
+                              );
+                            }}
+                          </For>
+                          {/* Subtle dashed '-»' dissolve puff lifting cleanly out of the NE badge corner */}
+                          <g transform={`translate(${(fx().x + 15).toFixed(1)}, ${puffY().toFixed(1)})`} opacity={puffOp()}>
+                            <rect
+                              x={-10.5}
+                              y={-6.75}
+                              width={21}
+                              height={13.5}
+                              rx={6.75}
+                              fill={PALETTE.surface}
+                              stroke={PALETTE.momentum}
+                              stroke-width={1.25}
+                              stroke-dasharray="3.2 2"
+                            />
+                            <text
+                              x={0}
+                              y={0.4}
+                              text-anchor="middle"
+                              dominant-baseline="central"
+                              fill={PALETTE.momentum}
+                              font-family="var(--font-mono)"
+                              font-size="8.6"
+                              font-weight={800}
+                            >
+                              -»
+                            </text>
+                          </g>
                         </g>
                       );
                     })()}

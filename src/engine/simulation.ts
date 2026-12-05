@@ -154,11 +154,26 @@ export function zeroDelta(): TickDelta {
   };
 }
 
-/** The orb as it leaves a momentum streak: any non-momentum tile drops `momentumStreak` (keeps echo tag). */
+/** Strips `momentumStreak` completely (used for re-oriented loaded tiles and unsettled leapfrogs). */
 function plainOrb(orb: Orb): Orb {
   return orb.echoedFromPieceId
     ? { id: orb.id, value: orb.value, echoedFromPieceId: orb.echoedFromPieceId }
     : { id: orb.id, value: orb.value };
+}
+
+/**
+ * Decaying momentum: every non-momentum tile ticks an orb's momentum streak down by 1
+ * (`m → max(0, m − 1)`). Zero arbitrary exceptions — fast orbs coast further than slow ones.
+ * Preserves any active `echoedFromPieceId` tag.
+ */
+function coastOrb(orb: Orb, value = orb.value): Orb {
+  const nextStreak = (orb.momentumStreak ?? 0) - 1;
+  return {
+    id: orb.id,
+    value,
+    ...(nextStreak > 0 ? { momentumStreak: nextStreak } : {}),
+    ...(orb.echoedFromPieceId ? { echoedFromPieceId: orb.echoedFromPieceId } : {}),
+  };
 }
 
 /** Preserves an active single-pass wrapper echo tag across a single-tile transform. */
@@ -173,9 +188,9 @@ function stripEcho(orb: Orb): Orb {
   return rest;
 }
 
-/** How a cell catches an orb untouched (frozen catch, lane staging): momentum and wrapper caps keep the streak. */
+/** How a frozen cell catches an orb untouched: momentum tiles hold the streak; all other tiles decay it by 1. */
 function settleOrb(kind: PieceCellDef["kind"], orb: Orb): Orb {
-  return kind === "momentum" || kind === "wrapper_in" || kind === "wrapper_out" ? orb : plainOrb(orb);
+  return kind === "momentum" ? orb : coastOrb(orb);
 }
 
 // ---------------------------------------------------------------------------
@@ -476,7 +491,8 @@ function collectExits(
       const [high, low] = splitValue(orb.value);
       if (low <= 0) return [{ orb, dir: primaryDir }];
       const secondaryDir = toWorld(secondary);
-      const lowOrb: Orb = { id: allocOrbId(), value: low };
+      const keepStreak = orb.momentumStreak ? { momentumStreak: orb.momentumStreak } : {};
+      const lowOrb: Orb = { id: allocOrbId(), value: low, ...keepStreak };
       events.push({
         type: "split",
         side,
@@ -491,7 +507,7 @@ function collectExits(
         secondaryDir,
       });
       return [
-        { orb: carryEcho(orb, { id: orb.id, value: high }), dir: primaryDir },
+        { orb: carryEcho(orb, { id: orb.id, value: high, ...keepStreak }), dir: primaryDir },
         { orb: lowOrb, dir: secondaryDir },
       ];
     }
@@ -499,7 +515,7 @@ function collectExits(
       const cfg = getSkimmerConfig(cellDef);
       const mainDir = toWorld(cfg.primaryDir);
       const [mainValue, skimmed] = skimValue(orb.value, cfg.skimAmount);
-      if (skimmed <= 0) return [{ orb: plainOrb(orb), dir: mainDir }];
+      if (skimmed <= 0) return [{ orb, dir: mainDir }];
       const skimDir = toWorld(cfg.skimDir);
       const skimOrb: Orb = { id: allocOrbId(), value: skimmed };
       events.push({
@@ -516,7 +532,14 @@ function collectExits(
         skimDir,
       });
       return [
-        { orb: carryEcho(orb, { id: orb.id, value: mainValue }), dir: mainDir },
+        {
+          orb: carryEcho(orb, {
+            id: orb.id,
+            value: mainValue,
+            ...(orb.momentumStreak ? { momentumStreak: orb.momentumStreak } : {}),
+          }),
+          dir: mainDir,
+        },
         { orb: skimOrb, dir: skimDir },
       ];
     }
@@ -738,7 +761,7 @@ export function stepTick(
             events.push({ type: "orb_clash", side, x: ref.x, y: ref.y, cancelledValues, lane });
             continue;
           }
-          st[slot] = plainOrb(laneList[0].orb);
+          st[slot] = coastOrb(laneList[0].orb);
         }
         arrivals[side].delete(key);
         continue;
@@ -964,19 +987,19 @@ export function stepTick(
           const orb = scopeEchoToCell(list[0].orb, key);
           if (kind === "adder") {
             const nextVal = orb.value + getAdderConfig(ref.cellDef).delta;
-            st.orb = carryEcho(orb, { id: orb.id, value: nextVal });
+            st.orb = coastOrb(orb, nextVal);
             events.push({ type: "transform", side, x: ref.x, y: ref.y, orbId: orb.id, fromValue: orb.value, toValue: nextVal });
           } else if (kind === "multiplier") {
             // Multipliers never overheat: mega combos (1 → 2 → 4 → … → 64) are the reward for a tight loop.
             const nextVal = orb.value * getMultiplierConfig(ref.cellDef).factor;
-            st.orb = carryEcho(orb, { id: orb.id, value: nextVal });
+            st.orb = coastOrb(orb, nextVal);
             events.push({ type: "transform", side, x: ref.x, y: ref.y, orbId: orb.id, fromValue: orb.value, toValue: nextVal });
           } else if (kind === "momentum") {
             if (side === "player" && unsettledMomentumIds.has(ref.piece.instanceId)) {
-              // Unsettled Momentum tile (moved, rotated, or re-seated this turn): plain conduit for this tick.
+              // Unsettled Momentum tile (moved, rotated, or re-seated this turn): +0 and breaks streak.
               st.orb = plainOrb(orb);
             } else {
-              // Each consecutive rail adds one more than the last: +1, +2, +3…
+              // Each momentum tile increments momentum by +1 and boosts the orb by +momentum.
               const step = momentumStep(orb.value, orb.momentumStreak ?? 0);
               st.orb = carryEcho(orb, { id: orb.id, value: step.value, momentumStreak: step.streak });
               events.push({
@@ -991,10 +1014,10 @@ export function stepTick(
               });
             }
           } else if (kind === "wrapper_in") {
-            // Wrapper entry preserves momentum streak so Momentum Rails slotted inside streak across both passes.
-            st.orb = { ...orb };
+            // Non-momentum tile: ticks momentum down by 1 like every other tile.
+            st.orb = coastOrb(orb);
           } else if (kind === "harmonic") {
-            st.orb = plainOrb(orb);
+            st.orb = coastOrb(orb);
             const arrived = harmonicArrivals.get(ref.piece.instanceId);
             if (arrived) arrived.push(ref);
             else harmonicArrivals.set(ref.piece.instanceId, [ref]);
@@ -1005,7 +1028,7 @@ export function stepTick(
               const nextVal = orb.value * factor;
               const nextLane: 0 | 1 = activeLane === 0 ? 1 : 0;
               ref.piece.cellStates[0].altIndex = nextLane;
-              st.orb = carryEcho(orb, { id: orb.id, value: nextVal });
+              st.orb = coastOrb(orb, nextVal);
               const siblings = shuttleCellsByPiece.get(ref.piece.instanceId) ?? [];
               const destCell = siblings.find((s) => s.cellIndex === nextLane) ?? ref;
               events.push({
@@ -1022,11 +1045,11 @@ export function stepTick(
                 toLane: nextLane,
               });
             } else {
-              st.orb = plainOrb(orb);
+              st.orb = coastOrb(orb);
             }
           } else {
-            // Conduits & routers act on emit (step 2), so they simply catch the orb here.
-            st.orb = plainOrb(orb);
+            // Conduits & routers act on emit (step 2), so they simply coast the orb here (−1 momentum).
+            st.orb = coastOrb(orb);
           }
           continue;
         }
@@ -1034,21 +1057,22 @@ export function stepTick(
           if (!list) continue;
           const orb = list[0].orb;
           if (st.frozenTurns > 0) {
-            st.orb = { ...orb };
+            st.orb = coastOrb(orb);
             continue;
           }
           if (orb.echoedFromPieceId === ref.piece.instanceId) {
-            // Second pass through this wrapper's socket: strip echo tag (keeping momentumStreak) and emit next tick.
-            st.orb = stripEcho(orb);
+            // Second pass through this wrapper's socket: strip echo tag, tick momentum down by 1, emit next tick.
+            st.orb = stripEcho(coastOrb(orb));
             continue;
           }
           const entry = wrapperInByPiece.get(ref.piece.instanceId);
           if (!entry) {
-            st.orb = { ...orb };
+            st.orb = coastOrb(orb);
             continue;
           }
           const entryKey = cellKey(entry.x, entry.y);
-          const echoedOrb: Orb = { ...orb, echoedFromPieceId: ref.piece.instanceId };
+          // First-pass hop back to +IN takes 1 tick, decaying momentum by 1.
+          const echoedOrb: Orb = { ...coastOrb(orb), echoedFromPieceId: ref.piece.instanceId };
           const pending = wrapperEchoes.get(entryKey);
           const echo = { orb: echoedOrb, from: ref };
           if (pending) pending.push(echo);
@@ -1059,7 +1083,7 @@ export function stepTick(
           let incoming: Orb | null = null;
           if (list) {
             if (st.frozenTurns > 0) {
-              st.orb = plainOrb(list[0].orb);
+              st.orb = coastOrb(list[0].orb);
               continue;
             }
             incoming = list[0].orb;
@@ -1086,7 +1110,7 @@ export function stepTick(
           }
           const exitKey = cellKey(exit.x, exit.y);
           const pending = warps.get(exitKey);
-          const warp = { orb: plainOrb(incoming), from: ref };
+          const warp = { orb: coastOrb(incoming), from: ref };
           if (pending) pending.push(warp);
           else warps.set(exitKey, [warp]);
           continue;

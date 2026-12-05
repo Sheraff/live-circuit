@@ -210,8 +210,22 @@ const SPUR_COUNT_PARTS: Part[] = [
   [2, place("rail_cannon", 2, 0)],
 ];
 /**
- * Echo shield: Heavy (3,4) → Echo Frame (+IN (3,3), socket (3,2) = Momentum Rail, ⟲×2 (3,1)) →
- * Aegis Clamp (3,0). The Rail runs twice (3 → 4 → 6) over a 6-tick path: on the beat from tick 9.
+ * Spur offense + Rail-Bend shield (static): flips where the Rail Spur sits relative to LINE_A.
+ *   Pulse (1,4) → Rail Spur (1,3)/(1,2) → Bend (1,1, S → E) → Rail Cannon (2,1, in W): 8s from tick 4.
+ *   Heavy (3,4) → Rail (3,3) → Bend (3,2, S → E) → Aegis Clamp (4,2, in W): ⛨ 6 on the beat from tick 6.
+ */
+const SPUR_OFFENSE_PARTS: Part[] = [
+  [2, place("momentum_bar", 1, 3)],
+  [1, place("momentum_elbow", 1, 1)],
+  [2, place("rail_cannon", 2, 1, 1)],
+];
+const RAIL_BEND_SHIELD_PARTS: Part[] = [
+  [1, place("momentum_straight", 3, 3)],
+  [1, place("momentum_elbow", 3, 2)],
+  [2, place("aegis_clamp", 4, 2, 1)],
+];
+/**
+ * Echo[Rail] shield (under decaying momentum: 3 → 4, hop −1 → 0, 4 → 5): only ⛨ 5, bleeds 1 per slam.
  */
 const ECHO_SHIELD_PARTS: Part[] = [
   [3, place("echo_frame", 3, 3)],
@@ -219,8 +233,9 @@ const ECHO_SHIELD_PARTS: Part[] = [
   [2, place("aegis_clamp", 3, 0)],
 ];
 
-/** LINE E — Spur count engine (12s) + Echo Frame shield (static). */
-const LINE_E = timedBuild([...SPUR_COUNT_PARTS, ...ECHO_SHIELD_PARTS]);
+/** LINE E — Spur offense (8s) + Rail-Bend beat shield (static). */
+const LINE_E = timedBuild([...SPUR_OFFENSE_PARTS, ...RAIL_BEND_SHIELD_PARTS]);
+const GREEDY_ECHO_RAIL = timedBuild([...SPUR_COUNT_PARTS, ...ECHO_SHIELD_PARTS]);
 
 /** The count line plus the Arc 1 reflex: Heavy → Aegis Clamp (3,3) — 3 on ticks 4, 7, 10… (off the beat). */
 const REFLEX = timedBuild([...COUNT_PARTS, [2, place("aegis_clamp", 3, 3)]]);
@@ -697,22 +712,22 @@ describe("Arc 2 · L7 Pit Lane ★", () => {
       expect(everySlamBlocked(r)).toBe(true);
     });
 
-    it("LINE E (Spur count engine + Echo Frame[Rail] shield) wins untouched", () => {
+    it("under decaying momentum, Heavy → Echo Frame[Rail] → Clamp only raises ⛨ 5 and dies on tick 15", () => {
+      const r = play(GREEDY_ECHO_RAIL);
+      expect(r.playerShields.every(([t, v]) => t % 3 === 0 && v === 5)).toBe(true);
+      expect(r.final.outcome).toBe("defeat");
+      expect(r.ticks).toBe(15);
+    });
+
+    it("LINE E (Spur offense + Rail-Bend beat shield) wins untouched", () => {
       const r = play(LINE_E);
       expectCleanWin(r);
-      expect(r.ticks).toBe(19);
-      expect(r.final.player.hp).toBe(3);
-      expect(r.playerHits.every(([, raw]) => raw === 12)).toBe(true);
-      // The Frame runs the Rail twice: 3 → 4, echo, 4 → 6 — a 6-tick path, so ⛨ 6 lands on 9, 12, 15…
-      expect(shieldTicks(r)).toEqual([9, 12, 15, 18]);
-      expect(r.playerShields.every(([, v]) => v === 6)).toBe(true);
-      expect(r.echoes).toBeGreaterThanOrEqual(4);
-      const railPasses = r.playerTransforms.filter((e) => e.x === 3 && e.y === 2);
-      const first = railPasses.filter((e) => e.orbId === railPasses[0].orbId);
-      expect(first.map((e) => [e.fromValue, e.toValue])).toEqual([
-        [3, 4],
-        [4, 6],
-      ]);
+      expect(r.ticks).toBe(24);
+      expect(r.final.player.hp).toBe(6);
+      expect(r.playerHits[0]).toEqual([4, 8]);
+      expect(r.playerHits.every(([, raw]) => raw === 8)).toBe(true);
+      expect(shieldTicks(r)[0]).toBe(6);
+      expect(r.playerShields.every(([t, v]) => t % 3 === 0 && v === 6)).toBe(true);
       expect(everySlamBlocked(r)).toBe(true);
     });
 
@@ -780,18 +795,17 @@ describe("Arc 2 · L7 Pit Lane ★", () => {
       expect(a.shuttleSlides).toEqual([]);
       expect(e.shuttleSlides).toEqual([]);
       expect(b.shuttleSlides.length).toBeGreaterThan(0);
-      expect(a.echoes).toBe(0);
-      expect(e.echoes).toBeGreaterThan(0);
       expect(Math.max(...a.playerHits.map(([, raw]) => raw))).toBe(8);
       expect(Math.max(...b.playerHits.map(([, raw]) => raw))).toBe(10);
-      expect(Math.max(...e.playerHits.map(([, raw]) => raw))).toBe(12);
-      // A and B shield on the beat from tick 6; E's long Echo path starts on tick 9; C shields off the
-      // beat first (tick 4), then re-tunes.
+      expect(Math.max(...e.playerHits.map(([, raw]) => raw))).toBe(8);
+      // A, B and E shield on the beat from tick 6; C shields off the beat first (tick 4), then re-tunes.
       expect(shieldTicks(a)[0]).toBe(6);
       expect(shieldTicks(b)[0]).toBe(6);
-      expect(shieldTicks(e)[0]).toBe(9);
+      expect(shieldTicks(e)[0]).toBe(6);
       expect(shieldTicks(c)[0]).toBe(4);
-      expect(new Set([a, b, e, c].map((r) => r.trace.join("\n"))).size).toBe(4);
+      // Distinct boards: A puts Rail Spur on column 3 (Heavy), E puts Rail Spur on column 1 (Pulse).
+      expect(a.final.player.board.pieces.find((p) => p.defId === "momentum_bar")?.x).toBe(3);
+      expect(e.final.player.board.pieces.find((p) => p.defId === "momentum_bar")?.x).toBe(1);
     });
 
     it("hint 3 describes a verified win: Pulse → Rail → Bend → mirrored Bend → Cannon first, then Heavy → Rail Spur → Clamp (done by turn 3)", () => {

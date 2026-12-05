@@ -11,7 +11,7 @@ import {
   THE_FOREMAN_SPIN_UP_TURN,
 } from "./l10_the_foreman";
 
-/** Generous horizon: every line here is decided by tick 27. */
+/** Generous horizon: every line here is decided by tick 31. */
 const HORIZON = 45;
 const P0 = THE_FOREMAN_SPIN_UP_TURN;
 const P2 = THE_FOREMAN_PHASE_2_TURN;
@@ -230,10 +230,10 @@ function humanSchedules(lanes: Act[][]): Array<{ name: string; plan: Plan }> {
 function expectCleanWin(log: RunLog) {
   expect(log.outcome).toBe("victory");
   expect(log.enemyHp).toBe(0);
-  expect(log.ticks).toBeGreaterThanOrEqual(18);
-  expect(log.ticks).toBeLessThanOrEqual(28);
+  expect(log.ticks).toBeGreaterThanOrEqual(20);
+  expect(log.ticks).toBeLessThanOrEqual(32);
   expect(log.playerHp).toBeGreaterThanOrEqual(4);
-  expect(log.playerHp).toBeLessThanOrEqual(14);
+  expect(log.playerHp).toBeLessThanOrEqual(12);
 }
 
 // ---------------------------------------------------------------------------
@@ -395,7 +395,7 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
       ]);
       expect(s.enemy.board.pieces).toHaveLength(THE_FOREMAN.enemyInitialPieces.length);
       expect(s.player.mana).toBe(4);
-      expect([s.player.hp, s.enemy.hp]).toEqual([19, 48]);
+      expect([s.player.hp, s.enemy.hp]).toEqual([24, 58]);
     });
 
     it("offers a curated 10-card Bin of Arc 1 parts only (the two cores are already on the board)", () => {
@@ -487,21 +487,18 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
       const fired = scriptsOf(longRun());
       expect(fired.map((e) => e.turn)).toEqual([P0, P2, P3]);
       expect(fired[0].actions).toEqual([{ kind: "place", instanceId: "fm-e-core", defId: "enemy_heavy_emitter", x: 3, y: 0, rotation: 0 }]);
-      expect(fired[1].actions).toEqual([
-        { kind: "place", instanceId: "fm-w-core", defId: "enemy_heavy_emitter", x: 1, y: 0, rotation: 0 },
-        { kind: "remove", instanceId: "fm-w-feed", defId: "enemy_conduit", x: 1, y: 1, rotation: 0 },
-        { kind: "place", instanceId: "fm-w-boost", defId: "enemy_adder", x: 1, y: 1, rotation: 0 },
-      ]);
+      expect(fired[1].actions).toEqual([{ kind: "place", instanceId: "fm-w-core", defId: "enemy_heavy_emitter", x: 1, y: 0, rotation: 0 }]);
       expect(fired[2].actions).toEqual([
+        { kind: "remove", instanceId: "fm-w-pipe", defId: "enemy_conduit", x: 1, y: 3, rotation: 0 },
         { kind: "remove", instanceId: "fm-e-pipe", defId: "enemy_conduit", x: 3, y: 3, rotation: 0 },
-        { kind: "place", instanceId: "fm-resonator", defId: "enemy_resonator", x: 4, y: 3, rotation: 0 },
-        { kind: "place", instanceId: "fm-res-cannon", defId: "enemy_cannon", x: 4, y: 4, rotation: 0 },
+        { kind: "place", instanceId: "fm-resonator", defId: "enemy_resonator", x: 2, y: 3, rotation: 0 },
+        { kind: "place", instanceId: "fm-res-cannon", defId: "enemy_cannon", x: 2, y: 4, rotation: 0 },
       ]);
     });
 
     it("never removes the Resonator: once bolted on in Phase 3 it stays for the rest of the fight", () => {
       const removed = THE_FOREMAN.scriptedEvents.flatMap((e) => (e.action.type === "remove_piece" ? [e.action.instanceId] : []));
-      expect(removed).toEqual(["fm-w-feed", "fm-e-pipe"]);
+      expect(removed).toEqual(["fm-w-pipe", "fm-e-pipe"]);
       expect(Math.max(...THE_FOREMAN.scriptedEvents.map((e) => e.turn))).toBe(P3);
       const log = longRun();
       expect(log.ticks).toBe(HORIZON);
@@ -510,12 +507,31 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
       expect(ids).toContain("fm-res-cannon");
     });
 
+    it("bolts the Resonator honestly across BOTH wings: its two wing cells are exactly the two Shield-Switch lanes", () => {
+      const log = longRun();
+      const res = log.final.enemy.board.pieces.find((p) => p.instanceId === "fm-resonator")!;
+      const def = PIECE_DEFS[res.defId];
+      const cells = def.cells.map((c) => ({ kind: c.kind, x: res.x + c.dx, y: res.y + c.dy }));
+      expect(cells.sort((a, b) => a.x - b.x)).toEqual([
+        { kind: "conduit", x: 1, y: 3 },
+        { kind: "resonator", x: 2, y: 3 },
+        { kind: "conduit", x: 3, y: 3 },
+      ]);
+      // Each wing sits right under a Shield Switch's South branch and right over a wing cannon.
+      const at = (x: number, y: number) =>
+        log.final.enemy.board.pieces.find((p) =>
+          PIECE_DEFS[p.defId].cells.some((c) => p.x + c.dx === x && p.y + c.dy === y),
+        )?.defId;
+      for (const x of [1, 3]) {
+        expect(at(x, 2), `switch above wing x=${x}`).toBe("enemy_t_shield");
+        expect(at(x, 4), `cannon below wing x=${x}`).toBe("enemy_cannon");
+      }
+      expect(at(2, 4)).toBe("enemy_cannon");
+    });
+
     it("never rips out a loaded piece: everything the Foreman removes is empty when it pulls it", () => {
       const enc = { ...THE_FOREMAN, playerMaxHp: 999 };
-      for (const [turn, ids] of [
-        [P2, ["fm-w-feed"]],
-        [P3, ["fm-e-pipe"]],
-      ] as const) {
+      for (const [turn, ids] of [[P3, ["fm-w-pipe", "fm-e-pipe"]]] as const) {
         let s = freshState(enc);
         while (s.turn < turn - 1) s = stepTick(s, PIECE_DEFS, enc).nextState;
         // Step the last tick without scripts to see the very board the Foreman edits.
@@ -555,35 +571,58 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
 
     it("Spin-Up: the East Shield Switch swings its Heavy orbs between a 3-hit and a 3-shield", () => {
       const log = play();
-      expect([6, 7, 8, 9].map((t) => rawRivalDamage(log, t))).toEqual([3, 0, 0, 5]);
+      expect([6, 7, 8, 9].map((t) => rawRivalDamage(log, t))).toEqual([3, 0, 0, 3]);
       expect(damageOn(log, 6, "enemy").map((e) => [e.x, e.raw])).toEqual([[3, 3]]);
       expect([6, 7, 8].map((t) => shieldOn(log, t, "enemy"))).toEqual([0, 0, 3]);
     });
 
-    it("Phase 2: the boosted West wing hits for 5 on the beats in between and raises 5-shields", () => {
+    it("Phase 2: the West wing's own Heavy Core hits for 3 on the beats in between and raises 3-shields", () => {
       const log = play();
-      expect(damageOn(log, 9, "enemy").map((e) => [e.x, e.raw])).toEqual([[1, 5]]);
-      expect(shieldOn(log, 11, "enemy")).toBe(5);
-      expect(damageOn(log, 15, "enemy").map((e) => [e.x, e.raw])).toEqual([[1, 5]]);
+      expect(damageOn(log, 9, "enemy").map((e) => [e.x, e.raw])).toEqual([[1, 3]]);
+      expect(shieldOn(log, 11, "enemy")).toBe(3);
+      // Before the storm: 3 on every beat, the wings taking turns.
+      expect([6, 9].map((t) => damageOn(log, t, "enemy").map((e) => e.x))).toEqual([[3], [1]]);
     });
 
-    it("Phase 3: the permanent Resonance Storm echoes every East orb into an extra centre-cannon shot", () => {
+    it("Phase 3: the permanent Resonance Storm echoes EVERY orb of BOTH wings into a centre-cannon shot", () => {
       const log = longRun();
       const resonant = resonantEchoes(log);
-      // One echo per East orb, every 6 ticks, from the first East orb after the bolt-on to the very end.
-      expect(resonant.map((r) => r.tick)).toEqual([11, 17, 23, 29, 35, 41]);
-      expect(resonant.every((r) => r.value === 3 && r.x === 4 && r.y === 3)).toBe(true);
-      // Every echo becomes an ordinary hit from the resonator cannon on the next tick, beside the East hit.
+      // One echo per wing orb, every 3 ticks (East, West, East…), from the first orb after the bolt-on to the very end.
+      expect(resonant.map((r) => r.tick)).toEqual([11, 14, 17, 20, 23, 26, 29, 32, 35, 38, 41, 44]);
+      expect(resonant.every((r) => r.value === 3 && r.x === 2 && r.y === 3)).toBe(true);
+      // Every echo becomes an ordinary hit from the centre cannon on the next tick, beside its wing's hit.
       for (const r of resonant) {
+        const wing = (r.tick + 1) % 6 === 0 ? 3 : 1;
         const hits = damageOn(log, r.tick + 1, "enemy").map((e) => [e.x, e.raw]);
-        expect(hits.sort((a, b) => a[0] - b[0]), `echo of tick ${r.tick}`).toEqual([
-          [3, 3],
-          [4, 3],
-        ]);
+        expect(hits.sort((a, b) => a[0] - b[0]), `echo of tick ${r.tick}`).toEqual(
+          [
+            [wing, 3],
+            [2, 3],
+          ].sort((a, b) => a[0] - b[0]),
+        );
       }
-      // The storm: 6 on the East beats, the West's 5 on the beats between — forever.
+      // ZERO wasted wing: after the bolt-on, every single wing hit (West AND East) comes with its echo.
+      const wingHits = allTicks(log).filter((t) => t >= 12).flatMap((t) => damageOn(log, t, "enemy").filter((e) => e.x !== 2).map((e) => ({ t, x: e.x })));
+      expect(new Set(wingHits.map((h) => h.x))).toEqual(new Set([1, 3]));
+      for (const { t } of wingHits) expect(damageOn(log, t, "enemy").some((e) => e.x === 2), `tick ${t}`).toBe(true);
+      // The storm: 3 + 3 = 6 on EVERY beat — forever.
       const beats = allTicks(log).filter((t) => t >= 12 && onBeat(t));
-      expect(beats.map((t) => rawRivalDamage(log, t))).toEqual(beats.map((t) => (t % 6 === 0 ? 6 : 5)));
+      expect(beats.map((t) => rawRivalDamage(log, t))).toEqual(beats.map(() => 6));
+    });
+
+    it("wing hit and echo land on the SAME beat, so one shield on the beat blocks both", () => {
+      const log = longRun();
+      // A wing orb passes a Resonator wing on tick ≡ 2 (mod 3): the core echoes it on that same tick…
+      for (const r of resonantEchoes(log)) expect(r.tick % 3, `echo on tick ${r.tick}`).toBe(2);
+      // …and both reach their cannons together on the next beat, as a single volley.
+      const guarded = play(greedy(GUARD_LANES.flat()));
+      for (const t of allTicks(guarded).filter((t) => t >= 12 && onBeat(t))) {
+        const hits = damageOn(guarded, t, "enemy");
+        expect(hits, `tick ${t}`).toHaveLength(2);
+        const blocked = hits.reduce((sum, e) => sum + e.blocked, 0);
+        expect(blocked, `tick ${t}`).toBe(shieldOn(guarded, t, "player"));
+        expect(hits.reduce((sum, e) => sum + e.hpLoss, 0), `tick ${t}`).toBe(6 - 3);
+      }
     });
 
     it("Phase 3 echoes read as plain damage in the ordinary forecast", () => {
@@ -591,18 +630,18 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
       while (s.turn < P3) s = stepTick(s, PIECE_DEFS, THE_FOREMAN).nextState;
       const ahead = simulateAhead(s, PIECE_DEFS, THE_FOREMAN, 3);
       const forecast = ahead.flatMap((r) =>
-        r.events.filter((e) => e.type === "damage" && e.sourceSide === "enemy" && e.x === 4 && e.y === 4),
+        r.events.filter((e) => e.type === "damage" && e.sourceSide === "enemy" && e.x === 2 && e.y === 4),
       );
       expect(forecast.length).toBeGreaterThanOrEqual(1);
     });
 
-    it("the storm's 5–6 hits come in blockable chunks: a seed shield on the beat cuts them to 1–3", () => {
+    it("the storm's 6-volleys are blockable: a seed shield on the beat cuts them to 2–3", () => {
       const raced = play(greedy(PURE_RACE));
       const walled = play(greedy(STATIC_BULWARK_LANES.flat()));
       const guarded = play(greedy(GUARD_LANES.flat()));
       const hpLoss = (log: RunLog, t: number) => damageOn(log, t, "enemy").reduce((sum, e) => sum + e.hpLoss, 0);
       for (const t of [12, 15]) {
-        expect(hpLoss(raced, t), `race, tick ${t}`).toBeGreaterThanOrEqual(5);
+        expect(hpLoss(raced, t), `race, tick ${t}`).toBe(6);
         expect(hpLoss(walled, t), `bulwark, tick ${t}`).toBeLessThanOrEqual(2);
         expect(hpLoss(guarded, t), `split guard, tick ${t}`).toBeLessThanOrEqual(3);
       }
@@ -613,11 +652,12 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
   });
 
   describe("losing lines", () => {
-    it("passive play loses hard, on tick 15", () => {
+    it("passive play loses hard, on tick 18 (3 + 3 + 6 + 6 + 6 = 24)", () => {
       const log = play();
       expect(log.outcome).toBe("defeat");
       expect(log.enemyHp).toBe(THE_FOREMAN.enemyMaxHp);
-      expect(log.ticks).toBe(15);
+      expect(log.ticks).toBe(18);
+      expect([6, 9, 12, 15, 18].map((t) => rawRivalDamage(log, t))).toEqual([3, 3, 6, 6, 6]);
     });
 
     const RUSHES: Record<string, Act[]> = {
@@ -651,10 +691,10 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
       }
     });
 
-    it("the hammer build WITHOUT the clutch flip loses — the storm kills it on tick 15", () => {
+    it("the hammer build WITHOUT the clutch flip loses — the storm kills it on tick 18", () => {
       const log = play(HAMMER_BUILD);
       expect(log.outcome).toBe("defeat");
-      expect(log.ticks).toBe(15);
+      expect(log.ticks).toBe(18);
       expect(log.enemyHp).toBeGreaterThan(0);
     });
 
@@ -667,7 +707,7 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
     it("the pure-offense race (Hammer + Twin Bus rail, zero shields) loses in every build order, tightly", () => {
       const fastest = play(greedy(PURE_RACE));
       expect(fastest.outcome).toBe("defeat");
-      expect(fastest.ticks).toBe(15);
+      expect(fastest.ticks).toBe(18);
       // A genuine race: the Foreman survives by a sliver, not by a mile.
       expect(fastest.enemyHp).toBeGreaterThan(0);
       expect(fastest.enemyHp).toBeLessThanOrEqual(10);
@@ -701,15 +741,15 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
           const shields = allTicks(log).reduce((sum, t) => sum + shieldOn(log, t, "player"), 0);
           expect(shields, name).toBe(0);
           expect(log.outcome, `${name} ${JSON.stringify(plan)}`).toBe("defeat");
-          // With no shield on the beat, every one of them eats the full 3 + 5 + 6 + 5 = 19 by tick 15.
-          expect(log.ticks, name).toBe(15);
+          // With no shield on the beat, every one of them eats the full 3 + 3 + 6 + 6 + 6 = 24 by tick 18.
+          expect(log.ticks, name).toBe(18);
           expect(log.enemyHp, name).toBeGreaterThan(0);
           closest = Math.min(closest, log.enemyHp);
         }
       }
       expect(runs).toBeGreaterThanOrEqual(150);
-      // The best of them (11 on every beat = 44 by tick 15) is a genuine race lost inside the storm.
-      expect(closest).toBe(4);
+      // The best of them (11 on every beat = 55 by tick 18) is a genuine race lost inside the storm.
+      expect(closest).toBe(3);
     }, 60_000);
 
     it("MUST LOSE — Twin Bus reseat spam (pull & re-place every odd turn) never fires the bus at all", () => {
@@ -725,23 +765,26 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
       expect(log.enemyHp).toBeGreaterThan(play(greedy(PURE_RACE)).enemyHp);
     });
 
-    it("a flip that only comes once the storm has already killed you (turn 16+) is too late", () => {
-      for (const turn of [16, 17, 18]) expect(play(withFlip(turn)).outcome, `flip on turn ${turn}`).toBe("defeat");
+    it("a flip has to come before the storm's killing beat: the hammer is dead on tick 18 without one", () => {
+      const log = play(HAMMER_BUILD);
+      expect(log.ticks).toBe(18);
+      // There is no turn 19 to flip on: the unflipped hammer never sees it.
+      expect(play(withFlip(19)).outcome).toBe("defeat");
     });
   });
 
   describe("winning lines (human-forgiving: every lane order, every one-turn hesitation)", () => {
-    it("Line 1 — Split Guard machine: wins on tick 21 at 7 HP, its 3-shield landing on every storm beat", () => {
+    it("Line 1 — Split Guard machine: wins on tick 24 at 9 HP, its 3-shield landing on every storm beat", () => {
       const log = play(greedy(GUARD_LANES.flat()));
       expectCleanWin(log);
-      expect(log.ticks).toBe(21);
-      expect(log.playerHp).toBe(7);
+      expect(log.ticks).toBe(24);
+      expect(log.playerHp).toBe(9);
       const storm = allTicks(log).filter((t) => t >= 12 && rawRivalDamage(log, t) >= 5);
       expect(storm.length).toBeGreaterThanOrEqual(4);
       for (const t of storm) expect(shieldOn(log, t, "player"), `tick ${t}`).toBe(3);
     });
 
-    it("Line 2 — hammer + ONE clutch Boost Elbow flip (1M) as the Spine telegraphs the Resonator wins on tick 24 at 7 HP", () => {
+    it("Line 2 — hammer + ONE clutch Boost Elbow flip (1M) as the Spine telegraphs the Resonator wins on tick 27 at 9 HP", () => {
       // Replay the build up to the telegraph turn to inspect the flip itself.
       let s = freshState();
       const ids = seedIds();
@@ -756,8 +799,8 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
 
       const log = play(withFlip(FLIP_TURN));
       expectCleanWin(log);
-      expect(log.ticks).toBe(24);
-      expect(log.playerHp).toBe(7);
+      expect(log.ticks).toBe(27);
+      expect(log.playerHp).toBe(9);
       expect(Math.max(...log.editTurns)).toBe(FLIP_TURN);
       // After the flip, Twin Bus orbs land as 4-shields right on every storm beat.
       const storm = allTicks(log).filter((t) => t >= 12 && rawRivalDamage(log, t) >= 5);
@@ -765,31 +808,32 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
       for (const t of storm) expect(shieldOn(log, t, "player"), `tick ${t}`).toBe(4);
     });
 
-    it("Line 2 — the flip has a wide window: any flip on turns 4–12 wins comfortably, a desperate one by turn 15 still wins", () => {
+    it("Line 2 — the flip has a wide window: any flip on turns 4–12 wins comfortably, a desperate one up to turn 18 still scrapes through", () => {
       const run = (turn: number) => {
         const log = play(withFlip(turn));
         return `${log.outcome}@${log.ticks}:${log.playerHp}`;
       };
-      expect([4, 5, 6].map(run)).toEqual(Array(3).fill("victory@24:10"));
-      expect([7, 8, 9].map(run)).toEqual(Array(3).fill("victory@24:7"));
-      expect([10, 11, 12].map(run)).toEqual(Array(3).fill("victory@21:5"));
-      expect([13, 14, 15].map(run)).toEqual(Array(3).fill("victory@21:1"));
+      expect([4, 5, 6].map(run)).toEqual(Array(3).fill("victory@30:10"));
+      expect([7, 8, 9].map(run)).toEqual(Array(3).fill("victory@27:9"));
+      expect([10, 11, 12].map(run)).toEqual(Array(3).fill("victory@27:6"));
+      expect([13, 14, 15].map(run)).toEqual(Array(3).fill("victory@24:4"));
+      expect([16, 17, 18].map(run)).toEqual(Array(3).fill("victory@21:2"));
     });
 
-    it("Line 3 — splitter burst (5 → 3/3 into one shared shield pool) + Twin Bus bulwark wins on tick 22 at 12 HP", () => {
+    it("Line 3 — splitter burst (5 → 3/3 into one shared shield pool) + Twin Bus bulwark wins on tick 28 at 12 HP", () => {
       const log = play(greedy(BURST_LANES.flat()));
       expectCleanWin(log);
-      expect(log.ticks).toBe(22);
+      expect(log.ticks).toBe(28);
       expect(log.playerHp).toBe(12);
       // Both split halves land together as one volley.
       const volleys = allTicks(log).filter((t) => damageOn(log, t, "player").length === 2);
       expect(volleys.length).toBeGreaterThanOrEqual(5);
     });
 
-    it("Bonus — the hammer with a STATIC Twin Bus bulwark (no flip at all) also wins: tick 24 at 10 HP", () => {
+    it("Bonus — the hammer with a STATIC Twin Bus bulwark (no flip at all) also wins: tick 30 at 10 HP", () => {
       const log = play(greedy(STATIC_BULWARK_LANES.flat()));
       expect(log.outcome).toBe("victory");
-      expect(log.ticks).toBe(24);
+      expect(log.ticks).toBe(30);
       expect(log.playerHp).toBe(10);
     });
 
@@ -805,10 +849,10 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
       for (const { name, plan } of schedules) {
         const log = play(finish(plan));
         expect(log.outcome, name).toBe("victory");
-        expect(log.ticks, name).toBeGreaterThanOrEqual(18);
-        expect(log.ticks, name).toBeLessThanOrEqual(28);
+        expect(log.ticks, name).toBeGreaterThanOrEqual(20);
+        expect(log.ticks, name).toBeLessThanOrEqual(32);
         expect(log.playerHp, name).toBeGreaterThanOrEqual(4);
-        expect(log.playerHp, name).toBeLessThanOrEqual(14);
+        expect(log.playerHp, name).toBeLessThanOrEqual(12);
       }
     });
 

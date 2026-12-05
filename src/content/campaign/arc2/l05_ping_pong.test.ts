@@ -274,15 +274,16 @@ const PURE_DEFENSE = [rail(2, 4, "N"), rail(2, 3, "N"), clamp(2, 2, "N")];
 /** Player-built twins of each rival piece (same physical module, pre-rotated 180°). */
 const TWIN_OF: Record<string, string> = {
   enemy_heavy_emitter: "heavy_core",
-  enemy_skim_pipe: "skim_pipe",
-  enemy_shuttle_doubler: "shuttle_doubler",
   enemy_momentum_straight: "momentum_straight",
-  enemy_momentum_elbow: "momentum_elbow",
+  enemy_adder: "booster_coil",
+  enemy_splitter: "splitter_wedge",
   enemy_conduit: "straight_pipe",
   enemy_elbow: "elbow_pipe",
   enemy_cannon: "rail_cannon",
   enemy_barrier: "aegis_clamp",
 };
+/** The one rival producer with no player twin: Arc 1's Feeder Core (2 every 3 ticks), feeding the 1-chip. */
+const FEEDER = "enemy_slow_emitter";
 
 // ---------------------------------------------------------------------------
 // Exhaustive static machines
@@ -656,15 +657,19 @@ describe("Arc 2 · L5 Ping-Pong", () => {
       }
     });
 
-    it("builds Counterweight strictly from real rivalTwin hardware, including its own Skim Pipe + Shuttle 2×", () => {
+    it("builds Counterweight from honest Arc 1 + Momentum rival hardware: NO Skim Pipe, NO Shuttle 2× (zero blueprint spoiler)", () => {
       const rivalIds = new Set(ENEMY_PIECES.map((d) => d.id));
       const used = PING_PONG.enemyInitialPieces.map((p) => p.defId);
-      expect(used).toContain("enemy_skim_pipe");
-      expect(used.filter((id) => id === "enemy_shuttle_doubler")).toHaveLength(1);
+      for (const spoiler of ["enemy_skim_pipe", "enemy_shuttle_doubler", "enemy_pingpong_shuttle", "enemy_echo_frame"]) {
+        expect(used, spoiler).not.toContain(spoiler);
+      }
+      expect(used.filter((id) => id === FEEDER)).toHaveLength(1);
+      expect(PIECE_DEFS[FEEDER].cells[0].producer).toMatchObject({ cadence: 3, value: 2 });
       for (const defId of new Set(used)) {
         expect(rivalIds.has(defId), defId).toBe(true);
         const def = PIECE_DEFS[defId];
         expect(def.owner).toBe("enemy");
+        if (defId === FEEDER) continue;
         const twin = PIECE_DEFS[TWIN_OF[defId]];
         expect(twin, `${defId} has a player twin`).toBeDefined();
         expect(def.name).toBe(twin.name);
@@ -698,28 +703,23 @@ describe("Arc 2 · L5 Ping-Pong", () => {
   describe("Counterweight's machine (static, every beat readable)", () => {
     const r = play(INTENDED); // the intended line survives long enough to watch every beat
 
-    it("guards EVERY tick from tick 4: ⛨ 6 on ≡ 1, ⛨ 6 on ≡ 2 (its doubled main orb), ⛨ 8 on ≡ 0", () => {
+    it("guards EVERY tick from tick 4: ⛨ 6 on ≡ 1, ⛨ 6 on ≡ 2, ⛨ 8 on ≡ 0", () => {
       const byTick = new Map(r.rivalShields.map((s) => [s.tick, s.value]));
       for (let t = 4; t <= r.ticks; t++) expect(byTick.get(t), `tick ${t}`).toBe(t % 3 === 0 ? 8 : 6);
       expect(r.rivalShields.every((s) => s.tick >= 4)).toBe(true);
       expect(new Set(r.rivalShields.map((s) => s.tick)).size).toBe(r.rivalShields.length); // one guard per tick
     });
 
-    it("runs its own ping-pong: track A doubles the main 3 → 6, track B doubles the skimmed 2 → 4 one tick later", () => {
-      expect(r.rivalSlides.slice(0, 6)).toEqual([
-        [4, 3, 6, 1],
-        [5, 2, 4, 0],
-        [7, 3, 6, 1],
-        [8, 2, 4, 0],
-        [10, 3, 6, 1],
-        [11, 2, 4, 0],
-      ]);
-      const centre = r.skims.filter((s) => s.side === "enemy" && s.input === 4);
-      expect(centre.length).toBeGreaterThan(0);
-      expect(centre.every((s) => s.main === 3 && s.skimmed === 1)).toBe(true);
+    it("runs five plain lanes, one beat each: no Skim, no Shuttle — every number is a Rail, an Adder or a Splitter", () => {
+      expect(r.rivalSlides).toEqual([]);
+      expect(r.skims.filter((s) => s.side === "enemy")).toEqual([]);
+      // Raw lane values: Rail → Rail is 3 → 4 → 6, the Adder lifts that 6 to 8, one Rail lifts the hit 3 → 4,
+      // and the Splitter halves the Feeder's 2 into the 1-chip.
+      const values = new Set([...r.rivalShields.map((g) => g.value), ...r.rivalHits.map((h) => h.raw)]);
+      expect([...values].sort((a, b) => a - b)).toEqual([1, 4, 6, 8]);
     });
 
-    it("hits for 4 on ≡ 0 (ticks 6, 9, 12, 15 — its doubled skim) and chips 1 on ≡ 2 (ticks 5, 8, 11, 14, 17)", () => {
+    it("hits for 4 on ≡ 0 (ticks 6, 9, 12, 15) and chips 1 on ≡ 2 (ticks 5, 8, 11, 14, 17)", () => {
       expect(r.rivalHits.filter((h) => h.raw === 4).map((h) => h.tick)).toEqual([6, 9, 12, 15]);
       expect(r.rivalHits.filter((h) => h.raw === 1).map((h) => h.tick)).toEqual([5, 8, 11, 14, 17]);
       expect(r.rivalHits.every((h) => h.raw === 4 || h.raw === 1)).toBe(true);

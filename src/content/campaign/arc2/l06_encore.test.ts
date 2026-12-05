@@ -1,26 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { movePiece, placePiece, removePiece, rotatePiece } from "../../../engine/actions";
+import { movePiece, placePiece, rotatePiece } from "../../../engine/actions";
 import { rotateCellDef } from "../../../engine/geometry";
 import { createCombatState, stepTick } from "../../../engine/simulation";
 import type { CombatState, Rotation, TickEvent } from "../../../engine/types";
 import { ENEMY_PIECES, PIECE_DEFS } from "../../pieces";
 import { ENCORE } from "./l06_encore";
 
-/** Generous horizon: every line here is decided by tick 19. */
+/** Generous horizon: every line here is decided by tick 21. */
 const HORIZON = 40;
-/** The locked Heavy Core sits at (0, 2) facing East: the whole player machine lives on row 2. */
+/** The locked Pulse Core sits at (0, 2) facing East: the whole player machine lives on row 2. */
 const ROW = 2;
 const EAST: Rotation = 1;
 const NORTH: Rotation = 0;
-const SOUTH: Rotation = 2;
 
-type TransformEvent = Extract<TickEvent, { type: "transform" }>;
 type CombineEvent = Extract<TickEvent, { type: "combine" }>;
 
 interface Placement {
   defId: string;
   x: number;
-  /** Defaults to the Heavy Core's row. */
+  /** Defaults to the Pulse Core's row. */
   y?: number;
   /** Defaults to East. */
   rot?: Rotation;
@@ -59,13 +57,7 @@ function moveTo(state: CombatState, fromX: number, toX: number): CombatState {
   return res.state;
 }
 
-function removeAt(state: CombatState, x: number): CombatState {
-  const res = removePiece(state, PIECE_DEFS, pieceAt(state, x).instanceId);
-  if (!res.ok) throw new Error(`Cannot remove (${x},${ROW}) on turn ${state.turn}: ${res.reason}`);
-  return res.state;
-}
-
-/** Rotates the piece at (x, ROW) by `steps` quarter turns clockwise (3 = East → North, 1 = East → South). */
+/** Rotates the piece at (x, ROW) by `steps` quarter turns clockwise (3 = East → North, 1 = North → East). */
 function rotateAt(state: CombatState, x: number, steps: 1 | 3): CombatState {
   const res = rotatePiece(state, PIECE_DEFS, pieceAt(state, x).instanceId, steps);
   if (!res.ok) throw new Error(`Cannot rotate (${x},${ROW}) on turn ${state.turn}: ${res.reason}`);
@@ -79,6 +71,14 @@ interface Hit {
   hpLoss: number;
 }
 
+interface Merge {
+  tick: number;
+  inputValues: number[];
+  outputValue: number;
+  x: number;
+  y: number;
+}
+
 interface RunLog {
   final: CombatState;
   ticks: number;
@@ -87,10 +87,8 @@ interface RunLog {
   playerHits: Hit[];
   rivalHits: Hit[];
   rivalShields: Array<{ tick: number; value: number; x: number; y: number }>;
-  rivalMerges: Array<{ tick: number; inputValues: number[]; outputValue: number; x: number; y: number }>;
-  /** Player momentum transforms (`x` = the Rail that fired). */
-  momentum: Array<{ tick: number; from: number; to: number; streak: number; x: number; orbId: number }>;
-  playerEchoes: Array<{ tick: number; value: number }>;
+  rivalMerges: Merge[];
+  playerMerges: Merge[];
 }
 
 /**
@@ -108,8 +106,7 @@ function play(machine: Placement[], actions: Record<number, (s: CombatState) => 
     rivalHits: [],
     rivalShields: [],
     rivalMerges: [],
-    momentum: [],
-    playerEchoes: [],
+    playerMerges: [],
   };
   while (state.outcome === "ongoing" && log.ticks < HORIZON) {
     while (queue.length > 0 && state.player.mana >= PIECE_DEFS[queue[0].defId].cost) {
@@ -126,15 +123,11 @@ function play(machine: Placement[], actions: Record<number, (s: CombatState) => 
         (e.sourceSide === "player" ? log.playerHits : log.rivalHits).push(hit);
       }
       if (e.type === "shield" && e.side === "enemy") log.rivalShields.push({ tick, value: e.value, x: e.x, y: e.y });
-      if (e.type === "combine" && e.side === "enemy") {
+      if (e.type === "combine") {
         const c = e as CombineEvent;
-        log.rivalMerges.push({ tick, inputValues: [...c.inputValues].sort((a, b) => a - b), outputValue: c.outputValue, x: c.x, y: c.y });
+        const m = { tick, inputValues: [...c.inputValues].sort((a, b) => a - b), outputValue: c.outputValue, x: c.x, y: c.y };
+        (c.side === "enemy" ? log.rivalMerges : log.playerMerges).push(m);
       }
-      if (e.type === "transform" && e.side === "player" && (e as TransformEvent).momentumStreak !== undefined) {
-        const t = e as TransformEvent;
-        log.momentum.push({ tick, from: t.fromValue, to: t.toValue, streak: t.momentumStreak!, x: t.x, orbId: t.orbId });
-      }
-      if (e.type === "wrapper_echo" && e.side === "player") log.playerEchoes.push({ tick, value: e.value });
     }
     state = r.nextState;
   }
@@ -143,38 +136,37 @@ function play(machine: Placement[], actions: Record<number, (s: CombatState) => 
 }
 
 // ---------------------------------------------------------------------------
-// Machines (row 2, Heavy Core at x=0 firing East)
+// Machines (row 2, Pulse Core at x=0 firing East)
 // ---------------------------------------------------------------------------
 
-/** The intended rig: Rail → Echo Frame [Rail] → Rail → Cannon = 3 → 4 → 6 → (hop) → 9 → 13. */
-const INTENDED = [R(1), E(2), R(3), R(5), C(6)];
-/** The other two seatings of three Rails around the frame: the same 13 on the same beat. */
-const ECHO_FIRST = [E(1), R(2), R(4), R(5), C(6)];
-const ECHO_LAST = [R(1), R(2), E(3), R(4), C(6)];
-
-/** Frameless: three contiguous Rails (3 → 4 → 6 → 9), lands on ≡ 1. */
-const FRAMELESS_9 = [R(1), R(2), R(3), C(4)];
-/** Frameless ceiling: three Rails + Booster (3 → 4 → 6 → 9 → 11), lands on ≡ 2 — the echo beat. */
-const FRAMELESS_11 = [R(1), R(2), R(3), B(4), C(5)];
-/** Frameless ceiling padded to the end of the row (Booster first, decoy pipe last): 11 on ≡ 0. */
-const FRAMELESS_11_LONG = [B(1), R(2), R(3), R(4), P(5), C(6)];
-/** Copying the rival's front row: Echo Frame [Booster] → Cannon. No partner orb to merge with: 7. */
+/** Hint 3: Echo Frame [Booster] → Rail → Cannon = 2 → 4 → (merge + 2) 6 → 8 → 9. */
+const INTENDED = [E(1), B(2), R(4), C(5)];
+/** The bare lesson: Echo Frame [Booster] → Cannon = 8. */
 const ECHO_BOOSTER = [E(1), B(2), C(4)];
-/** Echo Frame [Booster] plus the Rails after it: 7 → 8 → 10. */
-const ECHO_BOOSTER_RAILS = [E(1), B(2), R(4), R(5), C(6)];
+/** The Rail BEFORE the frame: both merged orbs rode it, so its +1 counts twice: 3 → 5, merge 3 + 5 = 8 → 10. */
+const RAIL_ECHO_BOOSTER = [R(1), E(2), B(3), C(5)];
 
-/** Every static machine the Bin can build on the Heavy Core's row (each ends in the Rail Cannon). */
+/** Frameless ceiling: Pulse → Booster → Rail (2 → 4 → 5). */
+const FRAMELESS_BR = [B(1), R(2), C(3)];
+/** Frameless: Pulse → Rail → Booster (2 → 3 → 5; the Booster bleeds the streak). */
+const FRAMELESS_RB = [R(1), B(2), C(3)];
+/** Frameless: Pulse → Booster (4). */
+const FRAMELESS_B = [B(1), C(2)];
+/** Echo Frame [Pipe]: a merge with nothing to replay (2 + 2 = 4). */
+const ECHO_PIPE = [E(1), P(2), C(4)];
+/** Echo Frame [Rail]: 3 merges with 2 (5, no momentum after a merge) → Rail again 6. */
+const ECHO_RAIL = [E(1), R(2), C(4)];
+/** Echo Frame [Pipe] → Booster: the Booster outside the frame only rides once: 4 → 6. */
+const ECHO_PIPE_BOOSTER = [E(1), P(2), B(4), C(5)];
+
+/** Every static machine the Bin can build on the Pulse Core's row (each ends in the Rail Cannon). */
 function allStaticMachines(): Placement[][] {
   const machines: Placement[][] = [];
-  const inventory: Record<string, number> = {
-    momentum_straight: 3,
-    booster_coil: 1,
-    straight_pipe: 1,
-    echo_frame: 1,
-  };
+  const inventory: Record<string, number> = { momentum_straight: 1, booster_coil: 1, straight_pipe: 1, echo_frame: 1 };
   const singles = ["momentum_straight", "booster_coil", "straight_pipe"];
+  const lastX = ENCORE.boardWidth - 1;
   const grow = (x: number, parts: Placement[]) => {
-    if (x > 6) return;
+    if (x > lastX) return;
     machines.push([...parts, C(x)]);
     for (const defId of singles) {
       if (inventory[defId] === 0) continue;
@@ -182,10 +174,9 @@ function allStaticMachines(): Placement[][] {
       grow(x + 1, [...parts, at(defId, x)]);
       inventory[defId]++;
     }
-    if (inventory.echo_frame > 0 && x + 2 <= 6) {
+    // Echo Frame: +IN at x, socket at x+1, exit cap at x+2 (an empty socket carries nothing).
+    if (inventory.echo_frame > 0 && x + 3 <= lastX) {
       inventory.echo_frame--;
-      // Socket: empty, or any single tile still in hand.
-      grow(x + 3, [...parts, E(x)]);
       for (const defId of singles) {
         if (inventory[defId] === 0) continue;
         inventory[defId]--;
@@ -199,31 +190,24 @@ function allStaticMachines(): Placement[][] {
   return machines;
 }
 
-/** The first Heavy orb's momentum ride, one `[tick, from, to, streak, x of the Rail]` per rail pass. */
-function firstOrbRide(r: RunLog): Array<[number, number, number, number, number]> {
-  const firstOrb = r.momentum[0].orbId;
-  return r.momentum.filter((m) => m.orbId === firstOrb).map((m) => [m.tick, m.from, m.to, m.streak, m.x]);
-}
-
 const label = (m: Placement[]) => m.map((p) => `${p.defId}@${p.x}`).join(" ");
 
 /** Player-built twins of each rival piece used here (same physical module, pre-rotated 180°). */
 const TWIN_OF: Record<string, string> = {
-  enemy_heavy_emitter: "heavy_core",
   enemy_emitter: "pulse_core",
   enemy_momentum_straight: "momentum_straight",
   enemy_conduit: "straight_pipe",
   enemy_adder: "booster_coil",
   enemy_elbow: "elbow_pipe",
-  enemy_echo_frame: "echo_frame",
+  enemy_combiner: "combiner",
   enemy_cannon: "rail_cannon",
   enemy_barrier: "aegis_clamp",
 };
 
-/** Every loser is ground down by the fourth 8-hit on tick 19 (4 × 8 = 32 = the player's HP). */
-function expectLosesOnTick19(r: RunLog, enemyHpLeft: number) {
+/** Every loser is ground down by the ninth 4-hit on tick 21 (9 × 4 = 36 = the player's HP). */
+function expectLosesOnTick21(r: RunLog, enemyHpLeft: number) {
   expect(r.final.outcome).toBe("defeat");
-  expect(r.ticks).toBe(19);
+  expect(r.ticks).toBe(21);
   expect(r.final.player.hp).toBe(0);
   expect(r.final.enemy.hp).toBe(enemyHpLeft);
 }
@@ -232,64 +216,70 @@ function expectLosesOnTick19(r: RunLog, enemyHpLeft: number) {
 function expectBouncesAndLoses(r: RunLog) {
   expect(r.playerHits.length).toBeGreaterThan(0);
   for (const h of r.playerHits) expect(h.hpLoss, `tick ${h.tick}: ${h.raw}`).toBe(0);
-  expectLosesOnTick19(r, 6);
+  expectLosesOnTick21(r, 6);
 }
 
 describe("Arc 2 · L6 Encore", () => {
-  it("is tagged as the sixth Arc 2 level: an intro on a 7×4 board with 3 progressive hints", () => {
+  it("is tagged as the sixth Arc 2 level: an intro on a 6×4 board with 3 progressive hints", () => {
     expect(ENCORE.id).toBe("arc2-06-encore");
     expect(ENCORE.name).toBe("Encore");
     expect(ENCORE.arcId).toBe("arc-2");
     expect(ENCORE.levelIndex).toBe(6);
     expect(ENCORE.levelKind).toBe("intro");
-    expect([ENCORE.boardWidth, ENCORE.boardHeight]).toEqual([7, 4]);
+    expect([ENCORE.boardWidth, ENCORE.boardHeight]).toEqual([6, 4]);
     expect(ENCORE.scriptedEvents).toEqual([]);
-    expect([ENCORE.playerMaxHp, ENCORE.enemyMaxHp, ENCORE.playerMaxMana]).toEqual([32, 6, 4]);
+    expect([ENCORE.playerMaxHp, ENCORE.enemyMaxHp, ENCORE.playerMaxMana]).toEqual([36, 6, 4]);
     expect(ENCORE.hints).toHaveLength(3);
+    for (const hint of ENCORE.hints ?? []) expect(hint.length).toBeGreaterThan(40);
   });
 
   describe("legality", () => {
-    it("starts from ONLY a locked Heavy Core at (0, 2) firing East", () => {
+    it("starts from ONLY a locked Pulse Core at (0, 2) firing East", () => {
       const s = freshState();
       expect(s.player.board.pieces).toHaveLength(1);
-      expect(s.player.board.pieces[0]).toMatchObject({ defId: "heavy_core", x: 0, y: ROW, rotation: EAST, locked: true });
-      expect(PIECE_DEFS.heavy_core.cells[0].producer).toMatchObject({ cadence: 3, value: 3 });
+      expect(s.player.board.pieces[0]).toMatchObject({ defId: "pulse_core", x: 0, y: ROW, rotation: EAST, locked: true });
+      expect(PIECE_DEFS.pulse_core.cells[0].producer).toMatchObject({ cadence: 2, value: 2 });
       expect(s.player.mana).toBe(4);
       expect(s.enemy.board.pieces).toHaveLength(ENCORE.enemyInitialPieces.length);
     });
 
-    it("curates a 7-card Bin: Echo Frame, 3 Rails, Booster, decoy pipe, cannon — NO Bend, core, Shuttle or Combiner", () => {
+    it("curates a 5-card Bin: Echo Frame, Booster, Momentum Rail, decoy pipe, cannon — nothing else", () => {
       const tray = freshState().tray.map((t) => t.defId);
       expect([...tray].sort()).toEqual(
-        [
-          "echo_frame",
-          "momentum_straight",
-          "momentum_straight",
-          "momentum_straight",
-          "booster_coil",
-          "straight_pipe",
-          "rail_cannon",
-        ].sort(),
+        ["echo_frame", "booster_coil", "momentum_straight", "straight_pipe", "rail_cannon"].sort(),
       );
       for (const banned of [
-        "pulse_core",
-        "heavy_core",
-        "momentum_elbow",
-        "momentum_bar",
-        "shuttle_doubler",
-        "combiner",
         "overclock_arm",
         "doubler",
-        "aegis_clamp",
+        "flywheel_base",
+        "cryo_rail",
+        "combiner",
+        "shuttle_doubler",
+        "elbow_pipe",
+        "momentum_elbow",
+        "momentum_bar",
+        "pulse_core",
+        "heavy_core",
       ]) {
         expect(tray, banned).not.toContain(banned);
       }
     });
 
-    it("builds Call & Response strictly from real rivalTwin hardware, including a real Echo Frame", () => {
+    it("builds Call & Response from real rivalTwin hardware — a Combiner, and NO Echo Frame (non-spoiler)", () => {
       const rivalIds = new Set(ENEMY_PIECES.map((d) => d.id));
       const used = ENCORE.enemyInitialPieces.map((p) => p.defId);
-      expect(used.filter((id) => id === "enemy_echo_frame")).toHaveLength(1);
+      for (const banned of [
+        "enemy_echo_frame",
+        "enemy_overclock_arm",
+        "enemy_multiplier",
+        "enemy_core_doubler",
+        "enemy_flywheel_base",
+        "enemy_cryo",
+        "enemy_boost_cryo",
+      ]) {
+        expect(used, banned).not.toContain(banned);
+      }
+      expect(used.filter((id) => id === "enemy_combiner")).toHaveLength(1);
       for (const defId of new Set(used)) {
         expect(rivalIds.has(defId), defId).toBe(true);
         const def = PIECE_DEFS[defId];
@@ -307,226 +297,141 @@ describe("Arc 2 · L6 Encore", () => {
       }
     });
 
-    it("the intended rig is a 7-cell straight (Heavy + 6 tiles), costs 8 mana and is live by turn 2", () => {
-      const r = play(INTENDED);
+    it("the hint-3 rig is a straight 6-cell row (Pulse + 5 tiles), costs 8 mana: two full turns", () => {
       expect(INTENDED.reduce((sum, p) => sum + PIECE_DEFS[p.defId].cost, 0)).toBe(8);
-      expect(r.builtOnTurn).toBe(2);
+      const r = play(INTENDED);
       const s = r.final;
       const frame = s.player.board.pieces.find((p) => p.defId === "echo_frame")!;
-      // The frame's +IN at x=2, its exit cap at x=4, its open socket at x=3 (holding the middle Rail).
-      expect(frame).toMatchObject({ x: 2, y: ROW, rotation: EAST });
-      expect(s.player.board.pieces.find((p) => p.x === 3 && p.y === ROW)?.defId).toBe("momentum_straight");
-      expect(s.player.board.pieces.find((p) => p.x === 6 && p.y === ROW)?.defId).toBe("rail_cannon");
+      // The frame's +IN at x=1, its exit cap at x=3, its open socket at x=2 (holding the Booster).
+      expect(frame).toMatchObject({ x: 1, y: ROW, rotation: EAST });
+      expect(s.player.board.pieces.find((p) => p.x === 2 && p.y === ROW)?.defId).toBe("booster_coil");
+      expect(s.player.board.pieces.find((p) => p.x === 5 && p.y === ROW)?.defId).toBe("rail_cannon");
     });
   });
 
   describe("Call & Response's machine (static, every beat readable)", () => {
-    const r = play([]); // passive: watch the rival run until it wins on tick 19
+    const r = play([]); // passive: watch the rival run until it wins on tick 21
 
-    it("walls off EVERY tick from tick 4: ⛨ 11 on ≡ 1 and ≡ 2, ⛨ 13 (four rail passes) on ≡ 0", () => {
-      const ticks = r.rivalShields.map((s) => s.tick);
-      expect(ticks).toEqual(Array.from({ length: 16 }, (_, i) => i + 4)); // 4 … 19, exactly one wall per tick
+    it("walls off EVERY tick from tick 3 with ⛨ 6: Wall A on odd ticks, Wall B on even ticks", () => {
+      expect(r.rivalShields.map((s) => s.tick)).toEqual(Array.from({ length: 19 }, (_, i) => i + 3)); // 3 … 21
       for (const s of r.rivalShields) {
-        if (s.tick % 3 === 0) expect(s, `tick ${s.tick}`).toMatchObject({ value: 13, x: 5, y: 0 });
-        if (s.tick % 3 === 1) expect(s, `tick ${s.tick}`).toMatchObject({ value: 11, x: 6, y: 1 });
-        if (s.tick % 3 === 2) expect(s, `tick ${s.tick}`).toMatchObject({ value: 11, x: 6, y: 3 });
+        expect(s, `tick ${s.tick}`).toMatchObject(s.tick % 2 === 1 ? { value: 6, x: 4, y: 0 } : { value: 6, x: 5, y: 1 });
       }
     });
 
-    it("its front-row Echo Frame MERGES at +IN every lap (boosted 4 + fresh 2 = 6) in plain sight", () => {
+    it("Call and Response MERGE in its Combiner every even tick (2 + 2 = 4) in plain sight", () => {
       expect(r.rivalMerges).toEqual(
-        [4, 8, 12, 16].map((tick) => ({ tick, inputValues: [2, 4], outputValue: 6, x: 1, y: 3 })),
+        [4, 6, 8, 10, 12, 14, 16, 18, 20].map((tick) => ({ tick, inputValues: [2, 2], outputValue: 4, x: 3, y: 2 })),
       );
     });
 
-    it("… and its cannon hits for 8 (2 → 4, merge 6 → 8) on ticks 7, 11, 15, 19: 32 HP gone on tick 19", () => {
-      expect(r.rivalHits).toEqual([7, 11, 15, 19].map((tick) => ({ tick, raw: 8, blocked: 0, hpLoss: 8 })));
+    it("… and its cannon hits for 4 on every odd tick from 5: 36 HP gone on tick 21", () => {
+      expect(r.rivalHits).toEqual(
+        [5, 7, 9, 11, 13, 15, 17, 19, 21].map((tick) => ({ tick, raw: 4, blocked: 0, hpLoss: 4 })),
+      );
+      expectLosesOnTick21(r, 6);
     });
   });
 
   describe("losing lines", () => {
-    it("passive play (just the Heavy Core) loses on tick 19", () => {
-      expectLosesOnTick19(play([]), 6);
-    });
-
-    it("frameless 3 Rails (9) bounces off ⛨ 11 on ticks 7, 10, 13 … and loses", () => {
-      const r = play(FRAMELESS_9);
-      expect(r.playerHits.slice(0, 3)).toEqual([7, 10, 13].map((tick) => ({ tick, raw: 9, blocked: 9, hpLoss: 0 })));
+    it.each([
+      ["Pulse → Booster (4)", FRAMELESS_B, 4],
+      ["Pulse → Booster → Rail (5, the frameless ceiling)", FRAMELESS_BR, 5],
+      ["Pulse → Rail → Booster (5: the Booster bleeds the streak)", FRAMELESS_RB, 5],
+      ["Echo Frame [Pipe] (2 + 2 = 4: nothing worth replaying)", ECHO_PIPE, 4],
+      ["Echo Frame [Rail] (3 + 2 = 5 → Rail 6: a merge has no momentum)", ECHO_RAIL, 6],
+      ["Echo Frame [Pipe] → Booster (4 → 6: the Booster only rides once)", ECHO_PIPE_BOOSTER, 6],
+    ] as const)("%s bounces off ⛨ 6 on every beat and loses on tick 21", (_label, machine, value) => {
+      const r = play(machine);
+      for (const h of r.playerHits) expect(h.raw, `tick ${h.tick}`).toBe(value);
       expectBouncesAndLoses(r);
     });
 
-    it("frameless 3 Rails + Booster (11, the frameless ceiling) bounces off ⛨ 11 on the echo beat and loses", () => {
-      const r = play(FRAMELESS_11);
-      expect(firstOrbRide(r).map(([tick, from, to, streak]) => [tick, from, to, streak])).toEqual([
-        [4, 3, 4, 1],
-        [5, 4, 6, 2],
-        [6, 6, 9, 3],
-      ]);
-      expect(r.playerHits.slice(0, 3)).toEqual([8, 11, 14].map((tick) => ({ tick, raw: 11, blocked: 11, hpLoss: 0 })));
-      expectBouncesAndLoses(r);
-    });
-
-    it("the same 11 padded to the end of the row (Booster first, decoy pipe) bounces off ⛨ 13 and loses", () => {
-      const r = play(FRAMELESS_11_LONG);
-      expect(r.playerHits.slice(0, 3)).toEqual([9, 12, 15].map((tick) => ({ tick, raw: 11, blocked: 11, hpLoss: 0 })));
-      expectBouncesAndLoses(r);
-    });
-
-    it("Echo Frame [Booster] (7, copying the rival's front row — but the Heavy has no partner to merge) loses", () => {
-      const r = play(ECHO_BOOSTER);
-      expect(r.playerEchoes[0]).toEqual({ tick: 6, value: 5 });
-      expect(r.playerHits.slice(0, 2)).toEqual([9, 12].map((tick) => ({ tick, raw: 7, blocked: 7, hpLoss: 0 })));
-      expectBouncesAndLoses(r);
-    });
-
-    it("Echo Frame [Booster] → Rail → Rail (7 → 8 → 10) bounces off ⛨ 11 on the echo beat and loses", () => {
-      const r = play(ECHO_BOOSTER_RAILS);
-      expect(r.playerHits.slice(0, 2)).toEqual([11, 14].map((tick) => ({ tick, raw: 10, blocked: 10, hpLoss: 0 })));
-      expectBouncesAndLoses(r);
+    it("the Echo Frame really does merge in the losing Echo[Pipe] line too — the Booster is what makes it count", () => {
+      const r = play(ECHO_PIPE);
+      expect(r.playerMerges.slice(0, 3)).toEqual(
+        [5, 9, 13].map((tick) => ({ tick, inputValues: [2, 2], outputValue: 4, x: 1, y: ROW })),
+      );
     });
 
     /**
-     * BOOSTER REPLAY micros: one Booster ridden twice by the same orb (B R R R B = 3 → 5 → 6 → 8 → 11
-     * → 13) with ZERO Echo Frame. Orb 1 rides the Booster at x=1 on tick 4; on turn 6 (orb 1 on the
-     * first Rail) the spent Booster is moved to x=5 and boosts orb 1 again on tick 8. Optionally it is
-     * then turned (while loaded, on turn 9) North or South into a Rail Cannon off the row — directly,
-     * or through the decoy pipe — to shift the 13 onto another beat. On turn 10 it goes back to x=1
-     * (facing East) for orb 3, ahead again on turn 12, and so on; orbs 2, 4 … spill on the empty tile.
-     *
-     * The single Booster can only serve every OTHER Heavy orb (it is still holding orb n+1 at x=1 when
-     * orb n needs it at x=5), so a replayed 13 fires every 6 ticks: at most two shots (2 + 2 = 4 even
-     * through ⛨ 11) before the fourth 8-hit on tick 19. The Echo[Rail] rig fires 13 every 3 ticks.
+     * BOOSTER REPLAY micro: one Booster ridden twice by the same orb (B R B = 2 → 4 → 5 → 7) with ZERO
+     * Echo Frame. Orb 1 rides the Booster at x=1 on tick 3; on turn 5 (orb 1 on the Rail) the spent
+     * Booster is moved to x=3 and boosts orb 1 again on tick 5. On turn 7 (orb 1 gone into the Cannon)
+     * it goes back to x=1 for orb 3; orbs 2, 4 … spill on the empty tile. One Booster serves every
+     * OTHER Pulse orb, so the 7 lands every 4 ticks for 1 point.
      */
-    function boosterReplay(turnSteps: 1 | 3 | null): Record<number, (s: CombatState) => CombatState> {
+    function boosterReplay(rotateNorth: boolean): Record<number, (s: CombatState) => CombatState> {
       const acts: Record<number, (s: CombatState) => CombatState> = {};
-      for (const k of [0, 6, 12]) {
-        acts[6 + k] = (s) => moveTo(s, 1, 5);
-        if (turnSteps === null) {
-          acts[10 + k] = (s) => moveTo(s, 5, 1);
+      for (let k = 0; k < 16; k += 4) {
+        acts[5 + k] = (s) => moveTo(s, 1, 3);
+        if (rotateNorth) {
+          acts[6 + k] = (s) => rotateAt(s, 3, 3);
+          acts[7 + k] = (s) => rotateAt(moveTo(s, 3, 1), 1, 1);
         } else {
-          acts[9 + k] = (s) => rotateAt(s, 5, turnSteps);
-          acts[10 + k] = (s) => rotateAt(moveTo(s, 5, 1), 1, turnSteps === 1 ? 3 : 1);
+          acts[7 + k] = (s) => moveTo(s, 3, 1);
         }
       }
       return acts;
     }
-    const REPLAY_RAILS = [B(1), R(2), R(3), R(4)];
 
-    it("BOOSTER REPLAY straight down the row: 13 on ticks 9, 15 (≡ 0) hits Wall A's ⛨ 13 and loses", () => {
-      const r = play([...REPLAY_RAILS, C(6)], boosterReplay(null));
-      expect(r.playerHits).toEqual([9, 15].map((tick) => ({ tick, raw: 13, blocked: 13, hpLoss: 0 })));
-      expectBouncesAndLoses(r);
+    it("BOOSTER REPLAY straight down the row (7 on ticks 6, 10, 14, 18) pokes 1 a shot: 4 of 6 HP, loses on tick 21", () => {
+      const r = play([B(1), R(2), C(4)], boosterReplay(false));
+      expect(r.playerMerges).toEqual([]);
+      expect(r.playerHits).toEqual([6, 10, 14, 18].map((tick) => ({ tick, raw: 7, blocked: 6, hpLoss: 1 })));
+      expectLosesOnTick21(r, 2);
     });
 
-    it("BOOSTER REPLAY turned North into a Rail Cannon at (5,1): the cannon fires on arrival, still ≡ 0 — loses", () => {
-      const r = play([...REPLAY_RAILS, { defId: "rail_cannon", x: 5, y: 1, rot: NORTH }], boosterReplay(3));
-      expect(r.playerHits).toEqual([9, 15].map((tick) => ({ tick, raw: 13, blocked: 13, hpLoss: 0 })));
-      expectBouncesAndLoses(r);
-    });
-
-    it("BOOSTER REPLAY turned South into a Rail Cannon at (5,3): same ≡ 0 beat — loses", () => {
-      const r = play([...REPLAY_RAILS, { defId: "rail_cannon", x: 5, y: 3, rot: SOUTH }], boosterReplay(1));
-      expect(r.playerHits).toEqual([9, 15].map((tick) => ({ tick, raw: 13, blocked: 13, hpLoss: 0 })));
-      expectBouncesAndLoses(r);
-    });
-
-    it("BOOSTER REPLAY turned North through the pipe (5,1) into a Rail Cannon at (5,0): pierces ⛨ 11 on ticks 10, 16 but only 2 + 2 — loses on tick 19", () => {
-      const r = play(
-        [
-          ...REPLAY_RAILS,
-          { defId: "straight_pipe", x: 5, y: 1, rot: NORTH },
-          { defId: "rail_cannon", x: 5, y: 0, rot: NORTH },
-        ],
-        boosterReplay(3),
-      );
-      expect(r.playerEchoes).toEqual([]);
-      // One shot every 6 ticks, ≡ 1 (Wall B's ⛨ 11): 2 + 2 = 4 of the rival's 6 HP before tick 19.
-      expect(r.playerHits).toEqual([10, 16].map((tick) => ({ tick, raw: 13, blocked: 11, hpLoss: 2 })));
-      expectLosesOnTick19(r, 2);
-    });
-
-    it("converting the 11 line into the Echo rig only after it bounces (tick 8) is one shot too late: loses on tick 19", () => {
-      // R R R B C(5). Turn 9: lift the 2nd Rail, the Booster and the Cannon; the Echo Frame drops over
-      // x=2..4 with the 3rd Rail already sitting in its socket; Rail + Cannon finish the row.
-      const r = play(FRAMELESS_11, {
-        9: (s) => {
-          let t = removeAt(s, 2);
-          t = removeAt(t, 4);
-          t = removeAt(t, 5);
-          return place(t, E(2));
-        },
-        10: (s) => place(place(s, R(5)), C(6)),
-      });
-      expect(r.playerHits[0]).toEqual({ tick: 8, raw: 11, blocked: 11, hpLoss: 0 });
-      // The converted rig's first 13 lands on tick 17; its second (tick 20) comes after the 4th 8-hit.
-      expect(r.playerHits.filter((h) => h.hpLoss > 0)).toEqual([{ tick: 17, raw: 13, blocked: 11, hpLoss: 2 }]);
-      expectLosesOnTick19(r, 4);
-    });
-
-    it("RAIL LEAPFROG micro (re-seating a spent Rail ahead of the orb) is unsettled: no 4th rail pass", () => {
-      // R R R B C, then on turn 6 (orb 1 resting on the 3rd Rail) the 1st Rail is moved to x=4 in
-      // place of the Booster. A moved Momentum tile is a plain pipe for that tick: 9 stays 9.
-      const r = play([R(1), R(2), R(3), C(5)], { 7: (s) => moveTo(s, 1, 4) });
-      const firstOrb = r.playerHits[0];
-      expect(firstOrb.raw).toBeLessThanOrEqual(11);
-      expect(firstOrb.hpLoss).toBe(0);
-      expect(r.final.outcome).toBe("defeat");
+    it("BOOSTER REPLAY turned North (while loaded) into a Rail Cannon at (3,1) lands on the very same ticks — loses", () => {
+      const r = play([B(1), R(2), { defId: "rail_cannon", x: 3, y: 1, rot: NORTH }], boosterReplay(true));
+      expect(r.playerHits).toEqual([6, 10, 14, 18].map((tick) => ({ tick, raw: 7, blocked: 6, hpLoss: 1 })));
+      expectLosesOnTick21(r, 2);
     });
   });
 
   describe("winning lines", () => {
-    it("Rail → Echo Frame [Rail] → Rail → Cannon: 3 → 4 → 6 → (hop) → 9 → 13 pierces ⛨ 11 every 3 ticks, wins on tick 17 at 8 HP", () => {
+    it("Echo Frame [Booster] → Cannon: 2 → 4, merge with the next 2 → 6 → 8 every 4 ticks — wins on tick 16 at 12 HP", () => {
+      const r = play(ECHO_BOOSTER);
+      // The returning 4 meets a fresh 2 at +IN (x=1) every lap.
+      expect(r.playerMerges).toEqual(
+        [5, 9, 13].map((tick) => ({ tick, inputValues: [2, 4], outputValue: 6, x: 1, y: ROW })),
+      );
+      expect(r.playerHits).toEqual([8, 12, 16].map((tick) => ({ tick, raw: 8, blocked: 6, hpLoss: 2 })));
+      expect(r.final.outcome).toBe("victory");
+      expect([r.ticks, r.final.player.hp, r.final.enemy.hp]).toEqual([16, 12, 0]);
+    });
+
+    it("hint 3's Echo Frame [Booster] → Rail → Cannon: 9 on ticks 9 and 13 — wins on tick 13 at 16 HP", () => {
       const r = play(INTENDED);
+      expect(r.playerMerges.slice(0, 2)).toEqual(
+        [5, 9].map((tick) => ({ tick, inputValues: [2, 4], outputValue: 6, x: 1, y: ROW })),
+      );
+      expect(r.playerHits).toEqual([9, 13].map((tick) => ({ tick, raw: 9, blocked: 6, hpLoss: 3 })));
       expect(r.final.outcome).toBe("victory");
-      expect(r.ticks).toBe(17);
+      expect([r.ticks, r.final.player.hp, r.final.enemy.hp]).toEqual([13, 16, 0]);
       expect(r.ticks).toBeGreaterThanOrEqual(10);
-      expect(r.ticks).toBeLessThanOrEqual(17);
-      expect(r.final.enemy.hp).toBe(0);
-      expect(r.final.player.hp).toBe(8);
-      // The streak survives the hop: FOUR rail passes from three Rails (the socket Rail rides twice).
-      expect(firstOrbRide(r)).toEqual([
-        [4, 3, 4, 1, 1],
-        [6, 4, 6, 2, 3],
-        [8, 6, 9, 3, 3],
-        [10, 9, 13, 4, 5],
-      ]);
-      // The hop: the orb leaves the exit cap (x=4) with 6 on its streak and lands back on +IN (x=2).
-      expect(r.playerEchoes[0]).toEqual({ tick: 7, value: 6 });
-      // 13 lands on the ≡ 2 beat, EVERY Heavy orb, through Wall C's ⛨ 11: 2 + 2 + 2.
-      expect(r.playerHits).toEqual([11, 14, 17].map((tick) => ({ tick, raw: 13, blocked: 11, hpLoss: 2 })));
-      expect(r.rivalHits.map((h) => [h.tick, h.hpLoss])).toEqual([
-        [7, 8],
-        [11, 8],
-        [15, 8],
-      ]);
+      expect(r.ticks).toBeLessThanOrEqual(18);
     });
 
-    it.each([
-      ["Echo Frame first: E[R] → R → R", ECHO_FIRST],
-      ["Echo Frame last: R → R → E[R]", ECHO_LAST],
-    ] as const)("%s is the same 13 on the same beat: wins on tick 17 at 8 HP", (_label, machine) => {
-      const r = play(machine);
-      expect(r.final.outcome).toBe("victory");
-      expect(r.ticks).toBe(17);
-      expect(r.final.player.hp).toBe(8);
-      expect(r.playerHits).toEqual([11, 14, 17].map((tick) => ({ tick, raw: 13, blocked: 11, hpLoss: 2 })));
-      expect(firstOrbRide(r).map(([, , to, streak]) => [to, streak])).toEqual([
-        [4, 1],
-        [6, 2],
-        [9, 3],
-        [13, 4],
+    it("the Rail BEFORE the frame is counted twice by the merge (3 → 5, 3 + 5 = 8 → 10): also tick 13 at 16 HP", () => {
+      const r = play(RAIL_ECHO_BOOSTER);
+      expect(r.playerMerges[0]).toEqual({ tick: 6, inputValues: [3, 5], outputValue: 8, x: 2, y: ROW });
+      // 4 through the ⛨ 6, then the last 2 HP (the rest is overkill).
+      expect(r.playerHits).toEqual([
+        { tick: 9, raw: 10, blocked: 6, hpLoss: 4 },
+        { tick: 13, raw: 10, blocked: 6, hpLoss: 2 },
       ]);
+      expect([r.final.outcome, r.ticks, r.final.player.hp]).toEqual(["victory", 13, 16]);
     });
 
-    it("hint 3, played literally (turn 1: Rail + Echo Frame; turn 2: socket Rail, last Rail, Cannon), wins on tick 17", () => {
+    it("hint 3, played literally (turn 1: Echo Frame + Rail; turn 2: Booster in the socket + Cannon), wins on tick 13 at 16 HP", () => {
       let s = freshState();
-      s = place(s, R(1));
-      s = place(s, E(2));
+      s = place(s, E(1));
+      s = place(s, R(4));
       expect(s.player.mana).toBe(0);
       s = stepTick(s, PIECE_DEFS, ENCORE).nextState;
-      s = place(s, R(3));
-      s = place(s, R(5));
-      s = place(s, C(6));
+      s = place(s, B(2));
+      s = place(s, C(5));
       expect(s.player.mana).toBe(0);
       let ticks = 1;
       while (s.outcome === "ongoing" && ticks < HORIZON) {
@@ -534,30 +439,53 @@ describe("Arc 2 · L6 Encore", () => {
         ticks++;
       }
       expect(s.outcome).toBe("victory");
-      expect(ticks).toBe(17);
-      expect([s.player.hp, s.enemy.hp]).toEqual([8, 0]);
+      expect(ticks).toBe(13);
+      expect([s.player.hp, s.enemy.hp]).toEqual([16, 0]);
     });
 
-    it("of every static machine the Bin can build, exactly the 3 'Rails around an Echo[Rail]' 13s win", () => {
+    it("of every static machine the Bin can build, EVERY winner fields the Echo Frame AND the Booster", () => {
       const machines = allStaticMachines();
-      expect(machines.length).toBeGreaterThan(100);
+      expect(machines.length).toBeGreaterThan(30);
       const winners: string[] = [];
       let bestFrameless = 0;
       for (const machine of machines) {
         const r = play(machine);
         const framed = machine.some((p) => p.defId === "echo_frame");
+        const boosted = machine.some((p) => p.defId === "booster_coil");
         if (!framed) {
           for (const h of r.playerHits) {
             bestFrameless = Math.max(bestFrameless, h.raw);
             expect(h.hpLoss, `${label(machine)} @ tick ${h.tick}`).toBe(0);
           }
         }
-        if (r.final.outcome !== "victory") continue;
+        if (r.final.outcome !== "victory") {
+          expect([r.final.outcome, r.ticks], label(machine)).toEqual(["defeat", 21]);
+          continue;
+        }
         winners.push(label(machine));
-        expect([r.ticks, r.final.player.hp], label(machine)).toEqual([17, 8]);
+        expect(framed && boosted, label(machine)).toBe(true);
+        expect(r.ticks, label(machine)).toBeGreaterThanOrEqual(13);
+        expect(r.ticks, label(machine)).toBeLessThanOrEqual(17);
+        expect(r.final.player.hp, label(machine)).toBeGreaterThanOrEqual(8);
       }
-      expect(bestFrameless).toBe(11);
-      expect(winners.sort()).toEqual([label(INTENDED), label(ECHO_FIRST), label(ECHO_LAST)].sort());
+      expect(bestFrameless).toBe(5);
+      expect(winners.sort()).toEqual(
+        [
+          // 9 / 10 / 10 → tick 13, 16 HP
+          INTENDED,
+          RAIL_ECHO_BOOSTER,
+          [B(1), E(2), R(3), C(5)],
+          // 8 every 4 ticks → tick 16, 12 HP
+          ECHO_BOOSTER,
+          // 8s one cell further → tick 17, 8 HP
+          [E(1), B(2), P(4), C(5)],
+          [P(1), E(2), B(3), C(5)],
+          [B(1), E(2), P(3), C(5)],
+          [E(1), R(2), B(4), C(5)],
+        ]
+          .map(label)
+          .sort(),
+      );
     });
   });
 });

@@ -22,21 +22,20 @@ import type { EncounterDefinition } from "../../../engine/types";
  * Cryo. The straight `Heavy → Rail → Rail → Skim → Shuttle → Cannon` column is 6 cells: the board is
  * exactly 6 tall, with a free column on both sides of the core.
  *
- * Rival — *Counterweight* (static, flows South, y=5 = front row), 100% real `rivalTwin` hardware: a
- * Skim + Shuttle ping-pong in the middle (the lesson, run backwards), hung between two counterweights.
+ * Rival — *Counterweight* (static, flows South, y=5 = front row), five plain lanes of honest Arc 1 +
+ * Momentum rival hardware. NO Skim Pipe and NO Shuttle 2× anywhere: the rival shows the numbers you must
+ * beat, never the machine that beats them.
  *
  *        x=0   x=1   x=2   x=3   x=4
- *   y=0   HVY    .    HVY    .    HVY      Centre (the ping-pong): 3 → rail 4 → skim 3 + 1. The 3 hits
- *   y=1   MOM    .    MOM   ELB ◀ SKM        track A: ×2 = 6 → its Clamp, ⛨ 6 on ticks ≡ 2 (mod 3). The
- *   y=2   MOM   MBN ◀ SKM   PIPE  MOM        skimmed 1 bends (1 → 2) into track B a tick later: ×2 = 4 →
- *   y=3   SHD   2×B   2×A   DMG   MOM        its Cannon, a 4-hit on ticks ≡ 0 (6, 9, 12 …).
- *   y=4    .    DMG   SHD   SHD ◀ MBN      Left counterweight: 3 → 4 → 6 → ⛨ 6 on ticks ≡ 1 (4, 7, 10 …).
- *   y=5    .     .     .     .     .      Right counterweight: 3 → skim 2 + 1; the 2 rides two rails and
- *                                           a Bend (2 → 3 → 5 → 8) → ⛨ 8 on ticks ≡ 0; the bare 1 crawls
- *                                           Elbow → Pipe into a 1-chip on ticks ≡ 2 (5, 8, 11 …).
+ *   y=0   HVY   HVY   HVY    .    FED      x=0  ⛨ 8 on ≡ 0: 3 → Rail 4 → Rail 6 → Adder 8 → Pipe → Barrier.
+ *   y=1   MOM   PIPE  PIPE  ELB ◀ SPL ▷   x=1  4-hit on ≡ 0: 3 → Pipe → Pipe → Pipe → Rail 4 → Cannon.
+ *   y=2   MOM   PIPE  MOM   PIPE  HVY      x=2  ⛨ 6 on ≡ 2: 3 → Pipe → Rail 4 → Rail 6 → Barrier.
+ *   y=3   ADD   PIPE  MOM   DMG   MOM      x=4  ⛨ 6 on ≡ 1: 3 → Rail 4 → Rail 6 → Barrier (core at y=2).
+ *   y=4   PIPE  MOM   SHD    .    MOM      x=4 → x=3  1-chip on ≡ 2: Feeder 2 → Splitter 1 + 1 (the East
+ *   y=5   SHD   DMG    .     .    SHD          half spills off the edge) → Elbow → Pipe → Cannon.
  *
- * So Counterweight guards EVERY tick from tick 4 (⛨ 6 / 6 / 8), hits for 4 on ≡ 0 and chips 1 on ≡ 2.
- * Its own ping-pong is the worked example: its doubled main orb is its barrier, its doubled skim its hit.
+ * So Counterweight guards EVERY tick from tick 4 (⛨ 6 on 4, 7, 10 …; ⛨ 6 on 5, 8, 11 …; ⛨ 8 on 6, 9,
+ * 12 …), hits for 4 on ≡ 0 (6, 9, 12 …) and chips 1 on ≡ 2 (5, 8, 11 …). Every beat is one lane long.
  *
  * Intended (Counterweight 16 HP, you 10 HP), live from the very first orb (3 turns of 4 mana):
  *
@@ -91,12 +90,12 @@ export const PING_PONG: EncounterDefinition = {
   levelIndex: 5,
   levelKind: "intro",
   hints: [
-    "From tick 4 Counterweight guards every tick (⛨ 6 on the beat your cannon will fire) and hits for 4 every third tick, so from ONE Heavy Core you need a hit above 6 AND a ⛨ 4 on its strike. Its own machine shows how: a Skim Pipe splits each orb into a main orb and a 1, and the 1 has one extra cell to travel, so it trails exactly one tick behind. Feed the two into the two tracks of a Shuttle 2× and the head bounces between them, doubling BOTH.",
-    "Charge the main orb with both Momentum Rails BEFORE the Skim Pipe (3 → 4 → 6, skimmed to 5 + 1). Send the 5 straight into the Shuttle's lit track A (× 2 = 10, through the ⛨ 6) and bend the skimmed 1 through the Momentum Bend into track B a tick later (1 → 2, × 2 = ⛨ 4, the whole 4-hit). Rail Cannon above track A, Aegis Clamp above track B — skip the plain Elbow and Straight Pipe.",
+    "From tick 4 Counterweight guards EVERY tick — ⛨ 6, ⛨ 6, ⛨ 8, round and round — and hits for 4 every third tick (6, 9, 12 …), with a 1-chip in between. Your one Heavy Core fires once per 3 ticks, so each orb must do TWO jobs: land a hit above the ⛨ 6 AND, one tick later, a ⛨ 4 on the 4-hit. A Skim Pipe makes two orbs out of one, and the skimmed 1 has one extra cell to travel, so it trails exactly one tick behind. Can one Shuttle 2× double both?",
+    "Charge the main orb with both Momentum Rails BEFORE the Skim Pipe (3 → 4 → 6, skimmed to 5 + 1). Send the 5 straight into the Shuttle's lit track A (× 2 = 10, through the ⛨ 6) and bend the skimmed 1 through the Momentum Bend into track B a tick later (1 → 2, × 2 = ⛨ 4, the whole 4-hit). The head bounces back by itself. Rail Cannon above track A, Aegis Clamp above track B — skip the plain Elbow and Straight Pipe.",
     "Turn 1: both Momentum Rails straight above your Heavy Core, the Skim Pipe above them (side port East). Turn 2: the Shuttle 2× right above the Skim Pipe — lit track A over the Skim, track B to its East — and the Momentum Bend East of the Skim, turning North into track B. Turn 3: Rail Cannon above track A, Aegis Clamp above track B. Your 10s land on ticks 8, 11, 14 and 17; your ⛨ 4 eats the hits on 9, 12 and 15.",
   ],
   description:
-    "Counterweight runs the machine you need, backwards: a Skim Pipe splits its Heavy orb, the main orb crosses its Shuttle 2× on track A and the skimmed 1 crosses track B one tick later, so the head bounces and BOTH get doubled — its 6 is a barrier, its 4 a hit. Turn it around: rails before the Skim, the doubled 10 into your Rail Cannon, the skimmed 1 through a Momentum Bend and the Shuttle into a ⛨ 4. One core, doubled attack AND doubled shield.",
+    "Counterweight never drops its guard: five plain lanes put ⛨ 6, ⛨ 6 and ⛨ 8 up on every tick from tick 4, a 4-hit lands every third tick and a 1-chip sneaks in between. One Heavy Core, one orb every 3 ticks — so every orb has to do two jobs: punch through a ⛨ 6 AND, one tick later, raise a ⛨ 4. Make one orb into two, and make one Shuttle 2× double them both.",
   boardWidth: 5,
   boardHeight: 6,
   playerBlockedCells: [
@@ -119,29 +118,38 @@ export const PING_PONG: EncounterDefinition = {
     "aegis_clamp",
   ],
   enemyInitialPieces: [
-    // Centre — the ping-pong: 3 → rail 4 → skim 3 + 1. Main → track A 6 → ⛨ 6 (≡ 2); skim 1 → Bend 2 → track B 4 → 4-hit (≡ 0).
-    { instanceId: "a2l05-cw-core", defId: "enemy_heavy_emitter", x: 2, y: 0, rotation: 0 },
-    { instanceId: "a2l05-cw-rail", defId: "enemy_momentum_straight", x: 2, y: 1, rotation: 0 },
-    { instanceId: "a2l05-cw-skim", defId: "enemy_skim_pipe", x: 2, y: 2, rotation: 0 },
-    { instanceId: "a2l05-cw-bend", defId: "enemy_momentum_elbow", x: 1, y: 2, rotation: 1, flipped: true },
-    { instanceId: "a2l05-cw-shuttle", defId: "enemy_shuttle_doubler", x: 2, y: 3, rotation: 0 },
-    { instanceId: "a2l05-cw-barrier", defId: "enemy_barrier", x: 2, y: 4, rotation: 0 },
-    { instanceId: "a2l05-cw-cannon", defId: "enemy_cannon", x: 1, y: 4, rotation: 0 },
-    // Left counterweight: 3 → 4 → 6 → ⛨ 6 (≡ 1).
-    { instanceId: "a2l05-cw-core-l", defId: "enemy_heavy_emitter", x: 0, y: 0, rotation: 0 },
-    { instanceId: "a2l05-cw-rail-l1", defId: "enemy_momentum_straight", x: 0, y: 1, rotation: 0 },
-    { instanceId: "a2l05-cw-rail-l2", defId: "enemy_momentum_straight", x: 0, y: 2, rotation: 0 },
-    { instanceId: "a2l05-cw-barrier-l", defId: "enemy_barrier", x: 0, y: 3, rotation: 0 },
-    // Right counterweight: 3 → skim 2 + 1. Main 2 → 3 → 5 → Bend 8 → ⛨ 8 (≡ 0); the bare 1 → Elbow → Pipe → 1-chip (≡ 2).
-    { instanceId: "a2l05-cw-core-r", defId: "enemy_heavy_emitter", x: 4, y: 0, rotation: 0 },
-    { instanceId: "a2l05-cw-skim-r", defId: "enemy_skim_pipe", x: 4, y: 1, rotation: 0 },
-    { instanceId: "a2l05-cw-rail-r1", defId: "enemy_momentum_straight", x: 4, y: 2, rotation: 0 },
-    { instanceId: "a2l05-cw-rail-r2", defId: "enemy_momentum_straight", x: 4, y: 3, rotation: 0 },
-    { instanceId: "a2l05-cw-bend-r", defId: "enemy_momentum_elbow", x: 4, y: 4, rotation: 0 },
-    { instanceId: "a2l05-cw-barrier-r", defId: "enemy_barrier", x: 3, y: 4, rotation: 1 },
-    { instanceId: "a2l05-cw-elbow-r", defId: "enemy_elbow", x: 3, y: 1, rotation: 1, flipped: true },
-    { instanceId: "a2l05-cw-pipe-r", defId: "enemy_conduit", x: 3, y: 2, rotation: 0 },
+    // x=0 — ⛨ 8 on ≡ 0: 3 → Rail 4 → Rail 6 → Adder 8 → Pipe → Barrier (6 cells: ticks 6, 9, 12 …).
+    { instanceId: "a2l05-cw-core-g0", defId: "enemy_heavy_emitter", x: 0, y: 0, rotation: 0 },
+    { instanceId: "a2l05-cw-rail-g0a", defId: "enemy_momentum_straight", x: 0, y: 1, rotation: 0 },
+    { instanceId: "a2l05-cw-rail-g0b", defId: "enemy_momentum_straight", x: 0, y: 2, rotation: 0 },
+    { instanceId: "a2l05-cw-adder-g0", defId: "enemy_adder", x: 0, y: 3, rotation: 0 },
+    { instanceId: "a2l05-cw-pipe-g0", defId: "enemy_conduit", x: 0, y: 4, rotation: 0 },
+    { instanceId: "a2l05-cw-barrier-g0", defId: "enemy_barrier", x: 0, y: 5, rotation: 0 },
+    // x=1 — the 4-hit on ≡ 0: 3 → Pipe → Pipe → Pipe → Rail 4 → Cannon (6 cells: ticks 6, 9, 12 …).
+    { instanceId: "a2l05-cw-core-hit", defId: "enemy_heavy_emitter", x: 1, y: 0, rotation: 0 },
+    { instanceId: "a2l05-cw-pipe-hit1", defId: "enemy_conduit", x: 1, y: 1, rotation: 0 },
+    { instanceId: "a2l05-cw-pipe-hit2", defId: "enemy_conduit", x: 1, y: 2, rotation: 0 },
+    { instanceId: "a2l05-cw-pipe-hit3", defId: "enemy_conduit", x: 1, y: 3, rotation: 0 },
+    { instanceId: "a2l05-cw-rail-hit", defId: "enemy_momentum_straight", x: 1, y: 4, rotation: 0 },
+    { instanceId: "a2l05-cw-cannon", defId: "enemy_cannon", x: 1, y: 5, rotation: 0 },
+    // x=2 — ⛨ 6 on ≡ 2: 3 → Pipe → Rail 4 → Rail 6 → Barrier (5 cells: ticks 5, 8, 11 …).
+    { instanceId: "a2l05-cw-core-g2", defId: "enemy_heavy_emitter", x: 2, y: 0, rotation: 0 },
+    { instanceId: "a2l05-cw-pipe-g2", defId: "enemy_conduit", x: 2, y: 1, rotation: 0 },
+    { instanceId: "a2l05-cw-rail-g2a", defId: "enemy_momentum_straight", x: 2, y: 2, rotation: 0 },
+    { instanceId: "a2l05-cw-rail-g2b", defId: "enemy_momentum_straight", x: 2, y: 3, rotation: 0 },
+    { instanceId: "a2l05-cw-barrier-g2", defId: "enemy_barrier", x: 2, y: 4, rotation: 0 },
+    // x=4 → x=3 — the 1-chip on ≡ 2: Feeder 2 → Splitter 1 + 1 (the East half spills off the edge),
+    // the West 1 → Elbow → Pipe → Cannon (5 cells: ticks 5, 8, 11 …).
+    { instanceId: "a2l05-cw-feeder", defId: "enemy_slow_emitter", x: 4, y: 0, rotation: 0 },
+    { instanceId: "a2l05-cw-splitter", defId: "enemy_splitter", x: 4, y: 1, rotation: 0 },
+    { instanceId: "a2l05-cw-elbow-chip", defId: "enemy_elbow", x: 3, y: 1, rotation: 1, flipped: true },
+    { instanceId: "a2l05-cw-pipe-chip", defId: "enemy_conduit", x: 3, y: 2, rotation: 0 },
     { instanceId: "a2l05-cw-chip", defId: "enemy_cannon", x: 3, y: 3, rotation: 0 },
+    // x=4 — ⛨ 6 on ≡ 1: 3 → Rail 4 → Rail 6 → Barrier (4 cells: ticks 4, 7, 10 …).
+    { instanceId: "a2l05-cw-core-g1", defId: "enemy_heavy_emitter", x: 4, y: 2, rotation: 0 },
+    { instanceId: "a2l05-cw-rail-g1a", defId: "enemy_momentum_straight", x: 4, y: 3, rotation: 0 },
+    { instanceId: "a2l05-cw-rail-g1b", defId: "enemy_momentum_straight", x: 4, y: 4, rotation: 0 },
+    { instanceId: "a2l05-cw-barrier-g1", defId: "enemy_barrier", x: 4, y: 5, rotation: 0 },
   ],
   scriptedEvents: [],
 };

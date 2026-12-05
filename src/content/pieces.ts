@@ -557,7 +557,8 @@ const momentumRail: PieceDefinition = {
   id: "momentum_straight",
   name: "Momentum Rail",
   shortLabel: "MOM",
-  description: "Accelerating conduit (S → N). Chained rails add +1, then +2, then +3… (2 → 3 → 5 → 8). Any other tile resets the streak.",
+  description:
+    "Accelerating conduit (S → N). Adds +1 momentum and boosts the orb by its momentum (+1, +2, +3…). Any non-momentum tile ticks momentum down by 1; merges reset it to 0.",
   cost: 1,
   owner: "player",
   cells: [{ dx: 0, dy: 0, kind: "momentum", ports: ports({ S: "input", N: "output" }) }],
@@ -567,7 +568,8 @@ const momentumBend: PieceDefinition = {
   id: "momentum_elbow",
   name: "Momentum Bend",
   shortLabel: "MBN",
-  description: "Accelerating elbow (S → E). Keeps a momentum streak going around corners: +1, +2, +3…",
+  description:
+    "Accelerating elbow (S → E). Adds +1 momentum around corners (+1, +2, +3…). Any non-momentum tile ticks momentum down by 1; merges reset it to 0.",
   cost: 1,
   owner: "player",
   cells: [{ dx: 0, dy: 0, kind: "momentum", ports: ports({ S: "input", E: "output" }) }],
@@ -583,7 +585,7 @@ const railSpur: PieceDefinition = {
   name: "Rail Spur",
   shortLabel: "SPUR",
   description:
-    "2-tile bar: two welded Momentum Rails (S → N). Adds +1 then +2 (+3 total: 2 → 5) and hands its streak on to any further Momentum tile.",
+    "2-tile bar: two welded Momentum Rails (S → N). Adds +1 then +2 (+3 total: 2 → 5) and hands its momentum on (non-momentum tiles tick it down by 1).",
   cost: 2,
   owner: "player",
   cells: [
@@ -902,12 +904,12 @@ const enemyResonator = rivalTwin(
 const enemyMomentumRail = rivalTwin(
   momentumRail,
   "enemy_momentum_straight",
-  "Rival accelerating conduit (N → S). Chained rails add +1, then +2, then +3… Any other tile resets the streak.",
+  "Rival accelerating conduit (N → S). Adds +1 momentum (+1, +2, +3…); non-momentum tiles tick momentum down by 1.",
 );
 const enemyMomentumBend = rivalTwin(
   momentumBend,
   "enemy_momentum_elbow",
-  "Rival accelerating elbow (N → W). Keeps a momentum streak going around corners: +1, +2, +3…",
+  "Rival accelerating elbow (N → W). Adds +1 momentum around corners (+1, +2, +3…); non-momentum tiles tick momentum down by 1.",
 );
 const enemySkimPipe = rivalTwin(
   skimPipe,

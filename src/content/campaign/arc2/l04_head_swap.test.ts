@@ -90,6 +90,10 @@ interface RunLog {
   builtOnTurn: number;
   playerHits: Hit[];
   rivalHits: Hit[];
+  /** Twin-Beat's Echo Frame merges at +IN (returning echo + fresh orb). */
+  rivalMerges: Array<{ tick: number; x: number; y: number; inputValues: number[]; outputValue: number }>;
+  /** Twin-Beat's Echo Frame hops (exit cap → +IN). */
+  rivalEchoes: Array<{ tick: number; value: number }>;
   /** Total rival shield standing on each tick (after its barriers fire), keyed by tick. */
   rivalShieldByTick: Map<number, number>;
   slides: Array<{ tick: number; side: string; from: number; to: number; toLane: 0 | 1; x: number }>;
@@ -117,6 +121,8 @@ function play(
     builtOnTurn: 0,
     playerHits: [],
     rivalHits: [],
+    rivalMerges: [],
+    rivalEchoes: [],
     rivalShieldByTick: new Map(),
     slides: [],
     playerOrbCells: new Set(),
@@ -142,6 +148,10 @@ function play(
         (e.sourceSide === "player" ? log.playerHits : log.rivalHits).push(hit);
       }
       if (e.type === "shield" && e.side === "enemy") log.rivalShieldByTick.set(tick, e.totalShield);
+      if (e.type === "combine" && e.side === "enemy") {
+        log.rivalMerges.push({ tick, x: e.x, y: e.y, inputValues: [...e.inputValues], outputValue: e.outputValue });
+      }
+      if (e.type === "wrapper_echo" && e.side === "enemy") log.rivalEchoes.push({ tick, value: e.value });
       if (e.type === "orb_move" && e.side === "player") log.playerOrbCells.add(`${e.toX},${e.toY}`);
       if (e.type === "orb_spill" && e.side === "player") {
         log.playerSpills.push({ tick, value: e.value, fromX: e.fromX, fromY: e.fromY, dir: e.dir, reason: e.reason });
@@ -290,7 +300,8 @@ function allStaticMachines(): Machine[] {
 /** Player-built twins of each rival piece used here (same physical module, pre-rotated 180°). */
 const TWIN_OF: Record<string, string> = {
   enemy_emitter: "pulse_core",
-  enemy_shuttle_doubler: "shuttle_doubler",
+  enemy_elbow: "elbow_pipe",
+  enemy_echo_frame: "echo_frame",
   enemy_conduit: "straight_pipe",
   enemy_cannon: "rail_cannon",
   enemy_barrier: "aegis_clamp",
@@ -306,13 +317,14 @@ describe("Arc 2 · L4 Head Swap", () => {
     expect([HEAD_SWAP.boardWidth, HEAD_SWAP.boardHeight]).toEqual([5, 4]);
     expect(HEAD_SWAP.playerBlockedCells ?? []).toEqual([]);
     expect(HEAD_SWAP.scriptedEvents).toEqual([]);
-    expect([HEAD_SWAP.playerMaxHp, HEAD_SWAP.enemyMaxHp, HEAD_SWAP.playerMaxMana]).toEqual([14, 10, 4]);
+    expect([HEAD_SWAP.playerMaxHp, HEAD_SWAP.enemyMaxHp, HEAD_SWAP.playerMaxMana]).toEqual([12, 10, 4]);
   });
 
   it("ships 3 progressive hints: observation → strategy → the verified placement", () => {
     const hints = HEAD_SWAP.hints ?? [];
     expect(hints).toHaveLength(3);
     expect(hints[0]).toMatch(/slides/);
+    expect(hints[0]).toMatch(/Echo Frame/);
     expect(hints[0]).toMatch(/flat ⛨ 2 on every tick from tick 2/);
     expect(hints[1]).toMatch(/bolted down/);
     expect(hints[1]).toMatch(/Alternator Gate/);
@@ -320,7 +332,10 @@ describe("Arc 2 · L4 Head Swap", () => {
     expect(hints[2]).toMatch(/directly above your Pulse Core/);
     expect(hints[2]).toMatch(/Rail Cannon on top of each track/);
     expect(hints[1]).toMatch(/first two turns/);
-    for (const h of hints) expect(h).not.toMatch(/⛨ 4|stutters up/);
+    for (const h of hints) expect(h).not.toMatch(/⛨ 4|stutters up|Stutter|Twin-Beat's Shuttle/);
+    expect(HEAD_SWAP.description).toMatch(/Twin-Beat/);
+    expect(HEAD_SWAP.description).toMatch(/Echo Frame/);
+    expect(HEAD_SWAP.description).not.toMatch(/Stutter/);
   });
 
   describe("legality", () => {
@@ -357,11 +372,15 @@ describe("Arc 2 · L4 Head Swap", () => {
       }
     });
 
-    it("builds The Stutter strictly from real Arc-1/2 rivalTwin hardware — no Rotary Core, one real single-track Shuttle 2×", () => {
+    it("builds Twin-Beat strictly from real Arc-1/2 rivalTwin hardware — no Shuttle, no Rotary Core, one Echo Frame", () => {
       const rivalIds = new Set(ENEMY_PIECES.map((d) => d.id));
       const used = HEAD_SWAP.enemyInitialPieces.map((p) => p.defId);
       expect(used).not.toContain("enemy_rotary_core");
-      expect(used.filter((id) => id === "enemy_shuttle_doubler")).toHaveLength(1);
+      expect(used).not.toContain("enemy_shuttle_doubler");
+      expect(used.filter((id) => id === "enemy_echo_frame")).toHaveLength(1);
+      expect([...new Set(used)].sort()).toEqual(
+        ["enemy_barrier", "enemy_cannon", "enemy_conduit", "enemy_echo_frame", "enemy_elbow", "enemy_emitter"].sort(),
+      );
       for (const defId of new Set(used)) {
         expect(rivalIds.has(defId), defId).toBe(true);
         const def = PIECE_DEFS[defId];
@@ -386,28 +405,29 @@ describe("Arc 2 · L4 Head Swap", () => {
     });
   });
 
-  describe("The Stutter's machine (static, every beat readable)", () => {
-    const r = play(INTENDED);
+  describe("Twin-Beat's machine (static, every beat readable — a preview of L06's Echo Frame)", () => {
+    const live = play([]); // passive: survives to tick 14, watch every beat
 
-    it("its single-track Shuttle 2× doubles ONCE (2 → 4 on tick 2), then the head parks on the dead track", () => {
-      expect(r.slides.filter((s) => s.side === "enemy")).toEqual([{ tick: 2, side: "enemy", from: 2, to: 4, toLane: 1, x: 0 }]);
-      const sh = r.final.enemy.board.pieces.find((p) => p.defId === "enemy_shuttle_doubler")!;
-      expect(sh.cellStates[0].altIndex).toBe(1);
+    it("the front-row Echo Frame (+IN at (1,3), socket Pipe at (2,3)) MERGES at +IN every lap: 2 + 2 = 4 on ticks 3, 7, 11", () => {
+      expect(live.ticks).toBe(14);
+      expect(live.rivalMerges).toEqual([3, 7, 11].map((tick) => ({ tick, x: 1, y: 3, inputValues: [2, 2], outputValue: 4 })));
+      // Each merge is a 2 hopping back from the exit cap onto a fresh 2.
+      expect(live.rivalEchoes).toEqual([3, 7, 11].map((tick) => ({ tick, value: 2 })));
+      const frame = live.final.enemy.board.pieces.find((p) => p.defId === "enemy_echo_frame")!;
+      expect(frame).toMatchObject({ x: 1, y: 3, rotation: 3 });
+      expect(live.final.enemy.board.pieces.find((p) => p.x === 2 && p.y === 3)?.defId).toBe("enemy_conduit");
     });
 
-    it("so it hits 4 on tick 4, then a plain 2 on every even tick (4, 2, 2, 2…)", () => {
-      expect(r.rivalHits.map((h) => [h.tick, h.raw])).toEqual([
-        [4, 4],
-        [6, 2],
-        [8, 2],
-        [10, 2],
-        [12, 2],
-      ]);
+    it("so its Cannon hits a flat 4 every 4 ticks — ticks 6, 10, 14: 12 HP gone on tick 14", () => {
+      expect(live.rivalHits).toEqual([6, 10, 14].map((tick) => ({ tick, raw: 4, blocked: 0, hpLoss: 4 })));
+      expect(live.final.player.hp).toBe(0);
+    });
+
+    it("nothing on its side ever slides a Shuttle head", () => {
+      expect(live.slides.filter((s) => s.side === "enemy")).toEqual([]);
     });
 
     it("guards with a flat ⛨ 2 on EVERY tick from tick 2 (none on tick 1) — never more", () => {
-      const live = play([]); // survives to tick 14: watch every beat
-      expect(live.ticks).toBe(14);
       expect(live.rivalShieldByTick.has(1)).toBe(false);
       for (let tick = 2; tick <= 14; tick++) expect(live.rivalShieldByTick.get(tick), `tick ${tick}`).toBe(2);
     });
@@ -446,7 +466,7 @@ describe("Arc 2 · L4 Head Swap", () => {
   });
 
   describe("losing lines", () => {
-    it("passive play (just the Pulse Core): the orbs spill, dead on tick 14 without scratching The Stutter", () => {
+    it("passive play (just the Pulse Core): the orbs spill, dead on tick 14 without scratching Twin-Beat", () => {
       const r = play([]);
       expect(r.final.outcome).toBe("defeat");
       expect(r.ticks).toBe(14);
@@ -554,12 +574,16 @@ describe("Arc 2 · L4 Head Swap", () => {
   });
 
   describe("winning lines", () => {
-    it("Pulse → Alternator → both tracks → two Cannons: 4, 4, 4, 4, 4 → wins on tick 13 at 2 HP, hands-free", () => {
+    it("Pulse → Alternator → both tracks → two Cannons: 4, 4, 4, 4, 4 → wins on tick 13 at 4 HP, hands-free", () => {
       const r = play(INTENDED);
       expect(r.final.outcome).toBe("victory");
       expect(r.ticks).toBe(13);
       expect(r.final.enemy.hp).toBe(0);
-      expect(r.final.player.hp).toBe(2);
+      expect(r.final.player.hp).toBe(4);
+      expect(r.rivalHits.map((h) => [h.tick, h.raw])).toEqual([
+        [6, 4],
+        [10, 4],
+      ]);
       // The head swaps tracks on EVERY orb …
       const mine = mySlides(r);
       expect(mine.map((s) => s.tick)).toEqual([4, 7, 8, 11, 12]);
@@ -570,13 +594,13 @@ describe("Arc 2 · L4 Head Swap", () => {
       expect(r.microMana).toBe(0);
     });
 
-    it("building it Cannons-first (Alternator last, on turn 2) wins the same way: tick 13 at 2 HP", () => {
+    it("building it Cannons-first (Alternator last, on turn 2) wins the same way: tick 13 at 4 HP", () => {
       const order = [cannon(2, 0, "N"), cannon(3, 0, "N"), elbow(3, 2, "E", "L"), alt(2, 2, "N")];
       const r = play(order);
       expect(r.builtOnTurn).toBe(2);
       expect(r.final.outcome).toBe("victory");
       expect(r.ticks).toBe(13);
-      expect(r.final.player.hp).toBe(2);
+      expect(r.final.player.hp).toBe(4);
     });
   });
 

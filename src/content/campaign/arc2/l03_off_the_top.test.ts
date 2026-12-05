@@ -12,6 +12,7 @@ const CORE = { x: 2, y: 3 };
 
 type SkimEvent = Extract<TickEvent, { type: "skim" }>;
 type TransformEvent = Extract<TickEvent, { type: "transform" }>;
+type SplitEvent = Extract<TickEvent, { type: "split" }>;
 
 interface Placement {
   defId: string;
@@ -83,6 +84,10 @@ interface RunLog {
   rivalHits: Hit[];
   rivalShields: Array<{ tick: number; value: number }>;
   skims: Array<{ tick: number; side: string; input: number; main: number; skimmed: number }>;
+  /** Rival Splitter forks: `[tick, input, primary, secondary]`. */
+  rivalSplits: Array<[number, number, number, number]>;
+  /** Rival non-momentum transforms (the Booster): `[tick, from, to]`. */
+  rivalBoosts: Array<[number, number, number]>;
   /** Player momentum transforms: `[tick, from, to, streak]`. */
   momentum: Array<[number, number, number, number]>;
 }
@@ -109,6 +114,8 @@ function play(
     rivalHits: [],
     rivalShields: [],
     skims: [],
+    rivalSplits: [],
+    rivalBoosts: [],
     momentum: [],
   };
   while (state.outcome === "ongoing" && log.ticks < HORIZON) {
@@ -129,6 +136,14 @@ function play(
       if (e.type === "skim") {
         const s = e as SkimEvent;
         log.skims.push({ tick, side: s.side, input: s.inputValue, main: s.mainValue, skimmed: s.skimValue });
+      }
+      if (e.type === "split" && e.side === "enemy") {
+        const s = e as SplitEvent;
+        log.rivalSplits.push([tick, s.inputValue, s.primaryValue, s.secondaryValue]);
+      }
+      if (e.type === "transform" && e.side === "enemy") {
+        const t = e as TransformEvent;
+        log.rivalBoosts.push([tick, t.fromValue, t.toValue]);
       }
       if (e.type === "transform" && e.side === "player" && (e as TransformEvent).momentumStreak !== undefined) {
         const t = e as TransformEvent;
@@ -351,9 +366,8 @@ function wiring(machine: Placement[]): { skimAt: number; sinks: Record<string, {
 /** Player-built twins of each rival piece used here (same physical module, pre-rotated 180°). */
 const TWIN_OF: Record<string, string> = {
   enemy_heavy_emitter: "heavy_core",
-  enemy_skim_pipe: "skim_pipe",
-  enemy_momentum_straight: "momentum_straight",
-  enemy_momentum_elbow: "momentum_elbow",
+  enemy_splitter: "splitter_wedge",
+  enemy_adder: "booster_coil",
   enemy_conduit: "straight_pipe",
   enemy_elbow: "elbow_pipe",
   enemy_cannon: "rail_cannon",
@@ -372,6 +386,13 @@ describe("Arc 2 · L3 Off the Top", () => {
     expect([OFF_THE_TOP.boardWidth, OFF_THE_TOP.boardHeight]).toEqual([5, 4]);
     expect(OFF_THE_TOP.scriptedEvents).toEqual([]);
     expect([OFF_THE_TOP.playerMaxHp, OFF_THE_TOP.enemyMaxHp, OFF_THE_TOP.playerMaxMana]).toEqual([7, 9, 4]);
+  });
+
+  it("teaches through the rival's rhythm, not its blueprint: 3 hints, and the brief never names the Skim", () => {
+    expect(OFF_THE_TOP.hints).toHaveLength(3);
+    expect(OFF_THE_TOP.description).toMatch(/Split-Beat/);
+    expect(OFF_THE_TOP.description).not.toMatch(/skim/i);
+    expect(OFF_THE_TOP.hints![0]).not.toMatch(/skim/i);
   });
 
   describe("legality", () => {
@@ -403,10 +424,13 @@ describe("Arc 2 · L3 Off the Top", () => {
       }
     });
 
-    it("builds The Skimmer strictly from real rivalTwin hardware, including two real Skim Pipes", () => {
+    it("builds The Split-Beat strictly from real Arc 1 rivalTwin hardware — NO Skim Pipe to spoil the blueprint", () => {
       const rivalIds = new Set(ENEMY_PIECES.map((d) => d.id));
       const used = OFF_THE_TOP.enemyInitialPieces.map((p) => p.defId);
-      expect(used.filter((id) => id === "enemy_skim_pipe")).toHaveLength(2);
+      for (const banned of ["enemy_skim_pipe", "enemy_pingpong_shuttle", "enemy_overclock_arm", "enemy_cryo", "enemy_boost_cryo"]) {
+        expect(used, banned).not.toContain(banned);
+      }
+      expect(used.filter((id) => id === "enemy_splitter")).toHaveLength(2);
       for (const defId of new Set(used)) {
         expect(rivalIds.has(defId), defId).toBe(true);
         const def = PIECE_DEFS[defId];
@@ -440,13 +464,19 @@ describe("Arc 2 · L3 Off the Top", () => {
     });
   });
 
-  describe("The Skimmer's machine (static, every beat readable)", () => {
+  describe("The Split-Beat's machine (static, every beat readable)", () => {
     const r = play(INTENDED); // the intended line survives long enough to watch every beat
 
-    it("skims every Heavy 3 into 2 + 1 on both lines, from tick 3", () => {
-      const rival = r.skims.filter((s) => s.side === "enemy");
-      expect(rival.map((s) => s.tick)).toEqual([3, 3, 6, 6, 9, 9, 12, 12]);
-      for (const s of rival) expect(s).toMatchObject({ input: 3, main: 2, skimmed: 1 });
+    it("never skims: its off-beat Heavy is split 3 → 2 & 2, and the East 2 split again 2 → 1 & 1", () => {
+      expect(r.skims.filter((s) => s.side === "enemy")).toEqual([]);
+      expect(r.rivalSplits).toEqual(
+        [3, 6, 9, 12]
+          .flatMap((tick) => [
+            [tick, 3, 2, 2],
+            [tick + 1, 2, 1, 1],
+          ])
+          .filter(([tick]) => tick <= r.ticks), // the duel ends on tick 12
+      );
     });
 
     it("guards AND strikes on the same beat: a 3-hit behind ⛨ 3 on ticks 4, 7, 10 (≡ 1 mod 3)", () => {
@@ -454,9 +484,15 @@ describe("Arc 2 · L3 Off the Top", () => {
       expect(r.rivalShields.filter((s) => s.value === 3).map((s) => s.tick)).toEqual([4, 7, 10]);
     });
 
-    it("its skimmed 1 rides Bend + Rail (1 → 2 → 4) into ⛨ 4 while the bare 1 chips on ticks 5, 8, 11 (≡ 2)", () => {
+    it("its West 2 is boosted (2 → 4) into ⛨ 4 while the split-down 1 chips on ticks 5, 8, 11 (≡ 2)", () => {
+      expect(r.rivalBoosts.map(([tick, from, to]) => [tick % 3, from, to])).toEqual(r.rivalBoosts.map(() => [1, 2, 4]));
       expect(r.rivalShields.filter((s) => s.value === 4).map((s) => s.tick)).toEqual([5, 8, 11]);
       expect(r.rivalHits.filter((h) => h.raw === 1).map((h) => h.tick)).toEqual([5, 8, 11]);
+    });
+
+    it("only ever deals 3s and 1s and only ever raises ⛨ 3 or ⛨ 4", () => {
+      expect(new Set(r.rivalHits.map((h) => h.raw))).toEqual(new Set([1, 3]));
+      expect(new Set(r.rivalShields.map((s) => s.value))).toEqual(new Set([3, 4]));
     });
 
     it("leaves exactly one open window per beat: the tick right before its strike (≡ 0 mod 3)", () => {
@@ -494,7 +530,7 @@ describe("Arc 2 · L3 Off the Top", () => {
       expect(r.final.outcome).toBe("defeat");
     });
 
-    it("a plain pipe on the main (2-hits) is the decoy seam: dead on tick 14 with The Skimmer on 3 HP", () => {
+    it("a plain pipe on the main (2-hits) is the decoy seam: dead on tick 14 with The Split-Beat on 3 HP", () => {
       const r = play(MAIN_SEAM);
       expect(r.playerShields.every((s) => s.value === 4)).toBe(true);
       expect(r.playerHits.every((h) => h.raw === 2 && h.blocked === 0)).toBe(true);
@@ -537,7 +573,7 @@ describe("Arc 2 · L3 Off the Top", () => {
       expect(r.playerHits.length).toBeGreaterThan(0);
       expect(r.playerHits.every((h) => h.raw === value)).toBe(true);
       expect(r.playerShields.every((s) => s.value <= 1)).toBe(true);
-      // Both of The Skimmer's 3-hits land in full.
+      // Both of The Split-Beat's 3-hits land in full.
       expect(r.rivalHits.filter((h) => h.raw === 3).every((h) => h.blocked === 0)).toBe(true);
       expect(r.final.outcome).toBe("defeat");
       expect(r.ticks).toBe(deadOn);
@@ -702,7 +738,7 @@ describe("Arc 2 · L3 Off the Top", () => {
         expect(r.momentum).toContainEqual([tick + 1, 2, 4, 2]);
         expect(r.momentum).toContainEqual([tick, 2, 3, 1]); // the main 2 → 3
       }
-      // … and lands as ⛨ 4 WITH The Skimmer's 3-hit, eating all of it …
+      // … and lands as ⛨ 4 WITH The Split-Beat's 3-hit, eating all of it …
       expect(r.playerShields).toEqual([7, 10].map((tick) => ({ tick, value: 4 })));
       expect(r.rivalHits.filter((h) => h.raw === 3)).toEqual([
         { tick: 4, raw: 3, blocked: 0, hpLoss: 3 },

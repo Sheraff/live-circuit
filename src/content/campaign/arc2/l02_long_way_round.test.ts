@@ -493,23 +493,23 @@ describe("Arc 2 · L2 Long Way Round", () => {
       }
     });
 
-    it("decoy: a plain Elbow Pipe anywhere in the hairpin is a seam that visibly resets the streak", () => {
+    it("decoy: a plain Elbow Pipe anywhere in the hairpin decays momentum (−1) and still loses", () => {
       const seamOut = [LONG_ROAD[0], tile("elbow_pipe", 0, 2, "S", "E"), LONG_ROAD[2], LONG_ROAD[3]];
       const seamBack = [LONG_ROAD[0], LONG_ROAD[1], tile("elbow_pipe", 1, 2, "E", "N"), LONG_ROAD[3]];
       const tightSeam = [tile("elbow_pipe", 0, 1, "S", "E"), TIGHT_HAIRPIN[1]];
       for (const [road, value] of [
         [seamOut, 6],
-        [seamBack, 6],
+        [seamBack, 7],
         [tightSeam, 3],
       ] as const) {
         const r = play({ 1: placeAll(road) });
         expect(r.final.outcome, describeRoad(road)).toBe("defeat");
         expect(new Set(r.playerShots.map((s) => s.raw)), describeRoad(road)).toEqual(new Set([value]));
       }
-      // The reset is visible: after the seam the next rail restarts at +1.
+      // Decaying momentum is visible: after two rails (»2), the plain Elbow coasts to »1 so the next rail gives +2 (not +3).
       const r = play({ 1: placeAll(seamBack) });
       const first = r.transforms.filter((t) => t.orbId === r.transforms[0].orbId);
-      expect(first.map((t) => t.momentumStreak)).toEqual([1, 2, 1]);
+      expect(first.map((t) => t.momentumStreak)).toEqual([1, 2, 2]);
     });
 
     it("F is required: with unflipped pieces only, no road reaches the cannon at all", () => {

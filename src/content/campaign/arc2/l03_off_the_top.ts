@@ -18,23 +18,24 @@ import type { EncounterDefinition } from "../../../engine/types";
  * single Bend: no ring), Rail Cannon, Aegis Clamp, and one plain Straight Pipe (the decoy seam).
  * NO Splitter: at v = 3 it mints 2 & 2 and would bury the lesson.
  *
- * Rival — *The Skimmer* (static, flows South, y=3 = front row), all real `rivalTwin` hardware. Two
- * Heavy-fed Skim lines, side by side: the RIGHT way round and the WRONG way round.
+ * Rival — *The Split-Beat* (static, flows South, y=3 = front row), all real Arc 1 `rivalTwin`
+ * hardware (NO Skim Pipe on its board: the player discovers the Skim on their own). Three Heavies:
+ * two piped straight down onto the beat, one forked twice to make the off-beat.
  *
  *        x=0   x=1   x=2   x=3   x=4
- *   y=0    .    HVY    .    HVY    .      Left line  (the lesson): HVY → SKM, main 2 → MOM (3) → DMG:
- *   y=1   MBN ◀ SKM   ELB ◀ SKM    .        a 3-hit on ticks 4, 7, 10, 13 … while the skimmed 1 rides
- *   y=2   MOM   MOM   PIPE  MOM    .        MBN → MOM (1 → 2 → 4) into its barrier: ⛨ 4 on ticks 5, 8, 11.
- *   y=3   SHD   DMG   DMG   SHD    .      Right line (swapped jobs): HVY → SKM, main 2 → MOM (3) → SHD:
- *                                           ⛨ 3 on ticks 4, 7, 10 … while the bare skimmed 1 crawls
- *                                           through a plain Elbow + Pipe: a 1-chip on ticks 5, 8, 11.
+ *   y=0    .    HVY    ·    HVY   HVY     Off-beat fork: HVY → SPL (3 → 2 & 2, one tile sideways = a tick
+ *   y=1   ELB ◀ SPL ▶ SPL   PIPE  PIPE      late). West 2 → Elbow → Booster (+2) → SHD: ⛨ 4 on ticks 5, 8,
+ *   y=2   BST    .   PIPE   PIPE  PIPE      11. East 2 → a second SPL (2 → 1 & 1): the South 1 → Pipe →
+ *   y=3   SHD    .    DMG   DMG   SHD       DMG: a 1-chip on ticks 5, 8, 11 (the North 1 spills at ·).
+ *                                         On-beat columns: HVY → Pipe → Pipe → DMG / SHD: a 3-hit behind
+ *                                           ⛨ 3 on ticks 4, 7, 10, 13 …
  *
- * The Skimmer guards AND strikes on the same beat (≡ 1 mod 3: a 3-hit behind ⛨ 3), then guards and
+ * The Split-Beat guards AND strikes on the same beat (≡ 1 mod 3: a 3-hit behind ⛨ 3), then guards and
  * chips one tick later (≡ 2: a 1-chip behind ⛨ 4). Its only open window is ≡ 0 (ticks 6, 9, 12): the
- * tick right BEFORE each strike. Its right line is the lesson's foil: the main payload sits in a
- * shield and the 1 never touches a rail, so it only ever chips for 1.
+ * tick right BEFORE each strike. Its fork is the lesson's foil: a Splitter halves the Heavy (and its
+ * 1 needs a second Splitter), so its off-beat can only guard through a Booster and chip for 1.
  *
- * Intended (The Skimmer 9 HP, you 7 HP): Skim Pipe RIGHT on the core (skim first, so it never breaks a
+ * Intended (The Split-Beat 9 HP, you 7 HP): Skim Pipe RIGHT on the core (skim first, so it never breaks a
  * streak), the main 2 rides ONE rail into the Rail Cannon, the skimmed 1 rides TWO momentum tiles into
  * the Aegis Clamp:
  *
@@ -44,13 +45,13 @@ import type { EncounterDefinition } from "../../../engine/types";
  *   y=2    .     .    SKM ═▶ MOM ═▶ MBN
  *   y=3    .     .    HVY    .    SHD
  *
- *   main   2 → 3 lands on ticks 6, 9, 12 (the open window): 3 + 3 + 3 = 9 → The Skimmer falls on tick 12.
+ *   main   2 → 3 lands on ticks 6, 9, 12 (the open window): 3 + 3 + 3 = 9 → The Split-Beat falls on tick 12.
  *   skim   1 → 2 → 4 lands on ticks 7, 10 WITH the 3-hit and eats all of it.
  *   You take the tick-4 hit (the rig isn't live yet) and three 1-chips → you finish on 1 HP.
  *
  * Why everything else loses (all verified in the test file):
  *   - Swapped jobs (the 2 rides 2 rails into a ⛨ 5, the 1 rides 1 rail into a 2-hit): blocks every
- *     strike but deals 2 per beat — The Skimmer is on 3 HP when its chips finish you on tick 14.
+ *     strike but deals 2 per beat — The Split-Beat is on 3 HP when its chips finish you on tick 14.
  *   - A plain Straight Pipe on either branch (a seam): the main only deals 2 (dead on t14, rival on
  *     3 HP), or the skimmed 1 only reaches ⛨ 2 and every strike leaks.
  *   - Skim mid-chain (Heavy → Rail → Skim): the rail's +1 is spent on the main payload, the skimmed
@@ -74,11 +75,12 @@ export const OFF_THE_TOP: EncounterDefinition = {
   levelIndex: 3,
   levelKind: "intro",
   hints: [
-    "Put the Skim Pipe directly on top of your Heavy Core so you skim before any rail (3 → 2 + 1). Send the main 2 through one Momentum Rail into the Rail Cannon to hit on the open beats, and send the skimmed 1 through two Momentum tiles into your Aegis Clamp (1 → 2 → 4) to block every 3-hit.",
-    "Place Skim Pipe directly above your Heavy Core, Momentum Rail above it, and Rail Cannon at the top. Off the Skim Pipe's side port, chain your second Momentum Rail into a Momentum Bend turning into an Aegis Clamp — skip the plain Straight Pipe.",
+    "Watch the rival's rhythm: a 3-hit behind ⛨ 3, then a 1-chip behind ⛨ 4 one tick later, then one tick wide open. Your single Heavy Core must hit that open tick AND shield the 3-hit right after it — one orb can't be in two places, so make two orbs.",
+    "Peel a 1 off your Heavy's 3 with the Skim Pipe BEFORE any rail (3 → 2 + 1): the 2 rides one Momentum Rail into the Rail Cannon (2 → 3) on the open beat, and the little 1 rides two momentum tiles into your Aegis Clamp (1 → 2 → 4) just in time to eat the 3-hit.",
+    "Place the Skim Pipe directly above your Heavy Core, a Momentum Rail above it, and the Rail Cannon at the top. Off the Skim Pipe's side port, chain your second Momentum Rail and the Momentum Bend into the Aegis Clamp — skip the plain Straight Pipe.",
   ],
   description:
-    "The Skimmer peels a 1 off every Heavy orb and lets it ride the rails into its own barrier: 1 → 2 → 4. Do the same. Put the Skim Pipe right on your Heavy Core (3 → 2 + 1), send the 2 down a rail into your Rail Cannon, and let the little 1 ride two momentum tiles into your Aegis Clamp, just in time to catch the 3-hit. Its only open window is the tick before each strike. A plain pipe in the chain, or a rail before the Skim, costs the 1 its ride.",
+    "The Split-Beat strikes for 3 behind a ⛨ 3, then chips for 1 behind a ⛨ 4 one tick later. Its only open window is the tick right before each strike. With one Heavy Core you must land 3 in that window AND have a shield up for the 3-hit a tick later. Momentum doesn't care how small an orb is: a tiny one gets the same ride.",
   boardWidth: 5,
   boardHeight: 4,
   playerBlockedCells: [
@@ -99,22 +101,25 @@ export const OFF_THE_TOP: EncounterDefinition = {
     "straight_pipe",
   ],
   enemyInitialPieces: [
-    // Left line, the lesson: main 2 → rail → 3-hit (≡ 1); skimmed 1 → Bend → Rail → ⛨ 4 (≡ 2).
-    { instanceId: "a2l03-sk-core-l", defId: "enemy_heavy_emitter", x: 1, y: 0, rotation: 0 },
-    { instanceId: "a2l03-sk-skim-l", defId: "enemy_skim_pipe", x: 1, y: 1, rotation: 0 },
-    { instanceId: "a2l03-sk-rail-l", defId: "enemy_momentum_straight", x: 1, y: 2, rotation: 0 },
-    { instanceId: "a2l03-sk-cannon", defId: "enemy_cannon", x: 1, y: 3, rotation: 0 },
-    { instanceId: "a2l03-sk-bend", defId: "enemy_momentum_elbow", x: 0, y: 1, rotation: 1, flipped: true },
-    { instanceId: "a2l03-sk-rail-skim", defId: "enemy_momentum_straight", x: 0, y: 2, rotation: 0 },
-    { instanceId: "a2l03-sk-barrier-l", defId: "enemy_barrier", x: 0, y: 3, rotation: 0 },
-    // Right line, swapped jobs: main 2 → rail → ⛨ 3 (≡ 1); the bare skimmed 1 → Elbow → Pipe → 1-chip (≡ 2).
-    { instanceId: "a2l03-sk-core-r", defId: "enemy_heavy_emitter", x: 3, y: 0, rotation: 0 },
-    { instanceId: "a2l03-sk-skim-r", defId: "enemy_skim_pipe", x: 3, y: 1, rotation: 0 },
-    { instanceId: "a2l03-sk-rail-r", defId: "enemy_momentum_straight", x: 3, y: 2, rotation: 0 },
-    { instanceId: "a2l03-sk-barrier-r", defId: "enemy_barrier", x: 3, y: 3, rotation: 0 },
-    { instanceId: "a2l03-sk-elbow", defId: "enemy_elbow", x: 2, y: 1, rotation: 1, flipped: true },
-    { instanceId: "a2l03-sk-pipe", defId: "enemy_conduit", x: 2, y: 2, rotation: 0 },
-    { instanceId: "a2l03-sk-chip-cannon", defId: "enemy_cannon", x: 2, y: 3, rotation: 0 },
+    // Off-beat fork (≡ 2): Heavy 3 → Splitter → 2 & 2. West 2 → Elbow → Booster (+2) → ⛨ 4;
+    // East 2 → second Splitter → 1 & 1: the South 1 → Pipe → 1-chip (the North 1 spills off the top).
+    { instanceId: "a2l03-sb-core-fork", defId: "enemy_heavy_emitter", x: 1, y: 0, rotation: 0 },
+    { instanceId: "a2l03-sb-split", defId: "enemy_splitter", x: 1, y: 1, rotation: 0 },
+    { instanceId: "a2l03-sb-elbow", defId: "enemy_elbow", x: 0, y: 1, rotation: 1, flipped: true },
+    { instanceId: "a2l03-sb-booster", defId: "enemy_adder", x: 0, y: 2, rotation: 0 },
+    { instanceId: "a2l03-sb-barrier-off", defId: "enemy_barrier", x: 0, y: 3, rotation: 0 },
+    { instanceId: "a2l03-sb-split-chip", defId: "enemy_splitter", x: 2, y: 1, rotation: 3 },
+    { instanceId: "a2l03-sb-pipe-chip", defId: "enemy_conduit", x: 2, y: 2, rotation: 0 },
+    { instanceId: "a2l03-sb-cannon-chip", defId: "enemy_cannon", x: 2, y: 3, rotation: 0 },
+    // On-beat columns (≡ 1): two Heavies piped straight down — a 3-hit beside a ⛨ 3.
+    { instanceId: "a2l03-sb-core-strike", defId: "enemy_heavy_emitter", x: 3, y: 0, rotation: 0 },
+    { instanceId: "a2l03-sb-pipe-strike-1", defId: "enemy_conduit", x: 3, y: 1, rotation: 0 },
+    { instanceId: "a2l03-sb-pipe-strike-2", defId: "enemy_conduit", x: 3, y: 2, rotation: 0 },
+    { instanceId: "a2l03-sb-cannon", defId: "enemy_cannon", x: 3, y: 3, rotation: 0 },
+    { instanceId: "a2l03-sb-core-guard", defId: "enemy_heavy_emitter", x: 4, y: 0, rotation: 0 },
+    { instanceId: "a2l03-sb-pipe-guard-1", defId: "enemy_conduit", x: 4, y: 1, rotation: 0 },
+    { instanceId: "a2l03-sb-pipe-guard-2", defId: "enemy_conduit", x: 4, y: 2, rotation: 0 },
+    { instanceId: "a2l03-sb-barrier", defId: "enemy_barrier", x: 4, y: 3, rotation: 0 },
   ],
   scriptedEvents: [],
 };
