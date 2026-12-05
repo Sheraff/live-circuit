@@ -1,4 +1,4 @@
-import { createMemo, createSignal, onSettled, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { soundEngine } from "./audio/soundEngine";
 import type { AudioEventLike } from "./audio/soundEngine";
 import {
@@ -632,8 +632,28 @@ export function App() {
   // Chrome
   const [helpOpen, helpOpenNow, setHelpOpen] = createMirror(false);
   const [campaignOpen, campaignOpenNow, setCampaignOpen] = createMirror(false);
+  const [hintOpen, hintOpenNow, setHintOpen] = createMirror(false);
+  const [revealedHintCount, setRevealedHintCount] = createSignal(1);
   const [muted, setMuted] = createSignal(soundEngine.isMuted());
   const [toast, setToast] = createSignal<Toast | null>(null);
+
+  const encounterHints = createMemo<readonly string[]>(() => encounter().hints ?? []);
+  const hintSteps = createMemo(() => encounterHints().map((_, idx) => ({ idx })));
+  const visibleHints = createMemo(() =>
+    encounterHints()
+      .slice(0, Math.min(revealedHintCount(), encounterHints().length))
+      .map((text, index) => ({ index, text })),
+  );
+
+  // Close and reset progressive hints whenever switching to a different encounter
+  createEffect(
+    () => encounter().id,
+    (_encId, prevEncId) => {
+      if (prevEncId === undefined) return;
+      setHintOpen(false);
+      setRevealedHintCount(1);
+    },
+  );
 
   let rafId = 0;
   let tickSeq = 0;
@@ -649,6 +669,8 @@ export function App() {
   let lapTimer: ReturnType<typeof setTimeout> | undefined;
   let playerWrapEl: HTMLDivElement | undefined;
   let enemyWrapEl: HTMLDivElement | undefined;
+  let hintBtnEl: HTMLButtonElement | undefined;
+  let hintPopoverEl: HTMLDivElement | undefined;
 
   /** Boolean gate on the 60fps animation signal: memos reading this only rerun at tick start/end. */
   const isAnimating = createMemo(() => animation() !== null);
@@ -1390,14 +1412,37 @@ export function App() {
 
   function toggleHelp() {
     const next = !helpOpenNow();
-    if (next) setCampaignOpen(false);
+    if (next) {
+      setCampaignOpen(false);
+      setHintOpen(false);
+    }
     setHelpOpen(next);
   }
 
   function toggleCampaign() {
     const next = !campaignOpenNow();
-    if (next) setHelpOpen(false);
+    if (next) {
+      setHelpOpen(false);
+      setHintOpen(false);
+    }
     setCampaignOpen(next);
+  }
+
+  function toggleHint() {
+    if (encounterHints().length === 0) return;
+    const next = !hintOpenNow();
+    if (next) {
+      setHelpOpen(false);
+      setCampaignOpen(false);
+    }
+    setHintOpen(next);
+    soundEngine.playHover();
+  }
+
+  function revealNextHint() {
+    const total = encounterHints().length;
+    setRevealedHintCount((n) => Math.min(total, n + 1));
+    soundEngine.playHover();
   }
 
   function loadEncounter(id: string) {
@@ -1856,6 +1901,10 @@ export function App() {
       setHelpOpen(false);
       return;
     }
+    if (hintOpenNow()) {
+      setHintOpen(false);
+      return;
+    }
     if (gestureNow() || pickNow()) {
       cancelInteraction();
       soundEngine.playHover();
@@ -1922,8 +1971,14 @@ export function App() {
       setGesture(null);
       setDragTarget(NO_TARGET);
     };
-    const onPointerDown = () => {
+    const onPointerDown = (e: PointerEvent) => {
       soundEngine.unlock();
+      if (hintOpenNow()) {
+        const target = e.target as Node | null;
+        if (target && !hintBtnEl?.contains(target) && !hintPopoverEl?.contains(target)) {
+          setHintOpen(false);
+        }
+      }
     };
     const onContextMenu = (e: MouseEvent) => {
       if (gestureNow()?.dragging || pickNow()) {
@@ -1999,6 +2054,9 @@ export function App() {
           return;
         case "x":
           resetTurnAction();
+          return;
+        case "h":
+          if (encounterHints().length > 0) toggleHint();
           return;
         default:
           if (/^[1-8]$/.test(key)) {
@@ -2168,6 +2226,33 @@ export function App() {
           </button>
         </nav>
         <div class="topbar-actions">
+          <Show when={encounterHints().length > 0}>
+            <button
+              ref={hintBtnEl}
+              type="button"
+              class={["icon-btn", "icon-btn--hint", { "icon-btn--active": hintOpen() }]}
+              aria-expanded={hintOpen() ? "true" : "false"}
+              aria-controls="hint-popover"
+              title="Show a hint for this level (H)"
+              onClick={() => toggleHint()}
+            >
+              <svg class="hint-btn-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M8 2.2a3.8 3.8 0 0 0-2.3 6.82c.46.36.75.88.8 1.48h3c.05-.6.34-1.12.8-1.48A3.8 3.8 0 0 0 8 2.2Z"
+                  stroke="currentColor"
+                  stroke-width="1.45"
+                  stroke-linejoin="round"
+                />
+                <path
+                  d="M6.4 12.2h3.2M6.9 13.8h2.2"
+                  stroke="currentColor"
+                  stroke-width="1.45"
+                  stroke-linecap="round"
+                />
+              </svg>
+              <span>Hint</span>
+            </button>
+          </Show>
           <button
             type="button"
             class="icon-btn icon-btn--restart"
@@ -2211,6 +2296,97 @@ export function App() {
           >
             ?
           </button>
+
+          <Show when={hintOpen() && encounterHints().length > 0}>
+            <div
+              ref={hintPopoverEl}
+              id="hint-popover"
+              class="hint-popover"
+              role="dialog"
+              aria-label={`Hints for ${encounter().name}`}
+            >
+              <header class="hint-popover-header">
+                <div class="hint-popover-heading">
+                  <span class="hint-popover-kicker">
+                    HINT {Math.min(revealedHintCount(), encounterHints().length)} OF {encounterHints().length}
+                  </span>
+                  <div class="hint-step-pips" aria-hidden="true">
+                    <For each={hintSteps()} keyed={(s) => s.idx}>
+                      {(step) => (
+                        <span
+                          class={[
+                            "hint-step-pip",
+                            {
+                              "hint-step-pip--shown": step().idx < revealedHintCount(),
+                              "hint-step-pip--current": step().idx === Math.min(revealedHintCount(), encounterHints().length) - 1,
+                            },
+                          ]}
+                        />
+                      )}
+                    </For>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="hint-close-btn"
+                  title="Close hints (Esc)"
+                  aria-label="Close hints"
+                  onClick={() => setHintOpen(false)}
+                >
+                  ✕
+                </button>
+              </header>
+
+              <ol class="hint-list">
+                <For each={visibleHints()} keyed={(h) => `${encounter().id}-${h.index}`}>
+                  {(item) => {
+                    const isLatest = () => item().index === visibleHints().length - 1;
+                    return (
+                      <li class={["hint-item", { "hint-item--latest": isLatest() }]}>
+                        <span class="hint-step-tag" aria-hidden="true">
+                          {String(item().index + 1).padStart(2, "0")}
+                        </span>
+                        <p class="hint-text">{item().text}</p>
+                      </li>
+                    );
+                  }}
+                </For>
+              </ol>
+
+              <footer class="hint-popover-footer">
+                <span class="hint-footer-meta">
+                  <Show
+                    when={revealedHintCount() < encounterHints().length}
+                    fallback="All hints shown"
+                  >
+                    {encounterHints().length - revealedHintCount() === 1
+                      ? "1 more hint"
+                      : `${encounterHints().length - revealedHintCount()} more hints`}
+                  </Show>
+                </span>
+                <Show
+                  when={revealedHintCount() < encounterHints().length}
+                  fallback={
+                    <button
+                      type="button"
+                      class="hint-done-btn"
+                      onClick={() => setHintOpen(false)}
+                    >
+                      Got it
+                    </button>
+                  }
+                >
+                  <button
+                    type="button"
+                    class="hint-next-btn"
+                    onClick={() => revealNextHint()}
+                  >
+                    Next hint →
+                  </button>
+                </Show>
+              </footer>
+            </div>
+          </Show>
         </div>
       </header>
 

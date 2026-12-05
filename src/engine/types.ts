@@ -338,6 +338,8 @@ export interface EncounterDefinition {
   levelKind?: "intro" | "mid" | "boss";
   /** Legacy prototype encounter, grouped under Sandbox / Lab rather than the campaign. Defaults to `false`. */
   isLegacyTest?: boolean;
+  /** Optional progressive hints shown on demand via the in-game Hint button (gentle nudge → strategy → concrete setup). */
+  hints?: readonly string[];
   description: string;
   boardWidth: number;
   boardHeight: number;

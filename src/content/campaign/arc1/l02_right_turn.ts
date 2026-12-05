@@ -32,6 +32,10 @@ export const ARC1_L02_RIGHT_TURN: EncounterDefinition = {
   arcId: "arc-1",
   levelIndex: 2,
   levelKind: "intro",
+  hints: [
+    "Your Pulse Core points left into the empty center tile, and your Rail Cannon waits just above that tile — the current has to turn the corner.",
+    "Place the Elbow Pipe in the center and rotate it (click, R or Q) until it takes the current in from the right and sends it up into the cannon — no red caps.",
+  ],
   description:
     "Corner Bench bends its current through an Elbow Pipe right across the gap. Drop your Elbow Pipe into the center corner and rotate it (click, R, or Q) until the Pulse Core feeds straight into your Rail Cannon.",
   boardWidth: 3,

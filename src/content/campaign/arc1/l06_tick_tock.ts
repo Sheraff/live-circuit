@@ -72,6 +72,11 @@ export const TICK_TOCK: EncounterDefinition = {
   arcId: "arc-1",
   levelIndex: 6,
   levelKind: "intro",
+  hints: [
+    "The Relay's barrier drops on only one tick per beat — ticks 3, 7 and 11 — right before each heavy 4-hit on ticks 4, 8 and 12. Shots must land in those gaps; your shield must land on the hits.",
+    "An Alternator Gate sends its first orb straight, the next to the side, and so on. Give the straight branch the cannon two tiles out (one pipe) and the side branch a clamp right next to the gate: shots land on 3, 7, 11 and shields on 4, 8, 12. The gate must be down on turn 1 to catch your very first orb.",
+    "Turn 1: Alternator Gate directly above your Pulse Core, plus a Straight Pipe above the gate. Turn 2: Rail Cannon on top of the pipe. Turn 3: Aegis Clamp just right of the gate, turned to face it (or flip the gate with F and put the clamp on its left).",
+  ],
   description:
     "The Relay's barrier is up on every tick but one per beat: the tick right before each heavy 4-hit. Your shots must slip through those gaps, and your Aegis Clamp must fire on the hits themselves. Build the machine on your Pulse Core: an Alternator Gate sends one orb straight, the next to its side, and so on — always straight first. Which branch feeds the Rail Cannon, which feeds the Clamp, and how long should each branch be? Count the ticks on the Time Spine (Tab) — every orb counts, starting with the first.",
   boardWidth: 5,

@@ -40,6 +40,11 @@ export const BRACE: EncounterDefinition = {
   arcId: "arc-1",
   levelIndex: 4,
   levelKind: "intro",
+  hints: [
+    "Open the Time Spine (Tab): The Pendulum's 3-hits land on ticks 2, 5, 8 and 11 — and an Aegis Clamp's shield only lasts the single tick it arrives.",
+    "Every tile between your Heavy Core and the clamp delays the shield by one tick. Right on the core's nose it fires one tick early; one tile farther out, it lands exactly on every hit.",
+    "On turn 1, put the Straight Pipe directly above your Heavy Core and the Aegis Clamp directly above that pipe. Every hit gets blocked, and your cannon finishes The Pendulum on tick 11.",
+  ],
   description:
     "The Pendulum swings a heavy 3-hit every third tick — watch it on the Time Spine (Tab). An Aegis Clamp shields for one tick only, so it must land exactly on the impact. Each pipe in your lane delays the shield by one tick: line it up and let your cannon do the rest.",
   boardWidth: 4,

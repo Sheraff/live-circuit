@@ -84,6 +84,22 @@ const CLASH_SHARD_ANGLES: readonly number[] = [
   Math.PI * 1.75,
 ];
 
+/** 8 radial spark angles for the orb clash impact burst: 4 diagonal lightning ticks + 4 cardinal darts. */
+const CLASH_LIGHTNING_DEGS: readonly number[] = [45, 135, 225, 315];
+const CLASH_DART_DEGS: readonly number[] = [0, 90, 180, 270];
+
+function formatClashCallout(cancelledValues: readonly number[]): string {
+  if (cancelledValues.length === 0) return "✕ CLASH";
+  const vals = cancelledValues.join("+");
+  return vals.length <= 7 ? `✕ CLASH ${vals}` : "✕ CLASH";
+}
+
+function formatClashForecastLabel(cancelledValues: readonly number[]): string {
+  if (cancelledValues.length === 0) return "✕ CLASH";
+  const vals = cancelledValues.join("+");
+  return vals.length <= 7 ? `✕ ${vals}` : "✕ CLASH";
+}
+
 const CARDINAL_ANGLES: readonly number[] = [0, 90, 180, 270];
 const MOMENTUM_CHEVRON_XS: readonly number[] = [-20, 0, 20];
 const OVERFLOW_DROPLET_DELAYS: readonly number[] = [0, 0.11, 0.22];
@@ -259,6 +275,15 @@ interface FloatingCallout {
   border: string;
   color: string;
   scale?: number;
+  variant?: "default" | "clash";
+  delayMs?: number;
+}
+
+interface ClashBurstItem {
+  id: string;
+  x: number;
+  y: number;
+  delayMs: number;
 }
 
 interface ImpactFxItem {
@@ -271,7 +296,7 @@ interface ImpactFxItem {
 
 interface ForecastBeamItem {
   id: string;
-  kind: "shield" | "damage" | "cryo_out" | "cryo_in";
+  kind: "shield" | "damage" | "cryo_out" | "cryo_in" | "clash";
   x: number;
   y: number;
   label?: string;
@@ -2368,6 +2393,43 @@ export function PcbBoard(
       const skimPeelRawT = clamp01((rawT - 0.18) / 0.82);
       const skimPeelMoveT = easeOutCubic(skimPeelRawT);
 
+      // Track flow-beat clash destinations so colliding orbs slam into center [0..0.46] then pop & vaporize [0.46..0.68]
+      const flowClashCells = new Set<string>();
+      const laneFlowClashCells = new Set<string>();
+      const portalWarpDests = new Set<string>();
+      const flowMoveDests = new Set<string>();
+      for (const ev of anim.events) {
+        if (ev.type === "portal_warp" && ev.side === side) {
+          portalWarpDests.add(cellKey(ev.toX, ev.toY));
+        } else if (ev.type === "orb_move" && ev.side === side) {
+          flowMoveDests.add(cellKey(ev.toX, ev.toY));
+        }
+      }
+      for (const ev of anim.events) {
+        if (ev.type === "orb_clash" && ev.side === side) {
+          const ck = cellKey(ev.x, ev.y);
+          if (flowMoveDests.has(ck) || !portalWarpDests.has(ck)) {
+            flowClashCells.add(ck);
+            if (ev.lane) laneFlowClashCells.add(ck);
+          }
+        }
+      }
+      const survivingClashLaneOrbIds = new Set<number>();
+      if (laneFlowClashCells.size > 0) {
+        for (const nr of nextMap.values()) {
+          if (nr.state.orb) survivingClashLaneOrbIds.add(nr.state.orb.id);
+          if (nr.state.secondaryOrb) survivingClashLaneOrbIds.add(nr.state.secondaryOrb.id);
+        }
+      }
+      const clashImpactRawT = clamp01((rawT - 0.46) / 0.22);
+      const clashOrbScale =
+        rawT < 0.46
+          ? 1
+          : clashImpactRawT < 0.35
+            ? lerp(1, 1.18, clashImpactRawT / 0.35)
+            : lerp(1.18, 0.3, (clashImpactRawT - 0.35) / 0.65);
+      const clashOrbOpacity = rawT < 0.46 ? 1 : 1 - easeOutCubic(clashImpactRawT);
+
       anim.events.forEach((ev, idx) => {
         if (ev.type === "split" && ev.side === side) {
           splitOrbIds.add(ev.orbId);
@@ -2397,18 +2459,24 @@ export function PcbBoard(
       anim.events.forEach((ev, idx) => {
         if (ev.type === "orb_move" && ev.side === side) {
           const fk = cellKey(ev.fromX, ev.fromY);
+          const tk = cellKey(ev.toX, ev.toY);
           movedOrbIds.add(ev.orbId);
           const isSplitChild = splitOrbIds.has(ev.orbId);
           if (isSplitChild && splitSqueezePhase) return;
           const isSkimChild = skimSideOrbIds.has(ev.orbId);
           if (isSkimChild && rawT < 0.18) return;
 
+          const isClashingOrb =
+            flowClashCells.has(tk) && (!laneFlowClashCells.has(tk) || !survivingClashLaneOrbIds.has(ev.orbId));
+          if (isClashingOrb && rawT >= 0.68) return;
+
           const a = startInfoForOrb(ev.fromX, ev.fromY, ev.orbId);
           const b = destInfoForOrb(ev.toX, ev.toY, ev.orbId);
           const toMachine = b.toMachine;
           const targetR = b.toDualR ?? (toMachine ? MACHINE_ORB_R : ORB_R);
 
-          const tMove = isSplitChild ? splitBurstMoveT : isSkimChild ? skimPeelMoveT : moveT;
+          const baseMoveT = isSplitChild ? splitBurstMoveT : isSkimChild ? skimPeelMoveT : moveT;
+          const tMove = isClashingOrb ? easeInOutQuad(clamp01(rawT / 0.46)) : baseMoveT;
           let radius: number;
           if (isSplitChild) {
             const burstGrow = lerp(11.5, ORB_R, easeOutCubic(clamp01(splitBurstRawT / 0.45)));
@@ -2424,11 +2492,12 @@ export function PcbBoard(
                 : peelGrow;
           } else if (a.fromDualR !== null || b.toDualR !== null) {
             const startR = a.fromDualR ?? (a.fromMachine ? MACHINE_ORB_R : ORB_R);
-            radius = lerp(startR, targetR, moveT);
+            radius = lerp(startR, targetR, tMove);
           } else {
             radius = flowOrbRadius(a.fromMachine, toMachine, rawT);
           }
 
+          const baseOpacity = isSkimChild ? clamp01(skimPeelRawT / 0.2) : 1;
           movingOrbs.push({
             key: `mv-${ev.orbId}-${idx}`,
             cellKeyStr: fk,
@@ -2436,8 +2505,8 @@ export function PcbBoard(
             y: lerp(a.y, b.y, tMove),
             value: ev.value,
             radius,
-            scale: 1,
-            opacity: isSkimChild ? clamp01(skimPeelRawT / 0.2) : 1,
+            scale: isClashingOrb ? clashOrbScale : 1,
+            opacity: isClashingOrb ? baseOpacity * clashOrbOpacity : baseOpacity,
             headings: null,
             layer: b.layer ?? (moveT < 0.4 ? a.layer : undefined),
             momentumStreak: prevStreakByOrbId.get(ev.orbId),
@@ -2507,6 +2576,21 @@ export function PcbBoard(
 
       for (const ref of prevMap.values()) {
         if (!ref.state.orb && !ref.state.secondaryOrb) continue;
+        const rk = cellKey(ref.x, ref.y);
+        if (flowClashCells.has(rk)) {
+          const isLaneClash = laneFlowClashCells.has(rk);
+          if (!isLaneClash && rawT >= 0.68) continue;
+          pushRefOrbs(orbs, ref, "st", {
+            opacity: 1,
+            skipIds: movedOrbIds,
+            scaleForId: (id) => (!isLaneClash || !survivingClashLaneOrbIds.has(id) ? clashOrbScale : 1),
+            opacityForId: (id, defOp) => {
+              if (isLaneClash && survivingClashLaneOrbIds.has(id)) return defOp;
+              return rawT >= 0.68 ? 0 : defOp * clashOrbOpacity;
+            },
+          });
+          continue;
+        }
         pushRefOrbs(orbs, ref, "st", {
           opacity: 1,
           skipIds: movedOrbIds,
@@ -3073,10 +3157,7 @@ export function PcbBoard(
       if (anim.phaseProgress >= 0.58) {
         const t = clamp01((anim.phaseProgress - 0.58) / 0.42);
         anim.events.forEach((ev, idx) => {
-          if (ev.type === "orb_clash" && ev.side === side) {
-            const c = cellCenter(ev.x, ev.y);
-            items.push({ id: `fx-cl-${idx}`, kind: "clash", x: c.x, y: c.y, t });
-          } else if (ev.type === "orb_spill" && ev.side === side) {
+          if (ev.type === "orb_spill" && ev.side === side) {
             const edge = cellBorderPoint(ev.fromX, ev.fromY, ev.dir);
             items.push({ id: `fx-sp-${idx}`, kind: "spill", x: edge.x, y: edge.y, dir: ev.dir, t });
           } else if (ev.type === "orb_blocked" && ev.side === side) {
@@ -3570,6 +3651,24 @@ export function PcbBoard(
     return items;
   });
 
+  // Next-tick clash warning cells (subtle dashed tile-outline in idle planning; amplified in Time Spine spotlight)
+  const forecastClashCells = createMemo<Array<{ id: string; x: number; y: number; label: string }>>(() => {
+    if (animNow() || !props.nextTickPreview) return [];
+    const side = props.side;
+    const seen = new Set<string>();
+    const out: Array<{ id: string; x: number; y: number; label: string }> = [];
+    props.nextTickPreview.events.forEach((ev, idx) => {
+      if (ev.type === "orb_clash" && ev.side === side) {
+        const k = cellKey(ev.x, ev.y);
+        if (seen.has(k)) return;
+        seen.add(k);
+        const c = cellCenter(ev.x, ev.y);
+        out.push({ id: `fc-cl-${k}-${idx}`, x: c.x, y: c.y, label: formatClashForecastLabel(ev.cancelledValues) });
+      }
+    });
+    return out;
+  });
+
   // Forecast Spotlight Causal Preview Beams (active when hovering/pinning +1, +2, or +3!)
   const forecastBeams = createMemo<ForecastBeamItem[]>(() => {
     if (!props.spotlightForecast || animNow() || !props.nextTickPreview) return [];
@@ -3586,6 +3685,15 @@ export function PcbBoard(
       } else if (ev.type === "damage" && ev.sourceSide === side) {
         const c = cellCenter(ev.x, ev.y);
         out.push({ id: `fb-dm-${idx}`, kind: "damage", x: c.x, y: c.y, label: `−${ev.raw}` });
+      } else if (ev.type === "orb_clash" && ev.side === side) {
+        const c = cellCenter(ev.x, ev.y);
+        out.push({
+          id: `fb-cl-${idx}`,
+          kind: "clash",
+          x: c.x,
+          y: c.y,
+          label: formatClashForecastLabel(ev.cancelledValues),
+        });
       } else if (ev.type === "slow_hit" && ev.sourceSide === side) {
         const srcKey = cellKey(ev.fromX, ev.fromY);
         if (!seenCryoOut.has(srcKey)) {
@@ -3778,11 +3886,13 @@ export function PcbBoard(
   });
 
   // ---------------------------------------------------------------------------
-  // Persistent Floating Callout Badges (Decoupled from Short Tick Beats!)
-  // NEVER read `callouts()` inside any memo (zero EFFECT_RELAY_TEAR!).
+  // Persistent Floating Callout Badges & Clash Impact Bursts (Decoupled from Short Tick Beats!)
+  // NEVER read `callouts()` or `clashBursts()` inside any memo (zero EFFECT_RELAY_TEAR!).
   // ---------------------------------------------------------------------------
   const [callouts, setCallouts] = createSignal<FloatingCallout[]>([]);
+  const [clashBursts, setClashBursts] = createSignal<ClashBurstItem[]>([]);
   let calloutSeq = 0;
+  let clashBurstSeq = 0;
   let lastCalloutSpawnKey = "";
   const calloutTimers = new Set<ReturnType<typeof setTimeout>>();
 
@@ -3791,6 +3901,7 @@ export function PcbBoard(
     calloutTimers.clear();
     lastCalloutSpawnKey = "";
     setCallouts([]);
+    setClashBursts([]);
   };
 
   const spawnCallouts = (batch: Array<Omit<FloatingCallout, "id">>) => {
@@ -3800,11 +3911,29 @@ export function PcbBoard(
       id: `fc-${props.side}-${++calloutSeq}`,
     }));
     const idSet = new Set(spawned.map((c) => c.id));
+    const maxDelay = spawned.reduce((m, c) => Math.max(m, c.delayMs ?? 0), 0);
+    const hasClash = spawned.some((c) => c.variant === "clash");
     setCallouts((prev) => [...prev, ...spawned]);
     const timer = setTimeout(() => {
       calloutTimers.delete(timer);
       setCallouts((prev) => prev.filter((c) => !idSet.has(c.id)));
-    }, 1320);
+    }, (hasClash ? 1420 : 1320) + maxDelay);
+    calloutTimers.add(timer);
+  };
+
+  const spawnClashBursts = (batch: Array<Omit<ClashBurstItem, "id">>) => {
+    if (batch.length === 0) return;
+    const spawned: ClashBurstItem[] = batch.map((item) => ({
+      ...item,
+      id: `cb-${props.side}-${++clashBurstSeq}`,
+    }));
+    const idSet = new Set(spawned.map((b) => b.id));
+    const maxDelay = spawned.reduce((m, b) => Math.max(m, b.delayMs), 0);
+    setClashBursts((prev) => [...prev, ...spawned]);
+    const timer = setTimeout(() => {
+      calloutTimers.delete(timer);
+      setClashBursts((prev) => prev.filter((b) => !idSet.has(b.id)));
+    }, 720 + maxDelay);
     calloutTimers.add(timer);
   };
 
@@ -3813,7 +3942,7 @@ export function PcbBoard(
     calloutTimers.clear();
   });
 
-  // Clear callouts whenever switching encounter or resetting cleanly to Turn 1 idle
+  // Clear callouts & clash bursts whenever switching encounter or resetting cleanly to Turn 1 idle
   createEffect(
     () => `${props.encounterId ?? ""}:${props.turn === 1 && !animNow() ? "1" : "0"}`,
     (curr, prev) => {
@@ -3826,7 +3955,7 @@ export function PcbBoard(
     },
   );
 
-  // Spawn readable 1.25s floating callouts ONCE per `(tickId, phase)` transition
+  // Spawn readable 1.25s floating callouts & clash impact bursts ONCE per `(tickId, phase)` transition
   createEffect(
     () => {
       const anim = animNow();
@@ -3849,10 +3978,41 @@ export function PcbBoard(
       const opposingSide = side === "player" ? "enemy" : "player";
       const phase = anim.phase;
       const w = snap.width;
-      const clampX = (x: number) => Math.max(30, Math.min(w - 30, x));
+      const clampX = (x: number, halfW = 30) => Math.max(halfW, Math.min(w - halfW, x));
       const batch: Array<Omit<FloatingCallout, "id">> = [];
+      const burstBatch: Array<Omit<ClashBurstItem, "id">> = [];
+
+      const portalWarpDestKeys = new Set<string>();
+      const flowMoveDestKeys = new Set<string>();
+      for (const ev of anim.events) {
+        if (ev.type === "portal_warp" && ev.side === side) {
+          portalWarpDestKeys.add(cellKey(ev.toX, ev.toY));
+        } else if (ev.type === "orb_move" && ev.side === side) {
+          flowMoveDestKeys.add(cellKey(ev.toX, ev.toY));
+        }
+      }
+
+      const pushClashFx = (x: number, y: number, cancelledValues: readonly number[], delayMs: number, stackIndex: number) => {
+        const c = cellCenter(x, y);
+        if (stackIndex === 0) {
+          burstBatch.push({ x: c.x, y: c.y, delayMs });
+        }
+        const text = formatClashCallout(cancelledValues);
+        const halfW = Math.max(36, Math.round((text.length * 7.8 + 20) / 2)) + 4;
+        batch.push({
+          x: clampX(c.x, halfW),
+          y: Math.max(24, c.y - 28 - stackIndex * 24),
+          text,
+          bg: PALETTE.ink,
+          border: PALETTE.dmg,
+          color: PALETTE.slab,
+          variant: "clash",
+          delayMs,
+        });
+      };
 
       if (phase === "flow") {
+        const clashCountByCell = new Map<string, number>();
         for (const ev of anim.events) {
           if (ev.type === "skim" && ev.side === side) {
             const c = cellCenter(ev.x, ev.y);
@@ -3865,6 +4025,13 @@ export function PcbBoard(
               border: "#FDE68A",
               color: "#FEF3C7",
             });
+          } else if (ev.type === "orb_clash" && ev.side === side) {
+            const k = cellKey(ev.x, ev.y);
+            if (flowMoveDestKeys.has(k) || !portalWarpDestKeys.has(k)) {
+              const stackIdx = clashCountByCell.get(k) ?? 0;
+              clashCountByCell.set(k, stackIdx + 1);
+              pushClashFx(ev.x, ev.y, ev.cancelledValues, 65, stackIdx);
+            }
           }
         }
       } else if (phase === "shields") {
@@ -4044,10 +4211,16 @@ export function PcbBoard(
               border: "#FDE68A",
               color: "#FEF3C7",
             });
+          } else if (ev.type === "orb_clash" && ev.side === side) {
+            const k = cellKey(ev.x, ev.y);
+            if (portalWarpDestKeys.has(k) && !flowMoveDestKeys.has(k)) {
+              pushClashFx(ev.x, ev.y, ev.cancelledValues, 95, 0);
+            }
           }
         }
       }
 
+      spawnClashBursts(burstBatch);
       spawnCallouts(batch);
     },
   );
@@ -7561,9 +7734,99 @@ export function PcbBoard(
                       );
                     })()}
                   </Match>
+
+                  {/* Predicted Orb Clash: crisp vermilion target reticle, crossed ✕ emblem & cancelled values tag */}
+                  <Match when={fb().kind === "clash"}>
+                    {(() => {
+                      const label = () => fb().label ?? "✕ CLASH";
+                      const tagW = () => Math.max(46, Math.round(label().length * 7.2 + 14));
+                      const tagY = () => by() - 32;
+                      return (
+                        <g>
+                          {/* Dashed vermilion cell outline */}
+                          <rect
+                            x={bx() - 44}
+                            y={by() - 44}
+                            width={88}
+                            height={88}
+                            rx={6}
+                            fill="rgba(222, 59, 38, 0.1)"
+                            stroke={PALETTE.dmg}
+                            stroke-width={2.6}
+                            stroke-dasharray="7 4"
+                            class="pcb-clash-preview"
+                          />
+                          {/* Crisp target ring */}
+                          <circle
+                            cx={bx()}
+                            cy={by()}
+                            r={23}
+                            fill="rgba(245, 166, 0, 0.14)"
+                            stroke={PALETTE.dmg}
+                            stroke-width={2}
+                            stroke-dasharray="5 3.5"
+                          />
+                          {/* Bold bone-haloed vermilion crossed ✕ mark */}
+                          <g stroke-linecap="round">
+                            <line x1={bx() - 11} y1={by() - 11} x2={bx() + 11} y2={by() + 11} stroke={PALETTE.slab} stroke-width={6.8} />
+                            <line x1={bx() + 11} y1={by() - 11} x2={bx() - 11} y2={by() + 11} stroke={PALETTE.slab} stroke-width={6.8} />
+                            <line x1={bx() - 11} y1={by() - 11} x2={bx() + 11} y2={by() + 11} stroke={PALETTE.dmg} stroke-width={3.4} />
+                            <line x1={bx() + 11} y1={by() - 11} x2={bx() - 11} y2={by() + 11} stroke={PALETTE.dmg} stroke-width={3.4} />
+                          </g>
+                          {/* Compact dark-pill cancelled values tag */}
+                          <rect
+                            x={bx() - tagW() / 2}
+                            y={tagY() - 9.5}
+                            width={tagW()}
+                            height={19}
+                            rx={4}
+                            fill={PALETTE.ink}
+                            stroke={PALETTE.dmg}
+                            stroke-width={1.6}
+                          />
+                          <text
+                            x={bx()}
+                            y={tagY() + 0.6}
+                            text-anchor="middle"
+                            dominant-baseline="central"
+                            fill={PALETTE.slab}
+                            font-family="var(--font-mono)"
+                            font-size="10.5"
+                            font-weight={800}
+                          >
+                            {label()}
+                          </text>
+                        </g>
+                      );
+                    })()}
+                  </Match>
                 </Switch>
               );
             }}
+          </For>
+        </g>
+      </Show>
+
+      {/* Idle Planning Next-Tick Clash Warning Outline (unobtrusive dashed vermilion frame on both boards) */}
+      <Show when={!animNow() && !props.spotlightForecast && forecastClashCells().length > 0}>
+        <g pointer-events="none">
+          <For each={forecastClashCells()} keyed={(c) => c.id}>
+            {(cl) => (
+              <g>
+                <rect
+                  x={cl().x - 45}
+                  y={cl().y - 45}
+                  width={90}
+                  height={90}
+                  rx={6.5}
+                  fill="rgba(222, 59, 38, 0.08)"
+                  stroke={PALETTE.dmg}
+                  stroke-width={2.4}
+                  stroke-dasharray="7 4.5"
+                  class="pcb-clash-preview"
+                />
+              </g>
+            )}
           </For>
         </g>
       </Show>
@@ -8060,26 +8323,6 @@ export function PcbBoard(
                     })()}
                   </Show>
 
-                  {/* Clash: 4 crisp geometric diagonal shards */}
-                  <Show when={fx().kind === "clash"}>
-                    <g stroke={PALETTE.dmg} stroke-width={2.6} stroke-linecap="round">
-                      <For each={CLASH_SHARD_ANGLES} keyed={false}>
-                        {(angle) => {
-                          const r1 = () => 8 + easeOutCubic(t()) * 10;
-                          const r2 = () => 18 + easeOutCubic(t()) * 16;
-                          return (
-                            <line
-                              x1={fx().x + Math.cos(angle()) * r1()}
-                              y1={fx().y + Math.sin(angle()) * r1()}
-                              x2={fx().x + Math.cos(angle()) * r2()}
-                              y2={fx().y + Math.sin(angle()) * r2()}
-                            />
-                          );
-                        }}
-                      </For>
-                    </g>
-                  </Show>
-
                   {/* Spill: crisp amber blot + vermilion cross at leaking nozzle */}
                   <Show when={fx().kind === "spill"}>
                     <g>
@@ -8102,6 +8345,103 @@ export function PcbBoard(
                       stroke-width={2.5}
                     />
                   </Show>
+                </g>
+              );
+            }}
+          </For>
+        </g>
+      </Show>
+
+      {/* Unmistakable Orb Clash Collision Impact Burst (decoupled ~620ms CSS burst — works at 1× & 2×!) */}
+      <Show when={clashBursts().length > 0}>
+        <g pointer-events="none">
+          <For each={clashBursts()} keyed={(b) => b.id}>
+            {(cb) => {
+              const delayStyle = () => ({ "animation-delay": `${cb().delayMs}ms` });
+              return (
+                <g transform={`translate(${cb().x.toFixed(1)}, ${cb().y.toFixed(1)})`}>
+                  {/* 1. Struck cell vermilion tile-outline flare */}
+                  <g class="pcb-clash-frame" style={delayStyle()}>
+                    <rect
+                      x={-46}
+                      y={-46}
+                      width={92}
+                      height={92}
+                      rx={7}
+                      fill="rgba(222, 59, 38, 0.24)"
+                      stroke={PALETTE.dmg}
+                      stroke-width={4}
+                    />
+                    <rect
+                      x={-42}
+                      y={-42}
+                      width={84}
+                      height={84}
+                      rx={5}
+                      fill="none"
+                      stroke={PALETTE.orb}
+                      stroke-width={1.6}
+                      opacity={0.85}
+                    />
+                  </g>
+
+                  {/* 2. Vermilion-amber radial flash rings */}
+                  <g class="pcb-clash-ring-inner" style={delayStyle()}>
+                    <circle
+                      cx={0}
+                      cy={0}
+                      r={22}
+                      fill="rgba(245, 166, 0, 0.44)"
+                      stroke={PALETTE.orb}
+                      stroke-width={3}
+                    />
+                  </g>
+                  <g class="pcb-clash-ring-outer" style={delayStyle()}>
+                    <circle
+                      cx={0}
+                      cy={0}
+                      r={26}
+                      fill="none"
+                      stroke={PALETTE.dmg}
+                      stroke-width={3.8}
+                    />
+                  </g>
+
+                  {/* 3. 8 sharp electric spark shards (4 jagged vermilion lightning ticks + 4 cardinal amber darts) */}
+                  <g class="pcb-clash-shards" style={delayStyle()}>
+                    <For each={CLASH_LIGHTNING_DEGS} keyed={false}>
+                      {(deg) => (
+                        <g transform={`rotate(${deg()})`} stroke-linecap="round" stroke-linejoin="round" fill="none">
+                          <polyline points="12,0 21,-4.6 29,3.8 43,0" stroke={PALETTE.slab} stroke-width={5.4} />
+                          <polyline points="12,0 21,-4.6 29,3.8 43,0" stroke={PALETTE.dmg} stroke-width={2.8} />
+                        </g>
+                      )}
+                    </For>
+                    <For each={CLASH_DART_DEGS} keyed={false}>
+                      {(deg) => (
+                        <g transform={`rotate(${deg()})`}>
+                          <polygon
+                            points="15,-2.8 40,0 15,2.8 19,0"
+                            fill={PALETTE.orb}
+                            stroke={PALETTE.dmg}
+                            stroke-width={1.2}
+                            stroke-linejoin="round"
+                          />
+                        </g>
+                      )}
+                    </For>
+                  </g>
+
+                  {/* 4. Bold crossed cancellation glyph (✕) at collision center */}
+                  <g class="pcb-clash-cross" style={delayStyle()} stroke-linecap="round">
+                    <line x1={-15} y1={-15} x2={15} y2={15} stroke={PALETTE.slab} stroke-width={9.5} />
+                    <line x1={15} y1={-15} x2={-15} y2={15} stroke={PALETTE.slab} stroke-width={9.5} />
+                    <line x1={-15} y1={-15} x2={15} y2={15} stroke={PALETTE.ink} stroke-width={6.6} />
+                    <line x1={15} y1={-15} x2={-15} y2={15} stroke={PALETTE.ink} stroke-width={6.6} />
+                    <line x1={-15} y1={-15} x2={15} y2={15} stroke={PALETTE.dmg} stroke-width={3.8} />
+                    <line x1={15} y1={-15} x2={-15} y2={15} stroke={PALETTE.dmg} stroke-width={3.8} />
+                    <polygon points="0,-4.5 4.5,0 0,4.5 -4.5,0" fill="#FEF3C7" />
+                  </g>
                 </g>
               );
             }}
@@ -9680,21 +10020,47 @@ export function PcbBoard(
         <g pointer-events="none">
           <For each={callouts()} keyed={(c) => c.id}>
             {(co) => {
-              const pillW = () => Math.max(30, Math.round(co().text.length * 7.8 + 16));
+              const isClash = () => co().variant === "clash";
+              const pillW = () =>
+                isClash()
+                  ? Math.max(66, Math.round(co().text.length * 7.8 + 20))
+                  : Math.max(30, Math.round(co().text.length * 7.8 + 16));
+              const pillH = () => (isClash() ? 24 : 21);
               const sc = () => co().scale ?? 1;
+              const delayStyle = () => (co().delayMs ? { "animation-delay": `${co().delayMs}ms` } : undefined);
               return (
                 <g transform={`translate(${co().x.toFixed(1)}, ${co().y.toFixed(1)})`}>
-                  <g class="pcb-callout">
+                  <g class={["pcb-callout", { "pcb-callout--clash": isClash() }]} style={delayStyle()}>
                     <g transform={sc() !== 1 ? `scale(${sc().toFixed(2)})` : undefined}>
+                      <Show when={isClash()}>
+                        <rect
+                          x={-pillW() / 2}
+                          y={-pillH() / 2 + 2.2}
+                          width={pillW()}
+                          height={pillH()}
+                          rx={5}
+                          fill="rgba(29, 28, 26, 0.28)"
+                        />
+                        <rect
+                          x={-pillW() / 2}
+                          y={-pillH() / 2}
+                          width={pillW()}
+                          height={pillH()}
+                          rx={5}
+                          fill="none"
+                          stroke={PALETTE.slab}
+                          stroke-width={4.2}
+                        />
+                      </Show>
                       <rect
                         x={-pillW() / 2}
-                        y={-10.5}
+                        y={-pillH() / 2}
                         width={pillW()}
-                        height={21}
-                        rx={4.5}
+                        height={pillH()}
+                        rx={isClash() ? 5 : 4.5}
                         fill={co().bg}
                         stroke={co().border}
-                        stroke-width={1.5}
+                        stroke-width={isClash() ? 2 : 1.5}
                       />
                       <text
                         x={0}
@@ -9705,8 +10071,12 @@ export function PcbBoard(
                         font-family="var(--font-mono)"
                         font-size="11.5"
                         font-weight={800}
+                        letter-spacing={isClash() ? "0.03em" : undefined}
                       >
-                        {co().text}
+                        <Show when={isClash() && co().text.startsWith("✕")} fallback={co().text}>
+                          <tspan fill="#FF6B57">✕</tspan>
+                          {co().text.slice(1)}
+                        </Show>
                       </text>
                     </g>
                   </g>

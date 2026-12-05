@@ -65,6 +65,11 @@ export const FORK: EncounterDefinition = {
   arcId: "arc-1",
   levelIndex: 9,
   levelKind: "intro",
+  hints: [
+    "Twin-Split raises a ⛨ 2 guard on the very ticks its heavy cannon hits you for 3 (3, 6, 9, 12…). Its guard is down the tick right after each strike — that's your window.",
+    "Boost BEFORE splitting: 3 + 2 = 5 splits into 3 & 3, because a Splitter rounds up. Then put the Aegis Clamp right next to the Splitter and the Rail Cannon one tile farther out, so your shield lands with its strike and your shot lands one tick later.",
+    "Build straight up from your Heavy Core: Booster Coil, then Splitter. Put the Aegis Clamp directly left of the Splitter, and a Straight Pipe then the Rail Cannon to its right (turn the clamp and cannon to face the Splitter). It's live by turn 3 and wins on tick 13.",
+  ],
   description:
     "Twin-Split raises its Split Guard on the very beat its heavy cannon fires. Build a Splitter rig from scratch so one orb shields AND strikes — but mind the order: a Splitter rounds odd orbs UP (5 → 3 & 3), and a Booster after the fork only feeds one branch. Then mind the timing: each branch lands one tick later per tile — catch its strike with your shield, and hit once its guard is down.",
   boardWidth: 5,

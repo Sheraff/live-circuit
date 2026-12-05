@@ -101,6 +101,11 @@ export const THE_FOREMAN: EncounterDefinition = {
   arcId: "arc-1",
   levelIndex: 10,
   levelKind: "boss",
+  hints: [
+    "Every Foreman hit lands on the beat — ticks 6, 9, 12… — and it escalates on turn 5 (a boosted West wing) and again on turn 10 (a permanent Resonator). Pure offense dies on tick 15: you must shield the beat.",
+    "Both of your starting cores fire on that same beat, so a short shield lane off either one raises its shield right as the hits land. Boost before splitting: Heavy 3 + 2 = 5, and a Split Guard turns that into a 3-shield plus a 3 that keeps on going.",
+    "On your Heavy Core, stack Booster Coil → Split Guard → Boost Cannon straight up; on your Twin Bus, place the Boost Elbow directly on top and a Rail Cannon above the elbow's right end. Rather race? Run Heavy → Booster → Boost Cannon, park an Aegis Clamp where the Boost Elbow points when mirrored, and press F on the elbow when the Spine shows the storm (around turn 7).",
+  ],
   description:
     "The Foreman runs two Shield-Switch wings that take turns hitting you on the beat (ticks 6, 9, 12…) — watch the Time Spine. You start with a Heavy Core and a Twin Bus already on the board. Turn 5 a boosted West wing joins; turn 10 a Resonator bolts onto the East wing for good and echoes every East orb into an extra shot. Your seeds' shields land on that same beat: shield it (Split Guard, a bulwark clamp, or flip your Boost Elbow (F) into an Aegis Clamp) and outlast the storm — pure offense dies on tick 15.",
   boardWidth: 6,

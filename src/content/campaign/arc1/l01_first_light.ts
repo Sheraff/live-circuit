@@ -42,6 +42,10 @@ export const FIRST_LIGHT: EncounterDefinition = {
   arcId: "arc-1",
   levelIndex: 1,
   levelKind: "intro",
+  hints: [
+    "The arrow on your Pulse Core has to point into the cup on your Rail Cannon — something has to fill the empty tile between them.",
+    "Drop the Straight Pipe in the gap so it runs straight up from core to cannon. Red caps mean it's leaking: rotate it (R) until they disappear, then press Step.",
+  ],
   description:
     "Test Rig 01 is live across the bench. Bridge the gap from your Pulse Core to your Rail Cannon with the Straight Pipe and press Step to fire.",
   boardWidth: 3,

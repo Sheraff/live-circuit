@@ -63,6 +63,11 @@ export const LIVE_WIRE: EncounterDefinition = {
   arcId: "arc-1",
   levelIndex: 5,
   levelKind: "intro",
+  hints: [
+    "Your Corner Core already feeds your shield, so hold steady. Watch the Time Spine: on turn 8, Quickdraw flips its own elbow — its barrier drops and its cannon comes online.",
+    "Flip (F) your Corner Core in place to swing its orb from the clamp into your cannon — a flip keeps the orb, but moving the piece spills it. Flip too early and the barrier eats your shots; too late and you lose the race.",
+    "Leave everything alone for turns 1–6. On turn 7 or 8, select your Corner Core and press F once (never move it): your shots land on ticks 8, 10 and 12 and Quickdraw falls first.",
+  ],
   description:
     "Quickdraw hides behind its barrier and pings you — your Corner Core feeds your Aegis Clamp, so hold. Watch the Time Spine: Quickdraw will flip its own elbow and draw its cannon. Flip yours (F) at that exact moment: a flip keeps the orb inside the piece and swings it into your Rail Cannon. Too early hits the barrier, too late loses the race — and moving the piece spills its orb.",
   boardWidth: 5,

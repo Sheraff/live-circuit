@@ -47,6 +47,11 @@ export const OVERCHARGE: EncounterDefinition = {
   arcId: "arc-1",
   levelIndex: 7,
   levelKind: "intro",
+  hints: [
+    "Watch the Time Spine: your 2-orbs reach the cannon, but Ironclad keeps a ⛨ 2 barrier up on every tick, so each one bounces off for 0.",
+    "Shields soak damage first, so you need hits bigger than 2. A Booster Coil adds +2, turning each 2 into a 4 that punches 2 through — and removing a piece costs nothing.",
+    "On turn 1, remove the Straight Pipe between your core and cannon and drop the Booster Coil into that same tile. Make the swap by turn 3 at the latest — any later and you'll fall one hit short.",
+  ],
   description:
     "Ironclad keeps a 2-point barrier up on every single tick — watch your 2-orbs bounce off it on the Time Spine. Shields absorb damage first, so a plain 2 does nothing. Pull out your Straight Pipe (free) and drop a Booster Coil in its place: +2 turns every orb into a 4 that punches through for 2.",
   boardWidth: 4,

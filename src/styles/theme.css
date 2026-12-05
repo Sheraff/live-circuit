@@ -353,6 +353,7 @@ button:focus-visible {
 }
 
 .topbar-actions {
+  position: relative;
   grid-column: 3;
   justify-self: end;
   display: inline-flex;
@@ -389,7 +390,8 @@ button:focus-visible {
   color: var(--slab);
 }
 
-.icon-btn--restart {
+.icon-btn--restart,
+.icon-btn--hint {
   gap: 5px;
   padding: 0 9px;
   background: var(--surface);
@@ -402,14 +404,247 @@ button:focus-visible {
   white-space: nowrap;
 }
 
-.icon-btn--restart:hover {
+.icon-btn--restart:hover,
+.icon-btn--hint:hover {
   background: var(--slab);
   border-color: var(--ink);
   color: var(--ink);
 }
 
-.icon-btn--restart:active {
+.icon-btn--hint.icon-btn--active,
+.icon-btn--hint.icon-btn--active:hover {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--slab);
+}
+
+.icon-btn--restart:active,
+.icon-btn--hint:active {
   transform: translateY(1px);
+}
+
+.hint-btn-icon {
+  flex-shrink: 0;
+}
+
+/* Progressive Hint Popover (floating Braun drafting card anchored under topbar) */
+@keyframes hintPopoverIn {
+  from {
+    opacity: 0;
+    transform: translateY(-5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.hint-popover {
+  position: absolute;
+  top: calc(100% + 9px);
+  right: 0;
+  z-index: 60;
+  width: min(368px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  background: var(--slab);
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-md);
+  box-shadow: 0 5px 0 var(--slab-edge), var(--shadow-float);
+  overflow: hidden;
+  animation: hintPopoverIn 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hint-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.hint-popover-heading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.hint-popover-kicker {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.hint-step-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hint-step-pip {
+  width: 12px;
+  height: 4px;
+  border-radius: 1.5px;
+  background: var(--hairline);
+  transition: background-color 140ms ease;
+}
+
+.hint-step-pip--shown {
+  background: var(--ink-2);
+}
+
+.hint-step-pip--current {
+  background: var(--ink);
+}
+
+.hint-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-2);
+  border: 1px solid transparent;
+  transition: background-color 100ms ease, color 100ms ease, border-color 100ms ease;
+}
+
+.hint-close-btn:hover {
+  background: var(--paper);
+  border-color: var(--hairline);
+  color: var(--ink);
+}
+
+.hint-list {
+  margin: 0;
+  padding: 10px 12px;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: min(56vh, 340px);
+  overflow-y: auto;
+}
+
+.hint-item {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: 9px;
+  padding: 8px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+}
+
+.hint-item--latest {
+  background: var(--slab);
+  border-color: var(--ink);
+  box-shadow: 0 2px 0 var(--slab-edge);
+}
+
+.hint-step-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 18px;
+  padding: 0 4px;
+  margin-top: 1px;
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  background: var(--paper);
+  color: var(--ink-2);
+  border: 1px solid var(--hairline);
+}
+
+.hint-item--latest .hint-step-tag {
+  background: var(--ink);
+  color: var(--slab);
+  border-color: var(--ink);
+}
+
+.hint-text {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  line-height: 1.48;
+  color: var(--ink);
+  user-select: text;
+}
+
+.hint-popover-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border-top: 1px solid var(--hairline);
+}
+
+.hint-footer-meta {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.hint-next-btn,
+.hint-done-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease, transform 80ms ease;
+}
+
+.hint-next-btn {
+  background: var(--ink);
+  border: 1px solid var(--ink);
+  color: var(--slab);
+  box-shadow: 0 2px 0 var(--slab-edge);
+}
+
+.hint-next-btn:hover {
+  background: #33312E;
+  border-color: #33312E;
+}
+
+.hint-next-btn:active {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 var(--slab-edge);
+}
+
+.hint-done-btn {
+  background: var(--slab);
+  border: 1px solid var(--hairline);
+  color: var(--ink);
+}
+
+.hint-done-btn:hover {
+  border-color: var(--ink);
 }
 
 .icon-btn-glyph {
@@ -3370,6 +3605,137 @@ button:focus-visible {
   animation: pcbCalloutFloat 1.25s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+.pcb-callout--clash {
+  animation: pcbCalloutFloat 1.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Unmistakable Orb Clash Collision Impact Burst (vermilion-amber flash + 8 electric shards + ✕ + tile flare) */
+@keyframes pcbClashFrame {
+  0% {
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  38% {
+    opacity: 0.92;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes pcbClashRingInner {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.32);
+  }
+  25% {
+    opacity: 0.9;
+    transform: scale(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.58);
+  }
+}
+
+@keyframes pcbClashRingOuter {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.42);
+  }
+  20% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.92);
+  }
+}
+
+@keyframes pcbClashShards {
+  0% {
+    opacity: 1;
+    transform: scale(0.35);
+  }
+  28% {
+    opacity: 1;
+    transform: scale(1.02);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.22);
+  }
+}
+
+@keyframes pcbClashCross {
+  0% {
+    opacity: 0;
+    transform: scale(0.35);
+  }
+  16% {
+    opacity: 1;
+    transform: scale(1.22);
+  }
+  30% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  62% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+}
+
+@keyframes pcbClashPreviewPulse {
+  0%,
+  100% {
+    opacity: 0.92;
+  }
+  50% {
+    opacity: 0.44;
+  }
+}
+
+.pcb-clash-frame {
+  will-change: opacity;
+  animation: pcbClashFrame 540ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pcb-clash-ring-inner {
+  transform-origin: 0px 0px;
+  will-change: transform, opacity;
+  animation: pcbClashRingInner 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pcb-clash-ring-outer {
+  transform-origin: 0px 0px;
+  will-change: transform, opacity;
+  animation: pcbClashRingOuter 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pcb-clash-shards {
+  transform-origin: 0px 0px;
+  will-change: transform, opacity;
+  animation: pcbClashShards 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pcb-clash-cross {
+  transform-origin: 0px 0px;
+  will-change: transform, opacity;
+  animation: pcbClashCross 640ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pcb-clash-preview {
+  animation: pcbClashPreviewPulse 1.15s ease-in-out infinite;
+}
+
 /* Subtle continuous inward vortex rotation inside Portal In chambers */
 .pcb-portal-swirl {
   transform-origin: 0px 0px;
@@ -3543,6 +3909,7 @@ button:focus-visible {
   .pcb-sync-tension,
   .pcb-cryo-ghost,
   .pcb-spill-pulse,
+  .pcb-clash-preview,
   .pcb-mismatch-pulse,
   .pcb-recent-shift-glow,
   .bus-shift-banner,
@@ -3554,6 +3921,7 @@ button:focus-visible {
   .spine-row--leaving,
   .spine-row--entering,
   .outcome-dock,
+  .hint-popover,
   .auto-btn-dot,
   .auto-btn--running:not(:has(.auto-btn-dot))::before {
     animation: none;
@@ -3563,8 +3931,20 @@ button:focus-visible {
     transition: none;
   }
 
+  .pcb-clash-frame,
+  .pcb-clash-ring-inner,
+  .pcb-clash-ring-outer,
+  .pcb-clash-shards,
+  .pcb-clash-cross {
+    animation: pcbCalloutFadeReduced 520ms linear both;
+  }
+
   .pcb-callout {
     animation: pcbCalloutFadeReduced 1.25s linear forwards;
+  }
+
+  .pcb-callout--clash {
+    animation: pcbCalloutFadeReduced 1.35s linear both;
   }
 }
 

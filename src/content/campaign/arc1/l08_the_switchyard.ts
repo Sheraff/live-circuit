@@ -72,6 +72,11 @@ export const THE_SWITCHYARD: EncounterDefinition = {
   arcId: "arc-1",
   levelIndex: 8,
   levelKind: "mid",
+  hints: [
+    "The Switchyard's guard soaks 2 on every tick, so plain 2-orbs do nothing. Watch the Time Spine: on turn 9 it flips its switch, and from tick 12 its heavy line hits for 8 every 3 ticks (12, 15, 18…) — a flat ⛨ 2 shield won't survive that.",
+    "Beat the guard by boosting your hits, or by stacking them: two cannons landing on the same tick share a single guard. For defense, a Heavy Core straight into an Aegis Clamp makes a 3-shield every 3 ticks — place that Heavy Core on turn 3, 6 or 9 so its shields land on the 8-hit beat.",
+    "Turn 1: Booster Coil directly above your Pulse Core, and an Aegis Clamp in the tile to its left. Turn 2: Boost Cannon on top of the Booster. Turn 3: Heavy Core in the bottom-left corner, right under the clamp. Turn 4: Corner Core just right of your Pulse Core, with a Rail Cannon on top of its elbow — then sit back and watch it win.",
+  ],
   description:
     "An open yard, a full Bin and 4 mana a turn: build your own machine. The Switchyard's guard shields 2 on every tick, so stack or boost your hits. Watch the Time Spine: it will flip its switch and route its heavy line through an Overclock Arm and a Booster Coil — 8 damage every 3 ticks. A flat 2-shield won't cut it: put a big shield on that beat — build it in early, or drop one in the moment the Spine shows the flip. Pure offense dies to it.",
   boardWidth: 5,

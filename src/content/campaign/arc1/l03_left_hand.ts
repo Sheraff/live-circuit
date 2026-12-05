@@ -42,6 +42,10 @@ export const LEFT_HAND: EncounterDefinition = {
   arcId: "arc-1",
   levelIndex: 3,
   levelKind: "intro",
+  hints: [
+    "Both corners need a LEFT turn — and no matter how you spin an Elbow Pipe, it only ever turns right.",
+    "Mirror each Elbow with F, then rotate it until it takes the current from the left and sends it up into the cannon above. You can afford one per turn: fill both corners by turn 3, because one lane alone is too slow.",
+  ],
   description:
     "The Mirror Rig's twin currents turn left — and so must yours. Spin your Elbow Pipes all you like: every rotation is a right-hand turn. Mirror them with F to bend both flows up into your cannons.",
   boardWidth: 4,

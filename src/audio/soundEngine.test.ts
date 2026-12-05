@@ -14,6 +14,14 @@ import {
   NORMAL_CUTOFF_HZ,
   NORMAL_HIGHPASS_HZ,
   NORMAL_Q,
+  ORB_CLASH_CRACKLE_HZ,
+  ORB_CLASH_CRACKLE_SEC,
+  ORB_CLASH_DUD_HZ,
+  ORB_CLASH_DUD_SEC,
+  ORB_CLASH_HEAVY_TOTAL,
+  ORB_CLASH_PING_HZ,
+  ORB_CLASH_PING_RATIO,
+  ORB_CLASH_SPUTTER_HZ,
   RESONATOR_ARC_SEC,
   RESONATOR_BAND_HZ,
   RESONATOR_BUZZ_HZ,
@@ -317,7 +325,9 @@ function playEveryCue(engine: SoundEngine): void {
   engine.playBlocked(0.215);
   engine.playOverheat(0.22);
   engine.playSpill(0.23);
-  engine.playClash(0.24);
+  engine.playOrbClash(3, 0.24);
+  engine.playOrbClash(12, 0.245, 0.68);
+  engine.playClash(0.248);
   engine.playEnemyShift(0.25);
   engine.playAltFlip(0.26);
   engine.playSplit(0.27);
@@ -1015,7 +1025,7 @@ describe("SoundEngine", () => {
     const chargeSpy = vi.spyOn(engine, "playAccumulateCharge");
     const releaseSpy = vi.spyOn(engine, "playAccumulateRelease");
     const spillSpy = vi.spyOn(engine, "playSpill");
-    const clashSpy = vi.spyOn(engine, "playClash");
+    const clashSpy = vi.spyOn(engine, "playOrbClash");
 
     engine.playTickBatch({
       includePulse: false,
@@ -1042,7 +1052,7 @@ describe("SoundEngine", () => {
     expect(Math.max(...ctx.oscillators.map(startFreq))).toBeGreaterThan(2000);
 
     const blockedSpy = vi.spyOn(engine, "playBlocked");
-    const clashSpy = vi.spyOn(engine, "playClash");
+    const clashSpy = vi.spyOn(engine, "playOrbClash");
     expect(engine.playCueForEvent({ type: "orb_blocked", value: 4, side: "player" }, 0.01)).toBe(true);
     expect(blockedSpy).toHaveBeenCalledWith(0.01);
 
@@ -1053,6 +1063,287 @@ describe("SoundEngine", () => {
     // Frozen-sink blocks happen as orbs flow, before the shields beat.
     expect(blockedSpy.mock.calls[0][0]!).toBeGreaterThan(0);
     expect(blockedSpy.mock.calls[0][0]!).toBeLessThan(SYNC_AUDIO_BEATS.shields * BASE_TICK_SEC);
+  });
+
+  describe("orb clash (playOrbClash)", () => {
+    const OFFSET = 0.05;
+
+    /** Plays one clash on a fresh unlocked harness and returns only the nodes it created. */
+    const clashGraph = (total = 5, emphasis = 1) => {
+      const { engine, getCtx } = createHarness();
+      engine.unlock();
+      const ctx = getCtx()!;
+      const mark = {
+        osc: ctx.oscillators.length,
+        src: ctx.bufferSources.length,
+        gain: ctx.gains.length,
+        filter: ctx.filters.length,
+        panner: ctx.panners.length,
+      };
+      engine.playOrbClash(total, OFFSET, emphasis);
+      const t0 = ctx.currentTime + OFFSET;
+      return {
+        engine,
+        ctx,
+        t0,
+        oscs: ctx.oscillators.slice(mark.osc),
+        sources: ctx.bufferSources.slice(mark.src),
+        gains: ctx.gains.slice(mark.gain),
+        filters: ctx.filters.slice(mark.filter),
+        panners: ctx.panners.slice(mark.panner),
+      };
+    };
+    const rampTarget = (p: MockAudioParam) =>
+      p.calls.find((c) => c.method === "exponentialRampToValueAtTime" || c.method === "linearRampToValueAtTime")?.value;
+    const envPeak = (g: MockGainNode) => Math.max(...g.gain.calls.map((c) => c.value ?? 0));
+    const pingCarriers = (oscs: MockOscillatorNode[]) =>
+      oscs.filter((o) =>
+        ORB_CLASH_PING_HZ.some((hz) => Math.abs(startFreq(o) - hz) < hz * 0.03),
+      );
+
+    it("opens with a twin ceramic clack: two tritone pings struck together and panned apart", () => {
+      const { oscs, t0 } = clashGraph();
+      const [low, high] = pingCarriers(oscs);
+      expect(low).toBeDefined();
+      expect(high).toBeDefined();
+      // Dissonant tritone pair (√2), never a consonant chime interval.
+      expect(startFreq(high) / startFreq(low)).toBeCloseTo(Math.SQRT2, 2);
+      expect(startFreq(low)).toBeGreaterThan(1200);
+      expect(startFreq(high)).toBeLessThan(3200);
+      // Both land inside the first 20 ms of the cue.
+      for (const ping of [low, high]) {
+        expect(ping.startedAt! - t0).toBeGreaterThanOrEqual(0);
+        expect(ping.startedAt! - t0).toBeLessThan(0.02);
+        // Short clack, not a ringing bell.
+        expect(ping.stoppedAt! - ping.startedAt!).toBeLessThan(0.12);
+      }
+      // Each ping is FM-modulated at the inharmonic ceramic ratio no other cue uses.
+      const mods = oscs.filter((o) =>
+        [low, high].some((c) => Math.abs(startFreq(o) / startFreq(c) - ORB_CLASH_PING_RATIO) < 1e-6),
+      );
+      expect(mods).toHaveLength(2);
+      // Hard-panned to opposite sides like two marbles meeting.
+      const panOf = (o: MockOscillatorNode) => {
+        const panner = followChain(o).find((n) => n instanceof MockStereoPannerNode) as MockStereoPannerNode;
+        return panner.pan.calls[0].value!;
+      };
+      expect(panOf(low)).toBeLessThan(-0.2);
+      expect(panOf(high)).toBeGreaterThan(0.2);
+    });
+
+    it("crackles a sputtering 4.5 → 1.8 kHz bandpass short-circuit between 15 and 110 ms", () => {
+      const { sources, oscs, t0 } = clashGraph();
+      // A contact transient at the impact + the crackle.
+      expect(sources).toHaveLength(2);
+      const [transient, crackle] = [...sources].sort((a, b) => a.startedAt! - b.startedAt!);
+      expect(transient.startedAt!).toBeCloseTo(t0, 6);
+      expect(transient.stoppedAt! - transient.startedAt!).toBeLessThan(0.04);
+      expect(crackle.startedAt! - t0).toBeCloseTo(ORB_CLASH_CRACKLE_SEC[0], 6);
+      expect(crackle.stoppedAt! - t0).toBeGreaterThanOrEqual(ORB_CLASH_CRACKLE_SEC[1]);
+      expect(crackle.stoppedAt! - t0).toBeLessThanOrEqual(ORB_CLASH_CRACKLE_SEC[1] + 0.03);
+
+      // Crackle chain: source → bandpass sweep → sputter gain → envelope.
+      const band = crackle.connections[0] as MockBiquadFilterNode;
+      expect(band.type).toBe("bandpass");
+      expect(band.frequency.calls[0].value).toBe(ORB_CLASH_CRACKLE_HZ[0]);
+      expect(rampTarget(band.frequency)).toBe(ORB_CLASH_CRACKLE_HZ[1]);
+      const sputter = band.connections[0] as MockGainNode;
+      expect(sputter).toBeInstanceOf(MockGainNode);
+
+      // A smooth triangle LFO (no hard gating → no speaker crackle) modulates the sputter gain.
+      const lfo = oscs.find((o) => o.type === "triangle" && startFreq(o) < 200)!;
+      expect(lfo).toBeDefined();
+      expect(startFreq(lfo) / ORB_CLASH_SPUTTER_HZ).toBeGreaterThan(0.9);
+      expect(startFreq(lfo) / ORB_CLASH_SPUTTER_HZ).toBeLessThan(1.1);
+      const lfoDepth = lfo.connections[0] as MockGainNode;
+      expect(lfoDepth.connections).toContain(sputter.gain);
+      const centre = sputter.gain.calls[0].value!;
+      const swing = lfoDepth.gain.calls[0].value!;
+      expect(centre - swing).toBeGreaterThan(0); // never fully gated
+      expect(centre + swing).toBeLessThanOrEqual(1.0001); // never boosted past unity
+      expect(lfo.startedAt).toBe(crackle.startedAt);
+      expect(lfo.stoppedAt).toBe(crackle.stoppedAt);
+
+      // Pitch-dropping FM arc zap riding the crackle.
+      const zap = oscs.find((o) => o.type === "sawtooth")!;
+      expect(zap).toBeDefined();
+      expect(startFreq(zap)).toBeGreaterThan(1800);
+      expect(rampTarget(zap.frequency)!).toBeLessThan(startFreq(zap));
+      expect(zap.startedAt! - t0).toBeGreaterThanOrEqual(ORB_CLASH_CRACKLE_SEC[0]);
+      expect(zap.stoppedAt! - t0).toBeLessThan(ORB_CLASH_CRACKLE_SEC[1]);
+    });
+
+    it("ends with a damped 320 → 140 Hz power-down dud from 40 to 240 ms (~260 ms total)", () => {
+      const { oscs, sources, t0 } = clashGraph();
+      const dud = oscs.find((o) => o.type === "triangle" && startFreq(o) === ORB_CLASH_DUD_HZ[0])!;
+      expect(dud).toBeDefined();
+      expect(rampTarget(dud.frequency)).toBe(ORB_CLASH_DUD_HZ[1]);
+      expect(dud.startedAt! - t0).toBeCloseTo(ORB_CLASH_DUD_SEC[0], 6);
+      expect(dud.stoppedAt! - t0).toBeGreaterThanOrEqual(ORB_CLASH_DUD_SEC[1]);
+      // Damped: the body runs through a closing lowpass.
+      const lp = dud.connections[0] as MockBiquadFilterNode;
+      expect(lp.type).toBe("lowpass");
+      expect(rampTarget(lp.frequency)!).toBeLessThan(lp.frequency.calls[0].value!);
+      // Not a bass cannon: nothing in a normal clash starts below 140 Hz (LFO excluded).
+      const bodies = oscs.filter((o) => o.type !== "triangle" || startFreq(o) >= 200);
+      expect(Math.min(...bodies.map(startFreq))).toBeGreaterThanOrEqual(140);
+      // Whole cue lives in the 220–300 ms window.
+      const end = Math.max(...[...oscs, ...sources].map((n) => n.stoppedAt!)) - t0;
+      expect(end).toBeGreaterThanOrEqual(0.22);
+      expect(end).toBeLessThanOrEqual(0.3);
+      for (const n of [...oscs, ...sources]) expect(n.startedAt!).toBeGreaterThanOrEqual(t0);
+    });
+
+    it("is a dedicated graph clearly distinct from the orb_spill puff", () => {
+      const { engine, getCtx } = createHarness();
+      engine.unlock();
+      const ctx = getCtx()!;
+      const before = { osc: ctx.oscillators.length, src: ctx.bufferSources.length, f: ctx.filters.length };
+      engine.playSpill(0.01);
+      const spill = {
+        osc: ctx.oscillators.length - before.osc,
+        src: ctx.bufferSources.length - before.src,
+        filters: ctx.filters.slice(before.f),
+      };
+      const clash = clashGraph();
+      // Spill is a lone airy noise puff; clash is a pitched multi-layer impact.
+      expect(spill.osc).toBe(0);
+      expect(spill.src).toBe(1);
+      expect(clash.oscs.length).toBeGreaterThanOrEqual(7);
+      expect(clash.sources.length).toBe(2);
+      const sweep = (f: MockBiquadFilterNode) => [f.frequency.calls[0].value, rampTarget(f.frequency)];
+      const spillSweep = sweep(spill.filters.find((f) => f.type === "bandpass")!);
+      expect(clash.filters.map(sweep)).not.toContainEqual(spillSweep);
+      // And it is much louder at the impact than the spill.
+      const spillPeak = Math.max(
+        ...ctx.gains.filter((g) => g.connections.some((c) => c instanceof MockStereoPannerNode)).map(envPeak),
+      );
+      const clashPeak = Math.max(...clash.gains.map(envPeak));
+      expect(clashPeak).toBeGreaterThan(spillPeak);
+    });
+
+    it(`gets a fuller punch at cancelled totals ≥ ${ORB_CLASH_HEAVY_TOTAL} while staying headroom-safe`, () => {
+      const light = clashGraph(3);
+      const heavy = clashGraph(ORB_CLASH_HEAVY_TOTAL + 4);
+      expect(heavy.oscs.length).toBe(light.oscs.length + 1);
+      const sub = heavy.oscs.find((o) => o.type === "sine" && startFreq(o) === ORB_CLASH_DUD_HZ[0] / 2);
+      expect(sub).toBeDefined();
+      expect(light.oscs.some((o) => startFreq(o) < 140 && o.type === "sine")).toBe(false);
+
+      const dudPeak = (g: ReturnType<typeof clashGraph>) => {
+        const dud = g.oscs.find((o) => o.type === "triangle" && startFreq(o) === ORB_CLASH_DUD_HZ[0])!;
+        const env = followChain(dud).find((n) => n instanceof MockGainNode) as MockGainNode;
+        return envPeak(env);
+      };
+      expect(dudPeak(heavy)).toBeGreaterThan(dudPeak(light));
+
+      // No layer ever exceeds a balanced peak, even for absurd totals.
+      const huge = clashGraph(1e9);
+      const voicePeaks = (g: ReturnType<typeof clashGraph>) =>
+        g.gains
+          // Amplitude envelopes start from the 0.0001 floor (FM depth gains do not).
+          .filter((n) => n.gain.calls[0]?.value === 0.0001)
+          .map(envPeak);
+      expect(Math.max(...voicePeaks(huge))).toBeLessThanOrEqual(0.16);
+      // The softer echo clash is quieter than the main hit.
+      const echo = clashGraph(3, 0.68);
+      expect(Math.max(...voicePeaks(echo))).toBeLessThan(Math.max(...voicePeaks(light)));
+      // Junk totals fall back to the base clash without throwing.
+      expect(() => clashGraph(Number.NaN)).not.toThrow();
+      expect(clashGraph(Number.NaN).oscs.length).toBe(light.oscs.length);
+      expect(() => clashGraph(-5, Number.NaN)).not.toThrow();
+    });
+
+    it("dispatches orb_clash (and aliases) with the summed cancelledValues", () => {
+      const { engine } = createHarness();
+      const spy = vi.spyOn(engine, "playOrbClash");
+      expect(
+        engine.playCueForEvent({ type: "orb_clash", side: "player", cancelledValues: [9, 3] }, 0.02),
+      ).toBe(true);
+      expect(spy).toHaveBeenLastCalledWith(12, 0.02);
+      expect(engine.playCueForEvent({ type: "clash", value: 4 })).toBe(true);
+      expect(spy).toHaveBeenLastCalledWith(4, 0);
+      expect(engine.playCueForEvent({ type: "collide" })).toBe(true);
+      expect(spy).toHaveBeenLastCalledWith(0, 0);
+      expect(
+        engine.playCueForEvent({ type: "orb_clash", cancelledValues: [Number.NaN, -3, 2] }),
+      ).toBe(true);
+      expect(spy).toHaveBeenLastCalledWith(5, 0);
+      // The legacy alias still sounds the dedicated cue.
+      spy.mockClear();
+      engine.playClash(0.01);
+      expect(spy).toHaveBeenCalledWith(0, 0.01);
+    });
+
+    it("schedules multiple clashes on the flow beat: heaviest first, then a softer double clack", () => {
+      const { engine, getCtx } = createHarness();
+      const spy = vi.spyOn(engine, "playOrbClash");
+      const spillSpy = vi.spyOn(engine, "playSpill");
+      engine.playTickBatch([
+        { type: "orb_clash", side: "player", cancelledValues: [2, 3] },
+        { type: "orb_clash", side: "enemy", cancelledValues: [9, 7] },
+        { type: "orb_clash", side: "player", cancelledValues: [1, 1] },
+        { type: "orb_spill", side: "player" },
+      ]);
+      expect(spy).toHaveBeenCalledTimes(2);
+      const [[firstTotal, firstAt, firstEmph], [secondTotal, secondAt, secondEmph]] = spy.mock.calls;
+      expect(firstTotal).toBe(16);
+      expect(secondTotal).toBe(5);
+      expect(firstEmph).toBe(1);
+      expect(secondEmph!).toBeLessThan(1);
+      expect(secondAt! - firstAt!).toBeCloseTo(0.045, 6);
+      // Both clashes happen as orbs flow, before the shields beat.
+      expect(firstAt!).toBeGreaterThan(0);
+      expect(secondAt!).toBeLessThan(SYNC_AUDIO_BEATS.shields * BASE_TICK_SEC);
+      expect(spillSpy).toHaveBeenCalledTimes(1);
+
+      // A dense batch schedules a valid graph (mock params throw on bad ramps).
+      const ctx = getCtx()!;
+      for (const n of [...ctx.oscillators, ...ctx.bufferSources]) {
+        expect(n.startedAt!).toBeGreaterThanOrEqual(ctx.currentTime);
+        expect(n.stoppedAt!).toBeGreaterThan(n.startedAt!);
+      }
+      for (const src of ctx.bufferSources) {
+        expect(src.startOffset! + (src.stoppedAt! - src.startedAt!)).toBeLessThanOrEqual(src.buffer!.duration);
+      }
+      // Finished clash voices release every private node (including the sputter LFO).
+      for (const src of ctx.bufferSources) src.onended!();
+      const lfo = ctx.oscillators.find((o) => o.type === "triangle" && startFreq(o) < 200)!;
+      expect(lfo.disconnected).toBe(true);
+    });
+
+    it("accepts pre-aggregated clash counts and totals in a TickBatchSummary", () => {
+      const { engine } = createHarness();
+      const spy = vi.spyOn(engine, "playOrbClash");
+      engine.playTickBatch({ includePulse: false, clashTotals: [4, 20, 6] });
+      expect(spy.mock.calls.map((c) => c[0])).toEqual([20, 6]);
+      spy.mockClear();
+      engine.playTickBatch({ includePulse: false, clashes: 1 });
+      expect(spy.mock.calls.map((c) => c[0])).toEqual([0]);
+    });
+
+    it("routes through the master bus (volume, distant muffle) and stays silent when muted", () => {
+      const { ctx, sources, oscs } = clashGraph();
+      const masterGain = ctx.gains[0];
+      for (const voice of [...sources, ...oscs.filter((o) => typeof o.onended === "function")]) {
+        const path = followChain(voice);
+        expect(path).toContain(masterGain);
+        expect(path[path.length - 1]).toBe(ctx.destination);
+      }
+
+      const distant = createHarness();
+      distant.engine.unlock();
+      distant.engine.setDistantMode(true);
+      expect(() => distant.engine.playOrbClash(12, 0.01)).not.toThrow();
+
+      const muted = createHarness({ muted: true });
+      muted.engine.playOrbClash(12);
+      muted.engine.playCueForEvent({ type: "orb_clash", cancelledValues: [5, 5] });
+      expect(muted.getCtx()?.oscillators.length ?? 0).toBe(0);
+      const silent = createHarness({ volume: 0 });
+      silent.engine.playOrbClash(12);
+      expect(silent.getCtx()?.bufferSources.length ?? 0).toBe(0);
+    });
   });
 
   describe("rival shift fanfare (playEnemyShift)", () => {

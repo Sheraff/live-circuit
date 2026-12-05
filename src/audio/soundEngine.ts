@@ -45,6 +45,8 @@ export interface AudioEventLike {
   source?: string;
   /** `transform` from a momentum rail: the orb's streak after the rail. */
   momentumStreak?: number;
+  /** `orb_clash`: the values of the orbs that cancelled each other. */
+  cancelledValues?: readonly number[];
 }
 
 /** A momentum-rail step: the streak reached and the boosted value. */
@@ -81,6 +83,8 @@ export interface TickBatchSummary {
   overheats?: number;
   spills?: number;
   clashes?: number;
+  /** Summed cancelled values per clash (louder clashes for bigger totals; flow beat). */
+  clashTotals?: readonly number[];
   /** Orbs swallowed by a frozen sink. */
   blocked?: number;
   /** Scripted rival board changes (played once, on the `shift` beat). */
@@ -387,6 +391,26 @@ export const ENEMY_SHIFT_MOTIF = [
 /** √2 FM ratio: an inharmonic electromechanical clang no player orb bell uses. */
 export const ENEMY_SHIFT_CHIME_RATIO = 1.414;
 
+/**
+ * Orb clash: twin ceramic clack pings, a tritone apart (G6 + C#7) — dissonant, and a pairing
+ * no musical cue in the game uses, so a clash reads instantly over the routing chatter.
+ */
+export const ORB_CLASH_PING_HZ = [1567.98, 2217.46] as const;
+/** Inharmonic FM ratio for the clack pings: dry glazed ceramic, distinct from every bell timbre. */
+export const ORB_CLASH_PING_RATIO = 4.13;
+/** Short-circuit crackle: bandpass noise sweeping from 4.5 kHz down to 1.8 kHz. */
+export const ORB_CLASH_CRACKLE_HZ = [4500, 1800] as const;
+/** Short-circuit crackle window (s, from the impact). */
+export const ORB_CLASH_CRACKLE_SEC = [0.015, 0.11] as const;
+/** Amplitude sputter rate (Hz) of the crackle — a smooth triangle LFO, never a hard gate. */
+export const ORB_CLASH_SPUTTER_HZ = 62;
+/** Power-down dud: pitch-bent damped body gliding from 320 Hz down to 140 Hz. */
+export const ORB_CLASH_DUD_HZ = [320, 140] as const;
+/** Power-down dud window (s, from the impact). */
+export const ORB_CLASH_DUD_SEC = [0.04, 0.24] as const;
+/** Summed cancelled value at which a clash gets a fuller punch (extra octave-down body). */
+export const ORB_CLASH_HEAVY_TOTAL = 8;
+
 /** ±3.5 % organic jitter on mechanical clicks. */
 const MECH_JITTER = 0.035;
 
@@ -408,6 +432,18 @@ function clamp(value: number, min: number, max: number): number {
 
 function finiteOr(value: number, fallback: number): number {
   return Number.isFinite(value) ? value : fallback;
+}
+
+/** Summed magnitude of the orbs a clash cancelled (`cancelledValues`, else `value` / `amount`). */
+function clashTotalOf(event: AudioEventLike): number {
+  const values = Array.isArray(event.cancelledValues) ? event.cancelledValues : null;
+  if (values && values.length > 0) {
+    let total = 0;
+    for (const v of values) if (typeof v === "number" && Number.isFinite(v)) total += Math.abs(v);
+    return total;
+  }
+  const fallback = event.value ?? event.amount ?? 0;
+  return Number.isFinite(fallback) ? Math.max(0, fallback) : 0;
 }
 
 function normalizeEventType(raw: string): string {
@@ -557,6 +593,7 @@ interface SideBatch {
   overheats: number;
   spills: number;
   clashes: number;
+  clashTotals: number[];
   blocked: number;
   altFlips: number;
   splits: number[];
@@ -583,6 +620,7 @@ function emptySideBatch(): SideBatch {
     overheats: 0,
     spills: 0,
     clashes: 0,
+    clashTotals: [],
     blocked: 0,
     altFlips: 0,
     splits: [],
@@ -1172,6 +1210,69 @@ export class SoundEngine {
     const offset = maxOffset > 0 ? clamp(this.random(), 0, 1) * maxOffset : 0;
     source.start(start, offset);
     source.stop(start + dur + 0.02);
+    this.scheduleCleanup(source, nodes);
+  }
+
+  /**
+   * Bandpass noise burst whose amplitude "sputters": a smooth triangle LFO modulates a gain
+   * stage between `1 − depth` and 1 (no hard gating, so no clicks), under a percussive envelope.
+   */
+  private sputterNoise(
+    ctx: AudioContext,
+    spec: VoiceRouting & {
+      startTime: number;
+      duration: number;
+      gain: number;
+      filterFreq: number;
+      filterEndFreq: number;
+      q: number;
+      sputterHz: number;
+      depth: number;
+    },
+  ): void {
+    if (!this.dryBus) return;
+
+    const source = ctx.createBufferSource();
+    const buffer = this.getNoiseBuffer(ctx);
+    source.buffer = buffer;
+    const band = ctx.createBiquadFilter();
+    const sputter = ctx.createGain();
+    const lfo = ctx.createOscillator();
+    const lfoDepth = ctx.createGain();
+    const env = ctx.createGain();
+    const nodes: AudioNode[] = [source, band, sputter, lfo, lfoDepth, env];
+    const start = spec.startTime;
+    const dur = Math.max(0.01, spec.duration);
+    const depth = clamp(spec.depth, 0, 0.95);
+
+    band.type = "bandpass";
+    band.frequency.setValueAtTime(clamp(spec.filterFreq, 40, 20000), start);
+    band.frequency.exponentialRampToValueAtTime(clamp(spec.filterEndFreq, 40, 20000), start + dur);
+    band.Q.setValueAtTime(spec.q, start);
+
+    // Sputter gain swings between (1 − depth) and 1 around its (1 − depth / 2) centre.
+    sputter.gain.setValueAtTime(1 - depth / 2, start);
+    lfo.type = "triangle";
+    lfo.frequency.setValueAtTime(clamp(spec.sputterHz, 1, 400), start);
+    lfoDepth.gain.setValueAtTime(depth / 2, start);
+    lfo.connect(lfoDepth);
+    lfoDepth.connect(sputter.gain);
+
+    this.applyEnvelope(env.gain, start, 0.002, spec.gain, start + dur);
+
+    source.connect(band);
+    band.connect(sputter);
+    sputter.connect(env);
+    this.routeVoice(ctx, env, spec, start, nodes);
+
+    const bufferDur = buffer.duration || NOISE_DURATION_SEC;
+    const maxOffset = Math.max(0, bufferDur - dur - 0.03);
+    const offset = maxOffset > 0 ? clamp(this.random(), 0, 1) * maxOffset : 0;
+    const stopAt = start + dur + 0.02;
+    source.start(start, offset);
+    lfo.start(start);
+    source.stop(stopAt);
+    lfo.stop(stopAt);
     this.scheduleCleanup(source, nodes);
   }
 
@@ -2290,59 +2391,131 @@ export class SoundEngine {
     });
   }
 
-  /** Tight percussive dry snap-crunch: two marbles clacking and cancelling. */
-  playClash(offsetSec = 0): void {
+  /**
+   * Orb clash (~260 ms): two energy orbs collide, short-circuit and cancel each other out.
+   *
+   *  - 0–20 ms  Impact clack: a contact transient + twin ceramic FM pings a tritone apart
+   *             (G6 / C#7, inharmonic 4.13 ratio), hard-panned apart like two marbles meeting.
+   *  - 15–110 ms Short-circuit crackle: 4.5 → 1.8 kHz bandpass noise with a smooth triangle
+   *             amplitude sputter, plus a pitch-dropping FM arc zap.
+   *  - 40–240 ms Power-down dud: a damped triangle body bending 320 → 140 Hz ("both gone").
+   *
+   * `cancelledTotal` (sum of cancelled orb values) scales the punch gently; totals ≥
+   * {@link ORB_CLASH_HEAVY_TOTAL} add an octave-down body. `emphasis` (0–1) softens echoes.
+   */
+  playOrbClash(cancelledTotal = 0, offsetSec = 0, emphasis = 1): void {
     const ready = this.prepareCue(offsetSec);
     if (!ready) return;
     const { ctx, t } = ready;
 
-    // Marble A / marble B resonant clacks
+    const total = Math.max(0, finiteOr(cancelledTotal, 0));
+    const weight = clamp(Math.log2(1 + total) / 5, 0, 1); // 0 → 31+
+    const heavy = total >= ORB_CLASH_HEAVY_TOTAL;
+    const level = clamp(finiteOr(emphasis, 1), 0.2, 1) * (0.86 + weight * 0.18);
+    const pitch = this.vary(0.02);
+    const side = this.nudge(0.06);
+    const [pingLow, pingHigh] = ORB_CLASH_PING_HZ;
+
+    // Impact clack — ceramic ping A (carrier created first), left
+    this.bell(ctx, {
+      freq: pingLow * pitch,
+      startTime: t,
+      duration: 0.075,
+      gain: 0.1 * level,
+      ratio: ORB_CLASH_PING_RATIO,
+      index: 2.4,
+      indexDecay: 0.012,
+      lowpass: 9000,
+      wet: 0.08,
+      pan: -0.32 + side,
+    });
+    // Ceramic ping B a tritone up, right — 2 ms flam so both marbles are heard
+    this.bell(ctx, {
+      freq: pingHigh * pitch,
+      startTime: t + 0.002,
+      duration: 0.065,
+      gain: 0.085 * level,
+      ratio: ORB_CLASH_PING_RATIO,
+      index: 2.1,
+      indexDecay: 0.01,
+      lowpass: 9000,
+      wet: 0.08,
+      pan: 0.32 + side,
+    });
+    // Contact transient: the hard "tick" of the collision itself
     this.noise(ctx, {
       startTime: t,
-      duration: 0.012,
+      duration: 0.014,
       attack: 0.0004,
-      gain: 0.12,
+      gain: 0.11 * level,
       filterType: "bandpass",
-      filterFreq: 3400,
-      q: 7,
+      filterFreq: 3800 * pitch,
+      q: 4,
       wet: 0.04,
-      pan: -0.12,
+      pan: side,
     });
-    this.noise(ctx, {
-      startTime: t + 0.009,
-      duration: 0.012,
-      attack: 0.0004,
-      gain: 0.1,
-      filterType: "bandpass",
-      filterFreq: 4300,
-      q: 7,
-      wet: 0.04,
-      pan: 0.12,
+
+    // Short-circuit crackle — sputtering bandpass arc discharge
+    const [crackleAt, crackleEnd] = ORB_CLASH_CRACKLE_SEC;
+    this.sputterNoise(ctx, {
+      startTime: t + crackleAt,
+      duration: crackleEnd - crackleAt,
+      gain: 0.075 * level,
+      filterFreq: ORB_CLASH_CRACKLE_HZ[0],
+      filterEndFreq: ORB_CLASH_CRACKLE_HZ[1],
+      q: 2.4,
+      sputterHz: ORB_CLASH_SPUTTER_HZ * this.vary(0.08),
+      depth: 0.7,
+      wet: 0.1,
+      pan: -side,
     });
-    // Crunch
-    this.noise(ctx, {
-      startTime: t + 0.004,
-      duration: 0.022,
-      attack: 0.0006,
-      gain: 0.08,
-      filterType: "bandpass",
-      filterFreq: 1800,
-      q: 1,
-      wet: 0.04,
+    // Pitch-drop zap riding the crackle
+    this.arcZap(ctx, {
+      freq: 2700 * pitch,
+      startTime: t + 0.018,
+      duration: 0.05,
+      gain: 0.045 * level,
+      wet: 0.08,
+      pan: side * 2,
     });
-    // Body
+
+    // Power-down dud — damped body bending down as both orbs vanish
+    const [dudAt, dudEnd] = ORB_CLASH_DUD_SEC;
+    const dudDur = dudEnd - dudAt;
     this.tone(ctx, {
       type: "triangle",
-      freq: 700,
-      endFreq: 260,
-      pitchTime: 0.02,
-      startTime: t,
-      duration: 0.03,
-      attack: 0.0008,
-      gain: 0.09,
+      freq: ORB_CLASH_DUD_HZ[0],
+      endFreq: ORB_CLASH_DUD_HZ[1],
+      pitchTime: dudDur * 0.8,
+      startTime: t + dudAt,
+      duration: dudDur,
+      attack: 0.006,
+      gain: (heavy ? 0.13 : 0.11) * level,
       filterType: "lowpass",
-      filterFreq: 1800,
+      filterFreq: 1400,
+      filterEndFreq: 420,
+      q: 1.1,
+      wet: 0.12,
     });
+    if (heavy) {
+      // Fuller punch for big cancellations: an octave-down sine body under the dud
+      this.tone(ctx, {
+        type: "sine",
+        freq: ORB_CLASH_DUD_HZ[0] / 2,
+        endFreq: ORB_CLASH_DUD_HZ[1] / 2,
+        pitchTime: dudDur * 0.7,
+        startTime: t + dudAt,
+        duration: dudDur * 0.85,
+        attack: 0.006,
+        gain: 0.08 * level,
+        wet: 0.06,
+      });
+    }
+  }
+
+  /** @deprecated Use {@link playOrbClash}; kept as a value-less alias. */
+  playClash(offsetSec = 0): void {
+    this.playOrbClash(0, offsetSec);
   }
 
   /**
@@ -3773,7 +3946,7 @@ export class SoundEngine {
       case "orb_clash":
       case "collide":
       case "cancel":
-        this.playClash(offsetSec);
+        this.playOrbClash(clashTotalOf(event), offsetSec);
         return true;
 
       case "script_event":
@@ -3877,7 +4050,8 @@ export class SoundEngine {
       slows: [...(summary.slows ?? [])],
       overheats: summary.overheats ?? 0,
       spills: summary.spills ?? 0,
-      clashes: summary.clashes ?? 0,
+      clashes: Math.max(summary.clashes ?? 0, summary.clashTotals?.length ?? 0),
+      clashTotals: [...(summary.clashTotals ?? [])],
       blocked: summary.blocked ?? 0,
       altFlips: summary.altFlips ?? 0,
       splits: [...(summary.splits ?? [])],
@@ -4058,6 +4232,7 @@ export class SoundEngine {
           case "collide":
           case "cancel":
             b.clashes += 1;
+            b.clashTotals.push(clashTotalOf(ev));
             break;
 
           case "orb_blocked":
@@ -4154,8 +4329,12 @@ export class SoundEngine {
     const flipCount = Math.min(2, Math.max(0, b.altFlips));
     for (let i = 0; i < flipCount; i++) this.playAltFlip(at(INTRA.altFlip + i * 0.018));
 
+    // Clashes: the two heaviest, the second a softer mirrored "double clack" 45 ms later.
     const clashCount = Math.min(2, Math.max(0, b.clashes));
-    for (let i = 0; i < clashCount; i++) this.playClash(at(INTRA.clash + i * 0.02));
+    const clashTotals = [...b.clashTotals].sort((x, y) => y - x);
+    for (let i = 0; i < clashCount; i++) {
+      this.playOrbClash(clashTotals[i] ?? 0, at(INTRA.clash + i * 0.045), i === 0 ? 1 : 0.68);
+    }
 
     const spillCount = Math.min(2, Math.max(0, b.spills));
     for (let i = 0; i < spillCount; i++) this.playSpill(at(INTRA.spill + i * 0.022));
