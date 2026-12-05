@@ -32,7 +32,7 @@ fellow tinkerer whose machine is fully visible and built from the same hardware 
 `Overclock Arm`, `Resonator`, `Portal In`/`Portal Out`, `Skim Pipe`, `Dynamo`/`Tap Dynamo`,
 `Retaliation Core`/`Counter Arm`, `Overflow Core`/`Aegis Converter`, `Rotary Core`.
 Only two of these appear at all, as **rival-only** spectacle built from real `rivalTwin` hardware:
-`Overclock Arm` (L8) and `Resonator` (L10).
+`Momentum Bend` (L8) and `Resonator` (L10).
 
 ---
 
@@ -51,7 +51,7 @@ Sizes: **XS** ≈ 3×3–4×3 · **S** ≈ 4×4 · **M** ≈ 5×5 · **L** ≈ 6
 | 5 | **Live Wire** | Intro | S | 8–14t | One clutch live flip (`1M`, Shape (a)) | *Quickdraw* — **First scripted shift**: the same clutch flip |
 | 6 | **Tick-Tock** | Intro | S | 8–15t | `Alternator Gate` (automate L5) | *The Relay* — runs its own `Shield Switch` |
 | 7 | **Overcharge** | Intro | S | 8–15t | `Booster Coil` (`+2`) | *Ironclad* — barrier covering every reachable attack beat |
-| 8 | **The Switchyard ★** | **Mid-Arc** | M | 16–24t | Open synthesis + `Heavy Core`, `Corner Core`, `Shield Switch`, `Boost Cannon` | *The Switchyard* — beat shift; real `Overclock Arm` |
+| 8 | **The Switchyard ★** | **Mid-Arc** | M | 16–24t | Open synthesis + `Heavy Core`, `Corner Core`, `Shield Switch`, `Boost Cannon` | *The Switchyard* — beat shift; chained `Momentum Bend`s |
 | 9 | **Fork** | Pre-Boss Intro | S/M | 10–16t | `Splitter` (+ odd-value splits with `Heavy Core` / `Booster Coil`) | *Twin-Split* — runs its own `Split Guard` |
 | 10 | **The Foreman ☠** | **Boss** | L | 22–34t | Synthesis of everything + `Twin Bus`, `Boost Elbow`, `Split Guard` | *The Foreman* — 3 phases, clutch edits; real `Resonator` |
 
@@ -111,8 +111,8 @@ Accounting for the `+1` tile of travel `Booster Coil` adds, an unboosted `2` bou
 **8 · The Switchyard ★ (Mid-Arc, Open, M, 16–24t).** *Aha: "I can design my own machine."* First open level: bigger
 board, 2–3 rival grace ticks for build-up, and a crisp curated Bin (~8–9 cards) combining L1–L7 basics with **`Heavy Core`**,
 **`Corner Core`**, **`Shield Switch`**, and **`Boost Cannon`** (holding `Twin Bus`, `Boost Elbow`, and `Split Guard` for
-L10 so the dock doesn't overflow!). The rival executes **one clear beat shift** mid-fight and showcases a real 3-cell
-`Overclock Arm` (`enemy_overclock_arm`), delivering one visibly scary hit that a well-timed shield absorbs. Both a
+L10 so the dock doesn't overflow!). The rival executes **one clear beat shift** mid-fight and showcases two chained
+`Momentum Bend`s (`enemy_momentum_elbow`), delivering one visibly scary hit that a well-timed shield absorbs. Both a
 **clever static build anticipating both phases** and a simpler build with **1–2 clutch re-tunes** must win.
 
 **9 · Fork (Pre-Boss Intro, S/M, 10–16t).** *Aha: "one orb can do two jobs on the same tick."* Upgraded to an S/M
@@ -144,7 +144,7 @@ answerable by either a robust adaptive machine or 1–2 clutch live rewires. **S
 | 5 | Performing the player's exact clutch edit | ✔ first | — |
 | 6 | Running a `Shield Switch` | — | — |
 | 7 | Holding a barrier over every attack beat | — | — |
-| 8 | One clear beat shift mid-fight | ✔ | `Overclock Arm` |
+| 8 | One clear beat shift mid-fight | ✔ | `Momentum Bend` |
 | 9 | Running a `Split Guard` | — | — |
 | 10 | All of the above, 3 phases with clutch edits | ✔✔ | `Resonator` |
 

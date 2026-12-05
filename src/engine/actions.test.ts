@@ -561,6 +561,46 @@ describe("automation primitive state across actions", () => {
     expect(placed.player.board.pieces.at(-1)!.cellStates[0]).toMatchObject({ altIndex: 0, orb: null, secondaryOrb: null });
   });
 
+  it("moving a Shuttle 2× away and back home refunds mana WITHOUT resetting its active lane", () => {
+    // Run 1 tick so a real Shuttle 2× doubles on track 0 and slides its head to track 1 (`altIndex: 1`).
+    let s = createCombatState(
+      {
+        ...METRONOME,
+        playerStarterPieces: [
+          { instanceId: "feed", defId: "straight_pipe", x: 1, y: 4, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 2 }] },
+          { instanceId: "shuttle", defId: "shuttle_doubler", x: 1, y: 3, rotation: 0 },
+        ],
+        enemyInitialPieces: [],
+        scriptedEvents: [],
+      },
+      DEFS,
+    );
+    s = stepTick(s, DEFS).nextState; // orb enters track 0, doubles to 4, head slides to lane 1
+    s = stepTick(s, DEFS).nextState; // orb leaves track 0; shuttle is now empty with altIndex === 1
+    expect(piece(s, "shuttle").cellStates[0]).toMatchObject({ altIndex: 1, orb: null });
+    const startMana = s.player.mana;
+
+    // Moving to a new cell genuinely resets the head to track 0 (and costs 1M).
+    const away = ok(movePiece(s, DEFS, "shuttle", 2, 3));
+    expect(away.player.mana).toBe(startMana - 1);
+    expect(piece(away, "shuttle").cellStates[0].altIndex).toBe(0);
+
+    // Moving back to its turn-start pose & cell refunds mana AND restores turn-start altIndex (1).
+    const back = ok(movePiece(away, DEFS, "shuttle", 1, 3, 0));
+    expect(back.player.mana).toBe(startMana);
+    expect(back.turnEdits).toEqual({});
+    expect(piece(back, "shuttle").cellStates[0].altIndex).toBe(1);
+
+    // Same if returning home via move (with a different rotation) followed by rotate back to home.
+    let viaRot = ok(movePiece(s, DEFS, "shuttle", 2, 3));
+    viaRot = ok(movePiece(viaRot, DEFS, "shuttle", 1, 3, 3));
+    expect(piece(viaRot, "shuttle").cellStates[0].altIndex).toBe(0);
+    viaRot = ok(rotatePiece(viaRot, DEFS, "shuttle", 1));
+    expect(viaRot.player.mana).toBe(startMana);
+    expect(viaRot.turnEdits).toEqual({});
+    expect(piece(viaRot, "shuttle").cellStates[0].altIndex).toBe(1);
+  });
+
   it("rotating a crossover keeps both lanes; moving clears them", () => {
     let s = createCombatState(FOUNDRY, DEFS);
     s = ok(placePiece(s, DEFS, trayId(s, "crossover_bridge"), 0, 0, 0));

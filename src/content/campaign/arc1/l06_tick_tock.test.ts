@@ -768,25 +768,50 @@ describe("Arc 1 · L6 Tick-Tock · hand-steering can't beat the gate", () => {
     expect(r.survivors).toBe(0);
   }, 20_000);
 
-  it("the free gate re-seat (switch always straight) starves the clamp: forcing 'all cannon' loses", () => {
-    const actions: Record<number, Act> = { ...eastBuild };
-    // Orb k rests in the gate after tick 2k+1, so the gate is empty on odd turns: re-seating it then
-    // (away and back — free) drops nothing and resets its switch, so every orb goes straight.
+  it("moving the gate away and back is a true undo (keeps its switch); paid re-seat forcing 'all cannon' loses", () => {
+    // 1. Moving away and back home refunds mana AND restores turn-start altIndex (no free switch reset).
+    const actionsUndo: Record<number, Act> = { ...eastBuild };
     for (let t = 3; t <= HORIZON; t += 2) {
-      const prev = actions[t];
-      actions[t] = (s) => {
+      const prev = actionsUndo[t];
+      actionsUndo[t] = (s) => {
         const cur = prev ? prev(s) : s;
         const gate = pieceAt(cur, 2, 2);
+        const startAlt = gate.cellStates[0].altIndex;
         expect(gate.cellStates[0].orb).toBeNull();
         const away = movePiece(cur, PIECE_DEFS, gate.instanceId, 4, 3);
         if (!away.ok) throw new Error(away.reason);
         const back = movePiece(away.state, PIECE_DEFS, gate.instanceId, 2, 2);
         if (!back.ok) throw new Error(back.reason);
         expect(back.state.player.mana).toBe(cur.player.mana);
+        expect(pieceAt(back.state, 2, 2).cellStates[0].altIndex).toBe(startAlt);
         return back.state;
       };
     }
-    const r = play(actions);
+    const rUndo = play(actionsUndo);
+    expect(rUndo.playerShields).toEqual([4, 8]);
+    expect(rUndo.final.outcome).toBe("victory");
+
+    // 2. Actually resetting the switch via remove + re-place (2M) on every odd turn forces 'all cannon'
+    //    (deferring the clamp to turn 4 so turn 3 has 3M for the re-seat) and loses on tick 8.
+    const actionsReset: Record<number, Act> = {
+      1: eastBuild[1],
+      2: eastBuild[2],
+      4: eastBuild[3],
+    };
+    for (let t = 3; t <= HORIZON; t += 2) {
+      const prev = actionsReset[t];
+      actionsReset[t] = (s) => {
+        const cur = prev ? prev(s) : s;
+        const gate = pieceAt(cur, 2, 2);
+        const rm = removePiece(cur, PIECE_DEFS, gate.instanceId);
+        if (!rm.ok) throw new Error(rm.reason);
+        const tray = rm.state.tray.find((item) => item.defId === "alternator_gate")!;
+        const placed = placePiece(rm.state, PIECE_DEFS, tray.trayId, 2, 2, 0);
+        if (!placed.ok) throw new Error(placed.reason);
+        return placed.state;
+      };
+    }
+    const r = play(actionsReset);
     expect(r.playerShields).toEqual([]);
     // Extra shots go straight into the barrier (5), and both heavy hits land in full.
     expect(r.playerShots.map((x) => [x.tick, x.hpLoss])).toEqual([

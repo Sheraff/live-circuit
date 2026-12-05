@@ -78,6 +78,7 @@ const BRIEF_DESC: Record<string, string> = {
   echo_frame: "Echoes orbs back once · +IN merges arrivals",
   harmonic_resonator: "Equal-value twin arrivals both double",
   shuttle_doubler: "2× head slides to sibling track on trigger",
+  pingpong_shuttle: "Skim + Shuttle 2×: doubled main & side lanes",
   // Player kit — multi-tile modules
   overclock_arm: "2× multiplier, elbow & Armor counterweight",
   twin_bus: "Slow core welded to shield",
@@ -139,6 +140,9 @@ const BRIEF_DESC: Record<string, string> = {
   enemy_capacitor: "Banks orbs, releases every 3",
   enemy_flywheel_base: "Combiner + reversed Splitter loop base",
   enemy_rotary_core: "2-orb core alternating S / W",
+  enemy_shuttle_doubler: "2× head slides to sibling track on trigger",
+  enemy_echo_frame: "Echoes orbs back once · +IN merges arrivals",
+  enemy_pingpong_shuttle: "Skim + Shuttle 2×: doubled main & side lanes",
 };
 
 export function plainDescription(def: PieceDefinition): string {
@@ -215,10 +219,13 @@ export function boardPieceTooltip(
   const stats = removeCost < 0 ? [...base.stats, { label: `Drop ${costLabel(removeCost)}`, tone: "neutral" as const }] : base.stats;
   const hasOrb = piece.cellStates.some((c) => c.orb !== null || c.secondaryOrb !== null);
   const hasSwitch = def.cells.some((c) => c.kind === "alternator" || c.kind === "rotary_producer");
+  const hasShuttle = def.cells.some((c) => c.kind === "shuttle_doubler");
   let note: string | undefined;
   if (hasOrb && hasSwitch) note = "Rotate/flip keeps orb & switch · move resets";
+  else if (hasOrb && hasShuttle) note = "Rotate/flip keeps orb & 2× head · move resets";
   else if (hasOrb) note = "Rotate/flip keeps orb · move drops it";
   else if (hasSwitch) note = "Switch survives rotate/flip · resets on move";
+  else if (hasShuttle) note = "2× head survives rotate/flip · resets on move";
   return {
     ...base,
     stats,

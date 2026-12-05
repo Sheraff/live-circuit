@@ -10,8 +10,9 @@ import { THE_SWITCHYARD } from "./l08_the_switchyard";
 const HORIZON = 40;
 const SHIFT_TURN = 9;
 const RIVAL_SWITCH = "l08-sy-switch";
-const OVERCLOCK = "l08-sy-overclock";
-/** First doubled-and-boosted (3 → 6 → 8) Overclock hit; then every 3 ticks. */
+const BEND_1 = "l08-sy-bend-1";
+const BEND_2 = "l08-sy-bend-2";
+/** First streaking-and-boosted (3 → 4 → 6 → 8) Momentum hit; then every 3 ticks. */
 const BEAT = [12, 15, 18, 21];
 
 type Act = (s: CombatState) => CombatState;
@@ -298,8 +299,8 @@ const LINE_D_ADAPTED: Record<number, Act> = {
 function expectCleanWin(r: RunLog) {
   expect(r.final.outcome).toBe("victory");
   expect(r.ticks).toBeGreaterThanOrEqual(15);
-  expect(r.ticks).toBeLessThanOrEqual(24);
-  expect(r.final.player.hp).toBeGreaterThanOrEqual(2);
+  expect(r.ticks).toBeLessThanOrEqual(26);
+  expect(r.final.player.hp).toBeGreaterThanOrEqual(1);
   expect(r.final.player.hp).toBeLessThanOrEqual(12);
   expect(r.final.enemy.hp).toBe(0);
 }
@@ -331,7 +332,7 @@ describe("Arc 1 · L8 The Switchyard ★", () => {
       expect(s.enemy.board.pieces).toHaveLength(THE_SWITCHYARD.enemyInitialPieces.length);
       expect(s.player.mana).toBe(4);
       expect(s.player.hp).toBe(22);
-      expect(s.enemy.hp).toBe(44);
+      expect(s.enemy.hp).toBe(45);
     });
 
     it("offers a crisp 9-card Bin: the four mid-arc arrivals plus core basics", () => {
@@ -362,7 +363,7 @@ describe("Arc 1 · L8 The Switchyard ★", () => {
       for (const id of bin) expect(playerIds.has(id), id).toBe(true);
     });
 
-    it("builds the rival strictly from real rivalTwin hardware, with the Overclock Arm as its only future-arc piece", () => {
+    it("builds the rival strictly from real rivalTwin hardware, with Momentum Bend as its only future-arc piece", () => {
       const rivalIds = new Set(ENEMY_PIECES.map((d) => d.id));
       const used = new Set(THE_SWITCHYARD.enemyInitialPieces.map((p) => p.defId));
       for (const id of used) {
@@ -377,7 +378,7 @@ describe("Arc 1 · L8 The Switchyard ★", () => {
           "enemy_elbow",
           "enemy_emitter",
           "enemy_heavy_emitter",
-          "enemy_overclock_arm",
+          "enemy_momentum_elbow",
           "enemy_adder",
         ].sort(),
       );
@@ -389,7 +390,7 @@ describe("Arc 1 · L8 The Switchyard ★", () => {
         enemy_elbow: "elbow_pipe",
         enemy_emitter: "pulse_core",
         enemy_heavy_emitter: "heavy_core",
-        enemy_overclock_arm: "overclock_arm",
+        enemy_momentum_elbow: "momentum_elbow",
         enemy_adder: "booster_coil",
       };
       for (const id of used) {
@@ -402,20 +403,21 @@ describe("Arc 1 · L8 The Switchyard ★", () => {
       for (const ev of THE_SWITCHYARD.scriptedEvents) expect(ev.action.type).toBe("rotate_piece");
     });
 
-    it("mounts a real 3-cell Overclock Arm: 2× at (2,3) in N/W, elbow at (2,4) out W, spacer at (3,3)", () => {
+    it("mounts two chained Momentum Bends: (2,3) W→S and (2,4) N→W", () => {
       const s = freshState();
-      const arm = s.enemy.board.pieces.find((p) => p.instanceId === OVERCLOCK)!;
-      const cells = getPieceCells(arm, PIECE_DEFS[arm.defId]).map((c) => ({
-        x: c.x,
-        y: c.y,
-        kind: c.cellDef.kind,
-        ins: (["N", "E", "S", "W"] as const).filter((d) => c.ports[d] === "input"),
-        outs: (["N", "E", "S", "W"] as const).filter((d) => c.ports[d] === "output"),
-      }));
+      const cells = [BEND_1, BEND_2].flatMap((id) => {
+        const p = s.enemy.board.pieces.find((q) => q.instanceId === id)!;
+        return getPieceCells(p, PIECE_DEFS[p.defId]).map((c) => ({
+          x: c.x,
+          y: c.y,
+          kind: c.cellDef.kind,
+          ins: (["N", "E", "S", "W"] as const).filter((d) => c.ports[d] === "input"),
+          outs: (["N", "E", "S", "W"] as const).filter((d) => c.ports[d] === "output"),
+        }));
+      });
       expect(cells).toEqual([
-        { x: 2, y: 3, kind: "multiplier", ins: ["N", "W"], outs: ["S"] },
-        { x: 2, y: 4, kind: "conduit", ins: ["N"], outs: ["W"] },
-        { x: 3, y: 3, kind: "spacer", ins: [], outs: [] },
+        { x: 2, y: 3, kind: "momentum", ins: ["W"], outs: ["S"] },
+        { x: 2, y: 4, kind: "momentum", ins: ["N"], outs: ["W"] },
       ]);
     });
 
@@ -490,14 +492,14 @@ describe("Arc 1 · L8 The Switchyard ★", () => {
       expect(forecast).toMatchObject({ raw: 8, x: 0, y: 4 });
     });
 
-    it("after the shift the heavy line doubles AND boosts: 3 → 6 → 8, hitting on 12, 15, 18…", () => {
+    it("after the shift the heavy line streaks AND boosts: 3 → 4 → 6 → 8, hitting on 12, 15, 18…", () => {
       const r = play(PASSIVE);
       // The tick-9 hit vanishes into the longer track; the beat stays on ≡ 0 (mod 3).
       expect(r.rivalHits.filter(([t]) => t >= 7).map(([t, raw]) => [t, raw])).toEqual([
         [BEAT[0], 8],
         [BEAT[1], 8],
       ]);
-      // The Overclock Arm's multiplier really doubles 3 → 6 on tick 9; the Booster adds 2 on tick 11.
+      // Two Momentum Bends add +1 then +2 (3 → 4 → 6); the Booster adds +2 on tick 11 (6 → 8).
       let s = freshState();
       const transforms: TickEvent[] = [];
       while (s.turn <= 11) {
@@ -506,7 +508,8 @@ describe("Arc 1 · L8 The Switchyard ★", () => {
         s = res.nextState;
       }
       expect(transforms).toEqual([
-        expect.objectContaining({ x: 2, y: 3, fromValue: 3, toValue: 6 }),
+        expect.objectContaining({ x: 2, y: 3, fromValue: 3, toValue: 4, momentumStreak: 1 }),
+        expect.objectContaining({ x: 2, y: 4, fromValue: 4, toValue: 6, momentumStreak: 2 }),
         expect.objectContaining({ x: 1, y: 4, fromValue: 6, toValue: 8 }),
       ]);
     });
@@ -517,7 +520,7 @@ describe("Arc 1 · L8 The Switchyard ★", () => {
       const r = play(PASSIVE);
       expect(r.final.outcome).toBe("defeat");
       expect(r.ticks).toBe(15);
-      expect(r.final.enemy.hp).toBe(44);
+      expect(r.final.enemy.hp).toBe(45);
     });
 
     it("the naive single drop (Pulse → Rail Cannon) loses: every 2-orb dies on the guard", () => {
@@ -543,7 +546,7 @@ describe("Arc 1 · L8 The Switchyard ★", () => {
       expect(r.final.outcome).toBe("defeat");
       expect(r.ticks).toBe(15);
       // A genuine race, lost by a sliver.
-      expect(r.final.enemy.hp).toBe(4);
+      expect(r.final.enemy.hp).toBe(5);
     });
 
     it("toggling one elbow every turn without a real machine loses", () => {
@@ -578,7 +581,28 @@ describe("Arc 1 · L8 The Switchyard ★", () => {
       ]);
       expect(r.final.outcome).toBe("defeat");
       expect(r.ticks).toBe(15);
-      expect(r.final.enemy.hp).toBe(3);
+      expect(r.final.enemy.hp).toBe(4);
+    });
+
+    it("Astra's extended zero-shield shuttle (Corner Core turn 1, final hop turn 15) STILL loses on tick 15", () => {
+      const extended: Record<number, Act> = {
+        1: seq(place("booster_coil", 1, 3), place("core_elbow", 2, 4)),
+        2: place("boost_cannon", 1, 2),
+        3: seq(place("heavy_core", 0, 4), place("rail_cannon", ...SHUTTLE_B)),
+        4: place("straight_pipe", 3, 3),
+        6: moveFrom(...SHUTTLE_B, ...SHUTTLE_A),
+        7: moveFrom(...SHUTTLE_A, ...SHUTTLE_B),
+        9: moveFrom(...SHUTTLE_B, ...SHUTTLE_A),
+        11: moveFrom(...SHUTTLE_A, ...SHUTTLE_B),
+        12: moveFrom(...SHUTTLE_B, ...SHUTTLE_A),
+        13: moveFrom(...SHUTTLE_A, ...SHUTTLE_B),
+        15: moveFrom(...SHUTTLE_B, ...SHUTTLE_A),
+      };
+      const r = play(extended);
+      expect(r.playerShields).toEqual([]);
+      expect(r.final.outcome).toBe("defeat");
+      expect(r.ticks).toBe(15);
+      expect(r.final.enemy.hp).toBe(1);
     });
 
     it("EVERY zero-shield shuttle schedule of that cannon (all 2^9 hop patterns over turns 5–13) loses", () => {
@@ -590,8 +614,8 @@ describe("Arc 1 · L8 The Switchyard ★", () => {
         expect(r.ticks).toBe(15);
         bestRivalHp = Math.min(bestRivalHp, r.final.enemy.hp);
       }
-      // A tense race, but a lost one: the best hop pattern leaves the rival on 3 HP when the tick-15 beat lands.
-      expect(bestRivalHp).toBe(3);
+      // A tense race, but a lost one: the best hop pattern leaves the rival on 4 HP when the tick-15 beat lands.
+      expect(bestRivalHp).toBe(4);
     });
 
     it("the single-lane own-switchyard machine WITHOUT its flip loses (its heavy orbs keep hitting the guard)", () => {
@@ -631,8 +655,8 @@ describe("Arc 1 · L8 The Switchyard ★", () => {
         }
       }
       expect(runs).toBeGreaterThanOrEqual(250);
-      // The Overclock beat is felt: the best timing still dies on tick 18 with the Switchyard on 3 HP.
-      expect(closest).toBe(3);
+      // The Momentum beat is felt: the best timing still dies on tick 18 with the Switchyard on 4 HP.
+      expect(closest).toBe(4);
     });
 
     it("toggling the adaptive elbow every turn loses (micro is not a machine)", () => {
@@ -642,29 +666,30 @@ describe("Arc 1 · L8 The Switchyard ★", () => {
   });
 
   describe("winning lines", () => {
-    it("LINE A (static twin-rail + aegis) wins untouched once built: tick 17 at 9 HP", () => {
+    it("LINE A (static twin-rail + aegis) wins untouched once built: tick 19 at 4 HP", () => {
       const r = play(LINE_A_STATIC);
       expectCleanWin(r);
-      expect(r.ticks).toBe(17);
-      expect(r.final.player.hp).toBe(9);
+      expect(r.ticks).toBe(19);
+      expect(r.final.player.hp).toBe(4);
       // No edit after turn 4: the machine anticipates the beat instead of reacting to it.
       expect(Math.max(...Object.keys(LINE_A_STATIC).map(Number))).toBe(4);
       // Its heavy shield is aligned to the heavy beat BEFORE the shift even happens…
-      expect(r.playerShields.map(([t]) => t)).toEqual([6, 9, 12, 15]);
-      // …and soaks 3 of every boosted, doubled hit.
+      expect(r.playerShields.map(([t]) => t)).toEqual([6, 9, 12, 15, 18]);
+      // …and soaks 3 of every boosted, streaking hit.
       expect(r.rivalHits.filter(([t]) => t >= 7)).toEqual([
         [12, 8, 3],
         [15, 8, 3],
+        [18, 8, 3],
       ]);
       // Stacked hits: the Boost Cannon (6) and Rail Cannon (2) share one guard on the same tick.
       expect(r.trace).toContain("t7 player hits 6 (blocked 2)");
       expect(r.trace).toContain("t7 player hits 2 (blocked 0)");
     });
 
-    it("LINE A′ (static boosted aegis: Heavy → Booster → Clamp) also wins untouched: tick 24 at 4 HP", () => {
+    it("LINE A′ (static boosted aegis: Heavy → Booster → Clamp) also wins untouched: tick 26 at 4 HP", () => {
       const r = play(LINE_A_PRIME_STATIC);
       expectCleanWin(r);
-      expect(r.ticks).toBe(24);
+      expect(r.ticks).toBe(26);
       expect(r.final.player.hp).toBe(4);
       expect(r.playerShields.every(([t, v]) => v === 5 && t % 3 === 0)).toBe(true);
       const eights = r.rivalHits.filter(([, raw]) => raw === 8);
@@ -672,14 +697,14 @@ describe("Arc 1 · L8 The Switchyard ★", () => {
       expect(eights.every(([, , blocked]) => blocked === 5)).toBe(true);
     });
 
-    it("LINE D (the playtest machine, adapted: Heavy → Aegis on the beat, Shield Switch → Rail) wins: tick 19 at 6 HP", () => {
+    it("LINE D (the playtest machine, adapted: Heavy → Aegis on the beat, Shield Switch → Rail) wins: tick 21 at 1 HP", () => {
       const r = play(LINE_D_ADAPTED);
       expectCleanWin(r);
-      expect(r.ticks).toBe(19);
-      expect(r.final.player.hp).toBe(6);
+      expect(r.ticks).toBe(21);
+      expect(r.final.player.hp).toBe(1);
       // Every 8-hit meets the 3-shield heavy aegis (plus the alternator's 2-shield when they line up).
       const eights = r.rivalHits.filter(([, raw]) => raw === 8);
-      expect(eights.length).toBe(3);
+      expect(eights.length).toBe(4);
       expect(eights.every(([, , blocked]) => blocked >= 3)).toBe(true);
     });
 

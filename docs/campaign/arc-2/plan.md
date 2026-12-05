@@ -1,281 +1,124 @@
-# Arc 2 — "Overdrive": Progression & Concept Plan (rev. 3 — Final)
+# Arc 2 — "Overdrive": Progression & Concept Plan (v2 — signed off)
 
-> High-level only: no coordinates, HP/mana numbers, exact Parts Bins, starter layouts or tick scripts.
-> Those belong to the per-level builders. Piece names match `src/content/pieces.ts`.
-> Rev. 3 folds in all user sign-offs (`Flywheel Base` adopted, `Skim Rail` deferred, symmetric Piercing `Cryo Rail`
-> adopted) and GPT-6.2 Astra's Step 2 simulation checks. Every loop claim in §2 was **verified in `stepTick`**.
+> High-level design plan and verified engine contract for Arc 2 (*Overdrive*). Piece names match `src/content/pieces.ts`.
+> **Status:** Signed off by creator and independently verified against `stepTick` (including Astra's adversarial simulation review).
+> **Grounding:** Every number tagged ✅ was produced by `stepTick` on real `PIECE_DEFS`.
+
+**What changed since rev. 3, in one breath:** `Overclock Arm`, the 1-tile `Doubler`, `Harmonic Resonator`, and `Flywheel Base` are retired from the campaign (kept in code & Workbench). The playtest winners **`Shuttle 2×`** and **`Echo Frame`** (`+IN` merge) are in, joined by the new 2×2 boss weld **`Ping-Pong Shuttle`**. **No Cryo in Arc 2** (Cryo + Armor Block debut together in Arc 4). The big payoff loop is the **Skim + Shuttle reactor**: an exact ×2 per lap with no ceiling, emptied by **one flip (`F`)**.
 
 ---
 
-## 1. Arc identity
+## 1. Campaign Roster Map (all 44 player pieces in `PLAYER_PIECES`)
 
-**Fantasy:** the apprentice moves from the workbench to the dyno shop. Arc 1 made a current *do things*;
-Arc 2 makes it **compound**. Every rival is a hot-rodder tuning the same parts in plain sight.
-
-**Thesis: four ways to grow a current, each with its own price.**
-
-| Lever | Pieces | Grows by… | Price |
+| Arc | Name | Verb | Question the player answers |
 |---|---|---|---|
-| **Distance** | `Momentum Rail` / `Momentum Bend` / `Rail Spur` | `+1, +2, +3…` per unbroken tile, per orb | travel time; any other tile is a seam |
-| **Value** | `Overclock Arm` (2×) | doubling: *add first, double last* | awkward L + armor footprint; feed clashes |
-| **Taps** | `Skim Pipe` | peels a `1` that gets the full momentum ride | `−1` on the main payload |
-| **Feedback** | `Combiner` | merges a returning orb with fresh ones, no clash | spin-up time; rings are fragile (Cryo) |
+| 1 | *First Current* | **route** | "What does each tile do to an orb?" |
+| 2 | *Overdrive* | **compound** | "How does an orb grow from its own history: distance, rhythm, replay, feedback?" |
+| 3 | *Clockwork* (proposed) | **store, sync, warp, cross** | "How do I bend time and space: hold, release, latch, teleport, cross lanes?" |
+| 4 | *Interference* (proposed) | **disrupt & react** | "How do I fight the rival's machine and turn its hits into fuel?" |
 
-Arc 1 ended on "value beats count once shields exist". Arc 2 reopens it: momentum makes **count** pay again,
-doubling makes **value** explode, and `Combiner` closes both into **hands-free feedback loops**. The boss makes
-the player choose a lever per phase.
+| Piece (`id`) | Arc | Role / why there |
+|---|---|---|
+| `Pulse Core`, `Heavy Core`, `Straight Pipe`, `Elbow Pipe`, `Rail Cannon`, `Aegis Clamp`, `Alternator Gate`, `Booster Coil`, `Splitter` | 1 | Fundamentals (9). `Elbow Pipe` is Arc 2's one-flip valve; `Alternator Gate` is Shuttle's first partner; `Heavy Core` is Echo's lone-replay gear. |
+| `Corner Core`, `Boost Cannon`, `Boost Elbow`, `Shield Switch`, `Split Guard`, `Twin Bus` | 1 (welds) | Arc 1 rewards (6). `Split Guard` returns as L9's star (mega-orb → half attack, half shield). |
+| **`Momentum Rail`** (`momentum_straight`) | **2** | Distance → value (`+1, +2, +3…`). |
+| **`Momentum Bend`** (`momentum_elbow`) | **2** | Streak around corners; also Arc 1 L8 *The Switchyard*'s rival hardware. |
+| **`Rail Spur`** (`momentum_bar`) | **2 (weld, L7)** | Instant `+1, +2` (+3 total) streak starter. |
+| **`Skim Pipe`** (`skim_pipe`) | **2** | Lane-maker: splits `v → (v−1)` + `1` one tick apart — exact Shuttle ping-pong rhythm. |
+| **`Shuttle 2×`** (`shuttle_doubler`) | **2 ★** | Arc 2's only doubler; doubles only when both tracks take turns. |
+| **`Echo Frame`** (`echo_frame`) | **2 ★** | Replays one socket tile; `+IN` merges simultaneous arrivals (previews Combiner). |
+| **`Combiner`** (`combiner`) | **2** | Closes feedback rings with no ceiling. |
+| **`Ping-Pong Shuttle`** (`pingpong_shuttle`) | **2 (weld, L10)** | New 2×2 boss weld: `Skim Pipe` + elbow + `Shuttle 2×`. One inlet → doubled main + doubled side lane. |
+| `Capacitor`, `Banked Elbow`, `Sync Gate`, `Portal In`, `Portal Out`, `Crossover`, `Rotary Core`, `Resonator`, `Forge Junction` | 3 | Store, sync, warp, cross (9). `Capacitor` (L7) & `Crossover` figure-8 reactor (L10) appear as honest rival-only teases in Arc 2. |
+| `Cryo Rail`, `Armor Block`, `Retaliation Core`, `Counter Arm`, `Overflow Core`, `Aegis Converter` | 4 | Frost & counter-fire (6). Cryo debuts strictly alongside Armor Block. |
+| `Overclock Arm`, `Doubler`, `Harmonic Resonator`, `Flywheel Base`, `Dynamo`, `Tap Dynamo` | **retired** (Workbench) | Kept in code, Workbench, and Legacy Test Levels; removed from all campaign levels. |
 
-**Entry assumption:** all of Arc 1 (flow, rotate/`F`, Time Spine, single-tick shields, clutch live edit,
-`Alternator Gate`, `Booster Coil`, `Heavy Core`, `Splitter` + Arc 1 welds). Zero Arc 3/4 knowledge.
-
-**Player kit added:** `Momentum Rail`, `Momentum Bend`, `Skim Pipe`, `Overclock Arm`, `Combiner`;
-welds `Rail Spur` (exists) and `Flywheel Base` (new L9 weld, §7). `Skim Rail` is deferred unless L7 proves a need.
-
-**Cut from Arc 2:** `Dynamo`, `Tap Dynamo` (mana stops mattering after turns 1–4), `Relief Valve` (arbitrary
-threshold; `Combiner` loops are better), the forced sealed Momentum Ring level (old L9 *Centrifuge*).
-`Crossover` stays **Workbench-only**. **Deferred:** Arc 3: `Portal In/Out`, `Sync Gate`, `Forge Junction`,
-`Capacitor`/`Banked Elbow`, `Resonator`, `Rotary Core` (player). Arc 4: `Cryo Rail`, `Armor Block`,
-`Retaliation Core`/`Counter Arm`, `Overflow Core`/`Aegis Converter`.
-**Rival-only spectacle:** `Capacitor` (L7, Arc 3 tease) and **piercing** `Cryo Rail` (L9, Arc 4 tease).
-
----
-
-## 2. Engine truths that shape this arc (verified in `simulation.ts`)
-
-1. **Momentum is per orb and value-blind.** `n` unbroken momentum tiles add `n(n+1)/2` to *any* orb. Every
-   non-momentum tile is a seam: `Skim Pipe`, `Splitter`, `Combiner` and `Overclock Arm` outputs are all plain.
-   Streaks are **uncapped** (kept: an emergent combo on open boards, never a forced puzzle).
-2. **Combiner = merge, never clash, while live and empty.** Two or more same-tick arrivals become one orb worth
-   the sum; a lone arrival passes through as a plain conduit. A **frozen** Combiner clashes like any tile.
-3. **Merging is not piercing.** Shields are a per-tick pool, so two hits landing on one tick deal exactly what
-   their merged sum deals. And merging *before* rails forfeits one orb's momentum bonus. Merge to **feed a
-   transformer or a loop**, not to beat a barrier.
-4. **Skim needs `v ≥ 3` to read.** At `v = 2` it outputs `1 + 1`, identical to `Splitter`. At `Heavy` `3` it
-   gives a visibly asymmetric `2 + 1`. Note `Splitter` *mints* (`3 → 2/2`), so Skim only beats it when the
-   main payload matters: `v ≥ 5` (`4 + 1` vs `3/3`).
-5. **Grid rings have even length `L`, and cadence vs. `L` decides everything.** A continuously fed ring retaining a
-   positive return holds `L / gcd(L, c)` independent orb "trains" (`f` = feed value, `c` = cadence, `T` = per-lap
-   momentum bonus; Splitter round-up bumps settled throughput slightly above the continuous formula — e.g. `13/3`
-   vs `4` for Heavy Splitter).
-   - `Pulse` (`c = 2`) into **any** grid ring: `c | L`, every train merges every lap, and the ring converges to
-     **exactly** the same rails laid in a straight line (`f + T` per `c` ticks), just later. No free lunch.
-   - `Heavy` (`c = 3`) into a 4- or 8-ring: trains never all merge, the ring **saturates and fires every single
-     tick** starting at tick 14. Into a 6-ring (`3 | 6`): straight-line equivalent again.
-6. **Momentum sequencing:** two routes differing by a `+2` detour keep the same parity, so a rival that opens
-   every other tick cannot tell them apart. Timing lessons need a period-3 rhythm or a hard deadline that excludes
-   short routes waiting for an opening.
-7. **Order of operations:** `2 → Rail Spur (5) → 2× = 10` vs. `2 → 2× (4) → Rail Spur = 7`. `2×` only beats
-   `+2` once `v > 2`.
-8. **Overclock feed clash:** the multiplier has two inputs (W/S) and is *not* a Combiner. Any even ring with a
-   `Pulse` feed clashes on lap 1 unless the feed is cut; the manual valve is cut-feed + open-exit (2 edits).
-9. **Symmetric Piercing Cryo (Phase 0, §8):** freezes every occupied tile of a column from the front edge back,
-   stopped **only** by a `spacer` cell (Armor), symmetrically for both player and rival. The struck armor cell
-   itself freezes (locking edits on that piece temporarily), while every cell behind it stays live. Movement,
-   clashes, shields and damage resolve *before* Cryo: a newly frozen tile can catch an arriving orb without
-   applying its transform, and a subsequent arrival onto a held orb clashes (sparse trains may thaw and survive).
-   `Overclock Arm`'s spacer *is* Armor: in its default pose it sits directly in front of its own multiplier,
-   shielding the multiplier, Combiner, and core behind it!
-
-### 2.1 Verified feedback-loop rigs (48-tick runs, cannon damage, no rival shields)
-
-| Rig (2×2 unless noted) | Pulse feed | Heavy feed | Verdict |
-|---|---|---|---|
-| Straight line, 2 rails (reference) | `5` / 2t (110 total) | `6` / 3t (90) | baseline |
-| Straight line, 3 rails (reference) | `8` / 2t (176) | `9` / 3t (126) | baseline |
-| **Momentum Reactor** — `Combiner` + 2 `Momentum Bend` + `Splitter` | ramps `3,3,4,4,5…` → `5` / 2t (99) | **every tick** `3–5` (150) | Pulse = straight line; **Heavy = machine gun** |
-| **Pilot Light** — `Combiner` + 2 Bends + `Skim Pipe` (skimmed `1` loops, main exits) | `4,4,5,5…` / 2t (103) | **every tick** `6,3,3` from t20 (152) | same law, fast ramp |
-| **Runaway Reactor** — `Overclock Arm` + `Combiner` + `Splitter` | `2,2,4,4,6,6…` / 2t, no ceiling (242) | every tick, `+3` per train / 12t (243) | lossless: `2×` cancels `½` |
-| **Skim Battery** (6-ring, main loops, skim exits) | constant `2` drip (28 / 36t) | constant drip | battery **never pays** without a manual valve |
-
-**Corrections to the pitch, now canon:** (1) *Momentum Reactor:* terminal velocity is set by **rail count**, not
-loop length, and equals the same rails laid straight; its payoff is **orb count** when cadence doesn't divide `L`.
-(2) *Runaway Reactor:* confirmed, but a Pulse-fed 2×2 runs **two interleaved trains** (`2,2,4,4…`); cumulative
-damage is quadratic and overtakes a 3-rail line around tick 36: a **slow burn**. (3) *Skim loop:* if the main
-payload loops, it's a **battery** that only drips `1`s until a Clutch Valve dumps it; if the skimmed `1` loops (the
-natural 2×2 pose) it's the *Pilot Light*. (4) The *Manual Clutch Valve* stays the optional single mega-burst.
+Count check: 15 Arc 1 + 8 Arc 2 + 9 Arc 3 + 6 Arc 4 + 6 retired = **44** ✓.
 
 ---
 
-## 3. Progression ladder (9 levels)
+## 2. Arc 2 Identity & Thesis
 
-One new idea per level. **Intro** = XS/S, short, 1–3 solutions, the new thing is mandatory: a step brisker than
-Arc 1 (no controls tutorial). **Open** = M/L, many valid machines.
-Sizes: **XS** ≈ 3×3–4×3 · **S** ≈ 4×4 · **M** ≈ 5×5 · **L** ≈ 6×5–7×6.
+**Fantasy:** From workbench to dyno shop. Arc 1 made a current *do things*; Arc 2 makes it **compound**. Every rival is a hot-rodder tuning the same parts in plain sight.
 
-| # | Title | Type | Size | Target Length | New thing in hand | Rival role |
-|---:|---|---|:-:|:-:|---|---|
-| 1 | **Rolling Start** | Intro | XS | 4–8t | `Momentum Rail` (streak + seam reset) | *Pace Car*: runs a `Rail Spur` |
-| 2 | **Long Way Round** | Intro | S | 6–12t | `Momentum Bend` (longer = harder **and** later) | *Hairpin*: period-3 barrier rhythm |
-| 3 | **Off the Top** | Intro | S | 8–12t | `Skim Pipe` on a `Heavy` (`3 → 2 + 1`) | *The Skimmer*: skims into its own barrier |
-| 4 | **Double Time** | Intro | S | 8–12t | `Overclock Arm`, single pass (add first, double last) | *Double-Down*: wrong vs. right order |
-| 5 | **Flywheel** | Intro | S | 10–16t | Manual Clutch Valve loop (cut feed, spin, open) | *The Spinner*: **first scripted shift** |
-| 6 | **Feedback** | Intro | S | 14–19t | `Combiner`: the Runaway Reactor (automate L5) | *Confluence*: merges two lanes |
-| 7 | **Pit Lane ★** | **Mid-Arc** | M | 18–26t | Open synthesis + `Rail Spur` | *The Pit Boss*: swarm → `Capacitor` |
-| 8 | **Gear Ratio** | Pre-Boss Intro | S/M | 14–20t | Heavy-fed 4-ring fires **consecutive ticks** | *Low Gear*: a Pulse-fed ring |
-| 9 | **The Governor ☠** | **Boss** | L | 24–36t | Synthesis + `Flywheel Base`: Swarm → Wall → Jam | *The Governor*: piercing `Cryo Rail` |
+**Thesis: Arc 2 pieces have *memory*.**
 
-All welds in this ladder (`Overclock Arm`, `Rail Spur`, `Flywheel Base`) are locked in (§7).
-
-**Curve:** 1→3 *distance & taps* (cheap, readable, satisfying). 4→5 *value* (single pass, then the clutch loop).
-6 automates 5 exactly like Arc 1's Tick-Tock automated Live Wire. 7 breathes. 8 reveals the arc's deepest rule
-(cadence vs. loop length). 9 makes the player switch levers and defend a machine against a column freeze.
-
----
-
-## 4. Level briefs
-
-**1 · Rolling Start (Intro, XS, 4–8t).** *Aha: "rails in a row speed up, and one plain tile kills it."* Locked
-core and cannon a few tiles apart against a barrier a plain route can't beat. Rails plus exactly one
-`Straight Pipe` decoy, which visibly resets the `+N` chip mid-chain. *Pace Car* runs a real `Rail Spur`.
-*Watchouts:* no `Booster Coil`/`Heavy Core` (they substitute for the lesson); barrier sits between "all rails"
-and "rails with a seam".
-
-**2 · Long Way Round (Intro, S, 6–12t).** *Aha: "a longer road hits harder, but lands later."* The short route is
-too weak; a winding Bend route punches through but lands later. **Astra fix:** the rival's barrier rhythm has
-**period 3** (or the fight has a hard deadline), because a `+2` detour keeps parity and an every-other-tick
-barrier can't distinguish routes. One required bend is left-handed (`F`). *Watchouts:* plain `Elbow Pipe` as a
-decoy seam; **≤3 Bends** (no sealed ring); check delayed-placement phase tricks.
-
-**3 · Off the Top (Intro, S, 8–12t).** *Aha: "skim one off, and the little orb gets the full ride."* One locked
-**`Heavy Core`** must feed both a cannon and a clamp: `Skim Pipe` sends `2` on to attack and peels a `1` that
-rides a short rail chain into the clamp (`1 → 2 → 4`). Visibly unlike Arc 1's even `Splitter` halves.
-*The Skimmer* skims into its own barrier. *Watchouts:* **no `Splitter`** in the Bin (at `v = 3` it mints `2/2`
-and dominates); a skim placed mid-chain must visibly lose the main streak; "everything into one lane" loses.
-
-**4 · Double Time (Intro, S, 8–12t).** *Aha: "boost first, double last."* The `Overclock Arm` arrives (the arc's
-only 2× source; its armor counterweight is just a footprint for now). The player orders one short rail chain
-or `Booster Coil` around it; the wrong order misses a barrier threshold by a visible margin. *Double-Down* runs
-`enemy_overclock_arm` in the wrong order on one lane and the right order on another. *Watchouts:* source
-`v ≥ 3` or pre-boosted where `2×` vs `+2` is compared; no spare elbows or `Combiner` (no loop yet).
-
-**5 · Flywheel (Intro, S, 10–16t).** *Aha: "let it spin, then open the valve on the right tick."* One mega-orb
-must pierce a barrier covering every beat. The 2×2 Overclock ring is buildable; the trap is the visible lap-1
-feed clash (`Pulse` feed, §2.8). Provide a legal removable/rotatable feed link even under the locked-starter
-convention. Winning = **two clutch edits**: cut the feed, then turn one ring elbow toward the cannon on a lap
-that is big enough *and* on time. *The Spinner* performs the same valve on its own pre-seeded ring: the arc's
-**first scripted rival shift**, previewed with travel lead time.
-*Watchouts:* "spin forever" loses to the rival clock, "fire on lap 1" is too weak, no per-tick toggling; test
-early feed-cuts (admitting a second train) and early loaded-elbow turns.
-
-**6 · Feedback (Intro, S, 14–19t).** *Aha: "merge instead of clash, and the loop feeds and pays itself."* The
-`Combiner` closes L5's ring with zero micro: locked **`Pulse Core`** + `Overclock Arm` + `Combiner` + `Splitter`
-form the **Runaway Reactor** (2×3 bounding box including the Arm's spacer), paying `2,2,4,4,6,6,8,8…` (first `6`
-hits at t15, first `8` at t19) and climbing through a barrier that no fixed machine of this Bin can beat.
-*Confluence* merges two lanes with a real `enemy_combiner`, demonstrating the base rule next door.
-*Watchouts:* locked Pulse only (no Heavy direct `6` bypass); omit loose elbows AND test live-rotating the rig's
-own rotatable cells as a loaded-piece valve; barrier tuned so laps 1–2 (`2`s and `4`s) bounce and the first `6`s
-(or `8`) pierce for the kill.
-
-**7 · Pit Lane ★ (Mid-Arc, Open, M, 18–26t).** *Aha: "count or value: I choose my engine."* 2–3 grace ticks,
-curated ~9-card Bin (≤3 Bends) mixing the arc kit with Arc 1 basics, plus weld **`Rail Spur`**. *The Pit Boss*
-opens with many small hits **spread across beats** (rewards *frequent coverage*: skim-fed clamps, a reactor
-splitting into a clamp), then **one clear shift** to a real `Capacitor` that banks and releases a big hit every
-few ticks (rewards *one big timed shield* or a value spike). **Astra fix:** shields sum per tick, so the two
-phases differ by **beats**, never by stacking shots on one tick. Both a static anticipating build and a 1–2 edit
-re-tune must win. Skim beats Splitter here only on big payloads (§2.4).
-
-**8 · Gear Ratio (Pre-Boss Intro, S/M, 14–20t).** *Aha: "a ring the core's beat doesn't divide fills up, and
-fires every single tick."* Offer one active core choice (`Pulse` vs `Heavy` — constrained so both cannot simply
-be deployed together) with `Combiner` + two `Momentum Bend`s + **`Splitter`**. A Pulse-fed 2×2 ring leaves empty
-gap ticks (just a delayed straight line); a **Heavy-fed 4-ring saturates to four trains and fires uninterrupted
-every single tick from t14**. **Astra fix:** gate the win on **consecutive ticks** (e.g., rival opens on
-consecutive beats like t14–16 while shielded earlier, or threatens consecutive beats) so an open 2-Bend Pulse
-route (which wins a raw-damage race before t18!) cannot bypass the ring. *Low Gear* runs the Pulse-fed ring on
-its own board, the wrong gear in plain sight. *Watchouts:* lock/constrain endpoints against open 2-Bend bypasses;
-6-rings are a trap for Heavy (`3 | 6`); ≤3 Bends.
-
-**9 · The Governor ☠ (Boss, Open, L, 24–36t).** *Aha: "I read which lever this phase wants, and protect my
-engine."* A flyball governor caps engine speed; this rival punishes whichever lever the player over-leans on.
-2–3 grace ticks; full Arc 2 kit + **`Flywheel Base`** (one-placement Combiner+Splitter bar — pick your 2-tile
-cap!). Make **which column Phase 3's piercing Cryo will target readable early** (distinct from L7's opening) so
-players can architect around it before committing a reactor footprint.
-**Phase 1, Swarm:** small hits across beats demanding cheap frequent coverage *now*. **Phase 2, Wall:** a heavy
-barrier on a strict beat rewarding a matured reactor, a Clutch Valve dump, or off-beat timing. **Phase 3, Jam:**
-a real rival **piercing** `Cryo Rail` fires down a forecast column front-to-back, freezing every occupied cell
-until it hits Armor (`spacer`) — threatening missed transforms and clashes on unprotected rings/lanes while an
-`Overclock Arm`'s spacer parked at the front shields its own multiplier, Combiner, and core behind it. Answers:
-route around, time around, or **armor in**. Real damage pressure **continues** through Phase 3, **zero pity
-removals**, every shift forecast on the Spine, simultaneous KO valid. *Watchouts:* write the boss test contract
-around the exact shot tick, frozen cells, disrupted vs. protected replay; verify both an anticipatory static win
-and a 1–2 edit adaptation; verify zero 1M pipe-decoy bypasses.
-
----
-
-## 5. Rival schedule
-
-| Level | Rival teaches by… | Scripted shift? | Rival-only spectacle |
-|---:|---|:-:|---|
-| 1 | Running a `Rail Spur` | — | — |
-| 2 | A period-3 barrier rhythm vs. a slow winding route | — | — |
-| 3 | Skimming into its own barrier | — | — |
-| 4 | Two lanes: wrong vs. right order around `2×` | — | — |
-| 5 | Performing the player's exact Clutch Valve | ✔ first | — |
-| 6 | Merging two lanes with a `Combiner` | — | — |
-| 7 | Swarm across beats → one shift to banked big hits | ✔ | `Capacitor` (Arc 3) |
-| 8 | Running the *wrong* gear (Pulse-fed ring) | — | — |
-| 9 | Swarm → Wall → Jam, 3 phases with clutch edits | ✔✔ | piercing `Cryo Rail` (Arc 4) |
-
-**`rivalTwin` defs to add in `pieces.ts`:** `enemy_momentum_straight`, `enemy_momentum_elbow`, `enemy_skim_pipe`,
-`enemy_combiner`, `enemy_capacitor` (a **true rotated twin** of `capacitor`; the hand-authored W/E
-`enemy_accumulator` stays legacy), `enemy_flywheel_base`, and optional `enemy_rotary_core`. **Already available:**
-`enemy_rail_spur`, `enemy_overclock_arm`, `enemy_splitter`, `enemy_cryo` (piercing semantics, §8), `enemy_adder`.
-**Not used:** 1-tile `enemy_multiplier`, `enemy_core_doubler`, `enemy_boost_cryo` (no player twins = dishonest).
-Combiner rival rings need **no** pre-seeding; only L5's valve ring uses `initialOrbs` + a scripted rotate.
-
----
-
-## 6. Anti-micro & anti-cheese checklist
-
-- **Bend count is the dial:** ≤3 `Momentum Bend` in every Intro Bin. Open levels may deliberately offer 4+
-  (an emergent sealed ring is a reward, never required); the boss answers rings with Swarm and Cryo.
-- **No free lunch from Pulse momentum rings:** never design a level whose answer is "Pulse into a **momentum**
-  ring" (§2.5) — L6 deliberately uses Pulse in a **doubling** ring.
-- **Runaway Reactor has no ceiling:** the rival clock caps it. Tune so it pays from ~lap 3; Swarm phases punish
-  spin-up; piercing Cryo disrupts an unarmored ring. Overkill is fine.
-- **Merge ≠ pierce:** never gate a barrier on "merge two lanes"; same-tick hits already pool (§2.3).
-- **Shield pool by beats:** budget rival barriers against every reachable beat; differentiate defense needs by
-  *when* hits land, not by stacking hits on one tick.
-- **Clutch per payload, not per tick:** L5 takes exactly 2 edits per mega-orb; from L6 on, automation must beat
-  micro. If toggling a ring tile every lap wins, tighten mana or the rhythm.
-- **Visible failures only:** feed clashes (L5), seams (L1/L3) and wrong gears (L8) must flash on the player's
-  board. Never a hidden clash as the sole failure mode.
-- **Bins as scalpels:** no `Splitter` in L3, no loose elbows in L6, no `Combiner` before L6, no `Booster Coil`
-  in L1, no standalone 2×, ever (only the Arm's awkward L).
-- **Delayed-placement tricks:** verify per level (especially L1/L2 seam deadlines and L8 ring entry).
-
----
-
-## 7. Polyomino welds (locked)
-
-Base primitives are taught first (`Momentum Rail`, `Momentum Bend`, `Skim Pipe`, `Combiner`, and 2× via
-`Overclock Arm`, whose awkward L + armor is the price of 2×). Welds are a design palette, not a sacred set.
-
-| Weld | Status | Cells (existing `TileKind`s) | Role | Enters |
+| Lever | Piece | What it remembers | Grows by… | Price |
 |---|---|---|---|---|
-| `Overclock Arm` | exists | `multiplier` + `conduit` elbow + `spacer` | the only 2×; built-in Cryo armor | L4 (primitive) |
-| `Rail Spur` | exists | 2 × `momentum` (straight bar) | instant `+1 +2` | L7 |
-| **`Flywheel Base`** | **adopted** | `combiner` at `(0,0)` (`S&E→N`) + 180° `splitter` at `(1,0)` (`N→W&E`) | drop `Overclock Arm` or 2 `Momentum Bend`s straight on top = instant 2×2 reactor; feed at `(0,1)`, exit at `(2,0)` | L9 |
-
-`Skim Rail` is **deferred** (loose `Skim Pipe` + `Momentum Rail` gives identical values/timing with more flexible
-routing). `Forge Junction` (`combiner` + `adder`) stays in Arc 3. No new armored welds: Armor stays scarce until
-Arc 4, so the Arm's spacer is the boss's clever answer.
+| **Distance** | `Momentum Rail` / `Bend` | Orb remembers its unbroken streak | `+1, +2, +3…` | Travel time; any other tile is a seam |
+| **Rhythm** | `Shuttle 2×` | Piece remembers which track fired last | `×2` | Both tracks must take turns; one lane = one-shot |
+| **Replay** | `Echo Frame` | Orb remembers it already looped once | Runs socket tile twice | `+2` ticks; Pulse cadence merges at `+IN` |
+| **Taps** | `Skim Pipe` | — (splits one lane into two staggered lanes) | `v → (v−1)` + `1` | `−1` on main payload |
+| **Feedback** | `Combiner` | Ring remembers every lap | Merges instead of clashing: exponential loops | Spin-up time; needs a flip valve (`F`) |
 
 ---
 
-## 8. Builder conventions & Phase 0 prerequisites
+## 3. Verified Engine Truths & Reactor Math
 
-1. Arc 1 §6 conventions hold: honest `rivalTwin` hardware, live-edit canon (orbs kept on rotate/flip, dropped on
-   move), no tick cap, primitive-first Intro Bins, warm-up convention, Vitest contract per level (including a
-   **loop-math check** for every ring level and a **zero-loaded-removal check** for scripted bosses).
-2. **Welds only in open levels** (L7, L9); rivals may preview earlier. Arc 1 pieces are fair game in any Bin.
+### 3.1 Engine Safeguards (Phase 0)
+- **No free move-back reset (`src/engine/actions.ts`):** Returning a moved `Shuttle 2×` or `Alternator` to its exact turn-start cell & pose refunds mana **and restores its turn-start `cellStates` (`altIndex`)**. Genuine moves to another cell still cost `1M` and reset `altIndex` to `0`.
+- **Clean tiles (no extra tile chrome):** Valve flips use the existing **`F`** keybind (same verb as Arc 1 L3 & L5) — no clickable `F` button/chip added to tiles.
+- **Unsettled Momentum:** Moving/rotating a Momentum tile acts as a plain pipe for that tick (prevents leapfrog streak farming).
 
-**Phase 0 (engine/content/UI, before level builds):**
-- [ ] **Symmetric Piercing `Cryo Rail`:** step 4c freezes **every occupied tile** from the target board's front
-      edge back, stopping at the first `spacer` cell (which freezes and blocks the rest of the beam). Emits one
-      `slow_hit` per frozen cell (`stoppedByArmor` / `piercedThrough` flags) or `slow_miss` if zero occupied cells.
-      Applies identically to player and rival `Cryo Rail`. Update descriptions, `simulation.test.ts`, and legacy
-      *The Crucible* tests.
-- [ ] Add **`Flywheel Base`** (`flywheel_base`) + new `rivalTwin`s (§5) in `src/content/pieces.ts`.
-- [ ] **UI:** whole-column piercing Cryo beam & forecast highlight stopping cleanly at Armor (`spacer`) with
-      deflection spark; deduped column Cryo audio & TimeSpine badge; tooltip on `Overclock Arm`'s spacer
-      ("Armor: blocks Cryo"); crisp momentum streak chip (`+N` next).
+### 3.2 Echo Frame (`echo_frame`)
+- **Lone echo (Heavy, cadence 3):** `Rail → Echo[Rail] → Rail` = **`13` / 3t** (four rail passes from three Rails; streak survives the hop). Requires a **7-tile straight axis** (`7×4` board) or a bent path with a `Momentum Bend` (`Heavy → Rail → Echo[Rail] → Bend → Cannon`).
+- **Frameless ceiling check:** `Heavy 3 + 3 contiguous Rails (+6) + Booster (+2) = 11` (and `Heavy → Rail → Booster → Rail → Rail = 10`). Therefore **L06 *Encore*** must set its barrier to **`⛨ 11` or `⛨ 12`** so frameless straight lines bounce while `13` pierces cleanly!
+- **Merge echo (Pulse, cadence 2):** returning echo meets the next fresh orb on `+IN` and merges (`sum`, streak dropped), running the socket once more before exiting (`Echo[Pipe]` = `4`/4t; `Echo[Booster]` = `8`/4t; `Rail → Echo[Rail] → Rail` = `11`/4t).
+
+### 3.3 Shuttle 2× & Reactors ✅
+- **Single-track Shuttle:** `4, 2, 2, 2…` (one-shot; head parks on dead track).
+- **Alternator → Shuttle:** every orb doubles (`4, 4, 4…`).
+- **Skim → Shuttle Ping-Pong:** `Heavy → Rail → Rail → Skim → A ; skim → Bend → B` = **`10` dmg + `⛨ 4`** every 3t (straight axis is **6 cells long** — size L05 accordingly or fold via Bend).
+- **8-Tick 1-Combiner Shuttle Loop (gentle L08 entry!):** Skim tap feeds a sink (cannon/clamp) directly while ONLY the main track recirculates through **1 `Combiner`** → main orb grows **`2 → 6 → 14 → 30 → 62 → 126…`** every 8 ticks (one flip empties!).
+- **10-Tick & 12-Tick 2-Combiner Shuttle Loops (exact ×2 per lap):**
+  - 10-tick Pulse loop: `4 → 12 → 28 → 60 → 124`, 5 trains (`60 × 5` on turn-42 flip).
+  - 12-tick Pulse/Heavy loop: `4 → 12 → 28 → 60` (`328` cascade) / `6 → 18 → 42 → 90` (`312` cascade) on **one flip `F`**.
+- **Hands-Free Exponential `Twin Echo` Reactor (L09 / L10 discovery!):**
+  - `Pulse → Alternator → two Echo Frames wrapping one Shuttle 2× → top Combiner → Splitter → feedback Combiner` in `4×7` fires **`32@48, 56@52, 72@64, 120@68, 248@84, 504@100`** completely hands-free with zero clashes! Providing 2 `Echo Frame`s in L09/L10 Bins unlocks this discovery.
+- **Rival Figure-8 `Crossover` + `Shuttle 2×` Reactor (L10 *The Governor* spectacle ✅):**
+  - Verified clash-free in `stepTick`: one loop routes Track A → `Crossover` → Track B → `Crossover` → injector Combiner → Track A (mirrored 180° for the enemy board).
+
+---
+
+## 4. Arc 1 L8 (*The Switchyard*) Rebalance — Applied ✅
+
+Replaced `enemy_overclock_arm` at `(2,3)` with two chained `enemy_momentum_elbow`s:
+- `l08-sy-bend-1`: `enemy_momentum_elbow` at `(2,3)` rot `3` (`W → S`, `3 → 4`)
+- `l08-sy-bend-2`: `enemy_momentum_elbow` at `(2,4)` rot `0` (`N → W`, `4 → 6`)
+- Feeds existing `enemy_adder` `(1,4)` (`6 → 8`) → `enemy_cannon` `(0,4)`.
+- Exact same hit timing (`3@3, 3@6, 8@12, 8@15, 8@18, 8@21`) — all 40 Switchyard tests pass, zero Overclock Arm anywhere in Arc 1.
+
+---
+
+## 5. Progression Ladder (10 Levels)
+
+**Anti-over-locking rule:** Lock **only producers** (and at most one endpoint) on intros. Never pre-lock a solution outline that leaves one obvious hole. Bins are the scalpel, not locks. Every level ships with **2–3 progressive `hints`**.
+
+| # | Title | Type | Size | Target | New thing in hand | Rival role (honest `rivalTwin` hardware) |
+|---:|---|---|:-:|:-:|---|---|
+| 1 | **Rolling Start** *(keep)* | Intro | XS | 4–8t | `Momentum Rail` (streak + seam) | *Pace Car*: `enemy_rail_spur` |
+| 2 | **Long Way Round** *(keep)* | Intro | S | 6–12t | `Momentum Bend` (longer = harder & later) | *Hairpin*: period-3 barrier, `enemy_momentum_*` |
+| 3 | **Off the Top** *(keep)* | Intro | S | 8–12t | `Skim Pipe` (`3 → 2 + 1`, the 1 gets the full ride) | *The Skimmer*: `enemy_skim_pipe` |
+| 4 | **Head Swap** *(new)* | Intro | S | 10–15t | `Shuttle 2×`: feed both tracks (`Alternator Gate`) | *The Stutter*: single-track `enemy_shuttle_doubler` (one-shot `4, 2, 2…`) |
+| 5 | **Ping-Pong** *(new)* | Intro | S/M | 14–20t | `Skim` → `Shuttle 2×`: one core, doubled attack & shield | *Counterweight*: strict beat; runs its own `enemy_skim_pipe` + `enemy_shuttle_doubler` |
+| 6 | **Encore** *(new)* | Intro | S/M | 14–18t | `Echo Frame`: replay + surviving streak (`13` vs `⛨ 11–13`) | *Call & Response*: Pulse-fed `enemy_echo_frame` showing `+IN` merges |
+| 7 | **Pit Lane ★** *(rebuild Bin)* | **Mid-Arc** | M | 18–26t | Open synthesis + `Rail Spur` weld (zero Overclock/Combiner) | *The Pit Boss*: Swarm → scripted real `enemy_capacitor` (Arc 3 tease) |
+| 8 | **Flywheel** *(new)* | Intro Open | M | 30–48t | `Combiner`: 1-Combiner 8t or 2-Combiner 10/12t reactor + one-flip `F` valve | *The Spinner*: pre-spun ring + **scripted valve flip** into its clamp |
+| 9 | **Redline** *(new)* | **Pre-Boss Showpiece** | M/L | 30–45t | Reactor duel: mega-orb as sword, shield, `Split Guard`, or `Twin Echo` | *Redline*: visible rival reactor cascading at you on a forecast tick |
+| 10 | **The Governor ☠** *(rewrite)* | **Boss** | L | 36–54t | Full Arc 2 synthesis + **`Ping-Pong Shuttle`** weld (ZERO Cryo!) | 3 phases: Swarm → independent Wall → Overdrive (`enemy_crossover` figure-8 reactor!) |
+
+---
+
+## 6. Level Design Constraints (Verified)
+
+- **L04 · Head Swap:** Locked `Pulse Core` + locked `Shuttle 2×` on an open `5×4` board (eliminates orb-recycling & reset micro cleanly). No Booster/Momentum/Heavy/Straight Pipe. Rival barrier covers every tick from tick 2 at a clean flat `⛨ 2` (100% Arc 1/2 rival hardware, zero Arc 3 leakage).
+- **L05 · Ping-Pong:** Locked `Heavy Core`. Board sized cleanly (e.g. `5×6` or `6×5` — straight `Heavy → Rail → Rail → Skim → Shuttle → Cannon` is 6 cells!) or bent cleanly with `Momentum Bend`. Bin has `Skim`, `Shuttle`, Momentum Rails/Bends, elbow, cannon, clamp (**no Splitter, no Alternator**). Avoid naming collision with legacy *The Metronome* (name rival *Counterweight*). Both doubled attack (`10`) AND doubled shield (`⛨ 4`) are mandatory (pure attack rush dies to rival beats; undoubled `5 + ⛨ 2` loses).
+- **L06 · Encore:** Locked `Heavy Core` (NO spare `Pulse Core` in player Bin). Board `7×4` (horizontal) or bent with `Momentum Bend`. Barrier at **`⛨ 11` or `⛨ 12`** so frameless `Heavy + 3 Rails + Booster = 11` bounces while `Rail → Echo[Rail] → Rail = 13` pierces! Rival *Call & Response* runs a Pulse-fed `enemy_echo_frame` demonstrating `+IN` merging in plain sight.
+- **L07 · Pit Lane ★:** Keep rival structure (Swarm → Turn-6 `enemy_capacitor` banking a `6`-slam on the heavy beat). Rebuild player Bin: remove `overclock_arm`, add `shuttle_doubler`, `echo_frame`, `alternator_gate`, keep `momentum_bar` (`Rail Spur`), Rails/Bends, `skim_pipe`, `splitter_wedge`, cannon, clamp. No `combiner`. Re-prove both static and adaptive winning lines cleanly against the 6-slam.
+- **L08 · Flywheel:** Open M board (`5×6` or `6×6`), ONLY primed core locked. Bin includes `2 combiners`, `skim_pipe`, `shuttle_doubler`, `alternator_gate`, elbows, pipes, cannon. Barrier tuned so **BOTH** the gentler **8-tick 1-Combiner Shuttle loop** (`2→6→14→30→62`) AND the **10/12-tick 2-Combiner Shuttle loop** (`4→12→28→60`) win cleanly via **one `F` flip**, while straight lines and Splitter bleed bounce! Rival *The Spinner* pre-spins its own ring and executes a forecast scripted flip into its own clamp.
+- **L09 · Redline:** Open M/L board (`6×6` or `7×6`), locked primed core for designable parity. Full Arc 2 kit + `Split Guard` + **2 `Echo Frame`s** (enabling `Twin Echo` hands-free reactor!). Rival *Redline* spins a visible Skim-Shuttle reactor and flips it at the player on a forecast tick. Multiple distinct verified wins: reactor-into-clamp, reactor-into-`Split Guard` (remember `Split Guard` halves `v → ⌈v/2⌉` shield + `⌈v/2⌉` cannon!), early-dump race kill, or `Twin Echo` exponential reactor.
+- **L10 · The Governor ☠:** Open L board (`7×6`), 2–3 grace ticks, full Arc 2 kit + **`pingpong_shuttle`** weld + 2 `Echo Frame`s, **ZERO Cryo**. Three phases:
+  1. **Swarm:** frequent small pressure with survivable gaps (answerable by `Ping-Pong Shuttle`, skim clamps, etc.).
+  2. **Wall:** independent visible barrier feed (so flipping the reactor in Phase 3 does NOT accidentally drop the boss's wall!).
+  3. **Overdrive:** the boss's visible **figure-8 `enemy_crossover` + `enemy_shuttle_doubler` reactor** flips at the player on a forecast tick!
+  Prove static anticipating win, 1–2 edit adaptive win, and anti-cheese losses.

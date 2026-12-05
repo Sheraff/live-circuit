@@ -1,13 +1,13 @@
 import type { EncounterDefinition, ScriptedEnemyAction } from "../../../engine/types";
 
 /**
- * ARC 2 · LEVEL 7 — PIT LANE ★ (Mid-Arc Open, M 5×5, ~20–24 ticks).
+ * ARC 2 · LEVEL 7 — PIT LANE ★ (Mid-Arc Open, M 5×5, ~19–26 ticks).
  *
  * Aha: "Count or value — I design my own Arc 2 engine and adapt when the rival shifts from fast
  * small hits to banked Capacitor slams!"
  *
- * Open yard, two UNLOCKED seeds (a primed Pulse Core and a Heavy Core), a curated 9-card Bin and
- * 4 mana a turn. The Rail Spur weld makes its first player appearance.
+ * Open yard, two UNLOCKED seeds (a primed Pulse Core and a Heavy Core), a curated 11-card Arc 2 v2
+ * Bin and 4 mana a turn. The Rail Spur weld makes its first player appearance.
  *
  * Player board (flows North, y=0 = front row):
  *
@@ -18,13 +18,15 @@ import type { EncounterDefinition, ScriptedEnemyAction } from "../../../engine/t
  *
  * The Heavy seed fires on ticks 3, 6, 9… so ANY 2-tile lane in front of it lands its orb in the
  * third tile on ticks 6, 9, 12… — THE BEAT (tick ≡ 0 mod 3). A bare Heavy → Aegis Clamp (the
- * Arc 1 reflex) shields 3 on ticks 4, 7, 10… — off the beat.
+ * Arc 1 reflex) shields 3 on ticks 4, 7, 10… — off the beat. Two momentum steps make it ⛨ 6 on the
+ * beat (Rail Spur, or Rail + Bend: 3 → 4 → 6). An Echo Frame around a Rail runs the same Rail twice
+ * (3 → 4 → 6) over a 6-tick path — still on the beat, but only from tick 9.
  *
- * Bin (9): Rail Spur, Momentum Rail, 2 Momentum Bends, Skim Pipe, Overclock Arm, Splitter,
- * Rail Cannon, Aegis Clamp. ONE cannon, ONE clamp: the Spur, Rail, Bends and Arm are the scarce
- * amplifiers, and every one of them goes either into your offense or into your beat shield.
- * (No Combiner: it would let the Heavy ride the Pulse's momentum line — momentum is per orb —
- * an every-tick mega-line that erases the "which lever where" choice. It returns in L8/L9.)
+ * Bin (11): Rail Spur, Momentum Rail, 2 Momentum Bends, Skim Pipe, Shuttle 2×, Echo Frame,
+ * Alternator Gate, Splitter, Rail Cannon, Aegis Clamp. ONE cannon, ONE clamp: the Spur, Rail and
+ * Bends are the scarce momentum, and every one of them goes either into your offense or into your
+ * beat shield — unless a Shuttle 2× swings between both lanes. ZERO Overclock Arm (the old 34-line
+ * erased the choice), ZERO Combiner (the Heavy would ride the Pulse's momentum line).
  *
  * Rival — *The Pit Boss* (flows South, y=4 = front row), 100% real `rivalTwin` hardware:
  *
@@ -43,24 +45,25 @@ import type { EncounterDefinition, ScriptedEnemyAction } from "../../../engine/t
  *   Capacitor stays for good (an Arc 3 preview in plain sight).
  * Same damage per tick, different beats: a 6-shield on the beat erases every slam.
  *
- * HP 15 vs 140. The swarm costs everyone ~9–12 HP; after that, every unblocked slam is lethal
- * within two beats. Any build without a clamp dies on tick 9 (12 + 6 = 18) — no machine can deal
- * 140 by then (the best greedy line, Pulse → Spur → Rail → Bend → Bend → Overclock, hits 34 from
- * tick 8). A cheap 3-shield — even one re-timed onto the beat — dies by tick 12–15 with that greedy
- * line still short.
+ * HP 15 vs 88. The swarm costs everyone 9–12 HP; after that, every unblocked slam is lethal within
+ * two beats. Any build without a clamp dies on tick 9 (12 + 6 = 18) — no machine deals 88 by then.
+ * A 3-shield (off the beat, or even re-timed onto it) dies by tick 12, and a 4-shield on the beat
+ * (a Skim-fed Shuttle, or a re-timed Heavy → Rail) by tick 15, with the rival still standing.
  *
- * Verified winning machines (see the tests), all at 6 HP on tick 22 unless noted:
- *   A · COUNT ENGINE + OVERCLOCKED SHIELD (static): all momentum on the Pulse
- *       (Spur → Rail → Bend → Bend: 2 → 17, hits from tick 6), Heavy → Overclock Arm → Aegis
- *       Clamp (3 → 6 on the beat).
- *   B · OVERCLOCK ENGINE + MOMENTUM SHIELD (static): Pulse → Spur → Bend → Overclock Arm
- *       (2 → 8 → 16), Heavy → Rail → Bend → Aegis Clamp (3 → 6 on the beat).
- *       B′: Pulse → Rail → Bend → Bend → Overclock (16), Heavy → Rail Spur → Clamp (6).
+ * Verified winning machines (see the tests):
+ *   A · COUNT ENGINE + RAIL SPUR SHIELD (static): Pulse → Rail → Bend → Bend → Rail Cannon
+ *       (2 → 3 → 5 → 8, from tick 4), Heavy → Rail Spur → Aegis Clamp (⛨ 6 on the beat from tick 6).
+ *       Tick 24, 6 HP.
+ *   B · SHARED SHUTTLE (static): Pulse → Bend → Bend → Shuttle 2× (left track) → Rail Cannon,
+ *       Heavy → Rail → Shuttle 2× (right track) → Aegis Clamp. The Pulse's orbs swing the head back
+ *       for every Heavy orb: ⛨ 4 → 8 on the beat, and hits of 10 / 5. Tick 24, 6 HP.
+ *   E · ECHO SHIELD (static): Pulse → Rail Spur → Bend → Bend → Rail Cannon (12), Heavy → Echo
+ *       Frame[Rail] → Aegis Clamp (⛨ 6 on ticks 9, 12…). The Frame must be down by turn 4.
+ *       Tick 19, 3 HP.
  *   C · ADAPTIVE RE-TUNE: A's count line plus the Arc 1 reflex Heavy → Aegis Clamp (3, off the
- *       beat, it soaks a swarm hit on tick 4). When the Spine shows the Capacitor, ONE clutch turn
- *       (turns 3–7): move the clamp one tile and slot the Overclock Arm in front of it (1 + 3 mana).
- *   D · OVERCLOCK SWAP (adaptive): start the greedy 34-line, then on turn 6–7 move the Arm from the
- *       offense to the Heavy, move the cannon up, drop the clamp (4 mana): 3 HP, tick 22/24.
+ *       beat). When the Spine shows the Capacitor, ONE clutch turn (turns 3–7): move the clamp two
+ *       tiles North and slot the Rail Spur in front of it (1 + 2 mana). Tick 24, 6 HP.
+ *       C2: the same clutch on B's Shuttle line (move the clamp, slot the Rail): tick 24–26, 6 HP.
  */
 
 export const PIT_LANE_SHIFT_TURN = 6;
@@ -85,15 +88,15 @@ export const PIT_LANE: EncounterDefinition = {
   levelKind: "mid",
   hints: [
     "Pure offense dies on tick 9. Watch the Time Spine: on turn 6 the Pit Boss bolts on a Capacitor that banks both lanes into a 6-slam every 3 ticks (ticks 9, 12, 15…) — the exact rhythm of your Heavy Core.",
-    "A bare Heavy Core → Aegis Clamp is off-beat and only raises ⛨ 3. Put two amplifier steps between your Heavy Core and the Aegis Clamp (either the Overclock Arm, the Rail Spur, or a Rail + Bend) by turn 7 to raise ⛨ 6 on every slam — and pour the remaining amplifiers into your Pulse Core's Rail Cannon.",
-    "Static Count Engine: on your left Pulse Core, stack Rail Spur straight North, then Momentum Rail, then two Momentum Bends forming a U-turn at the top into a Rail Cannon catching the southbound orb (17 dmg every 2 ticks). On your right Heavy Core, place Overclock Arm directly above it rotated once CCW (Q, so 2× takes South and its elbow turns East) into an Aegis Clamp catching from the West by turn 7 — wins on tick 22.",
+    "A bare Heavy Core → Aegis Clamp is off the beat and only raises ⛨ 3. Put exactly two momentum steps between them — the Rail Spur, or a Momentum Rail + Bend — and the Clamp raises ⛨ 6 on every slam (an Echo Frame around a Momentum Rail works too, if it is down by turn 4). Every momentum tile you give the shield is one your Pulse Core's Rail Cannon doesn't get.",
+    "Verified build: on your left Pulse Core, a Momentum Rail straight North, a Momentum Bend turning East, a second Momentum Bend (mirrored) turning back North, and the Rail Cannon on top (8 dmg every 2 ticks). On your right Heavy Core, the Rail Spur straight North into the Aegis Clamp (⛨ 6 on every slam). Lay the Pulse line first and the Spur shield right after (all done by turn 3): wins on tick 24 with 6 HP.",
   ],
   description:
-    "An open pit, two seeds and a curated Bin: build your own engine. The Pit Boss swarms you with a 3-hit on every tick — then, on turn 6 (watch the Time Spine), it bolts on a Capacitor that banks both lanes into one 6-slam every 3 ticks: ticks 9, 12, 15… Your Heavy Core fires on that beat: wire two amplifier tiles (Overclock Arm, Rail Spur, or Momentum tiles) into an Aegis Clamp by turn 7 to catch the tick-9 slam. Every Spur, Rail, Bend and the Arm goes into offense OR into that shield — count or value, your call. Pure offense dies on tick 9.",
+    "An open pit, two seeds and a curated Bin: build your own engine. The Pit Boss swarms you with a 3-hit on every tick — then, on turn 6 (watch the Time Spine), it bolts on a Capacitor that banks both lanes into one 6-slam every 3 ticks: ticks 9, 12, 15… Your Heavy Core fires on that beat: give it two momentum steps (the Rail Spur, or a Rail + Bend) into an Aegis Clamp by turn 7 to catch every slam with ⛨ 6. Every Spur, Rail and Bend goes into offense OR into that shield — or let a Shuttle 2× swing between both lanes. Pure offense dies on tick 9.",
   boardWidth: 5,
   boardHeight: 5,
   playerMaxHp: 15,
-  enemyMaxHp: 140,
+  enemyMaxHp: 88,
   playerMaxMana: 4,
   playerStarterPieces: [
     {
@@ -112,7 +115,9 @@ export const PIT_LANE: EncounterDefinition = {
     "momentum_elbow",
     "momentum_elbow",
     "skim_pipe",
-    "overclock_arm",
+    "shuttle_doubler",
+    "echo_frame",
+    "alternator_gate",
     "splitter_wedge",
     "rail_cannon",
     "aegis_clamp",

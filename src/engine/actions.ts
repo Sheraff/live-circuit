@@ -1,7 +1,8 @@
 import { addRotation, createCellStates, flipPose, getFootprint, isPoseEquivalent, validateFootprint } from "./geometry";
-import { takeSnapshot } from "./simulation";
+import { cloneCellState, takeSnapshot } from "./simulation";
 import type {
   ActionResult,
+  CellRuntimeState,
   CombatState,
   PieceDefinition,
   PieceDefs,
@@ -91,6 +92,16 @@ function applyEditUpdate(edits: Record<string, TurnPieceEdit>, instanceId: strin
   if (update.op === "keep") return edits;
   if (update.op === "delete") return withoutKey(edits, instanceId);
   return { ...edits, [instanceId]: update.edit };
+}
+
+/**
+ * Clones a piece's turn-start `cellStates` from `turnStartSnapshot`. Used when returning a moved
+ * piece to its exact turn-start cell and pose (refunding mana), so a move-and-return undo never
+ * doubles as a free reset of switch/shuttle state (`altIndex`), resting orbs, or charge.
+ */
+function turnStartCellStates(state: CombatState, instanceId: string): CellRuntimeState[] | null {
+  const orig = state.turnStartSnapshot?.player.board.pieces.find((p) => p.instanceId === instanceId);
+  return orig ? orig.cellStates.map(cloneCellState) : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -230,9 +241,13 @@ function orientPiece(
   if (!check.ok) return { ok: false, reason: check.reason, state };
   const found = state.player.board.pieces.find((p) => p.instanceId === instanceId)!;
   const def = pieceDefs[found.defId];
-  const { update } = orientEconomy(state.turnEdits[instanceId], found, def, check.nextRotation, check.nextFlipped, firstCost);
+  const edit = state.turnEdits[instanceId];
+  const { update } = orientEconomy(edit, found, def, check.nextRotation, check.nextFlipped, firstCost);
+  const restoredCells = update.op === "delete" && edit?.kind === "moved" ? turnStartCellStates(state, instanceId) : null;
   const pieces = state.player.board.pieces.map((p) =>
-    p.instanceId === instanceId ? withPose(p, check.nextRotation, check.nextFlipped) : p,
+    p.instanceId === instanceId
+      ? { ...withPose(p, check.nextRotation, check.nextFlipped), ...(restoredCells ? { cellStates: restoredCells } : {}) }
+      : p,
   );
   return {
     ok: true,
@@ -408,13 +423,15 @@ export function movePiece(
   const nextRotation = rotation ?? found.rotation;
   const nextFlipped = flipped ?? Boolean(found.flipped);
   const { update } = moveEconomy(state.turnEdits[instanceId], found, def, toX, toY, nextRotation, nextFlipped);
+  const restoredCells = update.op === "delete" ? turnStartCellStates(state, instanceId) : null;
   const pieces = state.player.board.pieces.map((p) =>
     p.instanceId === instanceId
       ? {
           ...withPose(p, nextRotation, nextFlipped),
           x: toX,
           y: toY,
-          cellStates: p.cellStates.map((c) => ({ ...c, orb: null, secondaryOrb: null, storedValue: 0, altIndex: 0 as const })),
+          cellStates:
+            restoredCells ?? p.cellStates.map((c) => ({ ...c, orb: null, secondaryOrb: null, storedValue: 0, altIndex: 0 as const })),
         }
       : p,
   );

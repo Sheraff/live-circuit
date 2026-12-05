@@ -128,6 +128,9 @@ const TWINS: Array<[string, string, string, string]> = [
   ["capacitor", "enemy_capacitor", "Capacitor", "CAP"],
   ["flywheel_base", "enemy_flywheel_base", "Flywheel Base", "FWB"],
   ["rotary_core", "enemy_rotary_core", "Rotary Core", "ROT"],
+  ["shuttle_doubler", "enemy_shuttle_doubler", "Shuttle 2×", "2×⇄"],
+  ["echo_frame", "enemy_echo_frame", "Echo Frame", "FRM"],
+  ["pingpong_shuttle", "enemy_pingpong_shuttle", "Ping-Pong Shuttle", "PP-2×"],
 ];
 
 /** Arc 2 hardware: shipped in the kit (and the Workbench) ahead of the Arc 2 campaign that fields it. */
@@ -140,6 +143,9 @@ const ARC2_RIVAL_TWINS = [
   "enemy_capacitor",
   "enemy_flywheel_base",
   "enemy_rotary_core",
+  "enemy_shuttle_doubler",
+  "enemy_echo_frame",
+  "enemy_pingpong_shuttle",
 ];
 
 const kitOf = (e: EncounterDefinition) => [...e.playerStarterPieces.map((p) => p.defId), ...e.playerTrayDefIds];
@@ -203,7 +209,7 @@ describe("piece kit", () => {
   });
 
   it("welds every module cell onto its neighbour: each internal output feeds a matching input", () => {
-    for (const id of [...AUTOMATION_MODULE_IDS, "enemy_rail_spur", "enemy_resonator"]) {
+    for (const id of [...AUTOMATION_MODULE_IDS, "pingpong_shuttle", "enemy_pingpong_shuttle", "enemy_rail_spur", "enemy_resonator"]) {
       const def = PIECE_DEFS[id];
       const at = (dx: number, dy: number) => def.cells.find((c) => c.dx === dx && c.dy === dy);
       for (const c of def.cells) {

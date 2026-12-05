@@ -507,6 +507,7 @@ export const WORKBENCH: EncounterDefinition = {
     "echo_frame",
     "harmonic_resonator",
     "shuttle_doubler",
+    "pingpong_shuttle",
     "core_elbow",
     "cap_elbow",
   ],

@@ -688,6 +688,37 @@ const flywheelBase: PieceDefinition = {
   ],
 };
 
+/**
+ * Ping-Pong Shuttle: 2×2 welded Arc 2 boss module.
+ * A Skim Pipe (0,1) + conduit elbow (1,1) welded straight into a Shuttle 2× (0,0)-(1,0).
+ * One feed splits into `v−1` on track 0 and `1` one tick later on track 1, so the 2× head
+ * ping-pongs automatically and doubles BOTH lanes (`2(v−1)` North on col 0, `2` North on col 1).
+ *
+ * IMPORTANT: the two `shuttle_doubler` cells MUST remain indices 0 and 1 because `simulation.ts`
+ * reads the active lane from `cellStates[0].altIndex` and compares `cellIndex === activeLane`.
+ */
+const pingpongShuttle: PieceDefinition = {
+  id: "pingpong_shuttle",
+  name: "Ping-Pong Shuttle",
+  shortLabel: "PP-2×",
+  description:
+    "2×2 module: a Skim Pipe + elbow welded into a Shuttle 2×. Feed the bottom-left inlet (S) — every orb v ≥ 2 splits into a doubled main orb (2(v−1)) on the left outlet and a doubled 2-orb one tick later on the right.",
+  cost: 4,
+  owner: "player",
+  cells: [
+    { dx: 0, dy: 0, kind: "shuttle_doubler", ports: ports({ S: "input", N: "output" }), multiplier: { factor: 2 } },
+    { dx: 1, dy: 0, kind: "shuttle_doubler", ports: ports({ S: "input", N: "output" }), multiplier: { factor: 2 } },
+    {
+      dx: 0,
+      dy: 1,
+      kind: "skimmer",
+      ports: ports({ S: "input", N: "output", E: "output" }),
+      skimmer: { primaryDir: "N", skimDir: "E", skimAmount: 1 },
+    },
+    { dx: 1, dy: 1, kind: "conduit", ports: ports({ W: "input", N: "output" }) },
+  ],
+};
+
 // ---------------------------------------------------------------------------
 // Rival kit (authored flowing SOUTH)
 // ---------------------------------------------------------------------------
@@ -906,6 +937,21 @@ const enemyRotaryCore = rivalTwin(
   2,
   firesImmediately,
 );
+const enemyShuttleDoubler = rivalTwin(
+  shuttleDoubler,
+  "enemy_shuttle_doubler",
+  "Rival 2-tile bar: two parallel N → S tracks share ONE sliding 2× doubler. Whichever track holds the head doubles its orb and slides the head to the sibling track.",
+);
+const enemyEchoFrame = rivalTwin(
+  echoFrame,
+  "enemy_echo_frame",
+  "Rival 2-tile U-bracket spanning a 1-tile open socket (N → S). Sends each orb through the socket, loops it back once into +IN (merging simultaneous arrivals), then lets it exit South.",
+);
+const enemyPingpongShuttle = rivalTwin(
+  pingpongShuttle,
+  "enemy_pingpong_shuttle",
+  "Rival 2×2 module: a Skim Pipe + elbow welded into a Shuttle 2×. Splits each orb v ≥ 2 into doubled main and side lanes, one tick apart.",
+);
 
 export const PLAYER_PIECES: readonly PieceDefinition[] = [
   pulseCore,
@@ -951,6 +997,7 @@ export const PLAYER_PIECES: readonly PieceDefinition[] = [
   echoFrame,
   harmonicResonator,
   shuttleDoubler,
+  pingpongShuttle,
 ];
 
 /** Welded automation modules (multi-tile polyominoes built from the Rube Goldberg primitives). */
@@ -1011,6 +1058,9 @@ export const ENEMY_PIECES: readonly PieceDefinition[] = [
   enemyCapacitor,
   enemyFlywheelBase,
   enemyRotaryCore,
+  enemyShuttleDoubler,
+  enemyEchoFrame,
+  enemyPingpongShuttle,
 ];
 
 /** Multi-tile modules (2+ cells) — the polyomino hardware both fighters build with. */
