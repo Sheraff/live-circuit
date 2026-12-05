@@ -1,65 +1,74 @@
 import type { EncounterDefinition } from "../../../engine/types";
 
 /**
- * ARC 2 · LEVEL 6 — ENCORE (Intro, 6×4, the hint line wins on tick 13).
+ * ARC 2 · LEVEL 6 — ENCORE (Intro, open 5×5, two cores, ONE Echo Frame; hint line wins on tick 20).
  *
- * Aha: "The Echo Frame plays its socket tile TWICE — and the orb hopping back to +IN MERGES with the
- * next fresh orb. A Booster in the socket turns two 2s into one 8: 2 → 4 → (merge + 2) 6 → 8."
+ * Aha (the Cadence Discovery): "An Echo Frame only MERGES when the next fresh orb reaches +IN on the
+ * exact tick the echo hops back — two ticks after the first pass. My Pulse Core (every 2 ticks) does
+ * that; my stronger Heavy Core (every 3 ticks) never does. So the frame goes on the SMALL core, and
+ * the Heavy Core — which beats in time with the rival's slam — gets the shield."
  *
- * Player board (flows North, y=0 = front row) — one East-bound lane, only the Pulse Core is pre-built.
- * Every card in the Bin is a straight tile, so the whole machine lives on row 2:
+ * Player board (flows North, y=0 = front row). Both cores are locked on the back row, firing North:
  *
- *        x=0   x=1   x=2   x=3   x=4   x=5
- *   y=0    .     .     .     .     .     .
- *   y=1    .     .     .     .     .     .
- *   y=2   PLS▶   .     .     .     .     .      PLS = Pulse Core (locked, facing East):
- *   y=3    .     .     .     .     .     .            2 every 2 ticks, first orb out on tick 3
+ *        x=0   x=1   x=2   x=3   x=4
+ *   y=0    .     .     .     .     .
+ *   y=1    .     .     .     .     .
+ *   y=2    .     .     .     .     .
+ *   y=3    .     .     .     .     .
+ *   y=4    .    PLS    .    HVY    .      PLS = Pulse Core: 2 every 2 ticks (orbs out on 2, 4, 6 …)
+ *                                         HVY = Heavy Core: 3 every 3 ticks (orbs out on 3, 6, 9 …)
  *
- * Bin (5 cards, 4 mana per turn): Echo Frame, Booster Coil, Momentum Rail, Straight Pipe (decoy),
- * Rail Cannon. One of each — no second Booster, no Combiner, no Elbow, no Overclock Arm / Doubler /
- * Flywheel / Cryo.
+ * Bin (6 cards, 11 mana, 4 mana per turn = a three-turn build; one of each, zero filler): Echo Frame,
+ * Booster Coil, Momentum Rail, Momentum Bend, Rail Cannon, Aegis Clamp. One Cannon + one Clamp means
+ * one attack line and one shield line; the Booster and the two Momentum tiles are the resource fight.
  *
- * Rival — *Call & Response* (static, flows South, y=3 = front row; every row is turned to run East).
- * All honest `rivalTwin` hardware, and NO Echo Frame: the rival shows the merge on a Combiner instead.
+ * Rival — *Call & Response* (static, flows South, y=4 = front row). All honest `rivalTwin` hardware;
+ * NO Echo Frame / Overclock Arm / Cryo — it merges on a Combiner instead (teasing L08):
  *
- *        x=0   x=1   x=2   x=3   x=4   x=5
- *   y=0   PLS ▶ MOM ▶ +2  ▶ MOM ▶ SHD    .      Wall A: 2 → 3 → 5 → 6 (the Booster bleeds the streak, the
- *   y=1   PLS ▶ PIPE▶ MOM ▶ +2  ▶ MOM ▶ SHD             2nd Rail starts again at +1): ⛨ 6 on odd ticks.
- *   y=2   PLS ▶ PIPE▶ PIPE▶ CMB ▶ DMG    .      Wall B: the same 6, one tile longer: ⛨ 6 on even ticks.
- *   y=3    .    PLS ▶ PIPE▶ ELB ▲   .    .       Both walls are pre-loaded (the machine is already humming),
- *                                                so a ⛨ 6 is up on EVERY tick from tick 3.
+ *        x=0   x=1   x=2   x=3   x=4
+ *   y=0   PLS ▶ MOM ▶ MOM ▶ +2  ▶ SHD     Wall A: 2 → 3 → 5 → 7 → ⛨ 7 on odd ticks (pre-loaded core: +4)
+ *   y=1   PLS    .     .     .     .
+ *   y=2   MOM    .     .    HVY    .     Wall B: down column 0, then East along the front row:
+ *   y=3   MOM    .    HVY ▶ CMB    .       2 → 3 → 5 → (elbow) 5 → 7 → ⛨ 7 on even ticks (pre-loaded 5: +3)
+ *   y=4   ELB ▶ +2  ▶ SHD   DMG    .     ⇒ a ⛨ 7 is up on EVERY tick from tick 3.
  *
- *   Call (row 2) and Response (row 3) reach the Combiner on the same tick and MERGE: 2 + 2 = 4, a
- *   4-hit on ticks 5, 7, 9 … — your 36 HP are gone on tick 21. (Combiner preview for later in the arc.)
+ *   Call (3,2) and Response (2,3) are Heavy cores: both orbs reach the Combiner together → 3 + 3 = 6,
+ *   a 6-SLAM on the Heavy beat (ticks 3, 6, 9 …). 8 HP = one opening slam survived (2 HP left): passive
+ *   play dies on tick 6, and even max-juggled Pulse shields (⛨ 2 on 3, ⛨ 3 on 6, ⛨ 5 on 9 = 8 dmg) die
+ *   on tick 9 — forcing Heavy's ⛨ 6 beat shield.
  *
- * The frameless ceiling is 5 (Pulse + Booster + Rail, in either order): it never scratches ⛨ 6.
+ * Intended (hint 3; Call & Response 4 HP, you 8 HP):
  *
- * Intended (hint 3; Call & Response 6 HP, you 36 HP): Echo Frame [Booster] → Rail → Cannon:
+ *        x=0   x=1   x=2   x=3   x=4
+ *   y=0    .    DMG    .     .     .
+ *   y=1    .    FRM⟲   .     .     .      Attack: Pulse → Echo Frame [Booster] → Cannon.
+ *   y=2    .   [+2 ]   .    MBN ▶ SHD       2 → 4 → hops back to +IN just as the next 2 arrives →
+ *   y=3    .    FRM+   .    MOM    .        MERGE 6 → Booster again → 8, every 4 ticks: 1 through ⛨ 7
+ *   y=4    .    PLS    .    HVY    .        on ticks 8, 12, 16, 20.
+ *                                         Shield: Heavy → Rail 4 → Bend 6 → Clamp (the Bend may turn
+ *                                         either way): exactly 3 tiles out, so ⛨ 6 lands ON the beat
+ *                                         (6, 9, 12 …) and eats every slam after the first.
+ *   → Call & Response falls on tick 20; you took one slam: 2 HP left. Any natural turn-1–3 build
+ *     order gets the same result (the Heavy orb of tick 3 meets the Clamp on tick 6 as long as the
+ *     Rail is down by turn 4, the Bend by turn 5 and the Clamp by turn 6).
  *
- *        x=0   x=1   x=2   x=3   x=4   x=5
- *   y=2   PLS ▶ FRM [ +2  ] FRM ▶ MOM ▶ DMG
- *
- *   Orb 1: 2 → +IN → Booster 4 → exit cap → hops back to +IN just as orb 2 (a fresh 2) arrives there:
- *   MERGE 4 + 2 = 6 → Booster again 8 → exits → Rail 9. A 9 every 4 ticks (two 2s in, one 9 out):
- *   ticks 9 and 13 through ⛨ 6 → 3 + 3 → Call & Response falls on tick 13, you on 16 HP.
- *
- *   Every Echo-Frame-plus-Booster seating wins (all verified in the test file):
- *     E[B] → C                     8 on ticks 8, 12, 16   → tick 16, 12 HP (the bare lesson)
- *     E[B] → R → C, R → E[B] → C,  9 / 10 / 10 on 9, 13   → tick 13, 16 HP (the Rail's +1 BEFORE
- *     B → E[R] → C                                          the frame is counted twice by the merge)
- *     E[B] → P, P → E[B], B → E[P], E[R] → B  (8s)        → tick 17,  8 HP
- *
- * Why everything else loses (every loser dies on tick 21, Call & Response untouched unless noted):
- *   - Passive / any frameless line: 4 or 5 into ⛨ 6, every time.
- *   - Echo Frame without the Booster: E[P] = 2 + 2 = 4, E[R] = (3 merges with 2) 5 → Rail 6,
- *     E[P] → B = 6, E[P] → R = 5 — merges, but nothing worth replaying: all bounce.
- *   - Booster REPLAY micro (move the spent Booster ahead of its orb: B R B = 2 → 4 → 5 → 7, ZERO
- *     frame): one Booster can only serve every OTHER Pulse orb (it still holds orb n when orb n+1
- *     needs it at x=1), so a 7 lands every 4 ticks for 7 − 6 = 1: 4 of 6 HP by tick 18, dead on 21.
- *     Turning the loaded Booster North into an off-row Cannon lands on the very same ticks.
- *
- * Why 36 HP / 6 HP: two 9s (or three 8s) — a two-turn build — finish Call & Response by tick 16 with
- * at least 12 HP to spare; the frameless replay's 1-point pokes need six hits and only get four.
+ * Why everything else loses (an exhaustive search of every two-line machine in the test file finds
+ * exactly ONE winning shape, and 8 HP closes every live-edit Booster/Rail shuttle & Heavy-Echo juggle):
+ *   - THE TRAP — Echo Frame [Booster] on the Heavy Core: the echo is back at +IN two ticks after the
+ *     first pass, but the next Heavy orb is three ticks behind: no merge, 3 → 5 → 7, bounces off ⛨ 7.
+ *     Its best follow-up (Bend + Rail AFTER the frame: 7 → 8 → 10) spends everything but the Clamp:
+ *     even juggling Pulse shields (⛨ 2 on 3, ⛨ 3 on 6, ⛨ 2 on 9), you die on tick 9 before tick 11.
+ *   - No Momentum BEFORE a working frame: on a 5-row board a frame needs y=3…1 with its Cannon on the
+ *     front row, so it can only sit right on a core — the merge never gets to count a Rail twice.
+ *   - Frameless lines top out at 7 (Pulse → Booster → Rail → Bend) — except Heavy → Rail → Bend →
+ *     Booster = 8 every 3 ticks, which spends both Momentum tiles AND the Booster: nothing is left
+ *     for the beat, so the slams kill you on tick 6.
+ *   - Pure offense (any 8 with no shield, or the Bend on offense: Echo[Booster] → Bend → Cannon 9
+ *     with Heavy → Rail → Clamp, whose ⛨ 4 lands 2 tiles out, on ticks 5, 8, 11 — BETWEEN the slams).
+ *   - A Pulse-fed Clamp (every 2 ticks) only catches every other slam; even juggling Pulse with
+ *     Clamp (⛨ 2), Bend+Clamp (⛨ 3), and Rail+Bend+Clamp (⛨ 5) takes 4 + 3 + 1 = 8 by tick 9.
+ *   - Booster/Rail 180°-shuttle micro and Booster-replay micro both lock up Heavy's Momentum tiles,
+ *     so they die to the 6-slams on tick 6 or tick 9 before ever reaching lethal damage.
  */
 export const ENCORE: EncounterDefinition = {
   id: "arc2-06-encore",
@@ -70,56 +79,57 @@ export const ENCORE: EncounterDefinition = {
   levelIndex: 6,
   levelKind: "intro",
   hints: [
-    "Call & Response raises a ⛨ 6 on EVERY tick from tick 3, and your best straight line — Pulse → Booster → Momentum Rail — only makes 5. Watch its rows of Pulse Cores: Call and Response reach the Combiner on the same tick and MERGE into one bigger orb. Your Echo Frame can merge too: it plays the tile in its middle socket twice, and an orb hopping back to +IN merges with the next fresh orb arriving there.",
-    "Slot the Booster Coil in the Echo Frame's socket. Your first 2 is boosted to 4, hops back to +IN just as the next 2 arrives — they merge into 6 — and the 6 rides the Booster a second time: 8 every 4 ticks, 2 through the ⛨ 6. A plain pipe or a Rail in the socket only merges into 4 or 6. Want more? Put the Momentum Rail right after the frame for 9.",
-    "Turn 1: the Echo Frame facing East right after your Pulse Core, and the Momentum Rail right after the frame. Turn 2: the Booster Coil in the frame's socket and the Rail Cannon at the end of the row. 2 → 4 → (merge with the next 2) 6 → 8 → Rail 9 lands through ⛨ 6 on ticks 9 and 13: 3 + 3, and Call & Response falls.",
+    "Call & Response raises a ⛨ 7 on EVERY tick, and its two Heavy cores merge in a Combiner to slam you for 6 every 3 ticks (3, 6, 9 …). Your Echo Frame plays its socket tile twice, and an orb hopping back to +IN merges with a fresh orb — but only if one arrives there on that very tick. Which of your two cores keeps that rhythm?",
+    "Put the Echo Frame on the SMALLER Pulse Core. On the Heavy Core the echo is back at +IN a tick before the next Heavy orb: no merge, 3 → 5 → 7, and 7 bounces off ⛨ 7. Every 2 ticks, the Pulse's boosted 4 meets the next fresh 2: they merge into 6 and ride the Booster again — 8. That spends no Momentum, so both Momentum tiles go to the Heavy Core, which beats in time with the slam.",
+    "Turn 1: the Echo Frame right on top of the Pulse Core, and the Momentum Rail right on top of the Heavy Core. Turn 2: the Booster Coil in the frame's socket and the Rail Cannon just past the frame. Turn 3: the Momentum Bend after the Rail, turning into the Aegis Clamp. Heavy 3 → 4 → 6 reaches the Clamp 3 tiles out, on every slam from tick 6, while your 8s chip 1 through ⛨ 7 on ticks 8, 12, 16 and 20.",
   ],
   description:
-    "Call & Response holds a ⛨ 6 up on every tick, and your Pulse Core's best straight line (Booster + Momentum Rail) only reaches 5. Its Combiner shows the trick: two orbs arriving together become one. Slot your Booster in an Echo Frame: each boosted orb hops back to +IN, merges with the next fresh 2 and rides the Booster again — 2 → 4 → 6 → 8.",
-  boardWidth: 6,
-  boardHeight: 4,
-  playerMaxHp: 36,
-  enemyMaxHp: 6,
+    "Two cores, one Echo Frame. Call & Response walls off every tick with ⛨ 7 and slams 6 on the Heavy beat. An Echo Frame only merges when the next orb reaches +IN just as the echo hops back — pick the core whose rhythm makes it, and give the other one the shield.",
+  boardWidth: 5,
+  boardHeight: 5,
+  playerMaxHp: 8,
+  enemyMaxHp: 4,
   playerMaxMana: 4,
-  playerStarterPieces: [{ instanceId: "a2l06-core", defId: "pulse_core", x: 0, y: 2, rotation: 1, locked: true }],
-  playerTrayDefIds: ["echo_frame", "booster_coil", "momentum_straight", "straight_pipe", "rail_cannon"],
+  playerStarterPieces: [
+    { instanceId: "a2l06-pulse", defId: "pulse_core", x: 1, y: 4, rotation: 0, locked: true },
+    { instanceId: "a2l06-heavy", defId: "heavy_core", x: 3, y: 4, rotation: 0, locked: true },
+  ],
+  playerTrayDefIds: ["echo_frame", "booster_coil", "momentum_straight", "momentum_elbow", "rail_cannon", "aegis_clamp"],
   enemyInitialPieces: [
-    // Wall A (odd ticks): Pulse → Rail 3 → Booster 5 → Rail 6 → ⛨ 6 on ticks 3 (pre-loaded), 5, 7 …
-    { instanceId: "a2l06-cr-core-a", defId: "enemy_emitter", x: 0, y: 0, rotation: 3 },
+    // Wall A (row 0, East): 2 → Rail 3 → Rail 5 → Booster 7 → ⛨ 7 on ticks 5, 7, 9 … The core is
+    // pre-loaded (the machine is already humming), so its first 7 also lands on tick 4.
     {
-      instanceId: "a2l06-cr-rail-a1",
-      defId: "enemy_momentum_straight",
-      x: 1,
+      instanceId: "a2l06-cr-core-a",
+      defId: "enemy_emitter",
+      x: 0,
       y: 0,
-      rotation: 3,
-      initialOrbs: [{ cellIndex: 0, value: 3 }],
-    },
-    { instanceId: "a2l06-cr-boost-a", defId: "enemy_adder", x: 2, y: 0, rotation: 3 },
-    { instanceId: "a2l06-cr-rail-a2", defId: "enemy_momentum_straight", x: 3, y: 0, rotation: 3 },
-    { instanceId: "a2l06-cr-wall-a", defId: "enemy_barrier", x: 4, y: 0, rotation: 3 },
-    // Wall B (even ticks): the same 6 behind one more pipe → ⛨ 6 on ticks 4 (pre-loaded), 6, 8 …
-    { instanceId: "a2l06-cr-core-b", defId: "enemy_emitter", x: 0, y: 1, rotation: 3 },
-    {
-      instanceId: "a2l06-cr-pipe-b",
-      defId: "enemy_conduit",
-      x: 1,
-      y: 1,
       rotation: 3,
       initialOrbs: [{ cellIndex: 0, value: 2 }],
     },
-    { instanceId: "a2l06-cr-rail-b1", defId: "enemy_momentum_straight", x: 2, y: 1, rotation: 3 },
-    { instanceId: "a2l06-cr-boost-b", defId: "enemy_adder", x: 3, y: 1, rotation: 3 },
-    { instanceId: "a2l06-cr-rail-b2", defId: "enemy_momentum_straight", x: 4, y: 1, rotation: 3 },
-    { instanceId: "a2l06-cr-wall-b", defId: "enemy_barrier", x: 5, y: 1, rotation: 3 },
-    // Call & Response: two Pulse orbs reach the Combiner together (2 + 2 = 4) → 4-hit on ticks 5, 7, 9 …
-    { instanceId: "a2l06-cr-call", defId: "enemy_emitter", x: 0, y: 2, rotation: 3 },
-    { instanceId: "a2l06-cr-call-pipe1", defId: "enemy_conduit", x: 1, y: 2, rotation: 3 },
-    { instanceId: "a2l06-cr-call-pipe2", defId: "enemy_conduit", x: 2, y: 2, rotation: 3 },
-    { instanceId: "a2l06-cr-combiner", defId: "enemy_combiner", x: 3, y: 2, rotation: 3 },
-    { instanceId: "a2l06-cr-cannon", defId: "enemy_cannon", x: 4, y: 2, rotation: 3 },
-    { instanceId: "a2l06-cr-response", defId: "enemy_emitter", x: 1, y: 3, rotation: 3 },
-    { instanceId: "a2l06-cr-response-pipe", defId: "enemy_conduit", x: 2, y: 3, rotation: 3 },
-    { instanceId: "a2l06-cr-response-elbow", defId: "enemy_elbow", x: 3, y: 3, rotation: 3, flipped: true },
+    { instanceId: "a2l06-cr-rail-a1", defId: "enemy_momentum_straight", x: 1, y: 0, rotation: 3 },
+    { instanceId: "a2l06-cr-rail-a2", defId: "enemy_momentum_straight", x: 2, y: 0, rotation: 3 },
+    { instanceId: "a2l06-cr-boost-a", defId: "enemy_adder", x: 3, y: 0, rotation: 3 },
+    { instanceId: "a2l06-cr-wall-a", defId: "enemy_barrier", x: 4, y: 0, rotation: 3 },
+    // Wall B (column 0 South, then East): 2 → 3 → 5 → (elbow) 5 → Booster 7 → ⛨ 7 on ticks 6, 8, 10 …
+    // A pre-loaded 5 on its second Rail covers tick 3.
+    { instanceId: "a2l06-cr-core-b", defId: "enemy_emitter", x: 0, y: 1, rotation: 0 },
+    { instanceId: "a2l06-cr-rail-b1", defId: "enemy_momentum_straight", x: 0, y: 2, rotation: 0 },
+    {
+      instanceId: "a2l06-cr-rail-b2",
+      defId: "enemy_momentum_straight",
+      x: 0,
+      y: 3,
+      rotation: 0,
+      initialOrbs: [{ cellIndex: 0, value: 5 }],
+    },
+    { instanceId: "a2l06-cr-elbow-b", defId: "enemy_elbow", x: 0, y: 4, rotation: 0, flipped: true },
+    { instanceId: "a2l06-cr-boost-b", defId: "enemy_adder", x: 1, y: 4, rotation: 3 },
+    { instanceId: "a2l06-cr-wall-b", defId: "enemy_barrier", x: 2, y: 4, rotation: 3 },
+    // Call & Response: two Heavy cores reach the Combiner together (3 + 3 = 6) → 6-slam on ticks 3, 6, 9 …
+    { instanceId: "a2l06-cr-call", defId: "enemy_heavy_emitter", x: 3, y: 2, rotation: 0 },
+    { instanceId: "a2l06-cr-response", defId: "enemy_heavy_emitter", x: 2, y: 3, rotation: 3 },
+    { instanceId: "a2l06-cr-combiner", defId: "enemy_combiner", x: 3, y: 3, rotation: 0 },
+    { instanceId: "a2l06-cr-cannon", defId: "enemy_cannon", x: 3, y: 4, rotation: 0 },
   ],
   scriptedEvents: [],
 };

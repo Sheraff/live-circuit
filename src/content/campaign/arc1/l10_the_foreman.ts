@@ -49,21 +49,21 @@ import type { EncounterDefinition, ScriptedEnemyAction } from "../../../engine/t
  *   West, East, West…). No idle wing, no pity: every single rival orb doubles. It never leaves.
  * Every shift is plain `↓ N` / script text on the Time Spine, three turns ahead.
  *
- * HP 24 vs 58 — unshielded, the Foreman deals 3 + 3 + 6 + 6 + 6 = 24 by tick 18: EXACTLY your HP.
+ * HP 24 vs 60 — unshielded, the Foreman deals 3 + 3 + 6 + 6 + 6 = 24 by tick 18: EXACTLY your HP.
  * The storm's 6 comes as one blockable volley: ONE seed shield on the beat covers wing hit and echo
  * alike — a 3-shield (Split Guard) halves it to 3, a 4-shield (Aegis Clamp) cuts it to 2. No
- * zero-shield machine can deal more than 5 × 11 = 55 by tick 18, so the best of them (Heavy →
- * Booster → Boost Cannon + Bus → Boost Elbow → Rail, 11 on every beat) dies with the Foreman on
- * 3 HP. You MUST shield the beat.
+ * zero-shield machine can deal more than 5 × 11 = 55 statically (or 59 via rotating a shared Boost
+ * Cannon between both cores) by tick 18, so even the sharpest zero-shield race dies with the Foreman
+ * still standing. You MUST shield the beat.
  *
  * Winning machines (all verified in the tests, every build order AND every 1-turn delay):
  *   1. SPLIT GUARD MACHINE — Heavy → Booster Coil → Split Guard (3 shield + 3 on) → Boost Cannon
- *      (5), plus Twin Bus → Boost Elbow → Rail Cannon (4). Wins on tick 24 at 9 HP.
+ *      (5), plus Twin Bus → Boost Elbow → Rail Cannon (4). Wins on tick 25 at 9 HP.
  *   2. HAMMER + CLUTCH FLIP — Heavy → Booster → Boost Cannon (7) and Twin Bus → Boost Elbow → Rail
  *      Cannon (4), with an Aegis Clamp parked on the other side of the elbow. Pure offense dies on
  *      tick 18; ONE `F` on the Boost Elbow swings every Twin Bus orb into a 4-shield on the beat.
  *      Flipping by the Spine telegraph (turn 7) wins on tick 27 at 9 HP; turns 4–12 all finish at
- *      6–10 HP, and even a last-gasp turn 13–18 flip scrapes through at 2–4 HP.
+ *      6–10 HP, turns 13–15 finish at 4 HP, and even a last-gasp turn 16–18 flip trades KOs on 24.
  *   3. SPLITTER BURST + BULWARK — Heavy → Booster (5) → Splitter 3/3 → Rail & Boost Cannon on the
  *      same tick, plus a static Twin Bus → Boost Elbow → Aegis Clamp wing. Wins on tick 28 at 12 HP.
  *   (Also: the hammer with a STATIC bulwark, tick 30 at 10 HP.)
@@ -114,7 +114,7 @@ export const THE_FOREMAN: EncounterDefinition = {
   boardWidth: 6,
   boardHeight: 5,
   playerMaxHp: 24,
-  enemyMaxHp: 58,
+  enemyMaxHp: 60,
   playerMaxMana: 4,
   playerBlockedCells: [
     { x: 2, y: 0 },

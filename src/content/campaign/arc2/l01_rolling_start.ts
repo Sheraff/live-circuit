@@ -62,7 +62,7 @@ export const ROLLING_START: EncounterDefinition = {
   levelIndex: 1,
   levelKind: "intro",
   hints: [
-    "Consecutive Momentum Rails add +1, +2, +3… — three in a row turn a 2-orb into 8, punching through Pace Car's ⛨ 5 barrier. Any plain tile breaks the streak back to +1.",
+    "Consecutive Momentum Rails add +1, +2, +3… — three in a row turn a 2-orb into 8, punching through Pace Car's ⛨ 5 barrier. Any plain tile ticks momentum down by 1 (so a single rail's »1 fades to 0).",
     "Drop both Momentum Rails into the two empty slots directly below and above the locked middle rail, pointing North. Leave the Straight Pipe in the Bin.",
   ],
   description:

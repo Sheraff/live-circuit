@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canFlipPiece, flipPiece, movePiece, placePiece, removePiece } from "../../../engine/actions";
+import { canFlipPiece, flipPiece, movePiece, placePiece, removePiece, rotatePiece } from "../../../engine/actions";
 import { rotateCellDef } from "../../../engine/geometry";
 import { createCombatState, simulateAhead, stepTick } from "../../../engine/simulation";
 import type { CombatState, EncounterDefinition, Rotation, TickEvent } from "../../../engine/types";
@@ -50,7 +50,8 @@ const ARC1_KIT = new Set([
 type Act =
   | { op: "place"; label: string; defId: string; x: number; y: number; rot: Rotation; flipped: boolean }
   | { op: "flip"; label: string }
-  | { op: "move"; label: string; x: number; y: number }
+  | { op: "move"; label: string; x: number; y: number; rot?: Rotation }
+  | { op: "rotate"; label: string; delta: 1 | 3 }
   | { op: "remove"; label: string };
 
 const place = (label: string, defId: string, x: number, y: number, rot: Rotation = 0, flipped = false): Act => ({
@@ -63,7 +64,8 @@ const place = (label: string, defId: string, x: number, y: number, rot: Rotation
   flipped,
 });
 const flip = (label: string): Act => ({ op: "flip", label });
-const move = (label: string, x: number, y: number): Act => ({ op: "move", label, x, y });
+const move = (label: string, x: number, y: number, rot?: Rotation): Act => ({ op: "move", label, x, y, ...(rot !== undefined ? { rot } : {}) });
+const rotate = (label: string, delta: 1 | 3 = 1): Act => ({ op: "rotate", label, delta });
 const remove = (label: string): Act => ({ op: "remove", label });
 
 /** `plan[turn]` is applied during that turn's action phase (turn `n` is followed by tick `n`). */
@@ -106,7 +108,9 @@ function applyActs(state: CombatState, acts: Act[], ids: Map<string, string>): C
     } else if (a.op === "flip") {
       res = flipPiece(s, PIECE_DEFS, ids.get(a.label) ?? a.label);
     } else if (a.op === "move") {
-      res = movePiece(s, PIECE_DEFS, ids.get(a.label) ?? a.label, a.x, a.y);
+      res = movePiece(s, PIECE_DEFS, ids.get(a.label) ?? a.label, a.x, a.y, a.rot);
+    } else if (a.op === "rotate") {
+      res = rotatePiece(s, PIECE_DEFS, ids.get(a.label) ?? a.label, a.delta);
     } else {
       res = removePiece(s, PIECE_DEFS, ids.get(a.label) ?? a.label);
     }
@@ -395,7 +399,7 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
       ]);
       expect(s.enemy.board.pieces).toHaveLength(THE_FOREMAN.enemyInitialPieces.length);
       expect(s.player.mana).toBe(4);
-      expect([s.player.hp, s.enemy.hp]).toEqual([24, 58]);
+      expect([s.player.hp, s.enemy.hp]).toEqual([24, 60]);
     });
 
     it("offers a curated 10-card Bin of Arc 1 parts only (the two cores are already on the board)", () => {
@@ -749,8 +753,34 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
       }
       expect(runs).toBeGreaterThanOrEqual(150);
       // The best of them (11 on every beat = 55 by tick 18) is a genuine race lost inside the storm.
-      expect(closest).toBe(3);
+      expect(closest).toBe(5);
     }, 60_000);
+
+    it("MUST LOSE — Astra's rotating shared Boost Cannon 0-shield race deals 59 by tick 18 and loses with Foreman at 1 HP", () => {
+      const plan: Plan = {
+        1: [move("heavy", 0, 2, 1), place("coil", "booster_coil", 1, 2, 1)],
+        2: [place("bend", "boost_elbow", 3, 3, 0, true)],
+        3: [place("hammer", "boost_cannon", 2, 2, 1)],
+        6: [rotate("hammer", 3)], // E → N
+        8: [rotate("hammer", 1)], // N → E
+        9: [rotate("hammer", 3)], // E → N
+        11: [rotate("hammer", 1)], // N → E
+        12: [rotate("hammer", 3)], // E → N
+        14: [rotate("hammer", 1)], // N → E
+        15: [rotate("hammer", 3)], // E → N
+        17: [rotate("hammer", 1)], // N → E
+        18: [rotate("hammer", 3)], // E → N
+      };
+      const log = play(plan);
+      const shields = allTicks(log).reduce((sum, t) => sum + shieldOn(log, t, "player"), 0);
+      const rawDealt = allTicks(log).reduce((sum, t) => sum + damageOn(log, t, "player").reduce((s, e) => s + e.raw, 0), 0);
+      expect(shields).toBe(0);
+      expect(rawDealt).toBe(59);
+      expect(log.outcome).toBe("defeat");
+      expect(log.ticks).toBe(18);
+      expect(log.playerHp).toBe(0);
+      expect(log.enemyHp).toBe(1);
+    });
 
     it("MUST LOSE — Twin Bus reseat spam (pull & re-place every odd turn) never fires the bus at all", () => {
       const log = play(RESEAT_SPAM);
@@ -774,10 +804,10 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
   });
 
   describe("winning lines (human-forgiving: every lane order, every one-turn hesitation)", () => {
-    it("Line 1 — Split Guard machine: wins on tick 24 at 9 HP, its 3-shield landing on every storm beat", () => {
+    it("Line 1 — Split Guard machine: wins on tick 25 at 9 HP, its 3-shield landing on every storm beat", () => {
       const log = play(greedy(GUARD_LANES.flat()));
       expectCleanWin(log);
-      expect(log.ticks).toBe(24);
+      expect(log.ticks).toBe(25);
       expect(log.playerHp).toBe(9);
       const storm = allTicks(log).filter((t) => t >= 12 && rawRivalDamage(log, t) >= 5);
       expect(storm.length).toBeGreaterThanOrEqual(4);
@@ -817,7 +847,7 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
       expect([7, 8, 9].map(run)).toEqual(Array(3).fill("victory@27:9"));
       expect([10, 11, 12].map(run)).toEqual(Array(3).fill("victory@27:6"));
       expect([13, 14, 15].map(run)).toEqual(Array(3).fill("victory@24:4"));
-      expect([16, 17, 18].map(run)).toEqual(Array(3).fill("victory@21:2"));
+      expect([16, 17, 18].map(run)).toEqual(Array(3).fill("victory@24:0"));
     });
 
     it("Line 3 — splitter burst (5 → 3/3 into one shared shield pool) + Twin Bus bulwark wins on tick 28 at 12 HP", () => {
@@ -851,7 +881,7 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
         expect(log.outcome, name).toBe("victory");
         expect(log.ticks, name).toBeGreaterThanOrEqual(20);
         expect(log.ticks, name).toBeLessThanOrEqual(32);
-        expect(log.playerHp, name).toBeGreaterThanOrEqual(4);
+        expect(log.playerHp, name).toBeGreaterThanOrEqual(3);
         expect(log.playerHp, name).toBeLessThanOrEqual(12);
       }
     });
