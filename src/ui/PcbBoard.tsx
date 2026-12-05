@@ -139,6 +139,7 @@ interface RenderOrb {
   opacity: number;
   headings: readonly OrbHeadingForecast[] | null;
   layer?: "overpass" | "underpass";
+  momentumStreak?: number;
 }
 
 interface BeatFxItem {
@@ -215,6 +216,14 @@ interface FlowSplitFxItem {
   t: number;
 }
 
+interface CryoHitTarget {
+  key: string;
+  x: number;
+  y: number;
+  stoppedByArmor: boolean;
+  flareT: number;
+}
+
 interface CausalBeamFxItem {
   id: string;
   kind: "shield_beam" | "damage_out" | "cryo_out" | "cryo_in" | "cryo_miss_pass";
@@ -224,6 +233,10 @@ interface CausalBeamFxItem {
   flareT: number;
   opacity: number;
   hit?: boolean;
+  endY?: number;
+  piercedThrough?: boolean;
+  stoppedByArmor?: boolean;
+  targets?: CryoHitTarget[];
 }
 
 interface IncomingDamageFxItem {
@@ -263,6 +276,10 @@ interface ForecastBeamItem {
   y: number;
   label?: string;
   hit?: boolean;
+  endY?: number;
+  piercedThrough?: boolean;
+  stoppedByArmor?: boolean;
+  targets?: CryoHitTarget[];
 }
 
 interface RemovedShiftPiece {
@@ -558,6 +575,7 @@ function OrbNode(props: {
   forecastScrub?: boolean;
   counterRotateDeg?: number;
   layer?: "overpass" | "underpass";
+  momentumStreak?: number;
 }) {
   const profile = () => orbColorProfile(props.value);
   const scale = () => props.scale ?? 1;
@@ -567,6 +585,10 @@ function OrbNode(props: {
   const compact = () => r() <= 16.5;
   const notchReach = () => (compact() ? 5.2 : 7.5);
   const notchHalf = () => (compact() ? 4.0 : 5.5);
+  const streak = () => props.momentumStreak ?? 0;
+  const streakFill = () => (streak() >= 3 ? "#C2410C" : streak() === 2 ? "#EA580C" : PALETTE.momentum);
+  const streakLabel = () => `»${streak()}`;
+  const streakPillW = () => Math.max(17, streakLabel().length * 5.8 + 6);
   const fontSize = () => {
     if (r() < 12) return props.value >= 10 ? "9.5" : "11";
     if (r() <= 13.5) return props.value >= 10 ? "10.5" : "12";
@@ -597,6 +619,20 @@ function OrbNode(props: {
       </Show>
 
       <g opacity={contentOpacity()}>
+        {/* Crisp warm copper speed rim around streaking Momentum orbs */}
+        <Show when={streak() > 0 && r() >= 11}>
+          <circle
+            cx={0}
+            cy={0}
+            r={r() + 2.6}
+            fill="none"
+            stroke={streakFill()}
+            stroke-width={streak() >= 2 ? 2.2 : 1.7}
+            stroke-dasharray={streak() >= 3 ? undefined : "5 2.5"}
+            opacity={0.92}
+          />
+        </Show>
+
         {/* Crisp Heading Notch(es), Flat Latch-Hold Bar (sync_gate), or Ice-Blue Stop Bar (⊤) on orb rim */}
         <Show when={props.headings && props.headings.length > 0}>
           <For each={props.headings ?? []} keyed={(h) => `${h.dir}-${h.kind}`}>
@@ -683,6 +719,40 @@ function OrbNode(props: {
         >
           {props.value}
         </text>
+
+        {/* Crisp Momentum streak micro-pill tucked cleanly on NE diagonal rim (clear of cardinal notches & corners) */}
+        <Show when={streak() > 0 && r() >= 11}>
+          <g
+            transform={`translate(${(r() * 0.72).toFixed(1)}, ${(-r() * 0.74).toFixed(1)})${
+              props.counterRotateDeg && Math.abs(props.counterRotateDeg) > 0.05
+                ? ` rotate(${props.counterRotateDeg.toFixed(2)})`
+                : ""
+            }`}
+          >
+            <rect
+              x={-streakPillW() / 2}
+              y={-6.5}
+              width={streakPillW()}
+              height={13}
+              rx={6.5}
+              fill={streakFill()}
+              stroke={PALETTE.slab}
+              stroke-width={1.35}
+            />
+            <text
+              x={0}
+              y={0.4}
+              text-anchor="middle"
+              dominant-baseline="central"
+              fill={streak() >= 3 ? "#FEF3C7" : PALETTE.slab}
+              font-family="var(--font-mono)"
+              font-size="8.2"
+              font-weight={800}
+            >
+              {streakLabel()}
+            </text>
+          </g>
+        </Show>
       </g>
     </g>
   );
@@ -978,30 +1048,59 @@ export function PcbBoard(
     return set;
   });
 
-  const newlyFrozenKeys = createMemo(() => {
+  const newlyFrozenHitTime = createMemo(() => {
     const anim = animNow();
-    const set = new Set<string>();
-    if (!anim) return set;
+    const map = new Map<string, number>();
+    if (!anim) return map;
+    const side = props.side;
+    const entryY = side === "player" ? 0 : vb().height;
+    const dirSign = side === "player" ? 1 : -1;
+    // Group per piercing shot so each tile's hatched ice rim locks on right as the sweeping beam reaches it
+    const shots = new Map<string, Array<Extract<TickEvent, { type: "slow_hit" }>>>();
     for (const ev of anim.events) {
-      if (ev.type === "slow_hit" && ev.targetSide === props.side) {
-        set.add(cellKey(ev.targetX, ev.targetY));
+      if (ev.type === "slow_hit" && ev.targetSide === side) {
+        const shotKey = `${ev.sourceSide}:${ev.fromX}:${ev.fromY}:${ev.targetX}`;
+        const list = shots.get(shotKey);
+        if (list) list.push(ev);
+        else shots.set(shotKey, [ev]);
       }
     }
-    return set;
+    for (const list of shots.values()) {
+      const sorted = [...list].sort((a, b) => (side === "player" ? a.targetY - b.targetY : b.targetY - a.targetY));
+      const last = sorted[sorted.length - 1];
+      const stoppedByArmor = Boolean(last.stoppedByArmor);
+      const endY = stoppedByArmor
+        ? cellCenter(last.targetX, last.targetY).y - dirSign * (CELL_SIZE / 2 - 6)
+        : side === "player"
+          ? vb().height + 18
+          : -18;
+      const span = Math.max(1, Math.abs(endY - entryY));
+      for (const hit of sorted) {
+        const cy = cellCenter(hit.targetX, hit.targetY).y;
+        const reachFrac = hit.stoppedByArmor ? 0.92 : clamp01(Math.abs(cy - entryY) / span);
+        const uReach = 1 - Math.cbrt(Math.max(0, 1 - reachFrac));
+        const hitAtT = 0.26 + 0.36 * uReach;
+        const k = cellKey(hit.targetX, hit.targetY);
+        const prev = map.get(k);
+        if (prev === undefined || hitAtT < prev) map.set(k, hitAtT);
+      }
+    }
+    return map;
   });
 
-  /** Delays newly-applied Cryo freeze border until the opposing side's frost lance actually hits! */
+  /** Delays newly-applied Cryo freeze border until the opposing side's frost lance actually reaches each tile! */
   const isCellVisiblyFrozen = (ref: BoardCellRef): boolean => {
     if (ref.state.frozenTurns <= 0) return false;
     const anim = animNow();
     if (!anim) return true;
     const k = cellKey(ref.x, ref.y);
     if (prevFrozenKeys().has(k)) return true;
-    if (!newlyFrozenKeys().has(k)) return true;
+    const hitAt = newlyFrozenHitTime().get(k);
+    if (hitAt === undefined) return true;
     const opposingSide = props.side === "player" ? "enemy" : "player";
     if (offensePhasePassed(anim, opposingSide)) return true;
     const opT = offensePhaseProgress(anim, opposingSide);
-    return opT >= 0.45;
+    return opT >= hitAt;
   };
 
   const blockedSet = createMemo(() => {
@@ -2003,6 +2102,7 @@ export function PcbBoard(
           opacity: 1,
           headings: null,
           layer: "underpass",
+          momentumStreak: orbB.momentumStreak,
         });
         orbs.push({
           key: `sho-${orbA.id}-${k}-A`,
@@ -2015,6 +2115,7 @@ export function PcbBoard(
           opacity: 1,
           headings: null,
           layer: "overpass",
+          momentumStreak: orbA.momentumStreak,
         });
       } else {
         const single = orbA ?? orbB;
@@ -2029,6 +2130,7 @@ export function PcbBoard(
             scale: 1,
             opacity: 1,
             headings: null,
+            momentumStreak: single.momentumStreak,
           });
         }
       }
@@ -2059,6 +2161,7 @@ export function PcbBoard(
         scaleForId?: (id: number) => number;
         radiusForId?: (id: number, defaultR: number) => number;
         valueForId?: (id: number, defaultVal: number) => number;
+        streakForId?: (id: number, defaultStreak: number | undefined) => number | undefined;
         opacityForId?: (id: number, defaultOp: number) => number;
         cellHeadings?: ReadonlyMap<string, OrbHeadingForecast[]>;
         idHeadings?: ReadonlyMap<number, OrbHeadingForecast[]>;
@@ -2089,6 +2192,7 @@ export function PcbBoard(
           opacity: opts.opacityForId?.(orbB.id, opts.opacity) ?? opts.opacity,
           headings: opts.idHeadings?.get(orbB.id) ?? null,
           layer: "underpass",
+          momentumStreak: opts.streakForId ? opts.streakForId(orbB.id, orbB.momentumStreak) : orbB.momentumStreak,
         });
         out.push({
           key: `${prefix}-${orbA.id}-${k}-A`,
@@ -2101,6 +2205,7 @@ export function PcbBoard(
           opacity: opts.opacityForId?.(orbA.id, opts.opacity) ?? opts.opacity,
           headings: opts.idHeadings?.get(orbA.id) ?? null,
           layer: "overpass",
+          momentumStreak: opts.streakForId ? opts.streakForId(orbA.id, orbA.momentumStreak) : orbA.momentumStreak,
         });
         return;
       }
@@ -2122,6 +2227,7 @@ export function PcbBoard(
         scale: opts.scaleForId?.(single.id) ?? 1,
         opacity: opts.opacityForId?.(single.id, opts.opacity) ?? opts.opacity,
         headings,
+        momentumStreak: opts.streakForId ? opts.streakForId(single.id, single.momentumStreak) : single.momentumStreak,
       });
     };
 
@@ -2178,6 +2284,13 @@ export function PcbBoard(
       const movedOrbIds = new Set<number>();
       const prevMap = getBoardCellMap(anim.prevState[side].board, props.pieceDefs);
       const nextMap = getBoardCellMap(anim.nextState[side].board, props.pieceDefs);
+      const prevStreakByOrbId = new Map<number, number>();
+      for (const ref of prevMap.values()) {
+        if (ref.state.orb?.momentumStreak) prevStreakByOrbId.set(ref.state.orb.id, ref.state.orb.momentumStreak);
+        if (ref.state.secondaryOrb?.momentumStreak) {
+          prevStreakByOrbId.set(ref.state.secondaryOrb.id, ref.state.secondaryOrb.momentumStreak);
+        }
+      }
 
       const startInfoForOrb = (
         fromX: number,
@@ -2327,6 +2440,7 @@ export function PcbBoard(
             opacity: isSkimChild ? clamp01(skimPeelRawT / 0.2) : 1,
             headings: null,
             layer: b.layer ?? (moveT < 0.4 ? a.layer : undefined),
+            momentumStreak: prevStreakByOrbId.get(ev.orbId),
           });
         } else if (ev.type === "orb_spill" && ev.side === side) {
           const fk = cellKey(ev.fromX, ev.fromY);
@@ -2423,7 +2537,7 @@ export function PcbBoard(
       idx: number;
     }> = [];
     const portalWarpOrbIds = new Set<number>();
-    const transformByOrbId = new Map<number, { fromValue: number; toValue: number }>();
+    const transformByOrbId = new Map<number, { fromValue: number; toValue: number; momentumStreak?: number }>();
 
     anim.events.forEach((ev, idx) => {
       if (ev.type === "produce" && ev.side === side) {
@@ -2434,7 +2548,11 @@ export function PcbBoard(
       } else if (ev.type === "accumulate_release" && ev.side === side) {
         accumReleaseById.set(ev.orbId, cellKey(ev.x, ev.y));
       } else if (ev.type === "transform" && ev.side === side) {
-        transformByOrbId.set(ev.orbId, { fromValue: ev.fromValue, toValue: ev.toValue });
+        transformByOrbId.set(ev.orbId, {
+          fromValue: ev.fromValue,
+          toValue: ev.toValue,
+          momentumStreak: ev.momentumStreak,
+        });
       } else if (ev.type === "combine" && ev.side === side) {
         combineOrbIds.add(ev.orbId);
       } else if (ev.type === "portal_warp" && ev.side === side) {
@@ -2522,6 +2640,17 @@ export function PcbBoard(
       return tr.toValue;
     };
 
+    const streakForId = (id: number, defaultStreak: number | undefined): number | undefined => {
+      const tr = transformByOrbId.get(id);
+      if (tr?.momentumStreak != null) {
+        if (!machineStarted || (inMachine && machineT < 0.22)) {
+          return tr.momentumStreak > 1 ? tr.momentumStreak - 1 : undefined;
+        }
+        return tr.momentumStreak;
+      }
+      return defaultStreak;
+    };
+
     const opacityForId = (id: number, defaultOp: number): number => {
       if (producedIds.has(id) && inMachine) {
         const pt = producedLocalT(id);
@@ -2550,6 +2679,7 @@ export function PcbBoard(
         radiusForId,
         scaleForId,
         valueForId,
+        streakForId,
         opacityForId,
       });
     }
@@ -2965,13 +3095,18 @@ export function PcbBoard(
       });
     } else if (isOffensePhaseFor(anim, side)) {
       const t = clamp01(anim.phaseProgress);
+      const seenSlowSources = new Set<string>();
       anim.events.forEach((ev, idx) => {
         if (ev.type === "damage" && ev.sourceSide === side) {
           const c = cellCenter(ev.x, ev.y);
           items.push({ id: `fx-sf-dm-${idx}`, kind: "sink_flash", x: c.x, y: c.y, accent: PALETTE.dmg, t });
         } else if ((ev.type === "slow_hit" || ev.type === "slow_miss") && ev.sourceSide === side) {
-          const c = cellCenter(ev.fromX, ev.fromY);
-          items.push({ id: `fx-sf-sl-${idx}`, kind: "sink_flash", x: c.x, y: c.y, accent: PALETTE.slow, t });
+          const srcKey = cellKey(ev.fromX, ev.fromY);
+          if (!seenSlowSources.has(srcKey)) {
+            seenSlowSources.add(srcKey);
+            const c = cellCenter(ev.fromX, ev.fromY);
+            items.push({ id: `fx-sf-sl-${srcKey}`, kind: "sink_flash", x: c.x, y: c.y, accent: PALETTE.slow, t });
+          }
         }
       });
     }
@@ -3245,6 +3380,7 @@ export function PcbBoard(
       const sweepT = easeOutCubic(clamp01(ownOffT / 0.28));
       const flareT = clamp01((ownOffT - 0.22) / 0.78);
       const opacity = ownOffT < 0.06 ? clamp01(ownOffT / 0.06) : ownOffT > 0.78 ? clamp01((1 - ownOffT) / 0.22) : 1;
+      const seenCryoOut = new Set<string>();
       anim.events.forEach((ev, idx) => {
         if (ev.type === "damage" && ev.sourceSide === side) {
           const c = cellCenter(ev.x, ev.y);
@@ -3258,48 +3394,13 @@ export function PcbBoard(
             opacity: dmgOpacity,
           });
         } else if (ev.type === "slow_hit" && ev.sourceSide === side) {
-          const c = cellCenter(ev.fromX, ev.fromY);
-          out.push({
-            id: `cb-co-h-${idx}`,
-            kind: "cryo_out",
-            x: c.x,
-            y: c.y,
-            sweepT,
-            flareT,
-            opacity,
-            hit: true,
-          });
-        } else if (ev.type === "slow_miss" && ev.sourceSide === side) {
-          const c = cellCenter(ev.fromX, ev.fromY);
-          out.push({
-            id: `cb-co-m-${idx}`,
-            kind: "cryo_out",
-            x: c.x,
-            y: c.y,
-            sweepT,
-            flareT,
-            opacity,
-            hit: false,
-          });
-        }
-      });
-    }
-
-    // 3. Incoming Cryo Frost Lance on THIS board during OPPOSING side's offense beat (synced with EngagementBus!)
-    const opposingSide = side === "player" ? "enemy" : "player";
-    const oppOffT = offensePhaseProgress(anim, opposingSide);
-    if (oppOffT >= 0.24 && oppOffT < 1) {
-      // Hits (`slow_hit`): sweep from board edge to struck tile & lock ice brackets
-      if (oppOffT >= 0.26) {
-        const sweepT = easeOutCubic(clamp01((oppOffT - 0.26) / 0.28));
-        const flareT = clamp01((oppOffT - 0.44) / 0.56);
-        const opacity = oppOffT < 0.32 ? clamp01((oppOffT - 0.26) / 0.06) : oppOffT > 0.8 ? clamp01((1 - oppOffT) / 0.2) : 1;
-        anim.events.forEach((ev, idx) => {
-          if (ev.type === "slow_hit" && ev.targetSide === side) {
-            const c = cellCenter(ev.targetX, ev.targetY);
+          const srcKey = cellKey(ev.fromX, ev.fromY);
+          if (!seenCryoOut.has(srcKey)) {
+            seenCryoOut.add(srcKey);
+            const c = cellCenter(ev.fromX, ev.fromY);
             out.push({
-              id: `cb-ci-${idx}`,
-              kind: "cryo_in",
+              id: `cb-co-h-${srcKey}`,
+              kind: "cryo_out",
               x: c.x,
               y: c.y,
               sweepT,
@@ -3308,7 +3409,91 @@ export function PcbBoard(
               hit: true,
             });
           }
-        });
+        } else if (ev.type === "slow_miss" && ev.sourceSide === side) {
+          const srcKey = cellKey(ev.fromX, ev.fromY);
+          if (!seenCryoOut.has(srcKey)) {
+            seenCryoOut.add(srcKey);
+            const c = cellCenter(ev.fromX, ev.fromY);
+            out.push({
+              id: `cb-co-m-${srcKey}`,
+              kind: "cryo_out",
+              x: c.x,
+              y: c.y,
+              sweepT,
+              flareT,
+              opacity,
+              hit: false,
+            });
+          }
+        }
+      });
+    }
+
+    // 3. Incoming Cryo Frost Lance on THIS board during OPPOSING side's offense beat (synced with EngagementBus!)
+    const opposingSide = side === "player" ? "enemy" : "player";
+    const oppOffT = offensePhaseProgress(anim, opposingSide);
+    if (oppOffT >= 0.24 && oppOffT < 1) {
+      // Hits (`slow_hit`): group per piercing shot into ONE continuous column beam!
+      if (oppOffT >= 0.26) {
+        const sweepT = easeOutCubic(clamp01((oppOffT - 0.26) / 0.36));
+        const tailT = clamp01((oppOffT - 0.54) / 0.46);
+        const opacity = oppOffT < 0.32 ? clamp01((oppOffT - 0.26) / 0.06) : oppOffT > 0.8 ? clamp01((1 - oppOffT) / 0.2) : 1;
+        const entryY = side === "player" ? 0 : vb().height;
+        const dirSign = side === "player" ? 1 : -1;
+
+        const shotGroups = new Map<string, Array<Extract<TickEvent, { type: "slow_hit" }>>>();
+        for (const ev of anim.events) {
+          if (ev.type === "slow_hit" && ev.targetSide === side) {
+            const shotKey = `${ev.sourceSide}:${ev.fromX}:${ev.fromY}:${ev.targetX}`;
+            const list = shotGroups.get(shotKey);
+            if (list) list.push(ev);
+            else shotGroups.set(shotKey, [ev]);
+          }
+        }
+
+        for (const [shotKey, list] of shotGroups) {
+          const sorted = [...list].sort((a, b) => (side === "player" ? a.targetY - b.targetY : b.targetY - a.targetY));
+          const last = sorted[sorted.length - 1];
+          const stoppedByArmor = Boolean(last.stoppedByArmor);
+          const piercedThrough = !stoppedByArmor;
+          const bx = columnCenterX(last.targetX);
+          const lastCenterY = cellCenter(last.targetX, last.targetY).y;
+          const endY = stoppedByArmor
+            ? lastCenterY - dirSign * (CELL_SIZE / 2 - 6)
+            : side === "player"
+              ? vb().height + 18
+              : -18;
+          const span = Math.max(1, Math.abs(endY - entryY));
+          const targets: CryoHitTarget[] = sorted.map((hit) => {
+            const c = cellCenter(hit.targetX, hit.targetY);
+            const reachFrac = hit.stoppedByArmor ? 0.92 : clamp01(Math.abs(c.y - entryY) / span);
+            const uReach = 1 - Math.cbrt(Math.max(0, 1 - reachFrac));
+            const hitAtT = 0.26 + 0.36 * uReach;
+            const tileFlareT = clamp01((oppOffT - hitAtT) / Math.max(0.24, 1 - hitAtT));
+            return {
+              key: cellKey(hit.targetX, hit.targetY),
+              x: c.x,
+              y: c.y,
+              stoppedByArmor: Boolean(hit.stoppedByArmor),
+              flareT: tileFlareT,
+            };
+          });
+          const armorFlareT = stoppedByArmor ? targets[targets.length - 1]?.flareT ?? 0 : tailT;
+          out.push({
+            id: `cb-ci-${shotKey}`,
+            kind: "cryo_in",
+            x: bx,
+            y: lastCenterY,
+            endY,
+            sweepT,
+            flareT: armorFlareT,
+            opacity,
+            hit: true,
+            piercedThrough,
+            stoppedByArmor,
+            targets,
+          });
+        }
       }
 
       // Misses (`slow_miss`): sweep ALL THE WAY across the empty column & cleanly off the far back edge!
@@ -3389,7 +3574,11 @@ export function PcbBoard(
   const forecastBeams = createMemo<ForecastBeamItem[]>(() => {
     if (!props.spotlightForecast || animNow() || !props.nextTickPreview) return [];
     const side = props.side;
+    const dirSign = side === "player" ? 1 : -1;
     const out: ForecastBeamItem[] = [];
+    const seenCryoOut = new Set<string>();
+    const cryoInShots = new Map<string, Array<Extract<TickEvent, { type: "slow_hit" }>>>();
+
     props.nextTickPreview.events.forEach((ev, idx) => {
       if (ev.type === "shield" && ev.side === side) {
         const c = cellCenter(ev.x, ev.y);
@@ -3398,16 +3587,62 @@ export function PcbBoard(
         const c = cellCenter(ev.x, ev.y);
         out.push({ id: `fb-dm-${idx}`, kind: "damage", x: c.x, y: c.y, label: `−${ev.raw}` });
       } else if (ev.type === "slow_hit" && ev.sourceSide === side) {
-        const c = cellCenter(ev.fromX, ev.fromY);
-        out.push({ id: `fb-co-${idx}`, kind: "cryo_out", x: c.x, y: c.y, hit: true });
+        const srcKey = cellKey(ev.fromX, ev.fromY);
+        if (!seenCryoOut.has(srcKey)) {
+          seenCryoOut.add(srcKey);
+          const c = cellCenter(ev.fromX, ev.fromY);
+          out.push({ id: `fb-co-${srcKey}`, kind: "cryo_out", x: c.x, y: c.y, hit: true });
+        }
       } else if (ev.type === "slow_miss" && ev.sourceSide === side) {
-        const c = cellCenter(ev.fromX, ev.fromY);
-        out.push({ id: `fb-cm-${idx}`, kind: "cryo_out", x: c.x, y: c.y, hit: false });
+        const srcKey = cellKey(ev.fromX, ev.fromY);
+        if (!seenCryoOut.has(srcKey)) {
+          seenCryoOut.add(srcKey);
+          const c = cellCenter(ev.fromX, ev.fromY);
+          out.push({ id: `fb-cm-${srcKey}`, kind: "cryo_out", x: c.x, y: c.y, hit: false });
+        }
       } else if (ev.type === "slow_hit" && ev.targetSide === side) {
-        const c = cellCenter(ev.targetX, ev.targetY);
-        out.push({ id: `fb-ci-${idx}`, kind: "cryo_in", x: c.x, y: c.y, label: `❄${ev.duration}`, hit: true });
+        const shotKey = `${ev.sourceSide}:${ev.fromX}:${ev.fromY}:${ev.targetX}`;
+        const list = cryoInShots.get(shotKey);
+        if (list) list.push(ev);
+        else cryoInShots.set(shotKey, [ev]);
       }
     });
+
+    for (const [shotKey, list] of cryoInShots) {
+      const sorted = [...list].sort((a, b) => (side === "player" ? a.targetY - b.targetY : b.targetY - a.targetY));
+      const last = sorted[sorted.length - 1];
+      const stoppedByArmor = Boolean(last.stoppedByArmor);
+      const piercedThrough = !stoppedByArmor;
+      const lastCenterY = cellCenter(last.targetX, last.targetY).y;
+      const endY = stoppedByArmor
+        ? lastCenterY - dirSign * (CELL_SIZE / 2 - 6)
+        : side === "player"
+          ? vb().height - 4
+          : 4;
+      const targets: CryoHitTarget[] = sorted.map((hit) => {
+        const c = cellCenter(hit.targetX, hit.targetY);
+        return {
+          key: cellKey(hit.targetX, hit.targetY),
+          x: c.x,
+          y: c.y,
+          stoppedByArmor: Boolean(hit.stoppedByArmor),
+          flareT: 1,
+        };
+      });
+      out.push({
+        id: `fb-ci-${shotKey}`,
+        kind: "cryo_in",
+        x: columnCenterX(last.targetX),
+        y: lastCenterY,
+        endY,
+        label: `❄${last.duration}`,
+        hit: true,
+        piercedThrough,
+        stoppedByArmor,
+        targets,
+      });
+    }
+
     return out;
   });
 
@@ -3696,9 +3931,9 @@ export function PcbBoard(
             batch.push({
               x: clampX(c.x),
               y: c.y - 24,
-              text: `❄${ev.duration}`,
-              bg: PALETTE.slow,
-              border: PALETTE.slab,
+              text: ev.stoppedByArmor ? `🛡❄${ev.duration}` : `❄${ev.duration}`,
+              bg: ev.stoppedByArmor ? "#334155" : PALETTE.slow,
+              border: ev.stoppedByArmor ? PALETTE.ice : PALETTE.slab,
               color: PALETTE.slab,
             });
           }
@@ -4396,6 +4631,8 @@ export function PcbBoard(
                             height={CELL_SIZE - 8}
                             rx={5}
                             fill={PALETTE.slabSpacer}
+                            stroke={PALETTE.slabEdge}
+                            stroke-width={1.2}
                           />
                         </Show>
 
@@ -5435,7 +5672,7 @@ export function PcbBoard(
                                     />
                                     <g transform={`rotate(${dirAngleDeg(inDir())})`}>
                                       <polygon
-                                        points="35,0 24.5,-5.5 27,0 24.5,5.5"
+                                        points="25,0 35.5,-5.5 33,0 35.5,5.5"
                                         fill={spFlash() > 0.1 ? PALETTE.slow : PALETTE.split}
                                       />
                                       <Show when={!hasOrbHere()}>
@@ -6148,27 +6385,25 @@ export function PcbBoard(
                             </g>
                           </Match>
 
-                          {/* SPACER: quiet machined cross-dimple */}
+                          {/* SPACER (Armor Plate): quiet machined bevel, corner rivets & etched shield crest */}
                           <Match when={kind() === "spacer"}>
-                            <g>
-                              <line
-                                x1={c().x - 9}
-                                y1={c().y}
-                                x2={c().x + 9}
-                                y2={c().y}
+                            <g transform={`translate(${c().x.toFixed(1)}, ${c().y.toFixed(1)})`}>
+                              {/* Four tiny machined corner armor rivets */}
+                              <circle cx={-34} cy={-34} r={2.2} fill={PALETTE.slabEdge} stroke={PALETTE.ink3} stroke-width={0.7} />
+                              <circle cx={34} cy={-34} r={2.2} fill={PALETTE.slabEdge} stroke={PALETTE.ink3} stroke-width={0.7} />
+                              <circle cx={-34} cy={34} r={2.2} fill={PALETTE.slabEdge} stroke={PALETTE.ink3} stroke-width={0.7} />
+                              <circle cx={34} cy={34} r={2.2} fill={PALETTE.slabEdge} stroke={PALETTE.ink3} stroke-width={0.7} />
+                              {/* Subtle etched armor shield silhouette around the cross-dimple */}
+                              <polygon
+                                points="0,-20 17,-11 14,9 0,21 -14,9 -17,-11"
+                                fill="none"
                                 stroke={PALETTE.ink3}
-                                stroke-width={2}
-                                stroke-linecap="round"
+                                stroke-width={1.5}
+                                stroke-linejoin="round"
+                                opacity={0.62}
                               />
-                              <line
-                                x1={c().x}
-                                y1={c().y - 9}
-                                x2={c().x}
-                                y2={c().y + 9}
-                                stroke={PALETTE.ink3}
-                                stroke-width={2}
-                                stroke-linecap="round"
-                              />
+                              <line x1={-7.5} y1={0} x2={7.5} y2={0} stroke={PALETTE.ink3} stroke-width={1.9} stroke-linecap="round" />
+                              <line x1={0} y1={-7.5} x2={0} y2={7.5} stroke={PALETTE.ink3} stroke-width={1.9} stroke-linecap="round" />
                             </g>
                           </Match>
                         </Switch>
@@ -6580,6 +6815,7 @@ export function PcbBoard(
                           opacity={orb().opacity}
                           counterRotateDeg={counterRotDeg()}
                           layer={orb().layer}
+                          momentumStreak={orb().momentumStreak}
                         />
                       )}
                     </For>
@@ -6976,6 +7212,7 @@ export function PcbBoard(
               headings={orb().headings}
               forecastScrub={props.isForecastScrub}
               layer={orb().layer}
+              momentumStreak={orb().momentumStreak}
             />
           )}
         </For>
@@ -7236,41 +7473,90 @@ export function PcbBoard(
                     })()}
                   </Match>
 
-                  {/* Incoming Board Edge -> Frozen Target Tile dashed violet-ice lance */}
+                  {/* Incoming Piercing Cryo Forecast: full-column dashed violet-ice lance + every struck tile + Armor stop plate */}
                   <Match when={fb().kind === "cryo_in"}>
                     {(() => {
                       const ey = () => boardEdgeY();
+                      const ty = () => fb().endY ?? by();
+                      const dirSign = () => (props.side === "player" ? 1 : -1);
+                      const targets = () => fb().targets ?? [];
                       return (
                         <g>
+                          {/* Single continuous dashed beam from front edge to Armor front face (or far back edge if pierced!) */}
                           <line
                             x1={bx()}
                             y1={ey()}
                             x2={bx()}
-                            y2={by()}
+                            y2={ty()}
                             stroke={PALETTE.slab}
                             stroke-width={5.8}
                             stroke-linecap="round"
-                            opacity={0.7}
+                            opacity={0.72}
                           />
                           <line
                             x1={bx()}
                             y1={ey()}
                             x2={bx()}
-                            y2={by()}
+                            y2={ty()}
                             stroke={PALETTE.slow}
                             stroke-width={3}
                             stroke-dasharray="5 4"
                             stroke-linecap="round"
                             class="pcb-cryo-ghost"
                           />
-                          <polygon
-                            points={`${bx()},${by() - 18} ${bx() + 18},${by()} ${bx()},${by() + 18} ${bx() - 18},${by()}`}
-                            fill={PALETTE.ice}
-                            fill-opacity={0.18}
-                            stroke={PALETTE.slow}
-                            stroke-width={1.8}
-                            stroke-dasharray="4 3"
-                          />
+
+                          {/* Pierced through to far back edge: sleek piercing arrowhead */}
+                          <Show when={fb().piercedThrough}>
+                            <polygon
+                              points={`${bx()},${ty() + dirSign() * 4} ${bx() - 5.5},${ty() - dirSign() * 6} ${bx() + 5.5},${ty() - dirSign() * 6}`}
+                              fill={PALETTE.slow}
+                            />
+                          </Show>
+
+                          {/* Highlight EVERY tile in the column that will freeze */}
+                          <For each={targets()} keyed={(t) => t.key}>
+                            {(tgt) => (
+                              <g>
+                                <polygon
+                                  points={`${tgt().x},${tgt().y - 18} ${tgt().x + 18},${tgt().y} ${tgt().x},${tgt().y + 18} ${tgt().x - 18},${tgt().y}`}
+                                  fill={PALETTE.ice}
+                                  fill-opacity={tgt().stoppedByArmor ? 0.24 : 0.16}
+                                  stroke={tgt().stoppedByArmor ? PALETTE.ice : PALETTE.slow}
+                                  stroke-width={tgt().stoppedByArmor ? 2 : 1.7}
+                                  stroke-dasharray="4 3"
+                                />
+                              </g>
+                            )}
+                          </For>
+
+                          {/* Stopped by Armor: crisp icy shield-deflection barrier bar across the Armor tile's front face! */}
+                          <Show when={fb().stoppedByArmor}>
+                            <g>
+                              <path
+                                d={`M ${(bx() - 32).toFixed(1)} ${(ty() + dirSign() * 4).toFixed(1)} Q ${bx().toFixed(1)} ${(ty() - dirSign() * 5).toFixed(1)} ${(bx() + 32).toFixed(1)} ${(ty() + dirSign() * 4).toFixed(1)}`}
+                                fill="none"
+                                stroke={PALETTE.slab}
+                                stroke-width={6.5}
+                                stroke-linecap="round"
+                                opacity={0.85}
+                              />
+                              <path
+                                d={`M ${(bx() - 32).toFixed(1)} ${(ty() + dirSign() * 4).toFixed(1)} Q ${bx().toFixed(1)} ${(ty() - dirSign() * 5).toFixed(1)} ${(bx() + 32).toFixed(1)} ${(ty() + dirSign() * 4).toFixed(1)}`}
+                                fill="none"
+                                stroke={PALETTE.ice}
+                                stroke-width={3.2}
+                                stroke-linecap="round"
+                              />
+                              <circle
+                                cx={bx()}
+                                cy={ty() - dirSign() * 1}
+                                r={4.2}
+                                fill={PALETTE.slab}
+                                stroke={PALETTE.slow}
+                                stroke-width={1.6}
+                              />
+                            </g>
+                          </Show>
                         </g>
                       );
                     })()}
@@ -8371,67 +8657,185 @@ export function PcbBoard(
                     })()}
                   </Show>
 
+                  {/* Incoming Piercing Cryo Beam: ONE continuous column lance locking ice brackets onto EVERY struck tile,
+                      sweeping off the far back edge when piercedThrough OR deflecting cleanly off Armor's front plate! */}
                   <Show when={beam().kind === "cryo_in"}>
                     {(() => {
-                      const edgeY = () => boardEdgeY();
-                      const headY = () => lerp(edgeY(), by(), beam().sweepT);
-                      const ft = () => beam().flareT;
-                      const burstSize = () => lerp(14, 34, easeOutCubic(ft()));
-                      const bracketOffset = () => lerp(34, 22, easeOutBack(clamp01(ft() / 0.55)));
+                      const entryY = () => boardEdgeY();
+                      const endY = () => beam().endY ?? by();
+                      const dirSign = () => (props.side === "player" ? 1 : -1);
+                      const headY = () => lerp(entryY(), endY(), beam().sweepT);
+                      const pierced = () => Boolean(beam().piercedThrough);
+                      const stopped = () => Boolean(beam().stoppedByArmor);
+                      const tailY = () =>
+                        pierced() ? lerp(entryY(), endY(), easeInOutQuad(beam().flareT) * 0.42) : entryY();
+                      const headWisp = () =>
+                        pierced() ? 1 - clamp01((beam().sweepT - 0.78) / 0.22) * 0.3 : 1;
+                      const armorFt = () => beam().flareT;
+                      const sparkSpread = () => lerp(14, 42, easeOutCubic(armorFt()));
+                      const sparkRise = () => lerp(2, 16, easeOutCubic(armorFt()));
+                      const sparkFade = () => clamp01(1 - armorFt() * 0.9);
+                      const targets = () => beam().targets ?? [];
                       return (
                         <g>
+                          {/* Soft violet-ice outer beam halo */}
                           <line
                             x1={bx()}
-                            y1={edgeY()}
+                            y1={tailY()}
                             x2={bx()}
                             y2={headY()}
                             stroke={PALETTE.ice}
-                            stroke-width={9}
-                            stroke-opacity={0.32}
+                            stroke-width={9.5}
+                            stroke-opacity={0.32 * headWisp()}
                             stroke-linecap="round"
                           />
+                          {/* Crisp violet core lance */}
                           <line
                             x1={bx()}
-                            y1={edgeY()}
+                            y1={tailY()}
                             x2={bx()}
                             y2={headY()}
                             stroke={PALETTE.slow}
                             stroke-width={3.8}
                             stroke-linecap="round"
                           />
+                          {/* Bright crystalline white filament */}
                           <line
                             x1={bx()}
-                            y1={edgeY()}
+                            y1={tailY()}
                             x2={bx()}
                             y2={headY()}
                             stroke={PALETTE.slab}
-                            stroke-width={1.4}
+                            stroke-width={1.45}
+                            stroke-opacity={0.9 * headWisp()}
                             stroke-linecap="round"
                           />
-                          <Show when={ft() > 0}>
-                            <g>
-                              <polygon
-                                points={`${bx()},${by() - burstSize()} ${bx() + burstSize()},${by()} ${bx()},${by() + burstSize()} ${bx() - burstSize()},${by()}`}
-                                fill={PALETTE.ice}
-                                fill-opacity={(1 - ft()) * 0.34}
-                                stroke={PALETTE.slow}
-                                stroke-width={2.2}
-                                opacity={1 - ft() * 0.85}
+
+                          {/* Pierced-through travelling crystalline spearhead sailing cleanly off the far back edge */}
+                          <Show when={pierced()}>
+                            <polygon
+                              points={`${bx()},${headY() + dirSign() * 11} ${bx() + 5.5},${headY() - dirSign() * 3} ${bx()},${headY() + dirSign() * 1} ${bx() - 5.5},${headY() - dirSign() * 3}`}
+                              fill={PALETTE.slow}
+                              stroke={PALETTE.slab}
+                              stroke-width={1}
+                              stroke-linejoin="round"
+                              opacity={0.94 * headWisp()}
+                            />
+                          </Show>
+
+                          {/* Sequential per-tile ice burst + locking corner brackets on EVERY struck tile */}
+                          <For each={targets()} keyed={(t) => t.key}>
+                            {(tgt) => {
+                              const ft = () => tgt().flareT;
+                              const burstSize = () => lerp(13, 32, easeOutCubic(ft()));
+                              const bracketOffset = () => lerp(34, 22, easeOutBack(clamp01(ft() / 0.55)));
+                              return (
+                                <Show when={ft() > 0}>
+                                  <g>
+                                    <polygon
+                                      points={`${tgt().x},${tgt().y - burstSize()} ${tgt().x + burstSize()},${tgt().y} ${tgt().x},${tgt().y + burstSize()} ${tgt().x - burstSize()},${tgt().y}`}
+                                      fill={PALETTE.ice}
+                                      fill-opacity={(1 - ft()) * 0.34}
+                                      stroke={PALETTE.slow}
+                                      stroke-width={2.1}
+                                      opacity={1 - ft() * 0.85}
+                                    />
+                                    <g
+                                      stroke={PALETTE.ice}
+                                      stroke-width={2.8}
+                                      stroke-linecap="round"
+                                      stroke-linejoin="round"
+                                      fill="none"
+                                    >
+                                      <For each={CRYO_LOCK_CORNERS} keyed={(cn) => cn.key}>
+                                        {(cn) => {
+                                          const cxp = () => tgt().x + cn().sx * bracketOffset();
+                                          const cyp = () => tgt().y + cn().sy * bracketOffset();
+                                          const arm = 9;
+                                          return (
+                                            <polyline
+                                              points={`${cxp() - cn().sx * arm},${cyp()} ${cxp()},${cyp()} ${cxp()},${cyp() - cn().sy * arm}`}
+                                            />
+                                          );
+                                        }}
+                                      </For>
+                                    </g>
+                                  </g>
+                                </Show>
+                              );
+                            }}
+                          </For>
+
+                          {/* Armor Deflection Shield Glint & Lateral Frost Sparks on the stopping Armor cell's front face! */}
+                          <Show when={stopped() && armorFt() > 0}>
+                            <g opacity={sparkFade()}>
+                              {/* Luminous arched deflection barrier spanning the Armor tile's front edge */}
+                              <path
+                                d={`M ${(bx() - 36).toFixed(1)} ${(endY() + dirSign() * 5).toFixed(1)} Q ${bx().toFixed(1)} ${(endY() - dirSign() * 7).toFixed(1)} ${(bx() + 36).toFixed(1)} ${(endY() + dirSign() * 5).toFixed(1)}`}
+                                fill="none"
+                                stroke={PALETTE.ice}
+                                stroke-width={7.5}
+                                stroke-opacity={0.42}
+                                stroke-linecap="round"
                               />
-                              <g stroke={PALETTE.ice} stroke-width={2.8} stroke-linecap="round" stroke-linejoin="round" fill="none">
-                                <For each={CRYO_LOCK_CORNERS} keyed={(cn) => cn.key}>
-                                  {(cn) => {
-                                    const cxp = () => bx() + cn().sx * bracketOffset();
-                                    const cyp = () => by() + cn().sy * bracketOffset();
-                                    const arm = 9;
-                                    return (
-                                      <polyline
-                                        points={`${cxp() - cn().sx * arm},${cyp()} ${cxp()},${cyp()} ${cxp()},${cyp() - cn().sy * arm}`}
-                                      />
-                                    );
-                                  }}
-                                </For>
-                              </g>
+                              <path
+                                d={`M ${(bx() - 34).toFixed(1)} ${(endY() + dirSign() * 4).toFixed(1)} Q ${bx().toFixed(1)} ${(endY() - dirSign() * 6).toFixed(1)} ${(bx() + 34).toFixed(1)} ${(endY() + dirSign() * 4).toFixed(1)}`}
+                                fill="none"
+                                stroke="#1E293B"
+                                stroke-width={3.6}
+                                stroke-linecap="round"
+                              />
+                              <path
+                                d={`M ${(bx() - 32).toFixed(1)} ${(endY() + dirSign() * 3.5).toFixed(1)} Q ${bx().toFixed(1)} ${(endY() - dirSign() * 5.5).toFixed(1)} ${(bx() + 32).toFixed(1)} ${(endY() + dirSign() * 3.5).toFixed(1)}`}
+                                fill="none"
+                                stroke={PALETTE.slab}
+                                stroke-width={1.7}
+                                stroke-linecap="round"
+                              />
+                              {/* Bilateral frost-deflection sparks glancing cleanly off the Armor plate */}
+                              <line
+                                x1={bx() - 8}
+                                y1={endY() - dirSign() * 2}
+                                x2={bx() - sparkSpread()}
+                                y2={endY() - dirSign() * sparkRise()}
+                                stroke={PALETTE.ice}
+                                stroke-width={2.6}
+                                stroke-linecap="round"
+                              />
+                              <line
+                                x1={bx() + 8}
+                                y1={endY() - dirSign() * 2}
+                                x2={bx() + sparkSpread()}
+                                y2={endY() - dirSign() * sparkRise()}
+                                stroke={PALETTE.ice}
+                                stroke-width={2.6}
+                                stroke-linecap="round"
+                              />
+                              <line
+                                x1={bx() - 12}
+                                y1={endY() - dirSign() * 1}
+                                x2={bx() - sparkSpread() * 0.78}
+                                y2={endY() - dirSign() * (sparkRise() * 1.45)}
+                                stroke={PALETTE.slab}
+                                stroke-width={1.5}
+                                stroke-linecap="round"
+                              />
+                              <line
+                                x1={bx() + 12}
+                                y1={endY() - dirSign() * 1}
+                                x2={bx() + sparkSpread() * 0.78}
+                                y2={endY() - dirSign() * (sparkRise() * 1.45)}
+                                stroke={PALETTE.slab}
+                                stroke-width={1.5}
+                                stroke-linecap="round"
+                              />
+                              {/* Crisp crystalline shield glint star right at the impact point */}
+                              <polygon
+                                points={`${bx()},${endY() - 10} ${bx() + 3.2},${endY() - 3.2} ${bx() + 10},${endY()} ${bx() + 3.2},${endY() + 3.2} ${bx()},${endY() + 10} ${bx() - 3.2},${endY() + 3.2} ${bx() - 10},${endY()} ${bx() - 3.2},${endY() - 3.2}`}
+                                fill={PALETTE.slab}
+                                stroke={PALETTE.ice}
+                                stroke-width={1.2}
+                              />
                             </g>
                           </Show>
                         </g>

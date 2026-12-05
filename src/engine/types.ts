@@ -325,7 +325,7 @@ export interface EncounterDefinition {
   name: string;
   subtitle: string;
   /** `0` = sandbox (no campaign difficulty). */
-  difficulty: 1 | 2 | 3 | 4 | 0;
+  difficulty: 1 | 2 | 3 | 4 | 5 | 0;
   /** Free-play playground (e.g. the Workbench): not part of the campaign ramp. Defaults to `false`. */
   isSandbox?: boolean;
   /** Both fighters are immortal (see {@link FighterState.infiniteHp}): combat never ends. Defaults to `false`. */
@@ -424,6 +424,13 @@ export type TickEvent =
       targetY: number;
       duration: number;
       orbValue: number;
+      /**
+       * Piercing Cryo: one `slow_hit` per frozen tile, front-to-back. `true` on the Armor
+       * (`spacer`) tile that froze and stopped the beam, shielding every tile behind it.
+       */
+      stoppedByArmor?: boolean;
+      /** `true` on every hit of a shot that no Armor stopped (the beam pierced out the back edge). */
+      piercedThrough?: boolean;
     }
   | {
       type: "slow_miss";

@@ -15,8 +15,8 @@ export interface CampaignModalProps {
 type TierKind = "mid" | "boss" | null;
 
 function levelTier(enc: EncounterDefinition): TierKind {
-  if (enc.id === "arc1-08-the-switchyard") return "mid";
-  if (enc.id === "arc1-10-the-foreman") return "boss";
+  if (enc.levelKind === "mid") return "mid";
+  if (enc.levelKind === "boss") return "boss";
   return null;
 }
 

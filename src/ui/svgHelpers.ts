@@ -1181,7 +1181,10 @@ export function computeCellEchoes(
         break;
       case "slow_hit":
         if (ev.targetSide === side) {
-          setEcho(ev.targetX, ev.targetY, "slow_hit_target", { text: `❄${ev.duration}`, tone: "neutral" });
+          setEcho(ev.targetX, ev.targetY, "slow_hit_target", {
+            text: ev.stoppedByArmor ? `🛡❄${ev.duration}` : `❄${ev.duration}`,
+            tone: "neutral",
+          });
         } else if (ev.sourceSide === side) {
           setEcho(ev.fromX, ev.fromY, "slow_hit_source", { text: "❄", tone: "neutral" });
         }
@@ -1393,7 +1396,10 @@ export function computeCellForecasts(
         break;
       case "slow_hit":
         if (ev.targetSide === side) {
-          setChip(ev.targetX, ev.targetY, "slow_hit_target", { text: `❄${ev.duration}`, tone: "ice" });
+          setChip(ev.targetX, ev.targetY, "slow_hit_target", {
+            text: ev.stoppedByArmor ? `🛡❄${ev.duration}` : `❄${ev.duration}`,
+            tone: "ice",
+          });
         } else if (ev.sourceSide === side) {
           setChip(ev.fromX, ev.fromY, "slow_hit_source", { text: "❄", tone: "ice" });
         }

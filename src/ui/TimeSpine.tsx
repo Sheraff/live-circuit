@@ -314,11 +314,63 @@ export function transformBadge(side: Side, fromValue: number, toValue: number): 
   };
 }
 
-function freezeBadge(target: Side, column: number): BadgeText {
+interface GroupedCryoShot {
+  key: string;
+  sourceSide: Side;
+  targetSide: Side;
+  fromX: number;
+  fromY: number;
+  column: number;
+  targets: Array<{ x: number; y: number; stoppedByArmor: boolean }>;
+  duration: number;
+  stoppedByArmor: boolean;
+  piercedThrough: boolean;
+}
+
+/**
+ * Groups piercing Cryo `slow_hit` events by shot (`sourceSide:fromX:fromY:targetX`) so a
+ * multi-tile column pierce renders ONE badge and highlights ALL frozen tiles in that column.
+ */
+function groupCryoShots(events: readonly TickEvent[]): GroupedCryoShot[] {
+  const byShot = new Map<string, GroupedCryoShot>();
+  for (const e of events) {
+    if (e.type !== "slow_hit") continue;
+    const key = `${e.sourceSide}:${e.fromX}:${e.fromY}:${e.targetX}`;
+    let shot = byShot.get(key);
+    if (!shot) {
+      shot = {
+        key,
+        sourceSide: e.sourceSide,
+        targetSide: e.targetSide,
+        fromX: e.fromX,
+        fromY: e.fromY,
+        column: e.targetX,
+        targets: [],
+        duration: e.duration,
+        stoppedByArmor: false,
+        piercedThrough: Boolean(e.piercedThrough),
+      };
+      byShot.set(key, shot);
+    }
+    shot.targets.push({ x: e.targetX, y: e.targetY, stoppedByArmor: Boolean(e.stoppedByArmor) });
+    shot.duration = Math.max(shot.duration, e.duration);
+    if (e.stoppedByArmor) {
+      shot.stoppedByArmor = true;
+      shot.piercedThrough = false;
+    }
+  }
+  return Array.from(byShot.values());
+}
+
+function freezeBadge(shot: GroupedCryoShot): BadgeText {
+  const count = shot.targets.length;
+  const countSuffix = count > 1 ? `×${count}` : "";
+  const armorSuffix = shot.stoppedByArmor ? "🛡" : "";
+  const armorNote = shot.stoppedByArmor ? ", stopped by Armor" : "";
   return {
-    label: `${sideArrow(target)} ❄${columnLabel(column)}`,
+    label: `${sideArrow(shot.targetSide)} ❄${columnLabel(shot.column)}${countSuffix}${armorSuffix}`,
     tone: "ice",
-    title: `${possessive(target)} ${columnLabel(column)} frozen`,
+    title: `${possessive(shot.targetSide)} ${columnLabel(shot.column)} frozen (${countNoun(count, "tile")}${armorNote} · ${shot.duration}t)`,
   };
 }
 
@@ -748,16 +800,13 @@ export function deriveOutcomeChips(
     }
   }
 
-  // Freezes.
-  for (const e of events) {
-    if (e.type !== "slow_hit") continue;
+  // Freezes (grouped per piercing shot; hovering highlights every frozen tile in the column).
+  for (const shot of groupCryoShots(events)) {
     const fb = new FocusBuilder(lineage, events)
-      .arrivalsAt(e.sourceSide, e.fromX, e.fromY)
-      .cell(e.targetSide, e.targetX, e.targetY)
-      .column(e.targetX);
-    const badge = freezeBadge(e.targetSide, e.targetX);
-    badge.title += ` · ${e.duration}t`;
-    push(`ice-${e.sourceSide}-${e.targetX}-${e.targetY}`, badge, fb);
+      .arrivalsAt(shot.sourceSide, shot.fromX, shot.fromY)
+      .column(shot.column);
+    for (const t of shot.targets) fb.cell(shot.targetSide, t.x, t.y);
+    push(`ice-${shot.key}`, freezeBadge(shot), fb);
   }
 
   // Overheat (per side).
@@ -877,7 +926,9 @@ export function deriveForecastTags(tick: TickResult | undefined, pieceDefs?: Pie
     if (e.type === "orb_clash" && e.side === "player") clash += 1;
     if (e.type === "overheat") hot[e.side] += 1;
     if (e.type === "orb_blocked") blockedOrbs[e.side] += 1;
-    if (e.type === "slow_hit") add(`ice-${e.sourceSide}-${e.targetX}-${e.targetY}`, freezeBadge(e.targetSide, e.targetX));
+  }
+  for (const shot of groupCryoShots(events)) {
+    add(`ice-${shot.key}`, freezeBadge(shot));
   }
   for (const side of ["player", "enemy"] as const) {
     if (blockedOrbs[side] > 0) add(`blk-${side}`, orbBlockedBadge(side, blockedOrbs[side]));

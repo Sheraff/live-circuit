@@ -121,6 +121,25 @@ const TWINS: Array<[string, string, string, string]> = [
   ["overclock_arm", "enemy_overclock_arm", "Overclock Arm", "OVR"],
   ["momentum_bar", "enemy_rail_spur", "Rail Spur", "SPUR"],
   ["resonator", "enemy_resonator", "Resonator", "RES"],
+  ["momentum_straight", "enemy_momentum_straight", "Momentum Rail", "MOM"],
+  ["momentum_elbow", "enemy_momentum_elbow", "Momentum Bend", "MBN"],
+  ["skim_pipe", "enemy_skim_pipe", "Skim Pipe", "SKM"],
+  ["combiner", "enemy_combiner", "Combiner", "CMB"],
+  ["capacitor", "enemy_capacitor", "Capacitor", "CAP"],
+  ["flywheel_base", "enemy_flywheel_base", "Flywheel Base", "FWB"],
+  ["rotary_core", "enemy_rotary_core", "Rotary Core", "ROT"],
+];
+
+/** Arc 2 hardware: shipped in the kit (and the Workbench) ahead of the Arc 2 campaign that fields it. */
+const ARC2_PLAYER_MODULES = ["flywheel_base"];
+const ARC2_RIVAL_TWINS = [
+  "enemy_momentum_straight",
+  "enemy_momentum_elbow",
+  "enemy_skim_pipe",
+  "enemy_combiner",
+  "enemy_capacitor",
+  "enemy_flywheel_base",
+  "enemy_rotary_core",
 ];
 
 const kitOf = (e: EncounterDefinition) => [...e.playerStarterPieces.map((p) => p.defId), ...e.playerTrayDefIds];
@@ -273,13 +292,14 @@ describe("piece kit", () => {
     for (const id of NEW_PLAYER_PIECES.filter((id) => PIECE_DEFS[id].cells.length > 1)) expect(MULTI_TILE_PIECE_IDS).toContain(id);
   });
 
-  it("ships the five welded automation modules with their documented shapes, costs and labels", () => {
+  it("ships the six welded automation modules with their documented shapes, costs and labels", () => {
     const spec: Record<string, [string, string, number, Array<[number, number, string]>]> = {
       momentum_bar: ["Rail Spur", "SPUR", 2, [[0, 0, "momentum"], [0, -1, "momentum"]]],
       skim_dynamo: ["Tap Dynamo", "T-DYN", 3, [[0, 0, "skimmer"], [1, 0, "mana_sink"]]],
       forge_junction: ["Forge Junction", "FORGE", 3, [[0, 0, "combiner"], [0, -1, "adder"]]],
       retaliation_elbow: ["Counter Arm", "C-ARM", 3, [[0, 0, "reactive_producer"], [1, 0, "momentum"]]],
       overflow_cannon: ["Aegis Converter", "A-CNV", 4, [[0, 0, "reactive_producer"], [0, -1, "damage_sink"]]],
+      flywheel_base: ["Flywheel Base", "FWB", 3, [[0, 0, "combiner"], [1, 0, "splitter"]]],
     };
     expect(Object.keys(spec)).toEqual([...AUTOMATION_MODULE_IDS]);
     for (const [id, [name, shortLabel, cost, cells]] of Object.entries(spec)) {
@@ -295,6 +315,11 @@ describe("piece kit", () => {
     expect(PIECE_DEFS.retaliation_elbow.cells[0].reactiveProducer?.trigger).toBe("damage_taken");
     expect(PIECE_DEFS.retaliation_elbow.cells[1].ports).toMatchObject({ W: "input", N: "output" });
     expect(PIECE_DEFS.overflow_cannon.cells[0].reactiveProducer?.trigger).toBe("shield_wasted");
+    expect(PIECE_DEFS.flywheel_base.cells[0].ports).toMatchObject({ S: "input", E: "input", N: "output", W: "closed" });
+    expect(PIECE_DEFS.flywheel_base.cells[1]).toMatchObject({
+      ports: { N: "input", W: "output", E: "output", S: "closed" },
+      splitter: { outputs: ["W", "E"] },
+    });
     // The canonical automation primitives stay untouched (the Workbench placement test relies on them).
     expect(AUTOMATION_PIECE_IDS).toHaveLength(13);
     for (const id of AUTOMATION_MODULE_IDS) expect(AUTOMATION_PIECE_IDS).not.toContain(id);
@@ -426,9 +451,10 @@ describe("piece kit", () => {
     for (const def of PLAYER_PIECES) expect(playerIds.has(def.id), def.id).toBe(true);
     // Every welded automation module is fought with in the campaign, not just in the Workbench.
     const campaignIds = new Set(CAMPAIGN_ENCOUNTERS.flatMap(kitOf));
-    for (const id of AUTOMATION_MODULE_IDS) expect(campaignIds.has(id), id).toBe(true);
+    for (const id of AUTOMATION_MODULE_IDS.filter((m) => !ARC2_PLAYER_MODULES.includes(m))) expect(campaignIds.has(id), id).toBe(true);
     const enemyIds = new Set(ENCOUNTERS.flatMap(rivalIdsOf));
     for (const def of ENEMY_PIECES.filter((d) => d.cells.length > 1 || NEW_ENEMY_PIECES.includes(d.id))) {
+      if (ARC2_RIVAL_TWINS.includes(def.id)) continue;
       if (["enemy_alternator", "enemy_splitter", "enemy_adder", "enemy_elbow", "enemy_crossover"].includes(def.id)) continue;
       expect(enemyIds.has(def.id), def.id).toBe(true);
     }
@@ -599,23 +625,24 @@ describe.each(CAMPAIGN_ENCOUNTERS.map((e) => [e.id, e] as const))("encounter %s 
 
   it("cannot be switched off by a single player cryo column", () => {
     // Anti-cheese, checked for the opening board and after every scripted shift: the rival's damage
-    // sinks span 2+ columns, or at least one hides behind another tile (a player cryo always freezes
-    // the frontmost tile of its column).
+    // sinks span 2+ columns, or at least one hides behind an Armor (spacer) tile — a player's
+    // piercing cryo freezes every tile of its column from the front edge back, stopped only by Armor.
     const boards: BoardState[] = [createCombatState(encounter, PIECE_DEFS).enemy.board];
     const { results } = simulate({ ...encounter, playerMaxHp: 999 }, Math.max(...encounter.scriptedEvents.map((s) => s.turn)));
     boards.push(results.at(-1)!.nextState.enemy.board);
     for (const board of boards) {
-      const frontY = new Map<number, number>();
+      const armorCells: Array<{ x: number; y: number }> = [];
       const damageCells: Array<{ x: number; y: number }> = [];
       for (const piece of board.pieces) {
-        for (const c of getFootprint(PIECE_DEFS[piece.defId], piece.x, piece.y, piece.rotation)) {
-          frontY.set(c.x, Math.max(frontY.get(c.x) ?? -1, c.y));
+        for (const c of getFootprint(PIECE_DEFS[piece.defId], piece.x, piece.y, piece.rotation, piece.flipped)) {
+          if (c.cellDef.kind === "spacer") armorCells.push({ x: c.x, y: c.y });
           if (c.cellDef.kind === "damage_sink") damageCells.push({ x: c.x, y: c.y });
         }
       }
       expect(damageCells.length).toBeGreaterThan(0);
       const columns = new Set(damageCells.map((d) => d.x));
-      const armored = damageCells.filter((d) => frontY.get(d.x) !== d.y);
+      // Rival front edge is `y = height - 1`: armor "in front" sits in the same column at a larger y.
+      const armored = damageCells.filter((d) => armorCells.some((a) => a.x === d.x && a.y > d.y));
       expect(columns.size >= 2 || armored.length > 0).toBe(true);
     }
   });
@@ -697,15 +724,16 @@ describe("encounter signature rhythms (12 passive ticks)", () => {
       r.events.flatMap((e) => (e.type === "transform" && e.side === "enemy" && e.x === 1 ? [[i + 1, e.fromValue, e.toValue]] : [])),
     );
     expect(armDoubles).toEqual([2, 5, 8, 11].map((t) => [t, 3, 6]));
-    // The column-2 beam freezes the starter cannon (the column's frontmost tile) on every even tick
-    // from 4, so the starter's 3 → 5 shots land on ticks 3, 6 and 12 but die on 9.
+    // The unarmored column-2 beam pierces the whole starter lane (cannon, pipe, booster AND heavy
+    // core) on every even tick from 4: the frozen core barely fires, so only 2 shots ever land.
     expect(
       results.flatMap((r, i) =>
-        r.events.flatMap((e) => (e.type === "slow_hit" && e.sourceSide === "enemy" ? [[i + 1, e.targetX, e.targetY, e.duration]] : [])),
+        r.events.flatMap((e) =>
+          e.type === "slow_hit" && e.sourceSide === "enemy" ? [[i + 1, e.targetX, e.targetY, e.duration, e.piercedThrough]] : [],
+        ),
       ),
-    ).toEqual([4, 6, 8, 10, 12].map((t) => [t, 2, 2, 1]));
-    expect(damageByTick(results, "player")).toEqual({ 3: [[2, 5]], 6: [[2, 5]], 12: [[2, 5]] });
-    expect(ticksWith(results, (e) => e.type === "orb_blocked" && e.side === "player")).toEqual([9]);
+    ).toEqual([4, 6, 8, 10, 12].flatMap((t) => [2, 3, 4, 5].map((y) => [t, 2, y, 1, true])));
+    expect(damageByTick(results, "player")).toEqual({ 3: [[2, 5]], 8: [[2, 3]] });
     // Column-3 Boost Cryo (online from turn 4) fires odd ticks from 5; column 3 starts empty: misses.
     expect(ticksWith(results, (e) => e.type === "slow_miss" && e.sourceSide === "enemy" && e.column === 3)).toEqual([5, 7, 9, 11]);
     const c3Boosts = results.flatMap((r, i) =>
@@ -714,7 +742,7 @@ describe("encounter signature rhythms (12 passive ticks)", () => {
     expect(c3Boosts).toEqual([4, 6, 8, 10, 12].map((t) => [t, 2, 4]));
     expect(ticksWith(results, (e) => e.type === "script_event")).toEqual([3, 12]);
     expect(final.enemy.board.pieces.find((p) => p.instanceId === "c-flare-cannon")).toMatchObject({ defId: "enemy_cannon", x: 2, y: 5 });
-    expect(final).toMatchObject({ outcome: "ongoing", player: { hp: 2 }, enemy: { hp: 25 } });
+    expect(final).toMatchObject({ outcome: "ongoing", player: { hp: 2 }, enemy: { hp: 32 } });
   });
 
   it("The Crucible: an Armor Block decoy soaks the column-2 beam; the boosted column-3 beam freezes for 2 turns", () => {
@@ -990,8 +1018,8 @@ describe("balance: The Crucible (counter-engines)", () => {
     ["place", "rail_cannon", 1, 2, 0],
   ];
 
-  it("passive play loses on tick 13 (the frost beam swallows half the starter's shots)", () => {
-    expect(result(playLine(CRUCIBLE, {}))).toEqual({ outcome: "defeat", tick: 13, playerHp: 0, enemyHp: 25 });
+  it("passive play loses on tick 13 (the piercing frost beam freezes the whole starter lane)", () => {
+    expect(result(playLine(CRUCIBLE, {}))).toEqual({ outcome: "defeat", tick: 13, playerHp: 0, enemyHp: 32 });
   });
 
   it("naive play loses: an Armor Block alone, or a plain Retaliation Core without momentum", () => {
@@ -1009,8 +1037,8 @@ describe("balance: The Crucible (counter-engines)", () => {
   it("wins with Counter Strike: Armor decoy + Counter Arm + Rail Spur reflect every hit as 12", () => {
     const end = playLine(CRUCIBLE, { 1: [...COUNTER_ARM, ["place", "armor_block", 2, 1, 0]], 2: COUNTER_LANE });
     expectTightWin(end, 12, 2);
-    // Without the decoy the frozen starter cannon wastes shots: 1 HP short.
-    expect(result(playLine(CRUCIBLE, { 1: COUNTER_ARM, 2: COUNTER_LANE }))).toMatchObject({ outcome: "defeat", tick: 13, enemyHp: 1 });
+    // Without the decoy the piercing beam freezes the whole starter lane: well short.
+    expect(result(playLine(CRUCIBLE, { 1: COUNTER_ARM, 2: COUNTER_LANE }))).toMatchObject({ outcome: "defeat", tick: 13, enemyHp: 8 });
   });
 
   it("wins with the Spur Lance: a Rail Spur starter lane behind a decoy, backed by a Retaliation Core", () => {

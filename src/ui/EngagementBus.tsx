@@ -1,5 +1,5 @@
 import { createMemo, For, Show } from "solid-js";
-import type { PieceDefinition, PieceDefs, ScriptedChange, Side } from "../engine/types";
+import type { PieceDefinition, PieceDefs, ScriptedChange, Side, TickEvent } from "../engine/types";
 import {
   BOARD_PAD,
   BUS_HEIGHT,
@@ -19,6 +19,52 @@ interface CryoBeamItem {
   sourceSide: Side;
   hit: boolean;
   duration: number;
+  hitCount: number;
+  stoppedByArmor: boolean;
+}
+
+/**
+ * Deduplicates piercing Cryo `slow_hit` / `slow_miss` events to at most ONE beam per
+ * `(sourceSide, column)` across the EngagementBus, keeping the maximum freeze duration.
+ */
+function collectCryoBeams(events: readonly TickEvent[], prefix: string): CryoBeamItem[] {
+  const byKey = new Map<string, CryoBeamItem>();
+  for (const ev of events) {
+    if (ev.type === "slow_hit") {
+      const key = `${ev.sourceSide}:${ev.targetX}`;
+      const existing = byKey.get(key);
+      if (existing) {
+        existing.hit = true;
+        existing.duration = Math.max(existing.duration, ev.duration);
+        existing.hitCount += 1;
+        if (ev.stoppedByArmor) existing.stoppedByArmor = true;
+      } else {
+        byKey.set(key, {
+          id: `${prefix}-${key}`,
+          column: ev.targetX,
+          sourceSide: ev.sourceSide,
+          hit: true,
+          duration: ev.duration,
+          hitCount: 1,
+          stoppedByArmor: Boolean(ev.stoppedByArmor),
+        });
+      }
+    } else if (ev.type === "slow_miss") {
+      const key = `${ev.sourceSide}:${ev.column}`;
+      if (!byKey.has(key)) {
+        byKey.set(key, {
+          id: `${prefix}-${key}`,
+          column: ev.column,
+          sourceSide: ev.sourceSide,
+          hit: false,
+          duration: 0,
+          hitCount: 0,
+          stoppedByArmor: false,
+        });
+      }
+    }
+  }
+  return Array.from(byKey.values());
 }
 
 interface DamageBeamItem {
@@ -137,53 +183,13 @@ export function EngagementBus(props: EngagementBusProps & { pieceDefs?: PieceDef
   const forecastCryoBeams = createMemo<CryoBeamItem[]>(() => {
     const tick = props.nextTickPreview;
     if (!tick) return [];
-    const out: CryoBeamItem[] = [];
-    tick.events.forEach((ev, idx) => {
-      if (ev.type === "slow_hit") {
-        out.push({
-          id: `fc-${idx}`,
-          column: ev.targetX,
-          sourceSide: ev.sourceSide,
-          hit: true,
-          duration: ev.duration,
-        });
-      } else if (ev.type === "slow_miss") {
-        out.push({
-          id: `fm-${idx}`,
-          column: ev.column,
-          sourceSide: ev.sourceSide,
-          hit: false,
-          duration: 0,
-        });
-      }
-    });
-    return out;
+    return collectCryoBeams(tick.events, "fc");
   });
 
   const liveCryoBeams = createMemo<CryoBeamItem[]>(() => {
     const anim = props.animation;
     if (!anim) return [];
-    const out: CryoBeamItem[] = [];
-    anim.events.forEach((ev, idx) => {
-      if (ev.type === "slow_hit") {
-        out.push({
-          id: `lc-${idx}`,
-          column: ev.targetX,
-          sourceSide: ev.sourceSide,
-          hit: true,
-          duration: ev.duration,
-        });
-      } else if (ev.type === "slow_miss") {
-        out.push({
-          id: `lm-${idx}`,
-          column: ev.column,
-          sourceSide: ev.sourceSide,
-          hit: false,
-          duration: 0,
-        });
-      }
-    });
-    return out;
+    return collectCryoBeams(anim.events, "lc");
   });
 
   const liveDamageBeams = createMemo<DamageBeamItem[]>(() => {

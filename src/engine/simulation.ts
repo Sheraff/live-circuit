@@ -564,6 +564,38 @@ export function stepTick(
   const newlyFrozen = new Set<string>();
   const tag = (side: Side, key: string) => `${side}|${key}`;
 
+  // 0. Re-orienting a loaded piece breaks any momentum streak on orbs resting on it (value is kept).
+  //    Also identify player Momentum pieces that were moved, re-oriented, or re-seated after a
+  //    turn-start Momentum removal this turn: entering an unsettled Momentum tile acts as a plain
+  //    conduit (+0, resets streak) for this tick so leapfrog / ping-pong micro cannot farm streaks.
+  const unsettledMomentumIds = new Set<string>();
+  const turnStartBoard = state.turnStartSnapshot?.player.board;
+  let removedTurnStartMomentum = false;
+  if (turnStartBoard) {
+    const survivingIds = new Set(fighters.player.board.pieces.map((p) => p.instanceId));
+    for (const startPiece of turnStartBoard.pieces) {
+      if (survivingIds.has(startPiece.instanceId)) continue;
+      const def = pieceDefs[startPiece.defId];
+      if (def?.cells.some((c) => c.kind === "momentum")) {
+        removedTurnStartMomentum = true;
+        break;
+      }
+    }
+  }
+  for (const piece of fighters.player.board.pieces) {
+    const edit = state.turnEdits[piece.instanceId];
+    if (!edit) continue;
+    if (edit.kind === "rotated") {
+      for (const cell of piece.cellStates) {
+        if (cell.orb?.momentumStreak) cell.orb = plainOrb(cell.orb);
+        if (cell.secondaryOrb?.momentumStreak) cell.secondaryOrb = plainOrb(cell.secondaryOrb);
+      }
+      unsettledMomentumIds.add(piece.instanceId);
+    } else if (edit.kind === "moved" || (edit.kind === "placed" && removedTurnStartMomentum)) {
+      unsettledMomentumIds.add(piece.instanceId);
+    }
+  }
+
   // 1. Shield decay.
   for (const side of SIDES) {
     const f = fighters[side];
@@ -760,8 +792,10 @@ export function stepTick(
     }
   }
 
-  // 4c. Slow sinks (both sides) — fire along the shared column into the opposing board,
-  // starting from the opposing board's front edge (the edge facing the center gap).
+  // 4c. Slow sinks (both sides) — piercing Cryo beam fired along the shared column into the
+  // opposing board, from its front edge (the edge facing the center gap) to its back edge. Every
+  // occupied tile on the way freezes; an Armor (`spacer`) tile freezes too but stops the beam,
+  // shielding every tile behind it.
   for (const side of SIDES) {
     const targetSide = opposingSide(side);
     const targetBoard = fighters[targetSide].board;
@@ -769,35 +803,43 @@ export function stepTick(
     for (const { ref, list } of arrivalsOfKind(side, "slow_sink")) {
       const orbValue = list[0].orb.value;
       const column = ref.x;
-      let hit: BoardCellRef | undefined;
+      const hits: BoardCellRef[] = [];
+      let stopped = false;
       if (column >= 0 && column < targetBoard.width) {
         for (let i = 0; i < targetBoard.height; i++) {
           const y = side === "player" ? targetBoard.height - 1 - i : i;
           const candidate = targetMap.get(cellKey(column, y));
-          if (candidate) {
-            hit = candidate;
+          if (!candidate) continue;
+          hits.push(candidate);
+          if (candidate.cellDef.kind === "spacer") {
+            stopped = true;
             break;
           }
         }
       }
-      if (!hit) {
+      if (hits.length === 0) {
         events.push({ type: "slow_miss", sourceSide: side, targetSide, fromX: ref.x, fromY: ref.y, column });
         continue;
       }
       const duration = slowFreezeDuration(ref.cellDef, orbValue);
-      hit.state.frozenTurns = Math.max(hit.state.frozenTurns, duration);
-      newlyFrozen.add(tag(targetSide, cellKey(hit.x, hit.y)));
-      events.push({
-        type: "slow_hit",
-        sourceSide: side,
-        targetSide,
-        fromX: ref.x,
-        fromY: ref.y,
-        targetX: hit.x,
-        targetY: hit.y,
-        duration,
-        orbValue,
-      });
+      for (const hit of hits) {
+        hit.state.frozenTurns = Math.max(hit.state.frozenTurns, duration);
+        newlyFrozen.add(tag(targetSide, cellKey(hit.x, hit.y)));
+        const stoppedHere = stopped && hit === hits[hits.length - 1];
+        events.push({
+          type: "slow_hit",
+          sourceSide: side,
+          targetSide,
+          fromX: ref.x,
+          fromY: ref.y,
+          targetX: hit.x,
+          targetY: hit.y,
+          duration,
+          orbValue,
+          ...(stoppedHere ? { stoppedByArmor: true } : {}),
+          ...(stopped ? {} : { piercedThrough: true }),
+        });
+      }
     }
   }
 
@@ -865,19 +907,24 @@ export function stepTick(
             st.orb = { id: orb.id, value: nextVal };
             events.push({ type: "transform", side, x: ref.x, y: ref.y, orbId: orb.id, fromValue: orb.value, toValue: nextVal });
           } else if (kind === "momentum") {
-            // Each consecutive rail adds one more than the last: +1, +2, +3…
-            const step = momentumStep(orb.value, orb.momentumStreak ?? 0);
-            st.orb = { id: orb.id, value: step.value, momentumStreak: step.streak };
-            events.push({
-              type: "transform",
-              side,
-              x: ref.x,
-              y: ref.y,
-              orbId: orb.id,
-              fromValue: orb.value,
-              toValue: step.value,
-              momentumStreak: step.streak,
-            });
+            if (side === "player" && unsettledMomentumIds.has(ref.piece.instanceId)) {
+              // Unsettled Momentum tile (moved, rotated, or re-seated this turn): plain conduit for this tick.
+              st.orb = plainOrb(orb);
+            } else {
+              // Each consecutive rail adds one more than the last: +1, +2, +3…
+              const step = momentumStep(orb.value, orb.momentumStreak ?? 0);
+              st.orb = { id: orb.id, value: step.value, momentumStreak: step.streak };
+              events.push({
+                type: "transform",
+                side,
+                x: ref.x,
+                y: ref.y,
+                orbId: orb.id,
+                fromValue: orb.value,
+                toValue: step.value,
+                momentumStreak: step.streak,
+              });
+            }
           } else {
             // Conduits & routers act on emit (step 2), so they simply catch the orb here.
             st.orb = plainOrb(orb);

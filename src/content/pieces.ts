@@ -114,7 +114,7 @@ const cryoRail: PieceDefinition = {
   name: "Cryo Rail",
   shortLabel: "SLW",
   description:
-    "Slow sink. Freezes the first rival tile in this column (from their front edge) for 1 tick, or 2 ticks at value ≥ 4.",
+    "Slow sink — piercing Cryo beam. Freezes EVERY rival tile in this column, from their front edge to the back (1 tick, or 2 ticks at value ≥ 4). Only an Armor tile stops the beam: it freezes, and shields every tile behind it.",
   cost: 2,
   owner: "player",
   cells: [
@@ -214,7 +214,7 @@ const overclockArm: PieceDefinition = {
   name: "Overclock Arm",
   shortLabel: "OVR",
   description:
-    "L-piece: a 2× multiplier (in W/S → out E) feeding an elbow conduit (W → S), with a dead spacer counterweight. Tip: rotate once CCW (Q) onto a lane and add two elbows to form a 2×2 doubling loop — no ceiling, so let it spin for a mega combo, but beware feed clashes.",
+    "L-piece: a 2× multiplier (in W/S → out E) feeding an elbow conduit (W → S), with an Armor counterweight that stops piercing Cryo beams, shielding the tiles behind it. Tip: rotate once CCW (Q) onto a lane and add two elbows to form a 2×2 doubling loop — no ceiling, so let it spin for a mega combo, but beware feed clashes.",
   cost: 3,
   owner: "player",
   cells: [
@@ -356,7 +356,8 @@ const armorBlock: PieceDefinition = {
   id: "armor_block",
   name: "Armor Block",
   shortLabel: "BLK",
-  description: "Inert armor plate. Soaks cryo shots aimed down its column and fills gaps.",
+  description:
+    "Armor plate. Physically stops piercing Cryo beams: it freezes in their place, shielding every tile behind it in its column. Also fills gaps.",
   cost: 1,
   owner: "both",
   cells: [{ dx: 0, dy: 0, kind: "spacer", ports: ports() }],
@@ -597,6 +598,36 @@ const aegisConverter: PieceDefinition = {
   ],
 };
 
+/**
+ * Flywheel Base: the floor of a 2×2 reactor. A Combiner (S & E → N) welded to a 180°-rotated
+ * Splitter (in N → out W & E). The splitter's West half feeds back into the combiner's East input.
+ *
+ * - Runaway Reactor: drop a default Overclock Arm directly above — its multiplier (S in) sits over
+ *   the combiner (N out), its elbow (S out) over the splitter (N in). `(0, 1)` stays open for a core
+ *   feeding the combiner, `(2, 0)` for the cannon exit on the splitter's East branch.
+ * - Gear Ratio: two Momentum Bends above (rot 0 over the combiner, rot 1 over the splitter) close a
+ *   2×2 Momentum ring.
+ */
+const flywheelBase: PieceDefinition = {
+  id: "flywheel_base",
+  name: "Flywheel Base",
+  shortLabel: "FWB",
+  description:
+    "2-tile bar: a Combiner (S & E → N) welded to a reversed Splitter (in N → ⌈v/2⌉ out BOTH West, back into the Combiner, and East). Cap it with an Overclock Arm or two Momentum Bends to close a 2×2 reactor loop that bleeds half its charge out East every lap.",
+  cost: 3,
+  owner: "player",
+  cells: [
+    { dx: 0, dy: 0, kind: "combiner", ports: ports({ S: "input", E: "input", N: "output" }) },
+    {
+      dx: 1,
+      dy: 0,
+      kind: "splitter",
+      ports: ports({ N: "input", W: "output", E: "output" }),
+      splitter: { outputs: ["W", "E"] },
+    },
+  ],
+};
+
 // ---------------------------------------------------------------------------
 // Rival kit (authored flowing SOUTH)
 // ---------------------------------------------------------------------------
@@ -648,7 +679,7 @@ const enemyConduit = rivalTwin(straightPipe, "enemy_conduit", "Rival conduit (N 
 const enemyElbow = rivalTwin(elbowPipe, "enemy_elbow", "Rival conduit turning 90° (N → W).");
 const enemyCannon = rivalTwin(railCannon, "enemy_cannon", "Rival damage sink (in N): hits your HP.");
 const enemyBarrier = rivalTwin(aegisClamp, "enemy_barrier", "Rival shield sink (in N): shields the rival for one tick.");
-const enemyCryo = rivalTwin(cryoRail, "enemy_cryo", "Rival slow sink (in N): freezes the first player tile in its column.");
+const enemyCryo = rivalTwin(cryoRail, "enemy_cryo", "Rival slow sink (in N) — piercing Cryo beam. Freezes EVERY player tile in its column, from your front edge to the back (1 tick, or 2 ticks at value ≥ 4). Only an Armor tile stops the beam, shielding every tile behind it.");
 const enemyAlternator = rivalTwin(
   alternatorGate,
   "enemy_alternator",
@@ -694,7 +725,8 @@ const enemySpacer: PieceDefinition = {
   id: "enemy_spacer",
   name: "Armor Block",
   shortLabel: "BLK",
-  description: "Inert armor plate. Soaks cryo shots aimed down its column.",
+  description:
+    "Rival Armor plate. Physically stops piercing Cryo beams: it freezes in their place, shielding every rival tile behind it in its column.",
   cost: 0,
   owner: "enemy",
   cells: [{ dx: 0, dy: 0, kind: "spacer", ports: ports() }],
@@ -724,7 +756,7 @@ const enemyShieldSwitch = rivalTwin(
 const enemyOverclockArm = rivalTwin(
   overclockArm,
   "enemy_overclock_arm",
-  "Rival L-piece: a 2× multiplier (in N/W → out S) feeding an elbow conduit (N → W), with an armor spacer on its East flank.",
+  "Rival L-piece: a 2× multiplier (in N/W → out S) feeding an elbow conduit (N → W), with an Armor counterweight on its East flank that stops piercing Cryo beams, shielding the tiles behind it.",
   1,
 );
 
@@ -774,6 +806,47 @@ const enemyResonator = rivalTwin(
   "Rival 3-tile bar: two conduit wings (N → S) flank an inductive core (out S) that emits the sum of the orbs passing its wings.",
 );
 
+// Honest rival twins of the Arc 2 automation kit — same hardware, rotated 180° to flow South.
+
+const enemyMomentumRail = rivalTwin(
+  momentumRail,
+  "enemy_momentum_straight",
+  "Rival accelerating conduit (N → S). Chained rails add +1, then +2, then +3… Any other tile resets the streak.",
+);
+const enemyMomentumBend = rivalTwin(
+  momentumBend,
+  "enemy_momentum_elbow",
+  "Rival accelerating elbow (N → W). Keeps a momentum streak going around corners: +1, +2, +3…",
+);
+const enemySkimPipe = rivalTwin(
+  skimPipe,
+  "enemy_skim_pipe",
+  "Rival tap (in N). Peels a 1-orb off every orb v ≥ 2 out West and sends v − 1 on South. A 1-orb passes South whole.",
+);
+const enemyCombiner = rivalTwin(
+  combiner,
+  "enemy_combiner",
+  "Rival summing junction (N & W → S). Orbs arriving on the same tick merge into one orb worth their sum instead of clashing.",
+);
+/** True 180° twin of the player's Capacitor (the legacy `enemy_accumulator` keeps its W/E feeds). */
+const enemyCapacitor = rivalTwin(
+  capacitor,
+  "enemy_capacitor",
+  "Rival accumulator. Sums everything entering from N and E, releases the charge south every 3 ticks.",
+);
+const enemyFlywheelBase = rivalTwin(
+  flywheelBase,
+  "enemy_flywheel_base",
+  "Rival 2-tile bar: a Combiner (N & W → S) welded to a reversed Splitter (in S → ⌈v/2⌉ out BOTH East, back into the Combiner, and West). The floor of a rival 2×2 reactor loop.",
+);
+const enemyRotaryCore = rivalTwin(
+  rotaryCore,
+  "enemy_rotary_core",
+  "Rival producer + switch. Emits a 2-orb every 2 ticks (from its first tick), alternating its output: South, West, South, West…",
+  2,
+  firesImmediately,
+);
+
 export const PLAYER_PIECES: readonly PieceDefinition[] = [
   pulseCore,
   straightPipe,
@@ -813,6 +886,7 @@ export const PLAYER_PIECES: readonly PieceDefinition[] = [
   forgeJunction,
   counterArm,
   aegisConverter,
+  flywheelBase,
 ];
 
 /** Welded automation modules (multi-tile polyominoes built from the Rube Goldberg primitives). */
@@ -822,6 +896,7 @@ export const AUTOMATION_MODULE_IDS: readonly string[] = [
   "forge_junction",
   "retaliation_elbow",
   "overflow_cannon",
+  "flywheel_base",
 ];
 
 /** Wave-1 automation primitives (Rube Goldberg kit), showcased in the Workbench sandbox. */
@@ -865,6 +940,13 @@ export const ENEMY_PIECES: readonly PieceDefinition[] = [
   enemyCoreDoubler,
   enemyRailSpur,
   enemyResonator,
+  enemyMomentumRail,
+  enemyMomentumBend,
+  enemySkimPipe,
+  enemyCombiner,
+  enemyCapacitor,
+  enemyFlywheelBase,
+  enemyRotaryCore,
 ];
 
 /** Multi-tile modules (2+ cells) — the polyomino hardware both fighters build with. */

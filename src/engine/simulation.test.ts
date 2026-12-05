@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PIECE_DEFS } from "../content/pieces";
-import { canMovePiece, canRemovePiece, canRotatePiece, rotatePiece } from "./actions";
+import { canMovePiece, canRemovePiece, canRotatePiece, flipPiece, rotatePiece } from "./actions";
 import {
   addRotation,
   cellKey,
@@ -15,6 +15,7 @@ import {
   rotatePorts,
   transformDir,
   transformOffset,
+  transformCellDef,
   transformPorts,
 } from "./geometry";
 import { CRUCIBLE, METRONOME } from "../content/encounters";
@@ -623,7 +624,7 @@ function playerCryo(value: number): PiecePlacementSpec[] {
 }
 
 describe("slow sinks", () => {
-  it("player cryo hits the enemy's frontmost occupied tile in the same column", () => {
+  it("player cryo pierces EVERY occupied enemy tile in its column, front to back (no armor → piercedThrough)", () => {
     const state = makeState({
       player: playerCryo(2),
       enemy: [
@@ -633,14 +634,116 @@ describe("slow sinks", () => {
       ],
     });
     const { nextState, events } = stepTick(state, DEFS);
+    const beam = { sourceSide: "player", targetSide: "enemy", fromX: 0, fromY: 1, duration: 1, orbValue: 2, piercedThrough: true };
     expect(ofType(events, "slow_hit")).toEqual([
-      expect.objectContaining({ sourceSide: "player", targetSide: "enemy", targetX: 0, targetY: 3, duration: 1, orbValue: 2 }),
+      { type: "slow_hit", ...beam, targetX: 0, targetY: 3 },
+      { type: "slow_hit", ...beam, targetX: 0, targetY: 1 },
     ]);
+    expect(ofType(events, "slow_hit").some((e) => e.stoppedByArmor)).toBe(false);
     // Newly frozen cells do not decay on the tick they were frozen.
     expect(cell(nextState, "enemy", 0, 3).frozenTurns).toBe(1);
-    expect(cell(nextState, "enemy", 0, 1).frozenTurns).toBe(0);
+    expect(cell(nextState, "enemy", 0, 1).frozenTurns).toBe(1);
+    expect(cell(nextState, "enemy", 1, 4).frozenTurns).toBe(0);
     const after = stepTick(nextState, DEFS).nextState;
     expect(cell(after, "enemy", 0, 3).frozenTurns).toBe(0);
+    expect(cell(after, "enemy", 0, 1).frozenTurns).toBe(0);
+  });
+
+  it("enemy cryo pierces EVERY occupied player tile in its column, front to back", () => {
+    const state = makeState({
+      player: [
+        at("core", "pulse_core", 2, 4),
+        at("pipe", "straight_pipe", 2, 2),
+        at("cannon", "rail_cannon", 2, 0),
+        at("side", "straight_pipe", 3, 0),
+      ],
+      enemy: [primed("feed", "enemy_conduit", 2, 3, 4), at("cryo", "enemy_cryo", 2, 4)],
+    });
+    const { nextState, events } = stepTick(state, DEFS);
+    expect(ofType(events, "slow_hit").map((e) => [e.targetX, e.targetY, e.duration, e.piercedThrough, e.stoppedByArmor])).toEqual([
+      [2, 0, 2, true, undefined],
+      [2, 2, 2, true, undefined],
+      [2, 4, 2, true, undefined],
+    ]);
+    for (const y of [0, 2, 4]) expect(cell(nextState, "player", 2, y).frozenTurns).toBe(2);
+    expect(cell(nextState, "player", 3, 0).frozenTurns).toBe(0);
+  });
+
+  it("an Armor Block freezes in the beam's place (stoppedByArmor) and shields every tile behind it", () => {
+    const state = makeState({
+      player: playerCryo(2),
+      enemy: [
+        { instanceId: "back", defId: "enemy_conduit", x: 0, y: 0, rotation: 0 },
+        { instanceId: "core", defId: "enemy_emitter", x: 0, y: 2, rotation: 0 },
+        { instanceId: "armor", defId: "enemy_spacer", x: 0, y: 3, rotation: 0 },
+        { instanceId: "front", defId: "enemy_conduit", x: 0, y: 4, rotation: 0 },
+      ],
+    });
+    const { nextState, events } = stepTick(state, DEFS);
+    expect(ofType(events, "slow_hit").map((e) => [e.targetX, e.targetY, e.stoppedByArmor, e.piercedThrough])).toEqual([
+      [0, 4, undefined, undefined],
+      [0, 3, true, undefined],
+    ]);
+    // Zero hits behind the armor: the core and the back conduit stay live.
+    expect(cell(nextState, "enemy", 0, 4).frozenTurns).toBe(1);
+    expect(cell(nextState, "enemy", 0, 3).frozenTurns).toBe(1);
+    expect(cell(nextState, "enemy", 0, 2).frozenTurns).toBe(0);
+    expect(cell(nextState, "enemy", 0, 0).frozenTurns).toBe(0);
+    expect(ofType(events, "produce").some((e) => e.side === "enemy" && e.x === 0 && e.y === 2)).toBe(true);
+
+    // A player Armor Block on the front row soaks a rival beam alone.
+    const decoy = stepTick(
+      makeState({
+        player: [at("armor", "armor_block", 1, 0), at("cannon", "rail_cannon", 1, 1), at("core", "pulse_core", 1, 3)],
+        enemy: [primed("feed", "enemy_conduit", 1, 3, 2), at("cryo", "enemy_cryo", 1, 4)],
+      }),
+      DEFS,
+    );
+    expect(ofType(decoy.events, "slow_hit")).toEqual([
+      expect.objectContaining({ sourceSide: "enemy", targetX: 1, targetY: 0, stoppedByArmor: true }),
+    ]);
+    expect(cell(decoy.nextState, "player", 1, 1).frozenTurns).toBe(0);
+    expect(cell(decoy.nextState, "player", 1, 3).frozenTurns).toBe(0);
+  });
+
+  it("the Overclock Arm's armor counterweight stops a rival beam and keeps its multiplier, Combiner and core live", () => {
+    // Arm r0 at (1,1): counterweight (1,0) in front of the multiplier (1,1); Combiner (1,2) and a primed core (1,3) behind.
+    const setup = (withArm: boolean) =>
+      makeState({
+        player: [
+          ...(withArm ? [at("arm", "overclock_arm", 1, 1)] : [at("pipe", "straight_pipe", 1, 1)]),
+          at("join", "combiner", 1, 2),
+          { instanceId: "core", defId: "pulse_core", x: 1, y: 3, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 2 }] },
+        ],
+        enemy: [primed("feed", "enemy_conduit", 1, 3, 4), at("cryo", "enemy_cryo", 1, 4)],
+      });
+    const r = stepTick(setup(true), DEFS);
+    expect(ofType(r.events, "slow_hit")).toEqual([
+      {
+        type: "slow_hit",
+        sourceSide: "enemy",
+        targetSide: "player",
+        fromX: 1,
+        fromY: 4,
+        targetX: 1,
+        targetY: 0,
+        duration: 2,
+        orbValue: 4,
+        stoppedByArmor: true,
+      },
+    ]);
+    expect(cell(r.nextState, "player", 1, 0).frozenTurns).toBe(2);
+    for (const y of [1, 2, 3]) expect(cell(r.nextState, "player", 1, y).frozenTurns).toBe(0);
+    // The engine behind the counterweight keeps running: the core's 2 is doubled into the elbow.
+    const after = run(r.nextState, 2);
+    expect(after.results.flatMap((x) => ofType(x.events, "transform")).map((t) => [t.x, t.y, t.toValue])).toEqual([[1, 1, 4]]);
+    // Without the arm, the very same beam pierces the whole lane.
+    const bare = stepTick(setup(false), DEFS);
+    expect(ofType(bare.events, "slow_hit").map((e) => [e.targetY, e.piercedThrough])).toEqual([
+      [1, true],
+      [2, true],
+      [3, true],
+    ]);
   });
 
   it("freezes for 2 turns at value >= 4 and misses an empty column", () => {
@@ -657,7 +760,7 @@ describe("slow sinks", () => {
     ]);
   });
 
-  it("enemy cryo fires down and hits the player's frontmost tile (spacers count)", () => {
+  it("enemy cryo fires down and is stopped by the Overclock Arm's spacer counterweight", () => {
     const state = makeState({
       // Overclock arm at rotation 0: spacer sits at (1,1), in front of the multiplier at (1,2).
       player: [{ instanceId: "arm", defId: "overclock_arm", x: 1, y: 2, rotation: 0 }],
@@ -668,7 +771,7 @@ describe("slow sinks", () => {
     });
     const { nextState, events } = stepTick(state, DEFS);
     expect(ofType(events, "slow_hit")).toEqual([
-      expect.objectContaining({ sourceSide: "enemy", targetSide: "player", targetX: 1, targetY: 1, duration: 1 }),
+      expect.objectContaining({ sourceSide: "enemy", targetSide: "player", targetX: 1, targetY: 1, duration: 1, stoppedByArmor: true }),
     ]);
     expect(cell(nextState, "player", 1, 1).frozenTurns).toBe(1);
     expect(cell(nextState, "player", 1, 2).frozenTurns).toBe(0);
@@ -677,26 +780,30 @@ describe("slow sinks", () => {
   });
 
   it("a frozen tile skips its tick, holds its orb, and clashes with the next arrival", () => {
+    // The feed lane runs down column 1 (out of the beam) and turns West into the front tile (0,3):
+    // a merge pipe rotated 180° (inputs E & W → out S).
     const state = makeState({
       player: playerCryo(4),
       enemy: [
-        { instanceId: "emit", defId: "enemy_emitter", x: 0, y: 1, rotation: 0 },
-        { instanceId: "mid", defId: "enemy_conduit", x: 0, y: 2, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 3 }] },
-        { instanceId: "front", defId: "enemy_conduit", x: 0, y: 3, rotation: 0 },
+        { instanceId: "emit", defId: "enemy_emitter", x: 1, y: 2, rotation: 0 },
+        { instanceId: "turn", defId: "enemy_elbow", x: 1, y: 3, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 3 }] },
+        { instanceId: "front", defId: "merge_pipe", x: 0, y: 3, rotation: 2 },
       ],
     });
     // Tick 1: the 3-orb enters (0,3) as the player's cryo freezes it for 2 → it is caught.
     const r1 = stepTick(state, DEFS);
     let s = r1.nextState;
-    expect(ofType(r1.events, "slow_hit")[0]).toMatchObject({ targetX: 0, targetY: 3, duration: 2 });
+    expect(ofType(r1.events, "slow_hit")).toEqual([
+      expect.objectContaining({ targetX: 0, targetY: 3, duration: 2, piercedThrough: true }),
+    ]);
     expect(orbValue(s, "enemy", 0, 3)).toBe(3);
     expect(cell(s, "enemy", 0, 3).frozenTurns).toBe(2);
-    // Tick 2: frozen → the orb does not move.
+    // Tick 2: frozen → the orb does not move; the emitter's 2 rounds the corner.
     const r2 = stepTick(s, DEFS);
     s = r2.nextState;
-    expect(ofType(r2.events, "orb_move").some((e) => e.fromY === 3)).toBe(false);
+    expect(ofType(r2.events, "orb_move").some((e) => e.fromX === 0 && e.fromY === 3)).toBe(false);
     expect(orbValue(s, "enemy", 0, 3)).toBe(3);
-    expect(orbValue(s, "enemy", 0, 2)).toBe(2);
+    expect(orbValue(s, "enemy", 1, 3)).toBe(2);
     expect(cell(s, "enemy", 0, 3).frozenTurns).toBe(1);
     // Tick 3: the emitter's orb enters the still-frozen, occupied tile → clash.
     const r3 = stepTick(s, DEFS);
@@ -712,8 +819,9 @@ describe("slow sinks", () => {
     const state = makeState({
       player: [
         { instanceId: "core", defId: "pulse_core", x: 3, y: 0, rotation: 0 },
-        { instanceId: "feed", defId: "straight_pipe", x: 2, y: 1, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 5 }] },
-        { instanceId: "cannon", defId: "rail_cannon", x: 2, y: 0, rotation: 0 },
+        // Fed from column 1 (out of the column-2 beam) through the cannon's rotated W input.
+        { instanceId: "feed", defId: "straight_pipe", x: 1, y: 0, rotation: 1, initialOrbs: [{ cellIndex: 0, value: 5 }] },
+        { instanceId: "cannon", defId: "rail_cannon", x: 2, y: 0, rotation: 1 },
       ],
       enemy: [
         { instanceId: "e1", defId: "enemy_conduit", x: 2, y: 0, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 4 }] },
@@ -2038,5 +2146,312 @@ describe("flipped pieces in simulation", () => {
     const [change2] = ofType(r2.events, "script_event").flatMap((e) => e.actions);
     expect(change2).toMatchObject({ kind: "rotate", fromFlipped: true });
     expect("toFlipped" in change2).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Flywheel Base (Arc 2)
+// ---------------------------------------------------------------------------
+
+/** Flywheel Base at (1,3): Combiner (1,3) + reversed Splitter (2,3); core feed (1,4), cannon exit (3,3). */
+const flywheelRig = (top: PiecePlacementSpec[]) =>
+  makeState({
+    player: [
+      at("fw", "flywheel_base", 1, 3),
+      ...top,
+      { instanceId: "core", defId: "pulse_core", x: 1, y: 4, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 2 }] },
+      at("cannon", "rail_cannon", 3, 3, 1),
+    ],
+  });
+const RUNAWAY_TOP = [at("arm", "overclock_arm", 1, 2)];
+const GEAR_TOP = [at("b1", "momentum_elbow", 1, 2, 0), at("b2", "momentum_elbow", 2, 2, 1)];
+
+describe("flywheel_base (Flywheel Base)", () => {
+  const portsAt = (specs: PiecePlacementSpec[]) =>
+    new Map(
+      specs.flatMap((p) =>
+        getFootprint(DEFS[p.defId], p.x, p.y, p.rotation, p.flipped).map((c) => [cellKey(c.x, c.y), { kind: c.cellDef.kind, ports: c.ports }]),
+      ),
+    );
+
+  it("caps cleanly with a default Overclock Arm: multiplier over Combiner, elbow over Splitter, feed & exit left open", () => {
+    const cells = portsAt([at("fw", "flywheel_base", 1, 3), ...RUNAWAY_TOP]);
+    expect(cells.size).toBe(5); // no overlap
+    const k = (x: number, y: number) => cells.get(cellKey(x, y))!;
+    expect(k(1, 3)).toMatchObject({ kind: "combiner", ports: { S: "input", E: "input", N: "output" } });
+    expect(k(2, 3)).toMatchObject({ kind: "splitter", ports: { N: "input", W: "output", E: "output" } });
+    expect(k(1, 2)).toMatchObject({ kind: "multiplier", ports: { S: "input" } }); // over the Combiner's N out
+    expect(k(2, 2)).toMatchObject({ kind: "conduit", ports: { W: "input", S: "output" } }); // over the Splitter's N in
+    expect(k(1, 1).kind).toBe("spacer");
+    // (1,4) stays open for a core into the Combiner's S; (3,3) for the cannon on the Splitter's E.
+    expect(cells.has(cellKey(1, 4))).toBe(false);
+    expect(cells.has(cellKey(3, 3))).toBe(false);
+  });
+
+  it("closes a 2×2 Momentum ring with two Momentum Bends (r0 over the Combiner, r1 over the Splitter)", () => {
+    const cells = portsAt([at("fw", "flywheel_base", 1, 3), ...GEAR_TOP]);
+    expect(cells.get(cellKey(1, 2))).toMatchObject({ kind: "momentum", ports: { S: "input", E: "output" } });
+    expect(cells.get(cellKey(2, 2))).toMatchObject({ kind: "momentum", ports: { W: "input", S: "output" } });
+  });
+
+  it("Runaway Reactor: Flywheel Base + Overclock Arm loops cleanly, doubling and bleeding half out East each lap", () => {
+    const { results } = run(flywheelRig(RUNAWAY_TOP), 12);
+    for (const r of results) {
+      expect(ofType(r.events, "orb_spill")).toEqual([]);
+      expect(ofType(r.events, "orb_clash")).toEqual([]);
+    }
+    const dmg = results.flatMap((r, i) => ofType(r.events, "damage").map((d) => [i + 1, d.x, d.raw]));
+    expect(dmg).toEqual([
+      [5, 3, 2],
+      [7, 3, 2],
+      [9, 3, 4],
+      [11, 3, 4],
+    ]);
+    // Splitter recycles ⌈v/2⌉ West into the Combiner, which fuses it with fresh core orbs.
+    const fused = results.flatMap((r, i) => ofType(r.events, "combine").map((c) => [i + 1, c.inputValues, c.outputValue]));
+    expect(fused).toEqual([
+      [5, [2, 2], 4],
+      [7, [2, 2], 4],
+      [9, [4, 2], 6],
+      [11, [4, 2], 6],
+    ]);
+    expect(results.flatMap((r) => ofType(r.events, "split")).every((s) => s.primaryDir !== s.secondaryDir)).toBe(true);
+  });
+
+  it("Gear Ratio: Flywheel Base + two Momentum Bends spin a streaking ring cleanly", () => {
+    const { results } = run(flywheelRig(GEAR_TOP), 12);
+    for (const r of results) {
+      expect(ofType(r.events, "orb_spill")).toEqual([]);
+      expect(ofType(r.events, "orb_clash")).toEqual([]);
+    }
+    // 2 → +1 → +2 = 5 on the first lap.
+    expect(ofType(results[2].events, "transform")).toEqual([
+      expect.objectContaining({ x: 2, y: 2, fromValue: 3, toValue: 5, momentumStreak: 2 }),
+    ]);
+    expect(results.flatMap((r) => ofType(r.events, "damage").map((d) => d.raw))).toEqual([3, 3, 4, 4]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Arc 2 rival twins
+// ---------------------------------------------------------------------------
+
+describe("Arc 2 rival twins", () => {
+  const TWINS: Array<[string, string]> = [
+    ["momentum_straight", "enemy_momentum_straight"],
+    ["momentum_elbow", "enemy_momentum_elbow"],
+    ["skim_pipe", "enemy_skim_pipe"],
+    ["combiner", "enemy_combiner"],
+    ["capacitor", "enemy_capacitor"],
+    ["flywheel_base", "enemy_flywheel_base"],
+    ["rotary_core", "enemy_rotary_core"],
+  ];
+  const ROTATIONS: Rotation[] = [0, 1, 2, 3];
+  const routing = (c: ReturnType<typeof transformCellDef>) => ({
+    dx: c.dx,
+    dy: c.dy,
+    kind: c.kind,
+    ports: c.ports,
+    splitter: c.splitter,
+    alternator: c.alternator,
+    skimmer: c.skimmer,
+    accumulator: c.accumulator,
+  });
+
+  it("are honest 180° twins: every rotated/flipped pose routes exactly like the player module turned 180° more", () => {
+    for (const [playerId, rivalId] of TWINS) {
+      const base = DEFS[playerId];
+      const twin = DEFS[rivalId];
+      expect(twin).toMatchObject({ name: base.name, shortLabel: base.shortLabel, owner: "enemy", cost: 0 });
+      for (const rotation of ROTATIONS) {
+        for (const flipped of [false, true]) {
+          const twinCells = twin.cells.map((c) => routing(transformCellDef(c, rotation, flipped)));
+          const baseCells = base.cells.map((c) => routing(transformCellDef(c, addRotation(rotation, 2), flipped)));
+          expect(twinCells, `${rivalId} r${rotation}${flipped ? " flipped" : ""}`).toEqual(baseCells);
+        }
+      }
+    }
+    // The legacy rival Capacitor keeps its W/E feeds; the honest twin takes N & E.
+    expect(DEFS.enemy_accumulator.cells[0].ports).toMatchObject({ W: "input", E: "input", S: "output" });
+    expect(DEFS.enemy_capacitor.cells[0].ports).toMatchObject({ N: "input", E: "input", S: "output", W: "closed" });
+  });
+
+  it("Rotary Core twin fires on tick 1 and alternates South / West", () => {
+    const state = makeState({
+      enemy: [at("rot", "enemy_rotary_core", 2, 0), at("cannon", "enemy_cannon", 2, 1), at("clamp", "enemy_barrier", 1, 0, 1)],
+    });
+    const { results } = run(state, 6);
+    expect(ticksOf(results, (e) => e.type === "produce" && e.side === "enemy")).toEqual([1, 3, 5]);
+    expect(results.flatMap((r) => ofType(r.events, "alt_flip").map((f) => f.firedDir))).toEqual(["S", "W", "S"]);
+    expect(ticksOf(results, (e) => e.type === "damage" && e.sourceSide === "enemy")).toEqual([2, 6]);
+    expect(ticksOf(results, (e) => e.type === "shield" && e.side === "enemy")).toEqual([4]);
+  });
+
+  it("Combiner twin (flipped) merges N + E → S; Skim Pipe twin peels West; Momentum twins streak and turn West", () => {
+    const fused = run(
+      makeState({
+        enemy: [
+          flippedAt("join", "enemy_combiner", 2, 1),
+          primed("feed-n", "enemy_conduit", 2, 0, 3),
+          primed("feed-e", "enemy_conduit", 3, 1, 4, 1),
+          at("cannon", "enemy_cannon", 2, 2),
+        ],
+      }),
+      2,
+    ).results;
+    expect(ofType(fused[0].events, "orb_clash")).toEqual([]);
+    expect(ofType(fused[0].events, "combine")[0]).toMatchObject({ side: "enemy", x: 2, y: 1, outputValue: 7 });
+    expect(ofType(fused[1].events, "damage").map((d) => d.raw)).toEqual([7]);
+
+    const skim = run(
+      makeState({
+        enemy: [
+          primed("feed", "enemy_conduit", 2, 0, 5),
+          at("skim", "enemy_skim_pipe", 2, 1),
+          at("cannon", "enemy_cannon", 2, 2),
+          at("clamp", "enemy_barrier", 1, 1, 1),
+        ],
+      }),
+      2,
+    ).results;
+    expect(ofType(skim[1].events, "skim")[0]).toMatchObject({ mainDir: "S", skimDir: "W", mainValue: 4, skimValue: 1 });
+    expect(ofType(skim[1].events, "damage").map((d) => d.raw)).toEqual([4]);
+    expect(ofType(skim[1].events, "shield").map((s) => s.value)).toEqual([1]);
+
+    const streak = run(
+      makeState({
+        enemy: [
+          primed("feed", "enemy_conduit", 2, 0, 2),
+          at("m1", "enemy_momentum_straight", 2, 1),
+          at("m2", "enemy_momentum_straight", 2, 2),
+          at("bend", "enemy_momentum_elbow", 2, 3),
+          at("cannon", "enemy_cannon", 1, 3, 1),
+        ],
+      }),
+      4,
+    ).results;
+    expect(streak.flatMap((r) => ofType(r.events, "transform")).map((t) => [t.toValue, t.momentumStreak])).toEqual([
+      [3, 1],
+      [5, 2],
+      [8, 3],
+    ]);
+    expect(ofType(streak[3].events, "damage").map((d) => d.raw)).toEqual([8]);
+  });
+
+  it("Capacitor twin banks N & E feeds and releases South", () => {
+    const { results } = run(
+      makeState({
+        enemy: [
+          primed("feed-n", "enemy_conduit", 2, 0, 2),
+          primed("feed-e", "enemy_conduit", 3, 1, 3, 1),
+          at("cap", "enemy_capacitor", 2, 1),
+          at("cannon", "enemy_cannon", 2, 2),
+        ],
+      }),
+      5,
+    );
+    expect(ofType(results[0].events, "accumulate_charge")).toEqual([
+      expect.objectContaining({ side: "enemy", x: 2, y: 1, addedValue: 5, storedValue: 5 }),
+    ]);
+    expect(results.flatMap((r) => ofType(r.events, "orb_spill"))).toEqual([]);
+    expect(results.flatMap((r) => ofType(r.events, "damage").map((d) => d.raw))).toEqual([5]);
+  });
+
+  it("Flywheel Base twin closes a rival Runaway Reactor with a quarter-turned rival Overclock Arm", () => {
+    // The player's Runaway Reactor turned 180°: Combiner (2,1) + Splitter (1,1); arm multiplier (2,2),
+    // elbow (1,2), counterweight (2,3); rival core (2,0) feeds the Combiner; cannon exit (0,1).
+    const { results } = run(
+      makeState({
+        enemy: [
+          at("fw", "enemy_flywheel_base", 2, 1),
+          at("arm", "enemy_overclock_arm", 2, 2, 1),
+          at("core", "enemy_emitter", 2, 0),
+          at("cannon", "enemy_cannon", 0, 1, 1),
+        ],
+      }),
+      12,
+    );
+    for (const r of results) {
+      expect(ofType(r.events, "orb_spill")).toEqual([]);
+      expect(ofType(r.events, "orb_clash")).toEqual([]);
+    }
+    const splits = results.flatMap((r) => ofType(r.events, "split"));
+    expect(splits.length).toBeGreaterThan(0);
+    for (const s of splits) expect([s.primaryDir, s.secondaryDir].sort()).toEqual(["E", "W"]);
+    expect(results.flatMap((r) => ofType(r.events, "combine")).length).toBeGreaterThan(0);
+    const dmg = results.flatMap((r) => ofType(r.events, "damage").map((d) => d.raw));
+    expect(dmg.length).toBeGreaterThan(0);
+    expect(dmg).toEqual([...dmg].sort((a, b) => a - b));
+  });
+});
+
+describe("re-orienting loaded momentum tiles", () => {
+  it("breaks an orb's momentum streak (while preserving its value) when its tile is rotated or flipped before stepping", () => {
+    // Primed core (2,4) → Rail A (2,3) → Rail B (2,2) → Rail C (2,1).
+    let s = makeState({
+      player: [
+        primed("core", "straight_pipe", 2, 4, 2),
+        at("r1", "momentum_straight", 2, 3),
+        at("r2", "momentum_straight", 2, 2),
+        at("r3", "momentum_straight", 2, 1),
+      ],
+    });
+    // Tick 1: orb 2 enters r1 → 3 (streak 1).
+    s = stepTick(s, DEFS).nextState;
+    expect(orbValue(s, "player", 2, 3)).toBe(3);
+    // Tick 2: orb 3 enters r2 → 5 (streak 2).
+    s = stepTick(s, DEFS).nextState;
+    expect(orbValue(s, "player", 2, 2)).toBe(5);
+    // Rotate r1 and r2 180° to try ping-ponging the streaking orb back into r1!
+    let a = rotatePiece(s, DEFS, "r1", 1);
+    a = rotatePiece(a.state, DEFS, "r1", 1);
+    a = rotatePiece(a.state, DEFS, "r2", 1);
+    a = rotatePiece(a.state, DEFS, "r2", 1);
+    expect(a.ok).toBe(true);
+    // Tick 3: r2 was re-oriented (streak reset) AND r1 was rotated this turn (unsettled → +0),
+    // so the orb keeps its 5 value with zero momentum boost!
+    const t3 = stepTick(a.state, DEFS);
+    expect(orbValue(t3.nextState, "player", 2, 3)).toBe(5);
+    expect(ofType(t3.events, "transform")).toEqual([]);
+  });
+
+  it("preserves the momentum streak if the player rotates a loaded tile and rotates it back before stepping", () => {
+    let s = makeState({
+      player: [
+        primed("core", "straight_pipe", 2, 4, 2),
+        at("r1", "momentum_straight", 2, 3),
+        at("r2", "momentum_straight", 2, 2),
+      ],
+    });
+    s = stepTick(s, DEFS).nextState; // orb at r1: value 3, streak 1
+    // Rotate r1 CW then CCW back to its turn-start pose (refunded, turnEdits cleared).
+    let a = rotatePiece(s, DEFS, "r1", 1);
+    a = rotatePiece(a.state, DEFS, "r1", 3);
+    expect(a.ok).toBe(true);
+    const t2 = stepTick(a.state, DEFS);
+    // Streak stays alive: 3 → 5 (+2, streak 2)!
+    expect(orbValue(t2.nextState, "player", 2, 2)).toBe(5);
+    expect(ofType(t2.events, "transform")).toEqual([
+      expect.objectContaining({ side: "player", x: 2, y: 2, fromValue: 3, toValue: 5, momentumStreak: 2 }),
+    ]);
+  });
+
+  it("breaks an orb's momentum streak on a loaded horizontal flip (F) while preserving value", () => {
+    let s = makeState({
+      player: [
+        primed("core", "straight_pipe", 2, 4, 2),
+        at("b1", "momentum_elbow", 2, 3), // S → E
+        at("rW", "momentum_straight", 1, 3, 3), // E → W
+      ],
+    });
+    s = stepTick(s, DEFS).nextState; // orb at b1: value 3, streak 1
+    const flipped = flipPiece(s, DEFS, "b1"); // S → W
+    expect(flipped.ok).toBe(true);
+    const t2 = stepTick(flipped.state, DEFS);
+    // Entering rW restarts streak at +1 (3 → 4, NOT 3 → 5)!
+    expect(orbValue(t2.nextState, "player", 1, 3)).toBe(4);
+    expect(ofType(t2.events, "transform")).toEqual([
+      expect.objectContaining({ side: "player", x: 1, y: 3, fromValue: 3, toValue: 4, momentumStreak: 1 }),
+    ]);
   });
 });

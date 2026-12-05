@@ -1,5 +1,5 @@
 import { createEffect, For, Show } from "solid-js";
-import type { PieceDefinition, PlacedPiece, Side } from "../engine/types";
+import type { PieceDefinition, PlacedPiece, Side, TileKind } from "../engine/types";
 
 const VIEWPORT_PAD = 12;
 const ANCHOR_GAP = 10;
@@ -29,7 +29,9 @@ export interface TooltipContent {
   /** 3–6 word functional hint. */
   desc: string;
   stats: TooltipStat[];
-  /** Optional calm one-line mechanic note (e.g. orb or switch persistence across edits). */
+  /** Optional permanent hardware/cell mechanic note (e.g. Armor stopping piercing Cryo beams). */
+  mechanicNote?: string;
+  /** Optional calm one-line edit-persistence note (e.g. orb or switch persistence across edits). */
   note?: string;
   /** Render the footer hint as a crisp bolted-down tag instead of edit instructions. */
   lockedTag?: boolean;
@@ -52,6 +54,8 @@ const STAT_TONE_STYLE: Record<TooltipStatTone, Record<string, string>> = {
   neutral: {},
 };
 
+const ARMOR_MECHANIC_NOTE = "Armor — stops piercing Cryo beams behind it";
+
 /**
  * Concise 3–6 word functional taglines for EVERY piece. The tooltip title is always the canonical
  * `def.name` from `pieces.ts`; these only describe what the part does.
@@ -65,13 +69,13 @@ const BRIEF_DESC: Record<string, string> = {
   capacitor: "Banks orbs, releases every 3",
   rail_cannon: "Orb value hits rival HP",
   aegis_clamp: "Orb becomes a 1-tick shield",
-  cryo_rail: "Freezes first rival tile in column",
+  cryo_rail: "Pierces column · Armor stops beam",
   alternator_gate: "Alternates orbs between two outputs",
   splitter_wedge: "Splits each orb in half",
   crossover_bridge: "Two lanes cross without clashing",
   booster_coil: "Adds +2 to every orb",
   // Player kit — multi-tile modules
-  overclock_arm: "Doubles orbs, loops for combos",
+  overclock_arm: "2× multiplier, elbow & Armor counterweight",
   twin_bus: "Slow core welded to shield",
   t_regulator: "Every second orb shields you",
   boost_elbow: "+2, then shifts one column east",
@@ -80,7 +84,7 @@ const BRIEF_DESC: Record<string, string> = {
   core_elbow: "Pulse core with built-in bend",
   cap_elbow: "Capacitor with built-in bend",
   // Player kit — automation parts
-  armor_block: "Inert plate that soaks cryo",
+  armor_block: ARMOR_MECHANIC_NOTE,
   combiner: "Merges simultaneous orbs into one",
   mana_sink: "Orb banks +1 mana next turn",
   sync_gate: "Holds orbs, fires both together",
@@ -93,6 +97,13 @@ const BRIEF_DESC: Record<string, string> = {
   rotary_core: "2-orb core alternating N / E",
   momentum_straight: "Chained rails add +1, +2, +3…",
   momentum_elbow: "Bends, keeping the momentum streak",
+  // Player kit — welded automation modules
+  momentum_bar: "Two Momentum Rails (+1, then +2)",
+  skim_dynamo: "Peels 1-orb into welded +1M Dynamo",
+  forge_junction: "Merges simultaneous orbs, then +2",
+  retaliation_elbow: "HP lost fires back +1 & streaking",
+  overflow_cannon: "Unused shield fires back next tick",
+  flywheel_base: "Combiner + reversed Splitter loop base",
   // Rival kit
   enemy_emitter: "Emits a 2-orb every 2 ticks",
   enemy_heavy_emitter: "Emits a 3-orb every 3 ticks",
@@ -107,14 +118,23 @@ const BRIEF_DESC: Record<string, string> = {
   enemy_crossover: "Two lanes cross without clashing",
   enemy_cannon: "Orb value hits your HP",
   enemy_barrier: "Orb becomes a rival shield",
-  enemy_cryo: "Freezes your first tile in column",
-  enemy_spacer: "Inert armor that soaks cryo",
+  enemy_cryo: "Pierces your column · Armor stops beam",
+  enemy_spacer: ARMOR_MECHANIC_NOTE,
   enemy_boost_cannon: "+2 boost straight into cannon",
   enemy_split_guard: "Half shields rival, half flows",
   enemy_t_shield: "Every second orb shields rival",
-  enemy_overclock_arm: "Doubles orbs, bends them west",
-  enemy_boost_cryo: "+2 boost into long freeze",
+  enemy_overclock_arm: "2× multiplier, elbow & Armor counterweight",
+  enemy_boost_cryo: "+2 boost into 2-tick piercing freeze",
   enemy_core_doubler: "Heavy core doubled: 6-orb blasts",
+  enemy_rail_spur: "Two Momentum Rails (+1, then +2)",
+  enemy_resonator: "Wings pass, core emits their sum",
+  enemy_momentum_straight: "Chained rails add +1, +2, +3…",
+  enemy_momentum_elbow: "Bends, keeping the momentum streak",
+  enemy_skim_pipe: "Peels a 1-orb off sideways",
+  enemy_combiner: "Merges simultaneous orbs into one",
+  enemy_capacitor: "Banks orbs, releases every 3",
+  enemy_flywheel_base: "Combiner + reversed Splitter loop base",
+  enemy_rotary_core: "2-orb core alternating S / W",
 };
 
 export function plainDescription(def: PieceDefinition): string {
@@ -136,6 +156,10 @@ export function pieceStats(piece: PlacedPiece, def: PieceDefinition): TooltipSta
   const stats: TooltipStat[] = [];
   const orbs = piece.cellStates.filter((c) => c.orb).map((c) => c.orb!.value);
   if (orbs.length > 0) stats.push({ label: `Orb ${orbs.join(" · ")}`, tone: "orb" });
+  const maxStreak = piece.cellStates.reduce((m, c) => Math.max(m, c.orb?.momentumStreak ?? 0), 0);
+  if (maxStreak > 0) {
+    stats.push({ label: `Streak »${maxStreak} · next +${maxStreak + 1}`, tone: "charge" });
+  }
   def.cells.forEach((cell, i) => {
     const st = piece.cellStates[i];
     if (!st) return;
@@ -165,12 +189,21 @@ export function boardPieceTooltip(
   def: PieceDefinition,
   rotateCost = 1,
   removeCost = 0,
+  hoveredCellKind?: TileKind,
 ): TooltipContent {
+  const hasArmorCell = def.cells.length > 1 && def.cells.some((c) => c.kind === "spacer");
+  const mechanicNote =
+    hoveredCellKind === "spacer" && def.cells.length > 1
+      ? ARMOR_MECHANIC_NOTE
+      : hasArmorCell
+        ? ARMOR_MECHANIC_NOTE
+        : undefined;
   const base = {
-    key: `${side}:${piece.instanceId}`,
+    key: `${side}:${piece.instanceId}:${hoveredCellKind ?? "all"}`,
     title: def.name,
     desc: plainDescription(def),
     stats: pieceStats(piece, def),
+    mechanicNote,
   };
   if (side !== "player") return { ...base, hint: "Rival part" };
   if (piece.locked) return { ...base, hint: "🔒 Bolted down", lockedTag: true };
@@ -194,6 +227,7 @@ export function boardPieceTooltip(
 
 /** Tooltip content for a part waiting in the Left Parts Bin. */
 export function dockPieceTooltip(trayId: string, def: PieceDefinition, mana: number): TooltipContent {
+  const hasArmorCell = def.cells.length > 1 && def.cells.some((c) => c.kind === "spacer");
   return {
     key: `dock:${trayId}`,
     title: def.name,
@@ -201,6 +235,7 @@ export function dockPieceTooltip(trayId: string, def: PieceDefinition, mana: num
     costTitle: "Place cost",
     desc: plainDescription(def),
     stats: [],
+    mechanicNote: hasArmorCell ? ARMOR_MECHANIC_NOTE : undefined,
     hint: def.cost > mana ? `Need ${def.cost}M · have ${mana}M` : "Drag to board · R rotate",
   };
 }
@@ -265,6 +300,9 @@ export function FloatingTooltip(props: FloatingTooltipProps) {
                 )}
               </For>
             </div>
+          </Show>
+          <Show when={c().mechanicNote}>
+            {(m) => <div class="float-tip-mechanic">{m()}</div>}
           </Show>
           <Show when={c().note}>
             {(n) => <div class="float-tip-note">{n()}</div>}

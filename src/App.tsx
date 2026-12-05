@@ -294,34 +294,54 @@ const NO_TARGET: DragTarget = { cell: null, overBoard: false };
 
 /** Adapts engine tick events to the sound engine's loose event vocabulary. */
 function toAudioEvents(events: readonly TickEvent[]): AudioEventLike[] {
-  return events.map((ev): AudioEventLike => {
+  const seenCryoShots = new Set<string>();
+  const out: AudioEventLike[] = [];
+  for (const ev of events) {
     switch (ev.type) {
       case "damage":
-        return { type: "damage", hpLoss: ev.hpLoss, blocked: ev.blocked, isPlayerHit: ev.targetSide === "player" };
-      case "slow_hit":
-        return { type: "slow", hit: true, side: ev.sourceSide };
+        out.push({ type: "damage", hpLoss: ev.hpLoss, blocked: ev.blocked, isPlayerHit: ev.targetSide === "player" });
+        break;
+      case "slow_hit": {
+        const shotKey = `${ev.sourceSide}:${ev.fromX}:${ev.fromY}`;
+        if (!seenCryoShots.has(shotKey)) {
+          seenCryoShots.add(shotKey);
+          out.push({ type: "slow", hit: true, side: ev.sourceSide });
+        }
+        break;
+      }
       case "slow_miss":
-        return { type: "slow", hit: false, side: ev.sourceSide };
+        out.push({ type: "slow", hit: false, side: ev.sourceSide });
+        break;
       case "orb_blocked":
-        return { type: "orb_blocked", value: ev.value, side: ev.side };
+        out.push({ type: "orb_blocked", value: ev.value, side: ev.side });
+        break;
       case "split":
-        return { type: "split", value: ev.inputValue, side: ev.side };
+        out.push({ type: "split", value: ev.inputValue, side: ev.side });
+        break;
       case "alt_flip":
-        return { type: "alt_flip", side: ev.side };
+        out.push({ type: "alt_flip", side: ev.side });
+        break;
       case "mana_gain":
-        return { type: "mana_gain", amount: ev.amount, value: ev.orbValue, side: ev.side };
+        out.push({ type: "mana_gain", amount: ev.amount, value: ev.orbValue, side: ev.side });
+        break;
       case "portal_warp":
-        return { type: "portal_warp", value: ev.value, side: ev.side };
+        out.push({ type: "portal_warp", value: ev.value, side: ev.side });
+        break;
       case "skim":
-        return { type: "skim", value: ev.inputValue, side: ev.side };
+        out.push({ type: "skim", value: ev.inputValue, side: ev.side });
+        break;
       case "combine":
-        return { type: "combine", outputValue: ev.outputValue, value: ev.outputValue, side: ev.side };
+        out.push({ type: "combine", outputValue: ev.outputValue, value: ev.outputValue, side: ev.side });
+        break;
       case "sync_release":
-        return { type: "sync_release", side: ev.side };
+        out.push({ type: "sync_release", side: ev.side });
+        break;
       default:
-        return ev;
+        out.push(ev);
+        break;
     }
-  });
+  }
+  return out;
 }
 
 /** Every scripted rival change applied at the end of a tick. */
@@ -1061,7 +1081,7 @@ export function App() {
       const drop = canRemovePiece(state, PIECE_DEFS, ref.piece.instanceId);
       if (drop.ok) removeCost = drop.cost;
     }
-    const tip = boardPieceTooltip(h.side, ref.piece, def, rotateCost, removeCost);
+    const tip = boardPieceTooltip(h.side, ref.piece, def, rotateCost, removeCost, ref.cellDef.kind);
     const isEditablePlayerPiece =
       h.side === "player" &&
       !projectedState() &&

@@ -1,7 +1,11 @@
 import type { EncounterDefinition, PiecePlacementSpec } from "../engine/types";
-import { ARC1, ARC1_ENCOUNTERS, CAMPAIGN_ARCS } from "./campaign/arc1";
-export { ARC1, ARC1_ENCOUNTERS, CAMPAIGN_ARCS };
-export type { CampaignArc } from "./campaign/arc1";
+import { ARC1, ARC1_ENCOUNTERS } from "./campaign/arc1";
+import type { CampaignArc } from "./campaign/arc1";
+import { ARC2, ARC2_ENCOUNTERS } from "./campaign/arc2";
+export { ARC1, ARC1_ENCOUNTERS, ARC2, ARC2_ENCOUNTERS };
+export type { CampaignArc };
+
+export const CAMPAIGN_ARCS: readonly CampaignArc[] = [ARC1, ARC2];
 
 /*
  * Board sizes vary per encounter (both fighters share the same width × height so columns line up).
@@ -417,7 +421,7 @@ export const FOUNDRY: EncounterDefinition = {
  * No obstacles, infinite HP on both sides (combat never ends) and 10 mana: build giant spirals, resonators, wormholes and momentum
  * runs without pressure. The player starts with a single primed Pulse Core at (3,5). The tray holds
  * every player piece — classic kit, automation primitives and the welded automation modules (Rail
- * Spur, Tap Dynamo, Forge Junction, Counter Arm, Aegis Converter).
+ * Spur, Tap Dynamo, Forge Junction, Counter Arm, Aegis Converter, Flywheel Base).
  *
  * Sparring rival: two short, readable wings so every reactive piece has something to react to.
  * Left wing (x=1): Pulse Core → Rail Cannon — 2 dmg on every even tick (feeds Retaliation Cores and
@@ -447,6 +451,7 @@ export const WORKBENCH: EncounterDefinition = {
     "forge_junction",
     "retaliation_elbow",
     "overflow_cannon",
+    "flywheel_base",
     "momentum_straight",
     "momentum_straight",
     "momentum_straight",
@@ -513,6 +518,7 @@ export const CAMPAIGN_ENCOUNTERS: readonly EncounterDefinition[] = ENCOUNTERS.fi
 /** Every playable encounter across Campaign arcs, Legacy Test Levels, and Sandbox. */
 export const ALL_ENCOUNTERS: readonly EncounterDefinition[] = [
   ...ARC1_ENCOUNTERS,
+  ...ARC2_ENCOUNTERS,
   ...LEGACY_TEST_ENCOUNTERS,
   WORKBENCH,
 ];

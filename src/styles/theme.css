@@ -2156,6 +2156,18 @@ button:focus-visible {
   color: var(--ink);
 }
 
+.float-tip-mechanic {
+  padding: 3px 6px;
+  border-radius: var(--radius-xs);
+  background: #EFEAFB;
+  border: 1px solid rgba(110, 66, 217, 0.32);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--slow);
+}
+
 .float-tip-note {
   font-family: var(--font-mono);
   font-size: 9.5px;
