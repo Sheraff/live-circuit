@@ -1209,18 +1209,22 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
                 </g>
               </Match>
 
-              {/* WRAPPER IN / OUT: cerulean Echo Frame end-caps with return-loop crest */}
+              {/* WRAPPER IN: cerulean Echo Frame merge-entry cap (+ nested inside return ring) */}
               <Match when={kind() === "wrapper_in"}>
                 <g transform={`translate(${cx().toFixed(1)}, ${cy().toFixed(1)})`}>
                   <circle cx={0} cy={0} r={11.5} fill={PALETTE.slab} stroke={PALETTE.wrapper} stroke-width={1.6} />
+                  {/* Bold merge cross (+) at center so merging on return is unmistakable */}
+                  <line x1={-4.6} y1={0} x2={4.6} y2={0} stroke={PALETTE.wrapper} stroke-width={2.2} stroke-linecap="round" />
+                  <line x1={0} y1={-4.6} x2={0} y2={4.6} stroke={PALETTE.wrapper} stroke-width={2.2} stroke-linecap="round" />
+                  {/* Outer return-catch arc around the bay */}
                   <path
-                    d="M -4.8,3.2 A 6,6 0 1,1 5.2,2.2"
+                    d="M -9.2,-10.5 A 14,14 0 0,1 10.5,-9.2"
                     fill="none"
                     stroke={PALETTE.wrapper}
-                    stroke-width={2}
+                    stroke-width={1.6}
                     stroke-linecap="round"
                   />
-                  <polygon points="5.4,4.8 7.5,-0.5 2.2,1.6" fill={PALETTE.wrapper} />
+                  <polygon points="-11.5,-8.5 -10.5,-13.4 -6.6,-10.2" fill={PALETTE.wrapper} />
                 </g>
               </Match>
 

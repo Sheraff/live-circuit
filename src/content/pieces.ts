@@ -218,7 +218,7 @@ const echoFrame: PieceDefinition = {
   name: "Echo Frame",
   shortLabel: "FRM",
   description:
-    "3-tile wrapping bracket: occupies entry (S → N) and exit (S → N) caps with an open 1-tile socket in the middle. Any orb leaving the socket loops back to the entry once so the slotted tile runs twice (preserving Momentum streaks), then exits on its second pass.",
+    "3-tile wrapping bracket: occupies entry (+IN, S → N) and exit (⟲×2, S → N) caps with an open 1-tile socket in the middle. Orbs leaving the socket hop back to +IN once so the slotted tile runs twice, then exit on pass 2. If a returning echo meets a fresh arrival at +IN, they merge (sum of values) instead of clashing!",
   cost: 3,
   owner: "player",
   cells: [

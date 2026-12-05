@@ -172,4 +172,46 @@ describe("Loop Prototype Lab", () => {
       }
     }
   });
+
+  it("Proto 3 (3-Tile Wrapper): Pulse Core feeding Echo Frame merges returning echo with fresh 2-orb at +IN (zero clash!)", () => {
+    // Build a second lane along the open top row y=0 (flowing East, rot 1):
+    // Pulse Core (0,0) → Echo Frame +IN (1,0) / ⟲×2 (3,0) wrapping Doubler (2,0) → Cannon (4,0)
+    const run = runTicks(PROTO_WRAPPER, 14, (s) => {
+      if (s.turn !== 1) return s;
+      let st = s;
+      const drop = (defId: string, x: number, y: number) => {
+        const item = st.tray.find((t) => t.defId === defId)!;
+        const r = placePiece(st, PIECE_DEFS, item.trayId, x, y, 1, false);
+        expect(r.ok, `place ${defId} at (${x},${y})`).toBe(true);
+        if (r.ok) st = r.state;
+      };
+      drop("pulse_core", 0, 0);
+      drop("echo_frame", 1, 0);
+      drop("doubler", 2, 0);
+      drop("rail_cannon", 4, 0);
+      return st;
+    });
+    // Zero clashes on the board!
+    const clashes = run.allEvents.flatMap((t) =>
+      t.events.filter((e) => e.type === "orb_clash" && e.side === "player"),
+    );
+    expect(clashes).toHaveLength(0);
+    // +IN at (1,0) merges fresh 2 + echoed 4 → 6!
+    const mergesAtIn = run.allEvents.flatMap((t) =>
+      t.events.filter(
+        (e): e is Extract<TickEvent, { type: "combine" }> =>
+          e.type === "combine" && e.side === "player" && e.x === 1 && e.y === 0,
+      ),
+    );
+    expect(mergesAtIn.length).toBeGreaterThanOrEqual(2);
+    expect(mergesAtIn[0]).toMatchObject({ inputValues: [2, 4], outputValue: 6 });
+    // Merged 6 runs Doubler one more time → 12, then exits cleanly into Cannon (4,0)!
+    const topHits = run.allEvents.flatMap((t) =>
+      t.events.filter(
+        (e): e is Extract<TickEvent, { type: "damage" }> =>
+          e.type === "damage" && e.sourceSide === "player" && e.x === 4 && e.y === 0,
+      ),
+    );
+    expect(topHits.map((h) => h.raw)).toEqual([12, 12]);
+  });
 });

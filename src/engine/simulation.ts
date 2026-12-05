@@ -1154,7 +1154,10 @@ export function stepTick(
       exit.state.orb = landing[0].orb;
     }
 
-    // Resolve wrapping-bracket echoes back into `wrapper_in` (clash if another orb also arrived there).
+    // Resolve wrapping-bracket echoes back into `wrapper_in`.
+    // When `wrapper_in` is unfrozen, a returning echo MERGES (sum of values) with any fresh orb
+    // arriving on the same tick instead of clashing, keeping `echoedFromPieceId` so the merged
+    // orb runs the socket one more time and then exits cleanly.
     for (const [entryKey, landing] of wrapperEchoes) {
       const entry = maps[side].get(entryKey) as BoardCellRef;
       for (const { orb, from } of landing) {
@@ -1171,9 +1174,22 @@ export function stepTick(
       }
       const resting = entry.state.orb;
       if (landing.length + (resting !== null ? 1 : 0) >= 2) {
-        const cancelledValues = [...(resting ? [resting.value] : []), ...landing.map((w) => w.orb.value)];
-        entry.state.orb = null;
-        events.push({ type: "orb_clash", side, x: entry.x, y: entry.y, cancelledValues });
+        if (entry.state.frozenTurns > 0) {
+          const cancelledValues = [...(resting ? [resting.value] : []), ...landing.map((w) => w.orb.value)];
+          entry.state.orb = null;
+          events.push({ type: "orb_clash", side, x: entry.x, y: entry.y, cancelledValues });
+          continue;
+        }
+        const inputValues = [...(resting ? [resting.value] : []), ...landing.map((w) => w.orb.value)];
+        const outputValue = inputValues.reduce((sum, v) => sum + v, 0);
+        const primaryEcho = landing[0].orb;
+        const orbId = primaryEcho.id;
+        entry.state.orb = {
+          id: orbId,
+          value: outputValue,
+          ...(primaryEcho.echoedFromPieceId ? { echoedFromPieceId: primaryEcho.echoedFromPieceId } : {}),
+        };
+        events.push({ type: "combine", side, x: entry.x, y: entry.y, orbId, inputValues, outputValue });
         continue;
       }
       entry.state.orb = landing[0].orb;

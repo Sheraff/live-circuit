@@ -178,12 +178,12 @@ export const PROTO_WRAPPER: EncounterDefinition = {
   subtitle: "Slotted Echo Frame loop",
   difficulty: 1,
   hints: [
-    "Hit Space (or A) and watch each orb enter the Echo Frame, cross the slotted 2× Doubler, hop back to the Entry cap, and cross 2× a SECOND time (4× total) — climbing 6 → 18 → 42 → 90 hands-free!",
+    "Hit Space (or A) and watch each orb enter the Echo Frame, cross the slotted 2× Doubler, hop back to +IN, and cross 2× a SECOND time (4× total) — climbing 6 → 18 → 42 → 90 hands-free!",
     "Drag the 2× Doubler right OUT of the Echo Frame's open middle socket and drop in a Momentum Rail (+1 then +2), a Booster Coil (+2 then +2), a Skim Pipe, or an Alternator Gate from the Bin.",
-    "Try placing a second Echo Frame from the Bin on a fresh lane to see the empty-socket corner brackets.",
+    "Try feeding a second Echo Frame directly from the Pulse Core in the Bin: instead of clashing on tick 3, +IN merges the returning echo with the fresh 2-orb (sum of values) and sends the merged orb through one more time!",
   ],
   description:
-    "Prototype 3: the 3-tile Echo Frame occupies its entry and exit caps while leaving the middle cell open as a socket. Every orb leaving the socket hops back to Entry ONCE before exiting — turning the slotted tile into a double-pass reactor (6 → 18 → 42 → 90…). Pull the middle tile out and plug in a Momentum Rail, Booster Coil, Skim Pipe, or Alternator Gate!",
+    "Prototype 3: the 3-tile Echo Frame occupies its +IN and ⟲×2 caps while leaving the middle cell open as a socket. Orbs leaving the socket hop back to +IN once — merging (sum of values) with any fresh arrival on the same tick instead of clashing! Pull the middle tile out to swap in a Momentum Rail, Booster Coil, Skim Pipe, or Alternator Gate, or test a Pulse Core straight into the spare Echo Frame.",
   boardWidth: 6,
   boardHeight: 5,
   playerMaxHp: 99,
@@ -210,6 +210,7 @@ export const PROTO_WRAPPER: EncounterDefinition = {
     "alternator_gate",
     "straight_pipe",
     "echo_frame",
+    "pulse_core",
     "doubler",
     "momentum_elbow",
     "elbow_pipe",

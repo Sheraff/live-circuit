@@ -5016,6 +5016,7 @@ export function PcbBoard(
                       if (kd === "adder") return isTransformFlash() ? "#C3ECE4" : machineTintFill(kd);
                       if (kd === "harmonic") return isTransformFlash() ? "#FBCFE8" : machineTintFill(kd);
                       if (kd === "combiner") return isCombineFlash() ? "#CCFBF1" : machineTintFill(kd);
+                      if (kd === "wrapper_in") return isCombineFlash() ? "#BAE6FD" : machineTintFill(kd);
                       if (kd === "accumulator") return isAccumCharging() ? "#FDF2D8" : machineTintFill(kd);
                       if (kd === "splitter") return isSplitterFlash() ? "#F6ECFD" : machineTintFill(kd);
                       if (kd === "resonator") return isResFlash() ? "#FEF3C7" : machineTintFill(kd);
@@ -6799,39 +6800,49 @@ export function PcbBoard(
                             </g>
                           </Match>
 
-                          {/* WRAPPER IN: cerulean Echo Frame entry cap (receives echoes from Exit) */}
+                          {/* WRAPPER IN: cerulean Echo Frame merge-entry cap (+ nested inside return-catch ring!) */}
                           <Match when={kind() === "wrapper_in"}>
                             <g transform={`translate(${c().x.toFixed(1)}, ${c().y.toFixed(1)})`}>
-                              <circle
-                                cx={0}
-                                cy={0}
-                                r={CHAMBER_R}
-                                fill={PALETTE.slab}
-                                stroke={PALETTE.wrapper}
-                                stroke-width={2.1}
-                              />
-                              <Show when={!hasOrbHere()}>
-                                <path
-                                  d="M -9.5,6.2 A 12,12 0 1,1 10.4,4.4"
-                                  fill="none"
+                              {/* Subtle corner fusion ticks (echoing Combiner visual grammar) */}
+                              <polyline points="32,-37 37,-32" stroke={PALETTE.wrapper} stroke-width={2} stroke-linecap="round" opacity={0.55} />
+                              <polyline points="-37,32 -32,37" stroke={PALETTE.wrapper} stroke-width={2} stroke-linecap="round" opacity={0.55} />
+                              <polyline points="32,37 37,32" stroke={PALETTE.wrapper} stroke-width={2} stroke-linecap="round" opacity={0.55} />
+                              <g transform={`scale(${isCombineFlash() ? "1.08" : "1"})`}>
+                                <circle
+                                  cx={0}
+                                  cy={0}
+                                  r={CHAMBER_R}
+                                  fill={PALETTE.slab}
                                   stroke={PALETTE.wrapper}
-                                  stroke-width={2.8}
-                                  stroke-linecap="round"
+                                  stroke-width={isCombineFlash() ? 3 : 2.1}
                                 />
-                                <polygon points="10.2,9.2 14.4,-0.8 4.4,3.2" fill={PALETTE.wrapper} />
-                              </Show>
-                              <rect x={-43} y={-43} width={22} height={15} rx={3.5} fill={PALETTE.wrapper} />
+                                {/* Bold merge cross (+) inside return-catch arc so summing is clear at a glance */}
+                                <Show when={!hasOrbHere()}>
+                                  <path
+                                    d="M -13.5,8.5 A 16,16 0 1,1 14.5,6"
+                                    fill="none"
+                                    stroke={PALETTE.wrapper}
+                                    stroke-width={2}
+                                    stroke-linecap="round"
+                                    opacity={0.55}
+                                  />
+                                  <polygon points="14,10.5 17.5,2.5 9.5,5.5" fill={PALETTE.wrapper} opacity={0.7} />
+                                  <line x1={-9.5} y1={0} x2={9.5} y2={0} stroke={PALETTE.wrapper} stroke-width={3.6} stroke-linecap="round" />
+                                  <line x1={0} y1={-9.5} x2={0} y2={9.5} stroke={PALETTE.wrapper} stroke-width={3.6} stroke-linecap="round" />
+                                </Show>
+                              </g>
+                              <rect x={-43} y={-43} width={28} height={15} rx={3.5} fill={PALETTE.wrapper} />
                               <text
-                                x={-32}
+                                x={-29}
                                 y={-35.2}
                                 text-anchor="middle"
                                 dominant-baseline="central"
                                 fill={PALETTE.slab}
                                 font-family="var(--font-mono)"
-                                font-size="9.5"
+                                font-size="9"
                                 font-weight={800}
                               >
-                                IN
+                                +IN
                               </text>
                             </g>
                           </Match>
