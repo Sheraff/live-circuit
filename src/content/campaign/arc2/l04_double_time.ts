@@ -63,6 +63,11 @@ export const DOUBLE_TIME: EncounterDefinition = {
   arcId: "arc-2",
   levelIndex: 4,
   levelKind: "intro",
+  hints: [
+    "Double-Down holds ⛨ 7 on every tick, so a 7-orb bounces completely. Doubling last beats doubling first: (2 + 1 + 2) × 2 = 10 punches through, while (2 + 1) × 2 + 1 = 7 bounces.",
+    "The corner socket directly above your locked Momentum Rail feeds the Overclock Arm's 2× input — put the Momentum Bend there so the orb reaches 5 before doubling to 10.",
+    "Turn 1: place the Momentum Bend directly above the locked Momentum Rail (turning East into the 2×), and place the Rail Cannon directly below the Arm's right-hand elbow (rotated 180° to catch its southbound 10-orb). Leave the Elbow Pipe in the Bin.",
+  ],
   description:
     "Double-Down runs your two possible orders on its own board. Trace its far-right Clamp backward: 2 doubled FIRST is 4, then +1 and +2 — only 7. Trace its Cannon backward: 2 + 1 + 2 = 5, THEN doubled — 10. Its Clamps hold ⛨ 7 on every beat from tick 4, so only a 10 gets through. Your Overclock Arm is bolted down: whichever corner sits between your rail and its 2× decides the order. Momentum Bend there: (2 + 1 + 2) × 2 = 10. Elbow Pipe there, Bend after the Arm: (2 + 1) × 2 + 1 = 7.",
   boardWidth: 5,

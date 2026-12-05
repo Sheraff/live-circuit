@@ -73,6 +73,10 @@ export const OFF_THE_TOP: EncounterDefinition = {
   arcId: "arc-2",
   levelIndex: 3,
   levelKind: "intro",
+  hints: [
+    "Put the Skim Pipe directly on top of your Heavy Core so you skim before any rail (3 → 2 + 1). Send the main 2 through one Momentum Rail into the Rail Cannon to hit on the open beats, and send the skimmed 1 through two Momentum tiles into your Aegis Clamp (1 → 2 → 4) to block every 3-hit.",
+    "Place Skim Pipe directly above your Heavy Core, Momentum Rail above it, and Rail Cannon at the top. Off the Skim Pipe's side port, chain your second Momentum Rail into a Momentum Bend turning into an Aegis Clamp — skip the plain Straight Pipe.",
+  ],
   description:
     "The Skimmer peels a 1 off every Heavy orb and lets it ride the rails into its own barrier: 1 → 2 → 4. Do the same. Put the Skim Pipe right on your Heavy Core (3 → 2 + 1), send the 2 down a rail into your Rail Cannon, and let the little 1 ride two momentum tiles into your Aegis Clamp, just in time to catch the 3-hit. Its only open window is the tick before each strike. A plain pipe in the chain, or a rail before the Skim, costs the 1 its ride.",
   boardWidth: 5,

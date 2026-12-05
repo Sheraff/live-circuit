@@ -68,6 +68,11 @@ export const FLYWHEEL: EncounterDefinition = {
   arcId: "arc-2",
   levelIndex: 5,
   levelKind: "intro",
+  hints: [
+    "Your 2×2 ring doubles the orb every 4 ticks (4 → 8 → 16), but if the feed pipe stays open, orb 3 crashes into orb 1 at the 2× on tick 8 and wipes both out.",
+    "Once your first orb enters the 2× (turns 5–8), pull the feed pipe for free so the ring spins solo. Wait until the orb grows to 16 (enough to pierce ⛨ 8 for 8 lethal), then turn the top-right valve elbow outward on the exact turn the 16 rests inside it.",
+    "Turn 5 (or 6): right-click/remove the Straight Pipe between the Pulse Core and the 2×. Advance until turn 15, when the 16-orb sits in the top-right Elbow Pipe — press Q (rotate CCW once) so it shoots straight East into the Rail Cannon for lethal before the Spinner's 16 lands.",
+  ],
   description:
     "Your Overclock Arm is closed into a 2×2 ring: every lap doubles the orb (4 → 8 → 16…). The first orb comes home on tick 8 — if the feed is still open, the third orb meets it at the multiplier and both disappear. Cut the feed once your first orb is inside, let it spin past the Spinner's ⛨8 barrier, and turn the loaded valve elbow into the Rail Cannon on the right lap. Watch the Time Spine: the Spinner is spinning up the exact same valve.",
   boardWidth: 5,

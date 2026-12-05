@@ -59,6 +59,10 @@ export const LONG_WAY_ROUND: EncounterDefinition = {
   arcId: "arc-2",
   levelIndex: 2,
   levelKind: "intro",
+  hints: [
+    "A tight 2-bend U-turn only reaches 5 (too slow before tick 12). Stretch the hairpin one row deeper with both Momentum Rails so the unbroken 4-tile streak climbs 2 → 3 → 5 → 8 → 12, and skip the Elbow Pipe.",
+    "Turn 1: place a Momentum Rail directly below the backwards Pulse Core, two Momentum Bends flipped with F (turning left → East, then left → North) across row 3, and the second Momentum Rail straight up into the Rail Cannon.",
+  ],
   description:
     "Your Pulse Core is mounted backwards: every road to the Rail Cannon is a hairpin. Momentum Bends keep a streak going around corners (+1, +2, +3…), so a longer road hits much harder — but it also lands later. Hairpin's third heavy hit kills you on tick 12, and its barrier swallows the tick-9 shot. Turning back toward your cannon means turning LEFT: flip your bends with F.",
   boardWidth: 4,

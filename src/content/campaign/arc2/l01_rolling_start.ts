@@ -61,6 +61,10 @@ export const ROLLING_START: EncounterDefinition = {
   arcId: "arc-2",
   levelIndex: 1,
   levelKind: "intro",
+  hints: [
+    "Consecutive Momentum Rails add +1, +2, +3… — three in a row turn a 2-orb into 8, punching through Pace Car's ⛨ 5 barrier. Any plain tile breaks the streak back to +1.",
+    "Drop both Momentum Rails into the two empty slots directly below and above the locked middle rail, pointing North. Leave the Straight Pipe in the Bin.",
+  ],
   description:
     "Pace Car runs a welded Rail Spur into its barrier to hold ⛨ 5 on every attack beat. Your middle Momentum Rail is already bolted in — fill both open runway slots with Momentum Rails (+1, +2, +3 → 8) to keep the streak unbroken and punch through. A single Straight Pipe in either gap breaks the streak and bounces off.",
   boardWidth: 3,

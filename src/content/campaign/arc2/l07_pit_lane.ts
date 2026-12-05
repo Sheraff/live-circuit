@@ -83,6 +83,11 @@ export const PIT_LANE: EncounterDefinition = {
   arcId: "arc-2",
   levelIndex: 7,
   levelKind: "mid",
+  hints: [
+    "Pure offense dies on tick 9. Watch the Time Spine: on turn 6 the Pit Boss bolts on a Capacitor that banks both lanes into a 6-slam every 3 ticks (ticks 9, 12, 15…) — the exact rhythm of your Heavy Core.",
+    "A bare Heavy Core → Aegis Clamp is off-beat and only raises ⛨ 3. Put two amplifier steps between your Heavy Core and the Aegis Clamp (either the Overclock Arm, the Rail Spur, or a Rail + Bend) by turn 7 to raise ⛨ 6 on every slam — and pour the remaining amplifiers into your Pulse Core's Rail Cannon.",
+    "Static Count Engine: on your left Pulse Core, stack Rail Spur straight North, then Momentum Rail, then two Momentum Bends forming a U-turn at the top into a Rail Cannon catching the southbound orb (17 dmg every 2 ticks). On your right Heavy Core, place Overclock Arm directly above it rotated once CCW (Q, so 2× takes South and its elbow turns East) into an Aegis Clamp catching from the West by turn 7 — wins on tick 22.",
+  ],
   description:
     "An open pit, two seeds and a curated Bin: build your own engine. The Pit Boss swarms you with a 3-hit on every tick — then, on turn 6 (watch the Time Spine), it bolts on a Capacitor that banks both lanes into one 6-slam every 3 ticks: ticks 9, 12, 15… Your Heavy Core fires on that beat: wire two amplifier tiles (Overclock Arm, Rail Spur, or Momentum tiles) into an Aegis Clamp by turn 7 to catch the tick-9 slam. Every Spur, Rail, Bend and the Arm goes into offense OR into that shield — count or value, your call. Pure offense dies on tick 9.",
   boardWidth: 5,

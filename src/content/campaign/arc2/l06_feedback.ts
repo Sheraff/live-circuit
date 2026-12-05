@@ -85,6 +85,11 @@ export const FEEDBACK: EncounterDefinition = {
   arcId: "arc-2",
   levelIndex: 6,
   levelKind: "intro",
+  hints: [
+    "Unlike an Overclock Arm, a Combiner merges two orbs arriving together instead of clashing. Your locked Splitter already aims its left half straight back toward the column above your Pulse Core.",
+    "Catch that returning half with a Combiner directly above the Pulse Core, then feed it up through the Overclock Arm and back into the locked Splitter — each lap the loop merges +2, doubles, and fires 2, 4, 6, 8…",
+    "Turn 1: place the Combiner directly above the Pulse Core (default orientation: South + East → North), and place the Overclock Arm directly above the Combiner (default orientation: 2× on the left, elbow over the locked Splitter, Armor plate in the top-left corner). Then sit back and let it climb.",
+  ],
   description:
     "Confluence merges two cores into each of its Combiners — 2 + 2 = ⛨ 4 — and holds that wall on every single tick. One pass through an Overclock Arm only makes a 4: it bounces. But a Combiner merges orbs that arrive together instead of clashing: your bolted-down Splitter halves into the bolted-down Rail Cannon and aims its spare half back beside your core. Catch it there with a Combiner, close the loop through your Arm, and each lap the returning orb merges with a fresh one, doubles, and grows — 2, 4, 6, 8… Build the loop once; it climbs on its own.",
   boardWidth: 4,

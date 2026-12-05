@@ -105,6 +105,11 @@ export const THE_GOVERNOR: EncounterDefinition = {
   arcId: "arc-2",
   levelIndex: 9,
   levelKind: "boss",
+  hints: [
+    "Zero-shield greed dies on tick 13 to the 4-hit Swarm — guard your left Heavy Core early with an Aegis Clamp. Also look across the gap: the dormant Cryo Rail is lined up with your third column (right over your second Heavy Core), and from turn 13 its piercing beam freezes every tile down that column until it hits Armor.",
+    "Snap a Flywheel Base under either an Overclock Arm or two Momentum Bends for a Heavy reactor that fires every tick through the Turn-7 Wall. Beat Phase 3's piercing Cryo one of two ways: (A) Armor In — put the Overclock Arm's Armor counterweight at the front of column 3 so it blocks the whole frost beam; or (B) Route Around — move your second Heavy Core one column right and build safely outside column 3.",
+    "Armored Runaway: put an Aegis Clamp directly above your left Heavy Core. On your column-3 Heavy Core, stack Flywheel Base directly above it and Overclock Arm directly above that (default orientation — its Armor counterweight lands in column 3, shielding the whole reactor!). Off the Flywheel Base's right output, place a Momentum Bend (flipped with F and rotated once CW so it turns West → North) → Rail Spur straight North → Rail Cannon at the top — wins on tick 28.",
+  ],
   description:
     "The Governor swarms you with 4-hits on two beats out of three from tick 4 — guard them with your second Heavy Core, or die by tick 13. Turn 7 it raises a 6-shield Wall on every third beat; turn 13 it swings its East gun away to power the Cryo Rail over your column 2, for good: from tick 17 a piercing beam freezes every tile down column 2 until it hits Armor. Snap a Flywheel Base under an Overclock Arm or two Momentum Bends for a reactor that fires every tick — build it outside column 2, or park the Arm's Armor counterweight at the front of it — and finish the job before the East gun swings back on turn 34.",
   boardWidth: 6,

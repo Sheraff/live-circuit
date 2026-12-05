@@ -77,6 +77,11 @@ export const GEAR_RATIO: EncounterDefinition = {
   arcId: "arc-2",
   levelIndex: 8,
   levelKind: "intro",
+  hints: [
+    "Low Gear's barrier rises on every odd tick, and because your locked Pulse Core sits an odd distance from the locked Rail Cannon, every Pulse route — straight or looped — lands on guarded odd beats and deals 0 damage.",
+    "Leave the Pulse Core idle and build a 2×2 ring on the Heavy Core instead (Combiner → two Momentum Bends → Splitter feeding the Rail Cannon). Because cadence 3 doesn't divide a 4-tile loop, the ring saturates with four orb trains and fires every single tick from tick 14.",
+    "Turn 1–2: place the Combiner directly above the Heavy Core (default orientation: South + East → North), two Momentum Bends across the row above it turning East then South, and the Splitter directly to the right of the Combiner (rotated 180° so North splits West back into the Combiner and East into the locked Rail Cannon).",
+  ],
   description:
     "Low Gear runs a Pulse-fed Momentum ring in plain sight, and its Boosted barrier rises on every odd beat — exactly the beats your locked Pulse Core lands on, whatever the route. Shift gears: close the 2×2 ring (Combiner, two Momentum Bends, Splitter) over the Heavy Core instead. Cadence 3 doesn't divide a 4-tile loop, so the ring fills with four trains and fires EVERY single tick from tick 14 — and every even-beat shot gets through.",
   boardWidth: 5,
