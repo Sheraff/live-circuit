@@ -1299,6 +1299,13 @@ export function PcbBoard(
           set.add(cellKey(ev.x, ev.y));
         } else if ((ev.type === "portal_warp" || ev.type === "wrapper_echo") && ev.side === side && (!machineStarted || (anim.phase === "machine" && anim.phaseProgress < 0.44))) {
           set.add(cellKey(ev.fromX, ev.fromY));
+        } else if (ev.type === "wrapper_echo" && ev.side === side) {
+          // Keep +IN marked occupied whenever a fresh orb is waiting there to merge with the incoming hop!
+          const toKey = cellKey(ev.toX, ev.toY);
+          const hasFreshMove = anim.events.some(
+            (m) => m.type === "orb_move" && m.side === side && m.toX === ev.toX && m.toY === ev.toY,
+          );
+          if (hasFreshMove) set.add(toKey);
         } else if (ev.type === "accumulate_charge" && ev.side === side && !phasePassed(anim, "machine")) {
           set.add(cellKey(ev.x, ev.y));
         }
@@ -3062,14 +3069,27 @@ export function PcbBoard(
       }
     }
 
-    // 5b. Echo Frame Jump-Back Arc: orb visibly hops along the curved overhead cerulean jumper from Exit → Entry!
+    // 5b. Echo Frame Jump-Back Arc: orb visibly hops from Exit → +IN; if a fresh orb also
+    //     arrived at +IN during `flow`, keep that fresh orb visibly seated in +IN until the
+    //     hopping orb touches down at machineT = 0.80, then bloom into the merged sum (ZERO jump cut!).
     if (!machineFinished && wrapperEchoAnims.length > 0) {
       for (const we of wrapperEchoAnims) {
         const fromC = cellCenter(we.fromX, we.fromY);
         const toC = cellCenter(we.toX, we.toY);
         const fromKey = cellKey(we.fromX, we.fromY);
         const toKey = cellKey(we.toX, we.toY);
+        // Check whether a fresh orb moved into +IN during this tick's `flow` phase and merged here
+        const freshMove = anim.events.find(
+          (ev): ev is Extract<TickEvent, { type: "orb_move" }> =>
+            ev.type === "orb_move" && ev.side === side && ev.toX === we.toX && ev.toY === we.toY,
+        );
+        const mergeEv = anim.events.find(
+          (ev): ev is Extract<TickEvent, { type: "combine" }> =>
+            ev.type === "combine" && ev.side === side && ev.x === we.toX && ev.y === we.toY && ev.orbId === we.id,
+        );
+
         if (!machineStarted) {
+          // Echo orb waits visibly in Exit cap
           orbs.push({
             key: `we-wait-${we.id}-${we.idx}`,
             cellKeyStr: fromKey,
@@ -3081,34 +3101,79 @@ export function PcbBoard(
             opacity: cellDimOpacity(fromKey),
             headings: null,
           });
+          // Fresh orb stays visibly seated in +IN (no premature disappearance!)
+          if (freshMove) {
+            orbs.push({
+              key: `we-fresh-wait-${freshMove.orbId}-${we.idx}`,
+              cellKeyStr: toKey,
+              x: toC.x,
+              y: toC.y,
+              value: freshMove.value,
+              radius: MACHINE_ORB_R,
+              scale: 1,
+              opacity: cellDimOpacity(toKey),
+              headings: null,
+            });
+          }
         } else if (inMachine) {
-          // Tight crisp hop right over the middle tile (no giant looping arc!)
-          const dx = fromC.x - toC.x;
-          const dy = fromC.y - toC.y;
-          const dist = Math.hypot(dx, dy) || 1;
-          const nx = dy / dist;
-          const ny = -dx / dist;
-          const ctrlX = (fromC.x + toC.x) / 2 + nx * 46;
-          const ctrlY = (fromC.y + toC.y) / 2 + ny * 46;
-          const u = easeInOutQuad(machineT);
-          const inv = 1 - u;
-          const arcX = inv * inv * fromC.x + 2 * inv * u * ctrlX + u * u * toC.x;
-          const arcY = inv * inv * fromC.y + 2 * inv * u * ctrlY + u * u * toC.y;
-          const hopScale = 1 + 0.18 * Math.sin(Math.PI * u);
-          // If it clashed at Entry, fade out near the end of the landing
-          const survived = activeMap.get(toKey)?.state.orb?.id === we.id;
-          const op = survived ? 1 : 1 - clamp01((machineT - 0.78) / 0.22);
-          orbs.push({
-            key: `we-hop-${we.id}-${we.idx}`,
-            cellKeyStr: u < 0.5 ? fromKey : toKey,
-            x: arcX,
-            y: arcY,
-            value: we.value,
-            radius: MACHINE_ORB_R,
-            scale: hopScale,
-            opacity: op * Math.max(cellDimOpacity(fromKey), cellDimOpacity(toKey)),
-            headings: null,
-          });
+          const hopEnd = mergeEv ? 0.78 : 1.0;
+          if (machineT < hopEnd) {
+            // Keep fresh orb seated in +IN until touchdown, smoothly folding in right as the hopper lands
+            if (freshMove) {
+              const absorbT = clamp01((machineT - (hopEnd - 0.16)) / 0.16);
+              orbs.push({
+                key: `we-fresh-hold-${freshMove.orbId}-${we.idx}`,
+                cellKeyStr: toKey,
+                x: toC.x,
+                y: toC.y,
+                value: freshMove.value,
+                radius: MACHINE_ORB_R,
+                scale: lerp(1, 0.55, easeInOutQuad(absorbT)),
+                opacity: (1 - absorbT) * cellDimOpacity(toKey),
+                headings: null,
+              });
+            }
+            // Tight crisp hop right over the middle tile
+            const dx = fromC.x - toC.x;
+            const dy = fromC.y - toC.y;
+            const dist = Math.hypot(dx, dy) || 1;
+            const nx = dy / dist;
+            const ny = -dx / dist;
+            const ctrlX = (fromC.x + toC.x) / 2 + nx * 46;
+            const ctrlY = (fromC.y + toC.y) / 2 + ny * 46;
+            const u = easeInOutQuad(clamp01(machineT / hopEnd));
+            const inv = 1 - u;
+            const arcX = inv * inv * fromC.x + 2 * inv * u * ctrlX + u * u * toC.x;
+            const arcY = inv * inv * fromC.y + 2 * inv * u * ctrlY + u * u * toC.y;
+            const hopScale = 1 + 0.18 * Math.sin(Math.PI * u);
+            const survived = activeMap.get(toKey)?.state.orb?.id === we.id;
+            const op = survived ? 1 : 1 - clamp01((machineT - 0.78) / 0.22);
+            orbs.push({
+              key: `we-hop-${we.id}-${we.idx}`,
+              cellKeyStr: u < 0.5 ? fromKey : toKey,
+              x: arcX,
+              y: arcY,
+              value: we.value,
+              radius: MACHINE_ORB_R,
+              scale: hopScale,
+              opacity: op * Math.max(cellDimOpacity(fromKey), cellDimOpacity(toKey)),
+              headings: null,
+            });
+          } else if (mergeEv) {
+            // Touchdown! Bloom smoothly into the single merged orb with the summed value!
+            const popT = clamp01((machineT - hopEnd) / (1 - hopEnd));
+            orbs.push({
+              key: `we-merged-${we.id}-${we.idx}`,
+              cellKeyStr: toKey,
+              x: toC.x,
+              y: toC.y,
+              value: mergeEv.outputValue,
+              radius: MACHINE_ORB_R,
+              scale: lerp(1.3, 1, easeOutCubic(popT)),
+              opacity: cellDimOpacity(toKey),
+              headings: null,
+            });
+          }
         }
       }
     }
@@ -4345,13 +4410,17 @@ export function PcbBoard(
             });
           } else if (ev.type === "combine" && ev.side === side) {
             const c = cellCenter(ev.x, ev.y);
+            const fromEcho = anim.events.some(
+              (we) => we.type === "wrapper_echo" && we.side === side && we.toX === ev.x && we.toY === ev.y,
+            );
             batch.push({
               x: clampX(c.x),
               y: c.y - 24,
-              text: `+${ev.outputValue}`,
-              bg: PALETTE.combiner,
-              border: PALETTE.slab,
+              text: fromEcho ? `${ev.inputValues.join("+")}→${ev.outputValue}` : `+${ev.outputValue}`,
+              bg: fromEcho ? PALETTE.wrapper : PALETTE.combiner,
+              border: fromEcho ? "#BAE6FD" : PALETTE.slab,
               color: PALETTE.slab,
+              ...(fromEcho ? { delayMs: 135 } : {}),
             });
           } else if (ev.type === "produce" && ev.side === side) {
             const c = cellCenter(ev.x, ev.y);
