@@ -4,3 +4,10 @@ dist-ssr
 *.local
 .DS_Store
 coverage
+__pycache__/
+concept-art/isometric-3d/iterations/
+3d-prototype/*
+!3d-prototype/mini-board-r187/
+3d-prototype/mini-board-r187/renders/
+3d-prototype/mini-board-r187/assets/textures/*_ao.webp
+3d-prototype/mini-board-r187/assets/textures/*_contact.png

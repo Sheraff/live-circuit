@@ -1,0 +1,247 @@
+{
+ "tile": "booster_coil",
+ "title": "Booster Coil",
+ "root": "BoosterCoil",
+ "ports": [
+  "W",
+  "E"
+ ],
+ "kind": "through",
+ "spec": {
+  "tileSize": 1.0,
+  "portPlane": 0.5,
+  "traySize": 0.992,
+  "trayH": 0.135,
+  "floorZ": 0.1,
+  "portW": 0.262,
+  "slateTopZ": 0.084,
+  "railGauge": 0.162,
+  "railR": 0.024,
+  "railZ": 0.11400000000000002,
+  "marbleR": 0.072,
+  "marbleRideZ": 0.16552669211195303,
+  "marbleBoost": 1.15
+ },
+ "path": [
+  {
+   "type": "line",
+   "a": [
+    -0.5,
+    0.0
+   ],
+   "b": [
+    0.5,
+    0.0
+   ]
+  }
+ ],
+ "anchors": {
+  "arches": [
+   [
+    -0.17,
+    0.0,
+    0.168
+   ],
+   [
+    0.17,
+    0.0,
+    0.168
+   ]
+  ],
+  "archInnerR": 0.17,
+  "archOuterR": 0.248,
+  "archDepth": 0.14150000000000001,
+  "clearanceOverBoostedMarble": 0.0716
+ },
+ "casters": [
+  "Tray",
+  "Rails",
+  "TroughLiner",
+  "Arch1",
+  "Arch2",
+  "Arch1Coil",
+  "Arch2Coil",
+  "Arch1Clamps",
+  "Arch2Clamps"
+ ],
+ "movers": [],
+ "emissive": [
+  "Arch1LED",
+  "Arch2LED"
+ ],
+ "portCheck": {
+  "W": {
+   "railEnd": 0.5,
+   "railCentreY": [
+    -0.08099999837577337,
+    0.08099999837577349
+   ],
+   "railCentreZ": [
+    0.11400000005960464,
+    0.11400000005960464
+   ],
+   "railRadius": [
+    0.023999996483325958,
+    0.023999996483325958
+   ],
+   "slateEnd": 0.5,
+   "slateTopZ": 0.08399999886751175,
+   "slateHalfWidth": 0.1309999972581864,
+   "linerEnd": 0.5,
+   "linerHalfWidth": 0.1480000019073487,
+   "trayEdge": 0.49599999189376837,
+   "maxError": 3.5166740422476472e-09
+  },
+  "E": {
+   "railEnd": 0.5,
+   "railCentreY": [
+    -0.08099999837577343,
+    0.08099999837577343
+   ],
+   "railCentreZ": [
+    0.11400000005960464,
+    0.11400000005960464
+   ],
+   "railRadius": [
+    0.023999996483325958,
+    0.023999996483325958
+   ],
+   "slateEnd": 0.5,
+   "slateTopZ": 0.08399999886751175,
+   "slateHalfWidth": 0.13099999725818634,
+   "linerEnd": 0.5,
+   "linerHalfWidth": 0.14800000190734863,
+   "trayEdge": 0.4959999918937683,
+   "maxError": 3.5166740422476472e-09
+  }
+ },
+ "triangles": {
+  "Tray": 1248,
+  "TroughLiner": 284,
+  "TroughSlate": 14,
+  "Rails": 936,
+  "Arch1": 1208,
+  "Arch1Coil": 118,
+  "Arch1LED": 394,
+  "Arch1Clamps": 810,
+  "Arch2": 1204,
+  "Arch2Coil": 118,
+  "Arch2LED": 394,
+  "Arch2Clamps": 810,
+  "ContactShadow": 2
+ },
+ "trianglesTotal": 7540,
+ "trianglesBeforeCull": 8572,
+ "atlas": {
+  "size": 2048,
+  "fill": 0.504
+ },
+ "bytes": {
+  "glb": 819720,
+  "aoWebp": 715982,
+  "contactPng": 38588
+ },
+ "glb": {
+  "nodes": [
+   "Arch1",
+   "Arch1Clamps",
+   "Arch1Coil",
+   "Arch1LED",
+   "Arch2",
+   "Arch2Clamps",
+   "Arch2Coil",
+   "Arch2LED",
+   "ContactShadow",
+   "Rails",
+   "Tray",
+   "TroughLiner",
+   "TroughSlate",
+   "BoosterCoil"
+  ],
+  "materials": [
+   [
+    "AnodTeal",
+    "OPAQUE",
+    true
+   ],
+   [
+    "BrassClamp",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Bore",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Arch1Wind",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Arch1Glow",
+    "OPAQUE",
+    false
+   ],
+   [
+    "Arch2Wind",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Arch2Glow",
+    "OPAQUE",
+    false
+   ],
+   [
+    "ContactShadow",
+    "BLEND",
+    false
+   ],
+   [
+    "CopperRail",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Ceramic",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CeramicFloorMint",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Steel",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Slate",
+    "OPAQUE",
+    true
+   ]
+  ],
+  "images": [
+   [
+    "booster_coil_ao",
+    "image/webp",
+    715982
+   ],
+   [
+    "booster_coil_contact",
+    "image/png",
+    38588
+   ]
+  ],
+  "extensions": [
+   "KHR_draco_mesh_compression",
+   "KHR_materials_emissive_strength",
+   "KHR_materials_specular",
+   "EXT_texture_webp"
+  ]
+ }
+}

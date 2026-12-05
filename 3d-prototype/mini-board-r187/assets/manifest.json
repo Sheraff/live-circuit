@@ -1,0 +1,163 @@
+{
+ "spec": {
+  "tileSize": 1.0,
+  "portPlane": 0.5,
+  "traySize": 0.992,
+  "trayH": 0.135,
+  "floorZ": 0.1,
+  "portW": 0.262,
+  "slateTopZ": 0.084,
+  "railGauge": 0.162,
+  "railR": 0.024,
+  "railZ": 0.11400000000000002,
+  "marbleR": 0.072,
+  "marbleRideZ": 0.16552669211195303,
+  "marbleBoost": 1.15
+ },
+ "tiles": {
+  "pulse_core": {
+   "title": "Pulse Core",
+   "glb": "pulse_core.glb",
+   "meta": "pulse_core.json",
+   "bytes": 774164,
+   "triangles": 11024,
+   "ports": [
+    "E"
+   ],
+   "kind": "source"
+  },
+  "straight_pipe": {
+   "title": "Straight Pipe",
+   "glb": "straight_pipe.glb",
+   "meta": "straight_pipe.json",
+   "bytes": 139152,
+   "triangles": 2484,
+   "ports": [
+    "W",
+    "E"
+   ],
+   "kind": "through"
+  },
+  "elbow_pipe": {
+   "title": "Elbow Pipe",
+   "glb": "elbow_pipe.glb",
+   "meta": "elbow_pipe.json",
+   "bytes": 202200,
+   "triangles": 4879,
+   "ports": [
+    "E",
+    "N"
+   ],
+   "kind": "through"
+  },
+  "booster_coil": {
+   "title": "Booster Coil",
+   "glb": "booster_coil.glb",
+   "meta": "booster_coil.json",
+   "bytes": 819720,
+   "triangles": 7540,
+   "ports": [
+    "W",
+    "E"
+   ],
+   "kind": "through"
+  },
+  "rail_cannon": {
+   "title": "Rail Cannon",
+   "glb": "rail_cannon.glb",
+   "meta": "rail_cannon.json",
+   "bytes": 690080,
+   "triangles": 11132,
+   "ports": [
+    "W"
+   ],
+   "kind": "sink"
+  },
+  "empty_ceramic": {
+   "title": "Empty Ceramic",
+   "glb": "empty_ceramic.glb",
+   "meta": "empty_ceramic.json",
+   "bytes": 81416,
+   "triangles": 824,
+   "ports": [],
+   "kind": "blank"
+  },
+  "heavy_core": {
+   "title": "Heavy Core",
+   "glb": "heavy_core.glb",
+   "meta": "heavy_core.json",
+   "bytes": 882440,
+   "triangles": 16678,
+   "ports": [
+    "E"
+   ],
+   "kind": "source"
+  },
+  "aegis_clamp": {
+   "title": "Aegis Clamp",
+   "glb": "aegis_clamp.glb",
+   "meta": "aegis_clamp.json",
+   "bytes": 889888,
+   "triangles": 16181,
+   "ports": [
+    "W"
+   ],
+   "kind": "sink"
+  },
+  "splitter": {
+   "title": "Splitter",
+   "glb": "splitter.glb",
+   "meta": "splitter.json",
+   "bytes": 763748,
+   "triangles": 7295,
+   "ports": [
+    "W",
+    "N",
+    "S"
+   ],
+   "kind": "splitter"
+  }
+ },
+ "boards": {
+  "board_showcase": {
+   "bytes": 3800,
+   "triangles": 576,
+   "cells": [
+    3,
+    3
+   ],
+   "cell": 0.64,
+   "origin": [
+    -0.04,
+    0.04
+   ]
+  },
+  "board_3x3": {
+   "bytes": 3820,
+   "triangles": 576,
+   "cells": [
+    3,
+    3
+   ],
+   "cell": 1.0,
+   "origin": [
+    0.0,
+    0.0
+   ]
+  },
+  "board_2x1": {
+   "bytes": 3636,
+   "triangles": 542,
+   "cells": [
+    2,
+    1
+   ],
+   "cell": 1.0,
+   "origin": [
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "totalBytes": 5254064
+}

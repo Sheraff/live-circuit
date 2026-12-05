@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Capture and compose every proof plate of the r187 look-dev pass into renders/.
+
+    python3 tools/make_plates.py [plate ...]        (needs the viewer server: python3 tools/serve.py 8786)
+
+    mini_board_hero.png            1024^2, the live r187 3x3 circuit
+    empty_ceramic_threejs.png      1024^2, the blank tray alone on the showcase plinth
+    before_after_mini_board.png    mini-board-fable (r170) | this build (r187), same frame, same t
+    before_after_booster_coil.png  concept booster-coil.jpg | r170 | r187
+    before_after_rail_cannon.png   concept rail-cannon.jpg  | r170 | r187
+    before_after_pulse_core.png    concept pulse-core.jpg   | r170 | r187
+    mini_board_strip.png           six beats of the loop: LEDs, light pools, arch boost, muzzle flash
+    pipes_preview.png              straight + elbow snapped together
+    ab_post.png                    the same frame with bloom / GTAO / both switched off (what each one adds)
+    heavy_core_comparison.png      concept heavy-core.jpg   | r187 solo   (+ heavy_core_threejs.png, 1024^2)
+    aegis_clamp_comparison.png     concept aegis-clamp.jpg  | r187 solo   (+ aegis_clamp_threejs.png, 1024^2)
+    splitter_comparison.png        concept splitter.jpg     | r187 solo   (+ splitter_threejs.png, 1024^2)
+
+The capture script talks to port 8786 unless PORT is set (PORT=8787 python3 tools/make_plates.py heavy aegis splitter).
+
+The r170 halves are read from ../mini-board-fable/renders/ (never written). Every r187 frame is a
+frozen timeline (`?t=`), rendered at 2x and downsampled (`?ss=2`), so the plates are reproducible (up to the
+random noise of the GTAO pass).
+"""
+import os
+import subprocess
+import sys
+from PIL import Image, ImageDraw, ImageFont
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+R = lambda *p: os.path.join(ROOT, *p)                                    # noqa: E731
+CONCEPT = R("..", "..", "concept-art", "isometric-3d")
+BEFORE = R("..", "mini-board-fable", "renders")
+TMP = R("renders", ".frames")
+BG, INK, DIM = (244, 240, 232), (70, 62, 52), (128, 118, 104)
+
+# frozen times (seconds). The circuit repeats every 3 s, so any t works; these are the chosen beats
+# (the same ones as the r170 plates, so before / after show the same instant).
+T_HERO = 32.11
+SOLO = {"booster_coil": 1.02, "rail_cannon": 1.10, "pulse_core": 1.3, "straight_pipe": 0.60, "elbow_pipe": 0.72, "empty_ceramic": 0.0,
+        "heavy_core": 1.3, "aegis_clamp": 1.6,        # three bars lit, cocked | marble clamped, barrier on
+        "splitter": 0.97}                              # both halves at the ports, the ember still on the prow
+T_PIPES = 1.62
+STRIP = [  # (label, t, crop centre in the 1024 board frame, crop half size)
+    ("1  Pulse Core kicks", 31.86, (215, 480), 150),
+    ("2  Light pool rounds the elbow", 30.90, (510, 305), 150),
+    ("3  Arch one flares", 31.78, (656, 376), 150),
+    ("4  Boosted +15 %, glowing", 32.18, (690, 410), 150),
+    ("5  Cannon charges", 31.90, (480, 730), 150),
+    ("6  Muzzle flash, bolt away", 32.17, (415, 775), 150),
+]
+
+
+def font(size):
+    try:
+        return ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", size)
+    except OSError:
+        return ImageFont.load_default(size)
+
+
+def shot(name, query):
+    os.makedirs(TMP, exist_ok=True)
+    out = os.path.join(TMP, name + ".png")
+    subprocess.run(["node", R("tools", "capture.mjs"), "shot", out, query], check=True, cwd=ROOT, stdout=subprocess.DEVNULL)
+    return Image.open(out).convert("RGB")
+
+
+def kb(tile):
+    return os.path.getsize(R("assets", tile + ".glb")) / 1024
+
+
+def row(name, panels, size=1024):
+    """panels: [(image, title, subtitle)] -> one labelled row."""
+    pad, head = 12, 86
+    out = Image.new("RGB", (len(panels) * (size + pad) + pad, head + size + pad), BG)
+    d = ImageDraw.Draw(out)
+    for i, (im, title, sub) in enumerate(panels):
+        x = pad + i * (size + pad)
+        d.text((x + 6, 10), title, fill=INK, font=font(30))
+        d.text((x + 6, 50), sub, fill=DIM, font=font(20))
+        out.paste(im.resize((size, size), Image.LANCZOS) if im.size != (size, size) else im, (x, head))
+    out.save(R("renders", name), optimize=True)
+    print("wrote", name, out.size)
+
+
+def three_way(tile, concept_file, label):
+    now = shot(tile, f"view={tile}&t={SOLO[tile]}&ss=2")
+    now.save(R("renders", f"{tile}_threejs.png"), optimize=True)
+    concept = Image.open(os.path.join(CONCEPT, concept_file)).convert("RGB")
+    before = Image.open(os.path.join(BEFORE, f"{tile}_threejs.png")).convert("RGB")
+    row(f"before_after_{tile}.png", [
+        (concept, "Concept art", concept_file),
+        (before, "Before: Three.js r170", "mini-board-fable: white tent, 1024² JPEG AO, 128² grain"),
+        (now, "After: Three.js r187", f"HDR softbox studio, GTAO, HDR bloom, {kb(tile):.0f} KB .glb"),
+    ])
+
+
+def two_way(tile, concept_file, beat):
+    """Concept | live r187 solo, for the tiles that never existed in r170."""
+    now = shot(tile, f"view={tile}&t={SOLO[tile]}&ss=2")
+    now.save(R("renders", f"{tile}_threejs.png"), optimize=True)
+    concept = Image.open(os.path.join(CONCEPT, concept_file)).convert("RGB")
+    row(f"{tile}_comparison.png", [
+        (concept, "Concept art", concept_file),
+        (now, "Three.js r187, live solo view", f"{beat}, t = {SOLO[tile]} s, {kb(tile):.0f} KB .glb"),
+    ])
+
+
+def hero():
+    im = shot("hero", f"view=board&t={T_HERO}&ss=2")
+    im.save(R("renders", "mini_board_hero.png"), optimize=True)
+    print("wrote mini_board_hero.png", im.size)
+    return im
+
+
+def empty():
+    im = shot("empty_ceramic", f"view=empty_ceramic&t={SOLO['empty_ceramic']}&ss=2")
+    im.save(R("renders", "empty_ceramic_threejs.png"), optimize=True)
+    print("wrote empty_ceramic_threejs.png", im.size)
+
+
+def before_after_board():
+    now = Image.open(R("renders", "mini_board_hero.png")).convert("RGB") if os.path.exists(R("renders", "mini_board_hero.png")) else hero()
+    before = Image.open(os.path.join(BEFORE, "mini_board_hero.png")).convert("RGB")
+    row("before_after_mini_board.png", [
+        (before, "Before: mini-board-fable, Three.js r170", f"same circuit, same frame, t = {T_HERO} s"),
+        (now, "After: mini-board-r187, Three.js r187", "Cycles-baked HDR studio, GTAO, HDR bloom, analytic marble shadows + light pools"),
+    ])
+
+
+def pipes():
+    im = shot("pipes", f"view=pipes&t={T_PIPES}&ss=2")
+    im.save(R("renders", "pipes_preview.png"), optimize=True)
+    print("wrote pipes_preview.png", im.size)
+
+
+def strip():
+    cell, pad, head = 410, 10, 46
+    out = Image.new("RGB", (len(STRIP) * (cell + pad) + pad, head + cell + pad), BG)
+    d = ImageDraw.Draw(out)
+    for i, (label, t, (cx, cy), half) in enumerate(STRIP):
+        im = shot(f"strip_{i}", f"view=board&t={t}&ss=2&size=2048")          # 2x frame: the crops stay sharp
+        k = 2
+        crop = im.crop((k * (cx - half), k * (cy - half), k * (cx + half), k * (cy + half))).resize((cell, cell), Image.LANCZOS)
+        x = pad + i * (cell + pad)
+        out.paste(crop, (x, head))
+        d.text((x + 4, 9), label, fill=INK, font=font(22))
+    out.save(R("renders", "mini_board_strip.png"), optimize=True)
+    print("wrote mini_board_strip.png", out.size)
+
+
+def ab_post():
+    """What each pass adds: the cannon corner of the board at the shot, 4 variants."""
+    variants = [("All on", ""), ("Bloom off  (?bloom=0)", "&bloom=0"), ("GTAO off  (?gtao=0)", "&gtao=0"),
+                ("Bloom, GTAO, vignette, marble shading off", "&bloom=0&gtao=0&vig=0&orbs=0")]
+    cell, pad, head = 512, 10, 46
+    out = Image.new("RGB", (len(variants) * (cell + pad) + pad, head + cell + pad), BG)
+    d = ImageDraw.Draw(out)
+    for i, (label, q) in enumerate(variants):
+        im = shot(f"ab_{i}", f"view=board&t=32.17&ss=2&size=2048{q}")
+        crop = im.crop((2 * 300, 2 * 560, 2 * 300 + 760, 2 * 560 + 760)).resize((cell, cell), Image.LANCZOS)
+        x = pad + i * (cell + pad)
+        out.paste(crop, (x, head))
+        d.text((x + 4, 9), label, fill=INK, font=font(22))
+    out.save(R("renders", "ab_post.png"), optimize=True)
+    print("wrote ab_post.png", out.size)
+
+
+PLATES = {
+    "hero": hero, "empty": empty, "board": before_after_board,
+    "booster": lambda: three_way("booster_coil", "booster-coil.jpg", "Booster Coil"),
+    "cannon": lambda: three_way("rail_cannon", "rail-cannon.jpg", "Rail Cannon"),
+    "pulse": lambda: three_way("pulse_core", "pulse-core.jpg", "Pulse Core"),
+    "strip": strip, "pipes": pipes, "ab": ab_post,
+    "heavy": lambda: two_way("heavy_core", "heavy-core.jpg", "three charge bars lit, plunger cocked"),
+    "aegis": lambda: two_way("aegis_clamp", "aegis-clamp.jpg", "marble clamped, plasma barrier on"),
+    "splitter": lambda: two_way("splitter", "splitter.jpg", "both halves leaving, ember on the point"),
+}
+
+if __name__ == "__main__":
+    for name in (sys.argv[1:] or PLATES):
+        PLATES[name]()

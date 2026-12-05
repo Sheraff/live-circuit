@@ -1,0 +1,253 @@
+{
+ "tile": "pulse_core",
+ "title": "Pulse Core",
+ "root": "PulseCore",
+ "ports": [
+  "E"
+ ],
+ "kind": "source",
+ "spec": {
+  "tileSize": 1.0,
+  "portPlane": 0.5,
+  "traySize": 0.992,
+  "trayH": 0.135,
+  "floorZ": 0.1,
+  "portW": 0.262,
+  "slateTopZ": 0.084,
+  "railGauge": 0.162,
+  "railR": 0.024,
+  "railZ": 0.11400000000000002,
+  "marbleR": 0.072,
+  "marbleRideZ": 0.16552669211195303,
+  "marbleBoost": 1.15
+ },
+ "path": [
+  {
+   "type": "line",
+   "a": [
+    0.0,
+    0.0
+   ],
+   "b": [
+    0.5,
+    0.0
+   ]
+  }
+ ],
+ "anchors": {
+  "marbleRest": [
+   0.0,
+   0.0,
+   0.11349999999999999
+  ],
+  "railStart": 0.168,
+  "hopZ": 0.199,
+  "leds": [
+   [
+    -0.378,
+    0.05,
+    0.18
+   ],
+   [
+    -0.35,
+    -0.055,
+    0.18
+   ]
+  ],
+  "socketR": 0.127,
+  "socketRimZ": 0.09,
+  "plungerAxis": [
+   1.0,
+   0.0,
+   0.0
+  ]
+ },
+ "casters": [
+  "Tray",
+  "Ring",
+  "Heatsink",
+  "Rails",
+  "Plunger",
+  "Marble",
+  "TroughLiner",
+  "Coil"
+ ],
+ "movers": [
+  "Plunger"
+ ],
+ "emissive": [
+  "LEDs"
+ ],
+ "portCheck": {
+  "E": {
+   "railEnd": 0.5,
+   "railCentreY": [
+    -0.08099999837577343,
+    0.08099999837577343
+   ],
+   "railCentreZ": [
+    0.11400000005960464,
+    0.11400000005960464
+   ],
+   "railRadius": [
+    0.023999996483325958,
+    0.023999996483325958
+   ],
+   "slateEnd": 0.5,
+   "slateTopZ": 0.08399999886751175,
+   "slateHalfWidth": 0.13099999725818634,
+   "linerEnd": 0.5,
+   "linerHalfWidth": 0.14800000190734863,
+   "trayEdge": 0.4959999918937683,
+   "maxError": 3.5166740422476472e-09
+  }
+ },
+ "triangles": {
+  "Tray": 1173,
+  "TroughLiner": 184,
+  "TroughSlate": 14,
+  "Ring": 2127,
+  "Coil": 1008,
+  "Socket": 2624,
+  "Plunger": 716,
+  "Heatsink": 1354,
+  "LEDs": 200,
+  "Rails": 662,
+  "Marble": 960,
+  "ContactShadow": 2
+ },
+ "trianglesTotal": 11024,
+ "trianglesBeforeCull": 12124,
+ "atlas": {
+  "size": 2048,
+  "fill": 0.461
+ },
+ "bytes": {
+  "glb": 774164,
+  "aoWebp": 653928,
+  "contactPng": 45290
+ },
+ "glb": {
+  "nodes": [
+   "Coil",
+   "ContactShadow",
+   "Heatsink",
+   "LEDs",
+   "Marble",
+   "Plunger",
+   "Rails",
+   "Ring",
+   "Socket",
+   "Tray",
+   "TroughLiner",
+   "TroughSlate",
+   "PulseCore"
+  ],
+  "materials": [
+   [
+    "CopperCoil",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Steel",
+    "OPAQUE",
+    true
+   ],
+   [
+    "ContactShadow",
+    "BLEND",
+    false
+   ],
+   [
+    "Heatsink",
+    "OPAQUE",
+    true
+   ],
+   [
+    "HeatsinkRib",
+    "OPAQUE",
+    true
+   ],
+   [
+    "LED",
+    "OPAQUE",
+    false
+   ],
+   [
+    "MarbleGlass",
+    "OPAQUE",
+    false
+   ],
+   [
+    "Brass",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CopperRail",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Gunmetal",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Pewter",
+    "OPAQUE",
+    true
+   ],
+   [
+    "RingBore",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Gold",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Champagne",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Ceramic",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CeramicFloor",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Slate",
+    "OPAQUE",
+    true
+   ]
+  ],
+  "images": [
+   [
+    "pulse_core_ao",
+    "image/webp",
+    653928
+   ],
+   [
+    "pulse_core_contact",
+    "image/png",
+    45290
+   ]
+  ],
+  "extensions": [
+   "KHR_draco_mesh_compression",
+   "KHR_materials_transmission",
+   "KHR_materials_emissive_strength",
+   "KHR_materials_specular",
+   "EXT_texture_webp"
+  ]
+ }
+}

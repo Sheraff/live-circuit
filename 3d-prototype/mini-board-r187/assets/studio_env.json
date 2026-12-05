@@ -1,0 +1,94 @@
+{
+ "size": [
+  1024,
+  512
+ ],
+ "peak": 6.903168777942658,
+ "mean": 0.75541424959635,
+ "irradianceUp": [
+  3.474802876705585,
+  3.3924998346076864,
+  3.2112465832011035
+ ],
+ "upperMean": 0.9104211183369322,
+ "lowerMean": [
+  0.6939295027760661,
+  0.588465041435143,
+  0.44332092702440457
+ ],
+ "panels": {
+  "key softbox (overhead, left)": {
+   "expected": 7.0,
+   "found": 6.896152991485596,
+   "texel": [
+    931,
+    115
+   ]
+  },
+  "fill strip (back right)": {
+   "expected": 3.6,
+   "found": 3.500568208694458,
+   "texel": [
+    336,
+    172
+   ]
+  },
+  "rim strip (low, back left)": {
+   "expected": 2.6,
+   "found": 2.2968724269390104,
+   "texel": [
+    102,
+    223
+   ]
+  },
+  "top scrim": {
+   "expected": 0.95,
+   "found": 0.9371380781173705,
+   "texel": [
+    331,
+    18
+   ]
+  },
+  "white card (back left, what flat tops mirror)": {
+   "expected": 1.05,
+   "found": 1.0255582765102387,
+   "texel": [
+    127,
+    171
+   ]
+  },
+  "white card (right)": {
+   "expected": 0.62,
+   "found": 0.6078005399942398,
+   "texel": [
+    494,
+    197
+   ]
+  },
+  "front flag (camera side, low)": {
+   "expected": 0.0,
+   "found": 0.011182043901085854,
+   "texel": [
+    644,
+    229
+   ]
+  },
+  "side flag (left of the key)": {
+   "expected": 0.0,
+   "found": 0.011048030450008808,
+   "texel": [
+    994,
+    190
+   ]
+  },
+  "back flag (between the strips)": {
+   "expected": 0.0,
+   "found": 0.011092897268943488,
+   "texel": [
+    236,
+    214
+   ]
+  }
+ },
+ "bytes": 2097202
+}

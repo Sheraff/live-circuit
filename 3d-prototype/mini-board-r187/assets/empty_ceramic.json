@@ -1,0 +1,86 @@
+{
+ "tile": "empty_ceramic",
+ "title": "Empty Ceramic",
+ "root": "EmptyCeramic",
+ "ports": [],
+ "kind": "blank",
+ "spec": {
+  "tileSize": 1.0,
+  "portPlane": 0.5,
+  "traySize": 0.992,
+  "trayH": 0.135,
+  "floorZ": 0.1,
+  "portW": 0.262,
+  "slateTopZ": 0.084,
+  "railGauge": 0.162,
+  "railR": 0.024,
+  "railZ": 0.11400000000000002,
+  "marbleR": 0.072,
+  "marbleRideZ": 0.16552669211195303,
+  "marbleBoost": 1.15
+ },
+ "path": [],
+ "anchors": {},
+ "casters": [
+  "Tray"
+ ],
+ "movers": [],
+ "emissive": [],
+ "portCheck": {},
+ "triangles": {
+  "Tray": 822,
+  "ContactShadow": 2
+ },
+ "trianglesTotal": 824,
+ "trianglesBeforeCull": 828,
+ "atlas": {
+  "size": 1024,
+  "fill": 0.375
+ },
+ "bytes": {
+  "glb": 81416,
+  "aoWebp": 27454,
+  "contactPng": 43782
+ },
+ "glb": {
+  "nodes": [
+   "ContactShadow",
+   "Tray",
+   "EmptyCeramic"
+  ],
+  "materials": [
+   [
+    "ContactShadow",
+    "BLEND",
+    false
+   ],
+   [
+    "Ceramic",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CeramicFloor",
+    "OPAQUE",
+    true
+   ]
+  ],
+  "images": [
+   [
+    "empty_ceramic_contact",
+    "image/png",
+    43782
+   ],
+   [
+    "empty_ceramic_ao",
+    "image/webp",
+    27454
+   ]
+  ],
+  "extensions": [
+   "KHR_draco_mesh_compression",
+   "KHR_materials_specular",
+   "EXT_texture_webp"
+  ]
+ }
+}

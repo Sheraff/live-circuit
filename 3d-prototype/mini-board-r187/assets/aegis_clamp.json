@@ -1,0 +1,309 @@
+{
+ "tile": "aegis_clamp",
+ "title": "Aegis Clamp",
+ "root": "AegisClamp",
+ "ports": [
+  "W"
+ ],
+ "kind": "sink",
+ "spec": {
+  "tileSize": 1.0,
+  "portPlane": 0.5,
+  "traySize": 0.992,
+  "trayH": 0.135,
+  "floorZ": 0.1,
+  "portW": 0.262,
+  "slateTopZ": 0.084,
+  "railGauge": 0.162,
+  "railR": 0.024,
+  "railZ": 0.11400000000000002,
+  "marbleR": 0.072,
+  "marbleRideZ": 0.16552669211195303,
+  "marbleBoost": 1.15
+ },
+ "path": [
+  {
+   "type": "line",
+   "a": [
+    -0.5,
+    0.0
+   ],
+   "b": [
+    -0.107,
+    0.0
+   ]
+  }
+ ],
+ "posed": [
+  "ClampLeft",
+  "ClampRight",
+  "HeadLeft",
+  "HeadRight",
+  "ShieldPane"
+ ],
+ "anchors": {
+  "cup": [
+   -0.035,
+   0.0,
+   0.05700000000000001
+  ],
+  "cupFloorZ": 0.057,
+  "cupRimR": 0.084,
+  "cupRimZ": 0.09120000000000003,
+  "ringR": 0.11,
+  "bedRadius": 0.14332,
+  "clamps": [
+   {
+    "name": "ClampLeft",
+    "head": "HeadLeft",
+    "pivot": [
+     0.18220510784329602,
+     -0.11549000444532914,
+     0.16
+    ],
+    "hinge": [
+     -0.035,
+     -0.256,
+     0.212
+    ],
+    "openDeg": 13.0,
+    "liftDeg": 27.0
+   },
+   {
+    "name": "ClampRight",
+    "head": "HeadRight",
+    "pivot": [
+     0.18220510784329602,
+     0.11549000444532914,
+     0.16
+    ],
+    "hinge": [
+     -0.035,
+     0.256,
+     0.212
+    ],
+    "openDeg": -13.0,
+    "liftDeg": -27.0
+   }
+  ],
+  "padFaceY": 0.074,
+  "pane": {
+   "origin": [
+    0.358,
+    0.0,
+    0.172
+   ],
+   "halfWidth": 0.277,
+   "height": 0.122,
+   "thickness": 0.01100000000000001,
+   "chamfer": 0.0
+  },
+  "emitter": {
+   "slot": [
+    0.358,
+    0.0,
+    0.176
+   ],
+   "halfWidth": 0.27,
+   "front": [
+    0.4945,
+    0.0,
+    0.15099999999999997
+   ]
+  }
+ },
+ "casters": [
+  "Tray",
+  "Rails",
+  "TroughLiner",
+  "Collar",
+  "Bowl",
+  "Cup",
+  "ClampLeft",
+  "ClampRight",
+  "HeadLeft",
+  "HeadRight",
+  "ClampPins",
+  "Bumper"
+ ],
+ "movers": [
+  "ClampLeft",
+  "ClampRight",
+  "HeadLeft",
+  "HeadRight",
+  "ShieldPane"
+ ],
+ "emissive": [
+  "ShieldLED",
+  "ShieldPane"
+ ],
+ "portCheck": {
+  "W": {
+   "railEnd": 0.5,
+   "railCentreY": [
+    -0.08100004307925696,
+    0.0809999536722899
+   ],
+   "railCentreZ": [
+    0.11400000005960464,
+    0.11400000005960464
+   ],
+   "railRadius": [
+    0.023999996483325958,
+    0.023999996483325958
+   ],
+   "slateEnd": 0.5,
+   "slateTopZ": 0.08399999886751175,
+   "slateHalfWidth": 0.13100004196166987,
+   "linerEnd": 0.5,
+   "linerHalfWidth": 0.14800004661083216,
+   "trayEdge": 0.49599999189376837,
+   "maxError": 4.6610832138416214e-08
+  }
+ },
+ "triangles": {
+  "Tray": 1097,
+  "TroughLiner": 167,
+  "TroughSlate": 119,
+  "Rails": 936,
+  "Collar": 1100,
+  "Bowl": 3084,
+  "Cup": 1984,
+  "ClampPins": 1064,
+  "ClampLeft": 1077,
+  "ClampRight": 1077,
+  "HeadLeft": 984,
+  "HeadRight": 984,
+  "Bumper": 2450,
+  "ShieldLED": 26,
+  "ShieldPane": 30,
+  "ContactShadow": 2
+ },
+ "trianglesTotal": 16181,
+ "trianglesBeforeCull": 19127,
+ "atlas": {
+  "size": 2048,
+  "fill": 0.449
+ },
+ "bytes": {
+  "glb": 889888,
+  "aoWebp": 731544,
+  "contactPng": 42256
+ },
+ "glb": {
+  "nodes": [
+   "Bowl",
+   "Bumper",
+   "ClampLeft",
+   "ClampPins",
+   "ClampRight",
+   "Collar",
+   "ContactShadow",
+   "Cup",
+   "HeadLeft",
+   "HeadRight",
+   "Rails",
+   "ShieldLED",
+   "ShieldPane",
+   "Tray",
+   "TroughLiner",
+   "TroughSlate",
+   "AegisClamp"
+  ],
+  "materials": [
+   [
+    "SteelFunnel",
+    "OPAQUE",
+    true
+   ],
+   [
+    "AnodBlue",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Bore",
+    "OPAQUE",
+    true
+   ],
+   [
+    "WallSteel",
+    "OPAQUE",
+    true
+   ],
+   [
+    "RubberCharcoal",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Steel",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Brass",
+    "OPAQUE",
+    true
+   ],
+   [
+    "ContactShadow",
+    "BLEND",
+    false
+   ],
+   [
+    "Champagne",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CopperRail",
+    "OPAQUE",
+    true
+   ],
+   [
+    "ShieldLED",
+    "OPAQUE",
+    false
+   ],
+   [
+    "ShieldGlass",
+    "BLEND",
+    false
+   ],
+   [
+    "Ceramic",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CeramicFloorBlue",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Slate",
+    "OPAQUE",
+    true
+   ]
+  ],
+  "images": [
+   [
+    "aegis_clamp_ao",
+    "image/webp",
+    731544
+   ],
+   [
+    "aegis_clamp_contact",
+    "image/png",
+    42256
+   ]
+  ],
+  "extensions": [
+   "KHR_draco_mesh_compression",
+   "KHR_materials_emissive_strength",
+   "KHR_materials_specular",
+   "EXT_texture_webp"
+  ]
+ }
+}
