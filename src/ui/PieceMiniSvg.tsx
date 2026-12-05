@@ -1295,33 +1295,27 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
           </g>
         )}
       </For>
-      {/* Twin cerulean side rails bridging Echo Frame caps around its open middle socket */}
+      {/* Curved cerulean overhead jumper arc bridging Echo Frame caps across its open middle socket */}
       <For each={layout().wrapperBridges} keyed={(wb) => wb.key}>
         {(wb) => {
           const half = () => wb().dist / 2;
-          const railY = MINI_CELL * 0.45;
-          const sockHalf = MINI_CELL * 0.4;
+          const sockHalf = MINI_CELL * 0.36;
+          const tick = 6;
+          const arcD = () => `M ${(half() - 9).toFixed(1)} -6 Q 0 -42 ${(-half() + 9).toFixed(1)} -6`;
           return (
             <g transform={`translate(${wb().midX.toFixed(1)}, ${wb().midY.toFixed(1)}) rotate(${wb().angleDeg.toFixed(1)})`}>
-              {/* Dashed open socket box in the middle */}
-              <rect
-                x={-sockHalf}
-                y={-sockHalf}
-                width={sockHalf * 2}
-                height={sockHalf * 2}
-                rx={4}
-                fill={PALETTE.wrapper}
-                fill-opacity={0.08}
-                stroke={PALETTE.wrapper}
-                stroke-width={1.1}
-                stroke-dasharray="3.5 3"
-              />
-              {/* Twin structural side rails connecting entry and exit caps */}
-              <line x1={-half() + 14} y1={-railY} x2={half() - 14} y2={-railY} stroke={PALETTE.wrapper} stroke-width={2.6} stroke-linecap="round" />
-              <line x1={-half() + 14} y1={railY} x2={half() - 14} y2={railY} stroke={PALETTE.wrapper} stroke-width={2.6} stroke-linecap="round" />
-              {/* Return-echo chevron pointing from exit (+x) back to entry (-x) */}
-              <polygon points="-3.5,-22.8 2.5,-20.2 2.5,-25.4" fill={PALETTE.wrapper} />
-              <polygon points="-3.5,22.8 2.5,20.2 2.5,25.4" fill={PALETTE.wrapper} />
+              {/* Empty-socket corner brackets */}
+              <g stroke={PALETTE.wrapper} stroke-width={1.2} stroke-linecap="round" fill="none" opacity={0.68}>
+                <path d={`M ${-sockHalf} ${-sockHalf + tick} L ${-sockHalf} ${-sockHalf} L ${-sockHalf + tick} ${-sockHalf}`} />
+                <path d={`M ${sockHalf - tick} ${-sockHalf} L ${sockHalf} ${-sockHalf} L ${sockHalf} ${-sockHalf + tick}`} />
+                <path d={`M ${-sockHalf} ${sockHalf - tick} L ${-sockHalf} ${sockHalf} L ${-sockHalf + tick} ${sockHalf}`} />
+                <path d={`M ${sockHalf - tick} ${sockHalf} L ${sockHalf} ${sockHalf} L ${sockHalf} ${sockHalf - tick}`} />
+              </g>
+              {/* Overhead curved jumper arc */}
+              <path d={arcD()} fill="none" stroke={PALETTE.slab} stroke-width={4.6} stroke-linecap="round" opacity={0.85} />
+              <path d={arcD()} fill="none" stroke={PALETTE.wrapper} stroke-width={2.1} stroke-dasharray="4 3" stroke-linecap="round" />
+              {/* Return chevron at arc apex pointing Exit (+x) → Entry (-x) */}
+              <polygon points="-4.5,-24 3,-27.2 1.2,-24 3,-20.8" fill={PALETTE.wrapper} stroke={PALETTE.slab} stroke-width={0.8} />
             </g>
           );
         }}

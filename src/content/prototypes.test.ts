@@ -101,6 +101,75 @@ describe("Loop Prototype Lab", () => {
     expect(transforms[1]).toEqual({ tick: 5, from: 4, to: 6, streak: 2 });
   });
 
+  it("Proto 2 (3-Tile Wrapper): side-exiting Alternator Gate or Skim Pipe in socket never leaks echoedFromPieceId", () => {
+    // Swap middle socket (3,2) to Alternator Gate (rot 1: in W → out E [pass 1] / out S [pass 2])
+    // and catch the sideways exit on (3,3) (which already has a Straight Pipe) by adding a pipe/conduit at (3,1) or checking (3,3).
+    // Note: (3,3) is rot 3 (in E → out W), so let's flip the Alternator (rot 1, flipped: in W → out E / out N) and place Straight Pipe at (3,1) rot 0 (in S → out N)!
+    const altRun = runTicks(PROTO_WRAPPER, 8, (s) => {
+      if (s.turn !== 1) return s;
+      const rm = removePiece(s, PIECE_DEFS, "p2-socket-doubler");
+      expect(rm.ok).toBe(true);
+      if (!rm.ok) return s;
+      const altItem = rm.state.tray.find((t) => t.defId === "alternator_gate")!;
+      const pl1 = placePiece(rm.state, PIECE_DEFS, altItem.trayId, 3, 2, 1, true);
+      expect(pl1.ok).toBe(true);
+      if (!pl1.ok) return s;
+      const pipeItem = pl1.state.tray.find((t) => t.defId === "straight_pipe")!;
+      const pl2 = placePiece(pl1.state, PIECE_DEFS, pipeItem.trayId, 3, 1, 0, false);
+      expect(pl2.ok).toBe(true);
+      return pl2.ok ? pl2.state : s;
+    });
+    // Tick 1: CMB(1,2) → Tick 2: IN(2,2) → Tick 3: ALT(3,2) → Tick 4: OUT(4,2) echoes to IN(2,2) (tagged!)
+    // → Tick 5: ALT(3,2) (tagged!) → Tick 6: ALT flips and exits NORTH into pipe(3,1) — echo tag MUST be stripped!
+    const pipeAt31 = altRun.state.player.board.pieces.find((p) => p.x === 3 && p.y === 1);
+    expect(pipeAt31).toBeDefined();
+    // Verify at tick 6 specifically
+    const tick6 = runTicks(PROTO_WRAPPER, 6, (s) => {
+      if (s.turn !== 1) return s;
+      const rm = removePiece(s, PIECE_DEFS, "p2-socket-doubler");
+      if (!rm.ok) return s;
+      const altItem = rm.state.tray.find((t) => t.defId === "alternator_gate")!;
+      const pl1 = placePiece(rm.state, PIECE_DEFS, altItem.trayId, 3, 2, 1, true);
+      if (!pl1.ok) return s;
+      const pipeItem = pl1.state.tray.find((t) => t.defId === "straight_pipe")!;
+      const pl2 = placePiece(pl1.state, PIECE_DEFS, pipeItem.trayId, 3, 1, 0, false);
+      return pl2.ok ? pl2.state : s;
+    });
+    const caught = tick6.state.player.board.pieces.find((p) => p.x === 3 && p.y === 1)?.cellStates[0].orb;
+    expect(caught?.value).toBe(3);
+    expect(caught?.echoedFromPieceId).toBeUndefined();
+
+    // Skim Pipe in socket (rot 1, flipped: in W → main E, skim N): peels 1 on pass 1 AND 1 on pass 2!
+    const skimRun = runTicks(PROTO_WRAPPER, 7, (s) => {
+      if (s.turn !== 1) return s;
+      const rm = removePiece(s, PIECE_DEFS, "p2-socket-doubler");
+      if (!rm.ok) return s;
+      const skimItem = rm.state.tray.find((t) => t.defId === "skim_pipe")!;
+      const pl1 = placePiece(rm.state, PIECE_DEFS, skimItem.trayId, 3, 2, 1, true);
+      if (!pl1.ok) return s;
+      const pipeItem = pl1.state.tray.find((t) => t.defId === "straight_pipe")!;
+      const pl2 = placePiece(pl1.state, PIECE_DEFS, pipeItem.trayId, 3, 1, 0, false);
+      return pl2.ok ? pl2.state : s;
+    });
+    const skims = skimRun.allEvents.flatMap((t) =>
+      t.events.filter((e): e is Extract<TickEvent, { type: "skim" }> => e.type === "skim" && e.side === "player"),
+    );
+    // Orb 1 pass 1 (tick 4): 3 → 2 + 1; Orb 1 pass 2 (tick 6): 2 → 1 + 1; Orb 2 pass 1 (tick 7): 3 → 2 + 1!
+    expect(skims.map((e) => [e.inputValue, e.mainValue, e.skimValue])).toEqual([
+      [3, 2, 1],
+      [2, 1, 1],
+      [3, 2, 1],
+    ]);
+    // Every orb resting outside the wrapper has no lingering echoedFromPieceId
+    for (const p of skimRun.state.player.board.pieces) {
+      if (p.x === 2 && p.y === 2) continue;
+      if (p.x === 3 && p.y === 2) continue;
+      for (const cs of p.cellStates) {
+        if (cs.orb) expect(cs.orb.echoedFromPieceId).toBeUndefined();
+      }
+    }
+  });
+
   it("Proto 3 (2-Tile Harmonic Resonator): mirrored butterfly resonates 4 → 12 → 28 → 60 → 124 and pops with 1 CW click", () => {
     const { allEvents } = runTicks(PROTO_HARMONIC, 30);
     const resonances = allEvents.flatMap((t) =>

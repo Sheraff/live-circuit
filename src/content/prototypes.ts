@@ -131,6 +131,7 @@ export const PROTO_WRAPPER: EncounterDefinition = {
     "momentum_straight",
     "booster_coil",
     "skim_pipe",
+    "alternator_gate",
     "straight_pipe",
     "echo_frame",
     "doubler",

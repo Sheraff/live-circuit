@@ -881,11 +881,33 @@ export function stepTick(
     }
     const warps = new Map<string, Array<{ orb: Orb; from: BoardCellRef }>>();
     const wrapperInByPiece = new Map<string, BoardCellRef>();
+    const wrapperSocketKeyByPiece = new Map<string, string>();
     for (const ref of maps[side].values()) {
       if (ref.cellDef.kind === "wrapper_in") {
         wrapperInByPiece.set(ref.piece.instanceId, ref);
       }
     }
+    for (const ref of maps[side].values()) {
+      if (ref.cellDef.kind === "wrapper_out") {
+        const entry = wrapperInByPiece.get(ref.piece.instanceId);
+        if (entry) {
+          wrapperSocketKeyByPiece.set(
+            ref.piece.instanceId,
+            cellKey(Math.round((entry.x + ref.x) / 2), Math.round((entry.y + ref.y) / 2)),
+          );
+        }
+      }
+    }
+    /** Keeps `echoedFromPieceId` ONLY while the orb sits inside its wrapper's entry or middle socket cell. */
+    const scopeEchoToCell = (orb: Orb, targetKey: string): Orb => {
+      if (!orb.echoedFromPieceId) return orb;
+      const entry = wrapperInByPiece.get(orb.echoedFromPieceId);
+      const socketKey = wrapperSocketKeyByPiece.get(orb.echoedFromPieceId);
+      if ((entry && cellKey(entry.x, entry.y) === targetKey) || socketKey === targetKey) {
+        return orb;
+      }
+      return stripEcho(orb);
+    };
     const wrapperEchoes = new Map<string, Array<{ orb: Orb; from: BoardCellRef }>>();
     const harmonicArrivals = new Map<string, BoardCellRef[]>();
 
@@ -912,16 +934,19 @@ export function stepTick(
             const outputValue = inputValues.reduce((sum, v) => sum + v, 0);
             const orbId = list[0].orb.id;
             const echoTag = list.find((a) => a.orb.echoedFromPieceId)?.orb.echoedFromPieceId;
-            st.orb = echoTag ? { id: orbId, value: outputValue, echoedFromPieceId: echoTag } : { id: orbId, value: outputValue };
+            st.orb = scopeEchoToCell(
+              echoTag ? { id: orbId, value: outputValue, echoedFromPieceId: echoTag } : { id: orbId, value: outputValue },
+              key,
+            );
             events.push({ type: "combine", side, x: ref.x, y: ref.y, orbId, inputValues, outputValue });
             continue;
           }
           if (st.frozenTurns > 0) {
             // Frozen by a slow hit during this very tick: it catches the orb untouched.
-            st.orb = settleOrb(kind, list[0].orb);
+            st.orb = scopeEchoToCell(settleOrb(kind, list[0].orb), key);
             continue;
           }
-          const orb = list[0].orb;
+          const orb = scopeEchoToCell(list[0].orb, key);
           if (kind === "adder") {
             const nextVal = orb.value + getAdderConfig(ref.cellDef).delta;
             st.orb = carryEcho(orb, { id: orb.id, value: nextVal });

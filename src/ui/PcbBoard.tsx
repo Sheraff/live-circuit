@@ -2661,6 +2661,15 @@ export function PcbBoard(
       toY: number;
       idx: number;
     }> = [];
+    const wrapperEchoAnims: Array<{
+      id: number;
+      value: number;
+      fromX: number;
+      fromY: number;
+      toX: number;
+      toY: number;
+      idx: number;
+    }> = [];
     const portalWarpOrbIds = new Set<number>();
     const transformByOrbId = new Map<number, { fromValue: number; toValue: number; momentumStreak?: number }>();
 
@@ -2684,9 +2693,20 @@ export function PcbBoard(
         }
       } else if (ev.type === "combine" && ev.side === side) {
         combineOrbIds.add(ev.orbId);
-      } else if ((ev.type === "portal_warp" || ev.type === "wrapper_echo") && ev.side === side) {
+      } else if (ev.type === "portal_warp" && ev.side === side) {
         portalWarpOrbIds.add(ev.orbId);
         portalWarps.push({
+          id: ev.orbId,
+          value: ev.value,
+          fromX: ev.fromX,
+          fromY: ev.fromY,
+          toX: ev.toX,
+          toY: ev.toY,
+          idx,
+        });
+      } else if (ev.type === "wrapper_echo" && ev.side === side) {
+        portalWarpOrbIds.add(ev.orbId);
+        wrapperEchoAnims.push({
           id: ev.orbId,
           value: ev.value,
           fromX: ev.fromX,
@@ -3007,6 +3027,58 @@ export function PcbBoard(
               });
             }
           }
+        }
+      }
+    }
+
+    // 5b. Echo Frame Jump-Back Arc: orb visibly hops along the curved overhead cerulean jumper from Exit → Entry!
+    if (!machineFinished && wrapperEchoAnims.length > 0) {
+      for (const we of wrapperEchoAnims) {
+        const fromC = cellCenter(we.fromX, we.fromY);
+        const toC = cellCenter(we.toX, we.toY);
+        const fromKey = cellKey(we.fromX, we.fromY);
+        const toKey = cellKey(we.toX, we.toY);
+        if (!machineStarted) {
+          orbs.push({
+            key: `we-wait-${we.id}-${we.idx}`,
+            cellKeyStr: fromKey,
+            x: fromC.x,
+            y: fromC.y,
+            value: we.value,
+            radius: MACHINE_ORB_R,
+            scale: 1,
+            opacity: cellDimOpacity(fromKey),
+            headings: null,
+          });
+        } else if (inMachine) {
+          // Match the exact curved jumper control point bowing toward -y in (Entry → Exit) local frame!
+          const dx = fromC.x - toC.x;
+          const dy = fromC.y - toC.y;
+          const dist = Math.hypot(dx, dy) || 1;
+          // In local frame where Entry=(-half,0) and Exit=(+half,0), local -y unit vector is (dy/dist, -dx/dist).
+          const nx = dy / dist;
+          const ny = -dx / dist;
+          const ctrlX = (fromC.x + toC.x) / 2 + nx * 94;
+          const ctrlY = (fromC.y + toC.y) / 2 + ny * 94;
+          const u = easeInOutQuad(machineT);
+          const inv = 1 - u;
+          const arcX = inv * inv * fromC.x + 2 * inv * u * ctrlX + u * u * toC.x;
+          const arcY = inv * inv * fromC.y + 2 * inv * u * ctrlY + u * u * toC.y;
+          const hopScale = 1 + 0.18 * Math.sin(Math.PI * u);
+          // If it clashed at Entry, fade out near the end of the landing
+          const survived = activeMap.get(toKey)?.state.orb?.id === we.id;
+          const op = survived ? 1 : 1 - clamp01((machineT - 0.78) / 0.22);
+          orbs.push({
+            key: `we-hop-${we.id}-${we.idx}`,
+            cellKeyStr: u < 0.5 ? fromKey : toKey,
+            x: arcX,
+            y: arcY,
+            value: we.value,
+            radius: MACHINE_ORB_R,
+            scale: hopScale,
+            opacity: op * Math.max(cellDimOpacity(fromKey), cellDimOpacity(toKey)),
+            headings: null,
+          });
         }
       }
     }
@@ -4698,6 +4770,9 @@ export function PcbBoard(
               const cb = cellCenter(wOut.x, wOut.y);
               const echoKey = `${wOut.x},${wOut.y}->${wIn.x},${wIn.y}`;
               const echoT = wrapperEchoPairs().get(echoKey) ?? null;
+              const midCellX = Math.round((wIn.x + wOut.x) / 2);
+              const midCellY = Math.round((wIn.y + wOut.y) / 2);
+              const socketOccupied = cellMap().has(cellKey(midCellX, midCellY));
               return [
                 {
                   key: `wb-${grp().instanceId}`,
@@ -4706,6 +4781,7 @@ export function PcbBoard(
                   dist: Math.hypot(cb.x - ca.x, cb.y - ca.y),
                   angleDeg: (Math.atan2(cb.y - ca.y, cb.x - ca.x) * 180) / Math.PI,
                   echoT,
+                  socketOccupied,
                 },
               ];
             };
@@ -7161,82 +7237,111 @@ export function PcbBoard(
                   </g>
                 </Show>
 
-                {/* Echo Frame Twin Outer Bracket Rails spanning the open middle socket (pointer-events="none" so socket stays clickable!) */}
+                {/* Echo Frame Curved Cerulean Jumper Arc (Exit → Entry) + Empty-Socket Corner Brackets */}
                 <Show when={wrapperBridges().length > 0}>
                   <g pointer-events="none">
                     <For each={wrapperBridges()} keyed={(wb) => wb.key}>
                       {(wb) => {
                         const half = () => wb().dist / 2;
-                        const railY = CELL_SIZE / 2 - 2.5;
-                        const sockHalf = CELL_SIZE / 2 - 4;
                         const echoing = () => wb().echoT !== null;
                         const et = () => wb().echoT ?? 0;
-                        // Pulse travels from Exit (+half) back to Entry (-half) along BOTH outer rails!
-                        const pulseX = () => lerp(half() - 28, -half() + 28, easeInOutQuad(et()));
+                        // Quadratic Bezier overhead jumper arching cleanly along -y rim from Exit (+half) → Entry (-half)
+                        const startX = () => half() - 18;
+                        const endX = () => -half() + 18;
+                        const arcPath = () => `M ${startX().toFixed(1)} -12 Q 0 -94 ${endX().toFixed(1)} -12`;
+                        const u = () => easeInOutQuad(et());
+                        const inv = () => 1 - u();
+                        // Apex of curve sits at (0, -53), pointing cleanly West (Exit → Entry)
+                        const apexY = -53;
+                        const landT = () => clamp01((et() - 0.65) / 0.35);
+                        const sock = CELL_SIZE / 2 - 8;
+                        const tick = 14;
                         return (
                           <g transform={`translate(${wb().midX.toFixed(1)}, ${wb().midY.toFixed(1)}) rotate(${wb().angleDeg.toFixed(1)})`}>
-                            {/* Crisp dashed open-socket frame so the player immediately sees the swappable middle slot */}
-                            <rect
-                              x={-sockHalf}
-                              y={-sockHalf}
-                              width={sockHalf * 2}
-                              height={sockHalf * 2}
-                              rx={7}
-                              fill={echoing() ? "#38BDF8" : "none"}
-                              fill-opacity={echoing() ? (1 - et()) * 0.14 : 0}
-                              stroke={PALETTE.wrapper}
-                              stroke-width={echoing() ? 2.4 : 1.6}
-                              stroke-dasharray="7 5"
-                              stroke-opacity={echoing() ? 0.95 : 0.45}
-                            />
-                            {/* Twin rigid cerulean side rails bridging Entry (-x) and Exit (+x) outside the socket */}
-                            <line
-                              x1={-half() + 24}
-                              y1={-railY}
-                              x2={half() - 24}
-                              y2={-railY}
-                              stroke={PALETTE.slab}
-                              stroke-width={8.5}
-                              stroke-linecap="round"
-                            />
-                            <line
-                              x1={-half() + 24}
-                              y1={-railY}
-                              x2={half() - 24}
-                              y2={-railY}
-                              stroke={echoing() ? "#0EA5E9" : PALETTE.wrapper}
-                              stroke-width={echoing() ? 5 : 4}
-                              stroke-linecap="round"
-                            />
-                            <line
-                              x1={-half() + 24}
-                              y1={railY}
-                              x2={half() - 24}
-                              y2={railY}
-                              stroke={PALETTE.slab}
-                              stroke-width={8.5}
-                              stroke-linecap="round"
-                            />
-                            <line
-                              x1={-half() + 24}
-                              y1={railY}
-                              x2={half() - 24}
-                              y2={railY}
-                              stroke={echoing() ? "#0EA5E9" : PALETTE.wrapper}
-                              stroke-width={echoing() ? 5 : 4}
-                              stroke-linecap="round"
-                            />
-                            {/* Return-echo chevrons along both rails pointing Exit (+x) → Entry (-x) */}
-                            <polygon points={`-6,${-railY} 5,${-railY - 4.8} 5,${-railY + 4.8}`} fill={PALETTE.slab} stroke={PALETTE.wrapper} stroke-width={1.2} />
-                            <polygon points={`-6,${railY} 5,${railY - 4.8} 5,${railY + 4.8}`} fill={PALETTE.slab} stroke={PALETTE.wrapper} stroke-width={1.2} />
-                            {/* Live electric cerulean return sparks zipping down both rails on wrapper_echo! */}
-                            <Show when={echoing()}>
-                              <g opacity={1 - et() * 0.25}>
-                                <circle cx={pulseX()} cy={-railY} r={11} fill="#38BDF8" fill-opacity={0.45} />
-                                <circle cx={pulseX()} cy={-railY} r={5.5} fill="#E0F2FE" stroke={PALETTE.wrapper} stroke-width={2} />
-                                <circle cx={pulseX()} cy={railY} r={11} fill="#38BDF8" fill-opacity={0.45} />
-                                <circle cx={pulseX()} cy={railY} r={5.5} fill="#E0F2FE" stroke={PALETTE.wrapper} stroke-width={2} />
+                            {/* Empty-socket corner brackets ONLY when the middle cell is vacant — zero clutter once slotted! */}
+                            <Show when={!wb().socketOccupied}>
+                              <g stroke={PALETTE.wrapper} stroke-width={2} stroke-linecap="round" fill="none" opacity={0.62}>
+                                <path d={`M ${-sock} ${-sock + tick} L ${-sock} ${-sock} L ${-sock + tick} ${-sock}`} />
+                                <path d={`M ${sock - tick} ${-sock} L ${sock} ${-sock} L ${sock} ${-sock + tick}`} />
+                                <path d={`M ${-sock} ${sock - tick} L ${-sock} ${sock} L ${-sock + tick} ${sock}`} />
+                                <path d={`M ${sock - tick} ${sock} L ${sock} ${sock} L ${sock} ${sock - tick}`} />
                               </g>
+                            </Show>
+
+                            {/* Crisp white halo under curved cerulean jumper cable */}
+                            <path
+                              d={arcPath()}
+                              fill="none"
+                              stroke={PALETTE.slab}
+                              stroke-width={echoing() ? 9.5 : 7}
+                              stroke-linecap="round"
+                              opacity={echoing() ? 0.92 : 0.78}
+                            />
+                            {/* Cerulean dashed jumper arc connecting Exit (+x) back to Entry (-x) */}
+                            <path
+                              d={arcPath()}
+                              fill="none"
+                              stroke={echoing() ? "#0EA5E9" : PALETTE.wrapper}
+                              stroke-width={echoing() ? 4.4 : 2.8}
+                              stroke-dasharray={echoing() ? "9 5" : "7 5"}
+                              stroke-linecap="round"
+                              opacity={echoing() ? 1 : 0.75}
+                            />
+                            {/* Soft luminous wake glow along jumper arc during live jump-back */}
+                            <Show when={echoing()}>
+                              <path
+                                d={arcPath()}
+                                fill="none"
+                                stroke="#38BDF8"
+                                stroke-width={10}
+                                stroke-opacity={0.34 * (1 - et() * 0.4)}
+                                stroke-linecap="round"
+                              />
+                            </Show>
+                            {/* Jumper plug anchor dots on Exit & Entry caps */}
+                            <circle cx={startX()} cy={-12} r={4.2} fill={echoing() ? "#38BDF8" : PALETTE.wrapper} stroke={PALETTE.slab} stroke-width={1.5} />
+                            <circle cx={endX()} cy={-12} r={4.2} fill={echoing() ? "#38BDF8" : PALETTE.wrapper} stroke={PALETTE.slab} stroke-width={1.5} />
+                            {/* Apex return-loop chevron pill pointing Exit (+x) → Entry (-x) */}
+                            <polygon
+                              points={`-8,${apexY} 5,${apexY - 6} 2,${apexY} 5,${apexY + 6}`}
+                              fill={echoing() ? "#0EA5E9" : PALETTE.wrapper}
+                              stroke={PALETTE.slab}
+                              stroke-width={1.5}
+                              stroke-linejoin="round"
+                            />
+                            {/* Launch ring on Exit [0..0.42] and catch ring on Entry [0.65..1.0] during jump-back */}
+                            <Show when={echoing() && et() < 0.45}>
+                              <circle
+                                cx={half()}
+                                cy={0}
+                                r={lerp(16, 36, easeOutCubic(clamp01(et() / 0.45)))}
+                                fill="none"
+                                stroke="#0EA5E9"
+                                stroke-width={2.6}
+                                stroke-opacity={(1 - clamp01(et() / 0.45)) * 0.85}
+                              />
+                            </Show>
+                            <Show when={echoing() && landT() > 0}>
+                              <circle
+                                cx={-half()}
+                                cy={0}
+                                r={lerp(34, 18, easeOutCubic(landT()))}
+                                fill="none"
+                                stroke="#0EA5E9"
+                                stroke-width={3}
+                                stroke-opacity={(1 - landT() * 0.7) * 0.9}
+                              />
+                            </Show>
+                            {/* Subtle shadow dot sliding under the jumping orb */}
+                            <Show when={echoing()}>
+                              <ellipse
+                                cx={inv() * inv() * half() + u() * u() * -half() + 2 * inv() * u() * 0}
+                                cy={4}
+                                rx={lerp(10, 16, Math.sin(Math.PI * u()))}
+                                ry={lerp(4, 6, Math.sin(Math.PI * u()))}
+                                fill={PALETTE.ink}
+                                fill-opacity={0.14 * Math.sin(Math.PI * u())}
+                              />
                             </Show>
                           </g>
                         );

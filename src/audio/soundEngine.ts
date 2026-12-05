@@ -93,6 +93,8 @@ export interface TickBatchSummary {
   manaGains?: number;
   /** Wormhole warps (machine beat). */
   portalWarps?: number;
+  /** Echo Frame spring-jump returns (machine beat). */
+  wrapperEchoes?: readonly number[];
   /** Skim-pipe taps (flow beat). */
   skims?: number;
   /** Combiner fused output values (machine beat). */
@@ -599,6 +601,7 @@ interface SideBatch {
   splits: number[];
   manaGains: number;
   portalWarps: number;
+  wrapperEchoes: number[];
   skims: number;
   combines: number[];
   syncReleases: number;
@@ -626,6 +629,7 @@ function emptySideBatch(): SideBatch {
     splits: [],
     manaGains: 0,
     portalWarps: 0,
+    wrapperEchoes: [],
     skims: 0,
     combines: [],
     syncReleases: 0,
@@ -2728,6 +2732,61 @@ export class SoundEngine {
   }
 
   /**
+   * Echo Frame jump-back: tactile two-beat ceramic spring-hop — a tight wooden launch pluck
+   * with a fast upward pitch arc (Exit → Entry), landing 64 ms later on a bright harmonic
+   * ceramic ping so the loop-back reads unmistakably as a local rebound (not a portal whoosh).
+   */
+  playWrapperEcho(value = 2, offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+    const pitch = this.vary();
+    const boost = Math.min(1.22, 1 + Math.log2(Math.max(1, value)) * 0.04);
+
+    // 1. Tactile spring-launch click + rising rebound glide (Exit cap)
+    this.tone(ctx, {
+      type: "triangle",
+      freq: 523.25 * pitch * boost, // C5
+      endFreq: 783.99 * pitch * boost, // G5
+      pitchTime: 0.055,
+      pitchCurve: "exp",
+      startTime: t,
+      duration: 0.068,
+      attack: 0.003,
+      gain: 0.052,
+      wet: WET.bloom * 0.65,
+      pan: 0.22,
+    });
+    // Short airy arc brush mid-hop
+    this.noise(ctx, {
+      startTime: t + 0.01,
+      duration: 0.055,
+      attack: 0.008,
+      gain: 0.024,
+      filterType: "bandpass",
+      filterFreq: 1600,
+      filterEndFreq: 3100,
+      q: 4.5,
+      wet: WET.glass * 0.5,
+      pan: 0,
+    });
+    // 2. Crisp ascending ceramic rebound chime as the orb seats back in Entry cap
+    this.bell(ctx, {
+      freq: 1046.5 * pitch * boost, // C6 (clean octave above launch)
+      startTime: t + 0.064,
+      duration: 0.16,
+      gain: 0.044,
+      ratio: 2.0,
+      index: 0.55,
+      indexDecay: 0.022,
+      harmonic: 0.2,
+      lowpass: 6400,
+      wet: WET.bloom,
+      pan: -0.22,
+    });
+  }
+
+  /**
    * Skim pipe: a crisp metallic shear — a blade click (tight bandpassed noise + a short metal
    * tongue) with a bright high ping — over a soft main pulse (the remainder carrying on), then
    * ~35 ms later a delicate side-tap ping as the peeled 1-orb slides off to the side.
@@ -3844,6 +3903,12 @@ export class SoundEngine {
         this.playPortalWarp(offsetSec);
         return true;
 
+      case "wrapper_echo": {
+        const val = event.value ?? event.toValue ?? event.amount ?? 2;
+        this.playWrapperEcho(val, offsetSec);
+        return true;
+      }
+
       case "skim":
       case "skimmer":
       case "orb_skim":
@@ -4057,6 +4122,7 @@ export class SoundEngine {
       splits: [...(summary.splits ?? [])],
       manaGains: summary.manaGains ?? 0,
       portalWarps: summary.portalWarps ?? 0,
+      wrapperEchoes: [...(summary.wrapperEchoes ?? [])],
       skims: summary.skims ?? 0,
       combines: [...(summary.combines ?? [])],
       syncReleases: summary.syncReleases ?? 0,
@@ -4142,6 +4208,10 @@ export class SoundEngine {
           case "warp":
           case "teleport":
             b.portalWarps += 1;
+            break;
+
+          case "wrapper_echo":
+            b.wrapperEchoes.push(ev.value ?? ev.toValue ?? ev.amount ?? 2);
             break;
 
           case "skim":
@@ -4439,6 +4509,11 @@ export class SoundEngine {
 
     const warpCount = Math.min(2, Math.max(0, b.portalWarps));
     for (let i = 0; i < warpCount; i++) this.playPortalWarp(at(INTRA.portalWarp + i * 0.03));
+
+    if (b.wrapperEchoes.length > 0) {
+      const topEchoes = [...b.wrapperEchoes].sort((x, y) => y - x).slice(0, 2);
+      topEchoes.forEach((val, idx) => this.playWrapperEcho(val, at(INTRA.portalWarp + idx * 0.035)));
+    }
 
     // One charge arpeggio however many Dynamos banked mana this tick.
     if (b.manaGains > 0) this.playManaGain(at(INTRA.manaGain));

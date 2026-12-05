@@ -328,8 +328,10 @@ function toAudioEvents(events: readonly TickEvent[]): AudioEventLike[] {
         out.push({ type: "mana_gain", amount: ev.amount, value: ev.orbValue, side: ev.side });
         break;
       case "portal_warp":
-      case "wrapper_echo":
         out.push({ type: "portal_warp", value: ev.value, side: ev.side });
+        break;
+      case "wrapper_echo":
+        out.push({ type: "wrapper_echo", value: ev.value, side: ev.side });
         break;
       case "harmonic_resonate":
         if (ev.cells.length > 0) {
