@@ -66,7 +66,7 @@ const BRIEF_DESC: Record<string, string> = {
   heavy_core: "Emits a 3-orb every 3 ticks",
   straight_pipe: "Carries orbs straight through",
   elbow_pipe: "Bends orbs 90 degrees",
-  capacitor: "Banks orbs, releases every 3",
+  capacitor: "First orb lights a 3-tick fuse; releases sum",
   rail_cannon: "Orb value hits rival HP",
   aegis_clamp: "Orb becomes a 1-tick shield",
   cryo_rail: "Pierces column · Armor stops beam",
@@ -87,7 +87,9 @@ const BRIEF_DESC: Record<string, string> = {
   boost_cannon: "+2 boost straight into cannon",
   split_guard: "Half shields you, half flows",
   core_elbow: "Pulse core with built-in bend",
-  cap_elbow: "Capacitor with built-in bend",
+  cap_elbow: "Capacitor (3-tick lit fuse) with built-in bend",
+  fuse_cannon: "Capacitor (3-tick fuse) welded into cannon",
+  tuning_fork: "Latched tines ring Resonator: 3-lane volley",
   // Player kit — automation parts
   armor_block: ARMOR_MECHANIC_NOTE,
   combiner: "Merges simultaneous orbs into one",
@@ -117,7 +119,7 @@ const BRIEF_DESC: Record<string, string> = {
   enemy_elbow: "Bends orbs 90 degrees",
   enemy_multiplier: "Doubles every passing orb",
   enemy_adder: "Adds +2 to every orb",
-  enemy_accumulator: "Banks orbs, releases every 3",
+  enemy_accumulator: "First orb lights a 3-tick fuse; releases sum",
   enemy_alternator: "Alternates orbs between two outputs",
   enemy_splitter: "Splits each orb in half",
   enemy_crossover: "Two lanes cross without clashing",
@@ -137,12 +139,19 @@ const BRIEF_DESC: Record<string, string> = {
   enemy_momentum_elbow: "Turns +1 momentum (+1, +2, +3… · fades −1 off-rail)",
   enemy_skim_pipe: "Peels a 1-orb off sideways",
   enemy_combiner: "Merges simultaneous orbs into one",
-  enemy_capacitor: "Banks orbs, releases every 3",
+  enemy_capacitor: "First orb lights a 3-tick fuse; releases sum",
   enemy_flywheel_base: "Combiner + reversed Splitter loop base",
   enemy_rotary_core: "2-orb core alternating S / W",
   enemy_shuttle_doubler: "2× head slides to sibling track on trigger",
   enemy_echo_frame: "Echoes orbs back once · +IN merges arrivals",
   enemy_pingpong_shuttle: "Skim + Shuttle 2×: doubled main & side lanes",
+  enemy_sync_gate: "Holds orbs, fires both together",
+  enemy_portal_in: "Warps orbs to rival Portal Out",
+  enemy_portal_out: "Rival wormhole exit, emits next tick",
+  enemy_retaliation_core: "Emits the HP rival lost",
+  enemy_overflow_core: "Emits rival unused shield",
+  enemy_fuse_cannon: "Capacitor (3-tick fuse) welded into cannon",
+  enemy_tuning_fork: "Latched tines ring Resonator: 3-lane volley",
 };
 
 export function plainDescription(def: PieceDefinition): string {
@@ -171,11 +180,31 @@ export function pieceStats(piece: PlacedPiece, def: PieceDefinition): TooltipSta
   def.cells.forEach((cell, i) => {
     const st = piece.cellStates[i];
     if (!st) return;
-    if (cell.kind === "accumulator" && st.storedValue > 0) stats.push({ label: `Charge ${st.storedValue}`, tone: "charge" });
-    if ((cell.kind === "producer" || cell.kind === "rotary_producer" || cell.kind === "accumulator") && st.countdown > 0) {
+    if (cell.kind === "accumulator") {
+      if (st.storedValue > 0) {
+        stats.push({ label: `Charge ${st.storedValue}`, tone: "charge" });
+        if (st.countdown > 0) {
+          stats.push({ label: st.countdown === 1 ? "Releases next tick" : `Fuse ${st.countdown}t`, tone: "charge" });
+        }
+      } else {
+        stats.push({ label: "Idle until charged", tone: "neutral" });
+      }
+      return;
+    }
+    if ((cell.kind === "producer" || cell.kind === "rotary_producer") && st.countdown > 0) {
       stats.push({ label: st.countdown === 1 ? "Fires next tick" : `Fires in ${st.countdown}`, tone: "neutral" });
     }
   });
+  const syncIndices = def.cells.flatMap((c, i) => (c.kind === "sync_gate" ? [i] : []));
+  if (syncIndices.length >= 2) {
+    const loadedCount = syncIndices.filter((i) => {
+      const st = piece.cellStates[i];
+      return st && st.orb !== null && st.frozenTurns === 0;
+    }).length;
+    if (loadedCount > 0 && loadedCount < syncIndices.length) {
+      stats.push({ label: "Holding · awaiting partner", tone: "charge" });
+    }
+  }
   const frozen = frozenTurns(piece);
   if (frozen > 0) stats.push({ label: `Frozen ${frozen}t`, tone: "ice" });
   const seen = new Set<string>();
@@ -218,10 +247,13 @@ export function boardPieceTooltip(
   if (frozenTurns(piece) > 0) return { ...base, hint: "Frozen · can't edit" };
   const stats = removeCost < 0 ? [...base.stats, { label: `Drop ${costLabel(removeCost)}`, tone: "neutral" as const }] : base.stats;
   const hasOrb = piece.cellStates.some((c) => c.orb !== null || c.secondaryOrb !== null);
+  const hasCharge = piece.cellStates.some((c) => c.storedValue > 0);
   const hasSwitch = def.cells.some((c) => c.kind === "alternator" || c.kind === "rotary_producer");
   const hasShuttle = def.cells.some((c) => c.kind === "shuttle_doubler");
   let note: string | undefined;
-  if (hasOrb && hasSwitch) note = "Rotate/flip keeps orb & switch · move resets";
+  if (hasOrb && hasCharge) note = "Rotate/flip keeps orb & fuse · move resets";
+  else if (hasCharge) note = "Rotate/flip keeps charge & fuse · move resets";
+  else if (hasOrb && hasSwitch) note = "Rotate/flip keeps orb & switch · move resets";
   else if (hasOrb && hasShuttle) note = "Rotate/flip keeps orb & 2× head · move resets";
   else if (hasOrb) note = "Rotate/flip keeps orb · move drops it";
   else if (hasSwitch) note = "Switch survives rotate/flip · resets on move";

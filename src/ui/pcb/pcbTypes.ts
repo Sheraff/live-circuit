@@ -237,7 +237,7 @@ export interface PortalTetherItem {
   ctrl: Point;
   mid: Point;
   angleDeg: number;
-  mode: "hover" | "warp";
+  mode: "idle" | "hover" | "warp";
   warpT: number;
 }
 

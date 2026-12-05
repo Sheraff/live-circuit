@@ -166,9 +166,9 @@ export function OrbNode(props: {
                     <Match when={h().kind === "hold"}>
                       {/* Crisp flat machined steel-amber latch-hold bar (waiting for sync partner) */}
                       <g stroke-linecap="round">
-                        <line x1={r() + 3.5} y1={-7} x2={r() + 3.5} y2={7} stroke={PALETTE.slab} stroke-width={5.6} />
-                        <line x1={r() + 3.5} y1={-7} x2={r() + 3.5} y2={7} stroke={PALETTE.sync} stroke-width={3.2} />
-                        <circle cx={r() + 3.5} cy={0} r={2} fill="#F59E0B" />
+                        <line x1={r() + 3.5} y1={-8} x2={r() + 3.5} y2={8} stroke={PALETTE.slab} stroke-width={5.8} />
+                        <line x1={r() + 3.5} y1={-8} x2={r() + 3.5} y2={8} stroke={PALETTE.sync} stroke-width={3.4} />
+                        <circle cx={r() + 3.5} cy={0} r={2.5} fill="#F59E0B" stroke={PALETTE.slab} stroke-width={0.9} />
                       </g>
                     </Match>
                     <Match when={true}>

@@ -20,8 +20,8 @@ import type { LastTickRecord, OrbBreadcrumbTrail } from "./uiTypes";
 /** `0` = NOW, `1` = NOW board with +1 chips, `2` / `3` = projected boards. */
 export type ScrubStep = 0 | 1 | 2 | 3;
 
-/** `shd-idle`: a shield raised on a tick with nothing to block (rendered dashed / muted). */
-export type ChipTone = "dmg" | "out" | "shd" | "shd-idle" | "ice" | "mult" | "warn" | "script" | "neutral";
+/** `shd-idle`: a shield raised on a tick with nothing to block; `gap`: unshielded Shutter gap tick. */
+export type ChipTone = "dmg" | "out" | "shd" | "shd-idle" | "gap" | "ice" | "mult" | "warn" | "script" | "neutral";
 
 /** Causal footprint of one outcome: which cells / columns produced it. */
 export interface ProvenanceFocus {
@@ -887,7 +887,11 @@ export function deriveOutcomeChips(
 }
 
 /** Icon-first tags for one forecast tick (each with a concise hover `title`). */
-export function deriveForecastTags(tick: TickResult | undefined, pieceDefs?: PieceDefs): SpineTag[] {
+export function deriveForecastTags(
+  tick: TickResult | undefined,
+  pieceDefs?: PieceDefs,
+  opts?: { enemyHasShieldInWindow?: boolean },
+): SpineTag[] {
   if (!tick) return [];
   const { delta, events } = tick;
   const tags: SpineTag[] = [];
@@ -900,6 +904,13 @@ export function deriveForecastTags(tick: TickResult | undefined, pieceDefs?: Pie
   add("out", damageBadge("enemy", -delta.enemyHpDelta, delta.enemyDamageBlocked, inf("enemy")));
   add("shd-player", unusedShieldBadge("player", delta.playerShieldGained, delta.playerDamageBlocked));
   add("shd-enemy", unusedShieldBadge("enemy", delta.enemyShieldGained, delta.enemyDamageBlocked));
+  if (opts?.enemyHasShieldInWindow && delta.enemyShieldGained === 0 && tick.nextState.outcome === "ongoing") {
+    add("gap-enemy", {
+      label: "↑ ⛨0",
+      tone: "gap",
+      title: "Rival shield gap — unshielded tick",
+    });
+  }
 
   for (const side of ["player", "enemy"] as const) {
     const transforms = events.filter(
@@ -974,12 +985,20 @@ const TONE_CLASS: Record<ChipTone, string | null> = {
   out: "out",
   shd: "shd",
   "shd-idle": "shd-idle",
+  gap: null,
   ice: "ice",
   mult: "mult",
   warn: "warn",
   script: "script",
   neutral: null,
 };
+
+const GAP_TAG_STYLE = {
+  background: "rgba(20, 143, 78, 0.07)",
+  "border-style": "dashed",
+  "border-color": "rgba(20, 143, 78, 0.48)",
+  color: "#147A44",
+} as const;
 
 // ---------------------------------------------------------------------------
 // Component
@@ -1113,6 +1132,7 @@ export function TimeSpine(props: TimeSpineProps) {
         available: true,
       },
     ];
+    const enemyHasShieldInWindow = props.forecast.some((t) => (t?.delta.enemyShieldGained ?? 0) > 0);
     for (const step of [1, 2, 3] as const) {
       const tick = props.forecast[step - 1];
       const targetTurn = base.turn + step;
@@ -1121,7 +1141,7 @@ export function TimeSpine(props: TimeSpineProps) {
         step,
         label: `+${step}`,
         turnLabel: `→${turnTag(targetTurn)}`,
-        tags: deriveForecastTags(tick, props.pieceDefs),
+        tags: deriveForecastTags(tick, props.pieceDefs, { enemyHasShieldInWindow }),
         available: tick !== undefined,
       });
     }
@@ -1296,6 +1316,7 @@ export function TimeSpine(props: TimeSpineProps) {
                       {(tag) => (
                         <span
                           class={["spine-tag", TONE_CLASS[tag().tone] ? `spine-tag--${TONE_CLASS[tag().tone]}` : ""]}
+                          style={tag().tone === "gap" ? GAP_TAG_STYLE : undefined}
                           title={tag().title}
                         >
                           {tag().label}

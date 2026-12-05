@@ -1116,27 +1116,53 @@ export function stepTick(
           continue;
         }
         case "accumulator": {
+          // Re-validate any banked wrapper echo tag against the current board layout.
+          if (st.storedEchoFromPieceId && wrapperSocketKeyByPiece.get(st.storedEchoFromPieceId) !== key) {
+            delete st.storedEchoFromPieceId;
+          }
           if (list) {
-          const added = list.reduce((sum, a) => sum + a.orb.value, 0);
-          st.storedValue += added;
-          events.push({
-            type: "accumulate_charge",
-            side,
-            x: ref.x,
-            y: ref.y,
-            addedValue: added,
-            storedValue: st.storedValue,
-            countdown: st.countdown,
+            const added = list.reduce((sum, a) => sum + a.orb.value, 0);
+            st.storedValue += added;
+            for (const a of list) {
+              if (!a.orb.echoedFromPieceId) continue;
+              const tagged = scopeEchoToCell(a.orb, key);
+              if (tagged.echoedFromPieceId) {
+                st.storedEchoFromPieceId = tagged.echoedFromPieceId;
+                break;
+              }
+            }
+            events.push({
+              type: "accumulate_charge",
+              side,
+              x: ref.x,
+              y: ref.y,
+              addedValue: added,
+              storedValue: st.storedValue,
+              countdown: st.countdown,
             });
           }
           if (st.frozenTurns > 0) continue;
+          const releaseEvery = getAccumulatorConfig(ref.cellDef).releaseEvery;
+          // Lit-fuse rule: an empty accumulator stays inert and never ticks down.
+          if (st.storedValue <= 0) {
+            st.countdown = releaseEvery;
+            delete st.storedEchoFromPieceId;
+            continue;
+          }
           if (st.countdown <= 1) {
-            if (st.storedValue > 0 && st.orb === null) {
+            if (st.orb === null) {
               const orbId = nextOrbId++;
-              st.orb = { id: orbId, value: st.storedValue };
+              const validEcho =
+                st.storedEchoFromPieceId && wrapperSocketKeyByPiece.get(st.storedEchoFromPieceId) === key
+                  ? st.storedEchoFromPieceId
+                  : undefined;
+              st.orb = validEcho
+                ? { id: orbId, value: st.storedValue, echoedFromPieceId: validEcho }
+                : { id: orbId, value: st.storedValue };
               events.push({ type: "accumulate_release", side, x: ref.x, y: ref.y, orbId, value: st.storedValue });
               st.storedValue = 0;
-              st.countdown = getAccumulatorConfig(ref.cellDef).releaseEvery;
+              delete st.storedEchoFromPieceId;
+              st.countdown = releaseEvery;
             } else {
               st.countdown = 1;
             }
@@ -1175,7 +1201,7 @@ export function stepTick(
         events.push({ type: "orb_clash", side, x: exit.x, y: exit.y, cancelledValues });
         continue;
       }
-      exit.state.orb = landing[0].orb;
+      exit.state.orb = scopeEchoToCell(landing[0].orb, exitKey);
     }
 
     // Resolve wrapping-bracket echoes back into `wrapper_in`.

@@ -972,3 +972,111 @@ describe("flipPiece", () => {
     expect(back.turnEdits).toEqual({});
   });
 });
+
+describe("Capacitor fuse edit contract", () => {
+  /** Builds a Capacitor sitting inside an Echo Frame socket on pass 2, nearly expired (`countdown: 1`, `storedValue: 3`, `storedEchoFromPieceId: "frame"`). */
+  function nearlyExpiredCap(): CombatState {
+    let s = createCombatState(
+      {
+        ...METRONOME,
+        playerStarterPieces: [
+          { instanceId: "feed", defId: "straight_pipe", x: 2, y: 4, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 3 }] },
+          { instanceId: "frame", defId: "echo_frame", x: 2, y: 3, rotation: 0 },
+          { instanceId: "cap", defId: "capacitor", x: 2, y: 2, rotation: 0 },
+        ],
+        playerTrayDefIds: ["pulse_core"],
+        enemyInitialPieces: [],
+        scriptedEvents: [],
+      },
+      DEFS,
+    );
+    // t1: feed → +IN; t2: cap pass 1 (3→2); t3: (2→1); t4: release; t5: echo → +IN;
+    // t6: cap pass 2 (3→2, banks echo tag); t7: (2→1).
+    for (let i = 0; i < 7; i++) s = stepTick(s, DEFS).nextState;
+    expect(piece(s, "cap").cellStates[0]).toMatchObject({
+      storedValue: 3,
+      countdown: 1,
+      storedEchoFromPieceId: "frame",
+      orb: null,
+    });
+    return s;
+  }
+
+  it("moving a nearly-expired Capacitor resets countdown to 3, clears charge & echo tag, and requires a full 3-tick fuse when re-charged", () => {
+    let s = nearlyExpiredCap();
+    s = ok(movePiece(s, DEFS, "cap", 0, 2));
+    expect(piece(s, "cap").cellStates[0]).toMatchObject({ storedValue: 0, countdown: 3, orb: null });
+    expect("storedEchoFromPieceId" in piece(s, "cap").cellStates[0]).toBe(false);
+
+    // Wait 2 empty ticks: stays inert at countdown 3.
+    s = stepTick(s, DEFS).nextState;
+    s = stepTick(s, DEFS).nextState;
+    expect(piece(s, "cap").cellStates[0]).toMatchObject({ storedValue: 0, countdown: 3, orb: null });
+
+    // Place a Pulse Core underneath at (0,3): emits on tick +2 (arrives at cap on tick +3).
+    // Full 3-tick fuse: lights on tick +3 (3→2), ticks on +4 (2→1), releases on +5 (NOT immediately!).
+    s = ok(placePiece(s, DEFS, trayId(s, "pulse_core"), 0, 3, 0));
+    const t1 = stepTick(s, DEFS); // core 2→1
+    const t2 = stepTick(t1.nextState, DEFS); // core emits 2
+    const t3 = stepTick(t2.nextState, DEFS); // orb enters cap → lights fuse (countdown 3→2)
+    expect(t3.events.filter((e) => e.type === "accumulate_release")).toEqual([]);
+    expect(piece(t3.nextState, "cap").cellStates[0]).toMatchObject({ storedValue: 2, countdown: 2, orb: null });
+    const t4 = stepTick(t3.nextState, DEFS); // countdown 2→1
+    expect(t4.events.filter((e) => e.type === "accumulate_release")).toEqual([]);
+    expect(piece(t4.nextState, "cap").cellStates[0]).toMatchObject({ storedValue: 2, countdown: 1, orb: null });
+    const t5 = stepTick(t4.nextState, DEFS); // 2nd orb joins on release tick → releases 4!
+    expect(t5.events.filter((e) => e.type === "accumulate_release")).toEqual([expect.objectContaining({ value: 4 })]);
+    expect(piece(t5.nextState, "cap").cellStates[0]).toMatchObject({ storedValue: 0, countdown: 3 });
+    expect(piece(t5.nextState, "cap").cellStates[0].orb?.value).toBe(4);
+  });
+
+  it("rotating or flipping a charged Capacitor preserves storedValue, countdown, and storedEchoFromPieceId", () => {
+    const s = nearlyExpiredCap();
+    const rotated = ok(rotatePiece(s, DEFS, "cap", 1));
+    expect(piece(rotated, "cap").cellStates[0]).toMatchObject({
+      storedValue: 3,
+      countdown: 1,
+      storedEchoFromPieceId: "frame",
+    });
+    const flipped = ok(flipPiece(s, DEFS, "cap"));
+    expect(piece(flipped, "cap").cellStates[0]).toMatchObject({
+      storedValue: 3,
+      countdown: 1,
+      storedEchoFromPieceId: "frame",
+    });
+  });
+
+  it("exact move-and-return undo restores storedValue, countdown, and storedEchoFromPieceId (and refunds mana)", () => {
+    const s = nearlyExpiredCap();
+    const startMana = s.player.mana;
+
+    // Move away → resets countdown & clears charge/echo.
+    const away = ok(movePiece(s, DEFS, "cap", 0, 2));
+    expect(away.player.mana).toBe(startMana - 1);
+    expect(piece(away, "cap").cellStates[0]).toMatchObject({ storedValue: 0, countdown: 3 });
+    expect("storedEchoFromPieceId" in piece(away, "cap").cellStates[0]).toBe(false);
+
+    // Move straight back to turn-start pose → refunds mana and restores all three fields.
+    const back = ok(movePiece(away, DEFS, "cap", 2, 2, 0));
+    expect(back.player.mana).toBe(startMana);
+    expect(back.turnEdits).toEqual({});
+    expect(piece(back, "cap").cellStates[0]).toMatchObject({
+      storedValue: 3,
+      countdown: 1,
+      storedEchoFromPieceId: "frame",
+    });
+
+    // Return via move (wrong rotation) then rotate back to turn-start pose → also restores all three fields.
+    let viaRot = ok(movePiece(s, DEFS, "cap", 0, 2));
+    viaRot = ok(movePiece(viaRot, DEFS, "cap", 2, 2, 3));
+    expect(piece(viaRot, "cap").cellStates[0]).toMatchObject({ storedValue: 0, countdown: 3 });
+    viaRot = ok(rotatePiece(viaRot, DEFS, "cap", 1));
+    expect(viaRot.player.mana).toBe(startMana);
+    expect(viaRot.turnEdits).toEqual({});
+    expect(piece(viaRot, "cap").cellStates[0]).toMatchObject({
+      storedValue: 3,
+      countdown: 1,
+      storedEchoFromPieceId: "frame",
+    });
+  });
+});

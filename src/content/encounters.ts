@@ -139,8 +139,8 @@ export const METRONOME: EncounterDefinition = {
  * The player starts with two back-corner pulse cores firing toward each other and NO cannon.
  * Player obstacles (2,1) & (3,2) carve diagonal corridors.
  *
- * Rival: two feeders charge a central capacitor that dumps a 4-dmg burst every 3 ticks (ticks 5,
- * 8, 11…). The east wing's Shield Switch module alternates its feeder between a 2-dmg cannon (tick
+ * Rival: two feeders charge a central capacitor that dumps a 4-dmg burst every 3 ticks (ticks 6,
+ * 9, 12…). The east wing's Shield Switch module alternates its feeder between a 2-dmg cannon (tick
  * 4) and a 2-shield (ticks 6, 12…); turn 5 swaps its pipe + cannon for a Boost Cannon (4 dmg on
  * ticks 10, 16…). The west Aegis Pulse raises 2 shield on every odd tick from 3.
  *
@@ -508,6 +508,8 @@ export const WORKBENCH: EncounterDefinition = {
     "harmonic_resonator",
     "shuttle_doubler",
     "pingpong_shuttle",
+    "fuse_cannon",
+    "tuning_fork",
     "core_elbow",
     "cap_elbow",
   ],

@@ -57,8 +57,10 @@ export function computePortalTethers(params: {
 }): PortalTetherItem[] {
   const { anim, side, cellMap, hiddenInstanceId: hiddenId, hoveredInstanceId: hoveredId, hoveredCell, ghostFootprint: ghost, pieceDefs } = params;
   const out: PortalTetherItem[] = [];
+  const map = cellMap();
 
-  // 1. Live warp arcs during `machine` beat
+  // Track actively warping pairs during `machine` beat so we don't duplicate an idle arc beneath them
+  const warpedPairKeys = new Set<string>();
   if (anim && anim.phase === "machine") {
     const mt = clamp01(anim.phaseProgress);
     anim.events.forEach((ev, idx) => {
@@ -66,6 +68,7 @@ export function computePortalTethers(params: {
         const from = cellCenter(ev.fromX, ev.fromY);
         const to = cellCenter(ev.toX, ev.toY);
         const arc = buildPortalArcPath(from, to);
+        warpedPairKeys.add(`${ev.fromX},${ev.fromY}->${ev.toX},${ev.toY}`);
         out.push({
           id: `pt-warp-${idx}`,
           from,
@@ -76,71 +79,82 @@ export function computePortalTethers(params: {
         });
       }
     });
-    return out;
   }
 
-  if (anim) return out;
-
-  // 2. Hover or ghost portal tether
-  const map = cellMap();
+  // Collect all channels on the board (+ valid ghost placement when idle) for subtle persistent links
+  // and bright hover/ghost links, supporting multi-entrance funnel fan-in to one exit.
   const activeChannels = new Set<number>();
-  if (hoveredId) {
-    for (const ref of map.values()) {
-      if (ref.piece.instanceId === hoveredId && (ref.cellDef.kind === "portal_in" || ref.cellDef.kind === "portal_out")) {
-        activeChannels.add(getPortalChannel(ref.cellDef));
+  const ghostPortals: Array<{ kind: "portal_in" | "portal_out"; x: number; y: number; channel: number }> = [];
+
+  if (!anim) {
+    if (hoveredId) {
+      for (const ref of map.values()) {
+        if (ref.piece.instanceId === hoveredId && (ref.cellDef.kind === "portal_in" || ref.cellDef.kind === "portal_out")) {
+          activeChannels.add(getPortalChannel(ref.cellDef));
+        }
       }
     }
-  }
-  if (hoveredCell) {
-    const href = map.get(cellKey(hoveredCell.x, hoveredCell.y));
-    if (href && (href.cellDef.kind === "portal_in" || href.cellDef.kind === "portal_out")) {
-      activeChannels.add(getPortalChannel(href.cellDef));
+    if (hoveredCell) {
+      const href = map.get(cellKey(hoveredCell.x, hoveredCell.y));
+      if (href && (href.cellDef.kind === "portal_in" || href.cellDef.kind === "portal_out")) {
+        activeChannels.add(getPortalChannel(href.cellDef));
+      }
     }
-  }
-
-  // Also inspect ghost placement/move for portal_in / portal_out
-  const ghostPortals: Array<{ kind: "portal_in" | "portal_out"; x: number; y: number; channel: number }> = [];
-  if (ghost && ghost.valid) {
-    const def = pieceDefs[ghost.defId];
-    if (def) {
-      for (const c of getFootprint(def, ghost.x, ghost.y, ghost.rotation, Boolean(ghost.flipped))) {
-        if (c.cellDef.kind === "portal_in" || c.cellDef.kind === "portal_out") {
-          const ch = getPortalChannel(c.cellDef);
-          activeChannels.add(ch);
-          ghostPortals.push({ kind: c.cellDef.kind, x: c.x, y: c.y, channel: ch });
+    if (ghost && ghost.valid) {
+      const def = pieceDefs[ghost.defId];
+      if (def) {
+        for (const c of getFootprint(def, ghost.x, ghost.y, ghost.rotation, Boolean(ghost.flipped))) {
+          if (c.cellDef.kind === "portal_in" || c.cellDef.kind === "portal_out") {
+            const ch = getPortalChannel(c.cellDef);
+            activeChannels.add(ch);
+            ghostPortals.push({ kind: c.cellDef.kind, x: c.x, y: c.y, channel: ch });
+          }
         }
       }
     }
   }
 
-  if (activeChannels.size === 0) return out;
+  const channelEntries = new Map<
+    number,
+    { ins: Array<{ x: number; y: number; pt: Point }>; outs: Array<{ x: number; y: number; pt: Point }> }
+  >();
+  const getChannelBucket = (ch: number) => {
+    let bucket = channelEntries.get(ch);
+    if (!bucket) {
+      bucket = { ins: [], outs: [] };
+      channelEntries.set(ch, bucket);
+    }
+    return bucket;
+  };
 
-  for (const ch of activeChannels) {
-    const ins: Point[] = [];
-    const outs: Point[] = [];
-    for (const ref of map.values()) {
-      if (ref.piece.instanceId === hiddenId) continue;
-      if (ref.cellDef.kind === "portal_in" && getPortalChannel(ref.cellDef) === ch) {
-        ins.push(cellCenter(ref.x, ref.y));
-      } else if (ref.cellDef.kind === "portal_out" && getPortalChannel(ref.cellDef) === ch) {
-        outs.push(cellCenter(ref.x, ref.y));
-      }
+  for (const ref of map.values()) {
+    if (ref.piece.instanceId === hiddenId) continue;
+    if (ref.cellDef.kind === "portal_in") {
+      getChannelBucket(getPortalChannel(ref.cellDef)).ins.push({ x: ref.x, y: ref.y, pt: cellCenter(ref.x, ref.y) });
+    } else if (ref.cellDef.kind === "portal_out") {
+      getChannelBucket(getPortalChannel(ref.cellDef)).outs.push({ x: ref.x, y: ref.y, pt: cellCenter(ref.x, ref.y) });
     }
-    for (const gp of ghostPortals) {
-      if (gp.channel !== ch) continue;
-      if (gp.kind === "portal_in") ins.push(cellCenter(gp.x, gp.y));
-      else outs.push(cellCenter(gp.x, gp.y));
-    }
-    const primaryExit = outs[0];
-    if (!primaryExit) continue;
-    ins.forEach((pIn, idx) => {
-      const arc = buildPortalArcPath(pIn, primaryExit);
+  }
+  for (const gp of ghostPortals) {
+    const bucket = getChannelBucket(gp.channel);
+    if (gp.kind === "portal_in") bucket.ins.push({ x: gp.x, y: gp.y, pt: cellCenter(gp.x, gp.y) });
+    else bucket.outs.push({ x: gp.x, y: gp.y, pt: cellCenter(gp.x, gp.y) });
+  }
+
+  for (const [ch, bucket] of channelEntries) {
+    const primaryExit = bucket.outs[0];
+    if (!primaryExit || bucket.ins.length === 0) continue;
+    const isHighlighted = !anim && activeChannels.has(ch);
+    bucket.ins.forEach((pIn) => {
+      const pairKey = `${pIn.x},${pIn.y}->${primaryExit.x},${primaryExit.y}`;
+      if (warpedPairKeys.has(pairKey)) return;
+      const arc = buildPortalArcPath(pIn.pt, primaryExit.pt);
       out.push({
-        id: `pt-hov-${ch}-${idx}`,
-        from: pIn,
-        to: primaryExit,
+        id: `pt-link-${ch}-${pairKey}`,
+        from: pIn.pt,
+        to: primaryExit.pt,
         ...arc,
-        mode: "hover",
+        mode: isHighlighted ? "hover" : "idle",
         warpT: 0,
       });
     });

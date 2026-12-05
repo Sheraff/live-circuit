@@ -285,15 +285,17 @@ export function PcbPreOrbOverlaysLayer(props: PcbPreOrbOverlaysLayerProps) {
       </Show>
 
       {/* =====================================================================
-          LAYER 4C: Curved Magenta Wormhole Tether Arcs (Hover / Ghost / Live Warp!)
+          LAYER 4C: Curved Magenta Wormhole Tether Arcs (Subtle Persistent / Hover / Ghost / Live Warp!)
          ===================================================================== */}
       <Show when={portalTethers().length > 0}>
         <g pointer-events="none">
           <For each={portalTethers()} keyed={(pt) => pt.id}>
             {(pt) => {
               const isWarp = () => pt().mode === "warp";
+              const isIdle = () => pt().mode === "idle";
               const wt = () => pt().warpT;
               const arcOpacity = () => {
+                if (isIdle()) return 0.22;
                 if (!isWarp()) return 0.92;
                 const fadeIn = clamp01((wt() - 0.12) / 0.16);
                 const fadeOut = wt() > 0.78 ? clamp01((1 - wt()) / 0.22) : 1;
@@ -309,19 +311,19 @@ export function PcbPreOrbOverlaysLayer(props: PcbPreOrbOverlaysLayerProps) {
                     d={pt().d}
                     fill="none"
                     stroke={PALETTE.slab}
-                    stroke-width={isWarp() ? 8 : 5.6}
+                    stroke-width={isWarp() ? 8 : isIdle() ? 3.4 : 5.6}
                     stroke-linecap="round"
-                    opacity={arcOpacity() * 0.82}
+                    opacity={isIdle() ? 0.24 : arcOpacity() * 0.82}
                   />
-                  {/* Curved magenta dashed tether arc */}
+                  {/* Curved magenta dashed tether arc (calm static whisper when idle; animated on hover/warp) */}
                   <path
                     d={pt().d}
                     fill="none"
                     stroke={PALETTE.portal}
-                    stroke-width={isWarp() ? 3.8 : 2.8}
-                    stroke-dasharray={isWarp() ? "8 5" : "6 4.5"}
+                    stroke-width={isWarp() ? 3.8 : isIdle() ? 1.9 : 2.8}
+                    stroke-dasharray={isWarp() ? "8 5" : isIdle() ? "5 6" : "6 4.5"}
                     stroke-linecap="round"
-                    class="pcb-cryo-ghost"
+                    class={isIdle() ? undefined : "pcb-cryo-ghost"}
                     opacity={arcOpacity()}
                   />
                   {/* Soft luminous warp glow along arc during live portal_warp */}
@@ -340,10 +342,10 @@ export function PcbPreOrbOverlaysLayer(props: PcbPreOrbOverlaysLayerProps) {
                     points="-5,-4.4 6,0 -5,4.4 -2.2,0"
                     fill={PALETTE.portal}
                     stroke={PALETTE.slab}
-                    stroke-width={1.1}
+                    stroke-width={isIdle() ? 0.8 : 1.1}
                     stroke-linejoin="round"
-                    opacity={arcOpacity()}
-                    transform={`translate(${pt().mid.x.toFixed(1)}, ${pt().mid.y.toFixed(1)}) rotate(${pt().angleDeg.toFixed(1)})`}
+                    opacity={isIdle() ? 0.3 : arcOpacity()}
+                    transform={`translate(${pt().mid.x.toFixed(1)}, ${pt().mid.y.toFixed(1)}) rotate(${pt().angleDeg.toFixed(1)})${isIdle() ? " scale(0.76)" : ""}`}
                   />
                   {/* Live travelling luminous warp pulse spark */}
                   <Show when={showPulse()}>

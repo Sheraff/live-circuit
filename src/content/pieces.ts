@@ -75,7 +75,8 @@ const capacitor: PieceDefinition = {
   id: "capacitor",
   name: "Capacitor",
   shortLabel: "CAP",
-  description: "Accumulator. Sums everything entering from S and W, releases the charge north every 3 ticks.",
+  description:
+    "Accumulator (in S & W, out N). First orb lights a 3-tick fuse; releases everything banked north as one blast on the 3rd tick.",
   cost: 2,
   owner: "player",
   cells: [
@@ -393,7 +394,7 @@ const capElbow: PieceDefinition = {
   name: "Banked Elbow",
   shortLabel: "B-CAP",
   description:
-    "2-tile bar: a Capacitor (sums S and W, releases East every 3 ticks) feeding an Elbow Pipe (W → N). A compact accumulator bend.",
+    "2-tile bar: a Capacitor (in S & W; first orb lights a 3-tick fuse and releases everything banked east on the 3rd tick) feeding an Elbow Pipe (W → N). A compact accumulator bend.",
   cost: 3,
   owner: "player",
   cells: [
@@ -721,6 +722,55 @@ const pingpongShuttle: PieceDefinition = {
   ],
 };
 
+/**
+ * Fuse Cannon: 2-tile Arc 3 mid-arc weld.
+ * A Capacitor (in S & W, out N) welded straight into a Rail Cannon: any two lanes bank into one
+ * timed volley blast.
+ */
+const fuseCannon: PieceDefinition = {
+  id: "fuse_cannon",
+  name: "Fuse Cannon",
+  shortLabel: "F-DMG",
+  description:
+    "2-tile bar: a Capacitor (in S & W; first orb lights a 3-tick fuse and releases everything banked north on the 3rd tick) welded straight into a Rail Cannon.",
+  cost: 3,
+  owner: "player",
+  cells: [
+    {
+      dx: 0,
+      dy: 0,
+      kind: "accumulator",
+      ports: ports({ S: "input", W: "input", N: "output" }),
+      accumulator: { releaseEvery: 3 },
+    },
+    { dx: 0, dy: -1, kind: "damage_sink", ports: ports({ S: "input" }) },
+  ],
+};
+
+/**
+ * Tuning Fork: 5-cell U-shaped Arc 3 boss weld.
+ * Top row: Resonator (core at (0,0) flanked by conduit wings at (-1,0) and (1,0)).
+ * Bottom row: two welded Sync Gate tines at (-1,1) and (1,1), leaving (0,1) open.
+ *
+ * IMPORTANT: the `resonator` core MUST remain cell index 0, with wings at indices 1 and 2.
+ */
+const tuningFork: PieceDefinition = {
+  id: "tuning_fork",
+  name: "Tuning Fork",
+  shortLabel: "FORK",
+  description:
+    "5-tile U-weld: two Sync Gate tines (S → N) welded beneath a Resonator's wings. The tines latch until both are loaded, then fire together through the wings so the core rings their sum — releasing a | a+b | b north on one tick.",
+  cost: 5,
+  owner: "player",
+  cells: [
+    { dx: 0, dy: 0, kind: "resonator", ports: ports({ N: "output" }), resonator: { wingCellIndices: [1, 2] } },
+    { dx: -1, dy: 0, kind: "conduit", ports: ports({ S: "input", N: "output" }) },
+    { dx: 1, dy: 0, kind: "conduit", ports: ports({ S: "input", N: "output" }) },
+    { dx: -1, dy: 1, kind: "sync_gate", ports: ports({ S: "input", N: "output" }) },
+    { dx: 1, dy: 1, kind: "sync_gate", ports: ports({ S: "input", N: "output" }) },
+  ],
+};
+
 // ---------------------------------------------------------------------------
 // Rival kit (authored flowing SOUTH)
 // ---------------------------------------------------------------------------
@@ -790,7 +840,8 @@ const enemyAccumulator: PieceDefinition = {
   id: "enemy_accumulator",
   name: "Capacitor",
   shortLabel: "CAP",
-  description: "Rival accumulator: sums W and E feeds, releases south every 3 ticks.",
+  description:
+    "Rival accumulator (in W & E, out S). First orb lights a 3-tick fuse; releases everything banked south as one blast on the 3rd tick.",
   cost: 0,
   owner: "enemy",
   cells: [
@@ -925,7 +976,7 @@ const enemyCombiner = rivalTwin(
 const enemyCapacitor = rivalTwin(
   capacitor,
   "enemy_capacitor",
-  "Rival accumulator. Sums everything entering from N and E, releases the charge south every 3 ticks.",
+  "Rival accumulator (in N & E, out S). First orb lights a 3-tick fuse; releases everything banked south as one blast on the 3rd tick.",
 );
 const enemyFlywheelBase = rivalTwin(
   flywheelBase,
@@ -953,6 +1004,44 @@ const enemyPingpongShuttle = rivalTwin(
   pingpongShuttle,
   "enemy_pingpong_shuttle",
   "Rival 2×2 module: a Skim Pipe + elbow welded into a Shuttle 2×. Splits each orb v ≥ 2 into doubled main and side lanes, one tick apart.",
+);
+
+// Honest rival twins for Arc 3 ("Clockwork") and Arc 4 reactive core previews — rotated 180° to flow South.
+
+const enemySyncGate = rivalTwin(
+  syncGate,
+  "enemy_sync_gate",
+  "Rival 2-tile latch (both N → S). Each gate holds its orb until BOTH gates are loaded, then fires them together. A second orb into a waiting gate clashes.",
+);
+const enemyPortalIn = rivalTwin(
+  portalIn,
+  "enemy_portal_in",
+  "Rival wormhole entrance (in N). Warps every orb straight into the rival's Portal Out, anywhere on their board. No exit: the orb is lost.",
+);
+const enemyPortalOut = rivalTwin(
+  portalOut,
+  "enemy_portal_out",
+  "Rival wormhole exit (out S). Warped orbs appear here and leave South on the next tick. Two warps at once clash.",
+);
+const enemyRetaliationCore = rivalTwin(
+  retaliationCore,
+  "enemy_retaliation_core",
+  "Rival reactive producer (out S). Each tick the rival loses HP, emits an orb worth the HP just lost.",
+);
+const enemyOverflowCore = rivalTwin(
+  overflowCore,
+  "enemy_overflow_core",
+  "Rival reactive producer (out S). Each tick, emits an orb worth the shield the rival raised but never had to use.",
+);
+const enemyFuseCannon = rivalTwin(
+  fuseCannon,
+  "enemy_fuse_cannon",
+  "Rival 2-tile bar: a Capacitor (in N & E; first orb lights a 3-tick fuse and releases everything banked south on the 3rd tick) welded straight into a Rail Cannon.",
+);
+const enemyTuningFork = rivalTwin(
+  tuningFork,
+  "enemy_tuning_fork",
+  "Rival 5-tile U-weld: two Sync Gate tines (N → S) welded above a Resonator's wings. The tines latch until both are loaded, then fire together through the wings so the core rings their sum — releasing a | a+b | b south on one tick.",
 );
 
 export const PLAYER_PIECES: readonly PieceDefinition[] = [
@@ -1000,6 +1089,8 @@ export const PLAYER_PIECES: readonly PieceDefinition[] = [
   harmonicResonator,
   shuttleDoubler,
   pingpongShuttle,
+  fuseCannon,
+  tuningFork,
 ];
 
 /** Welded automation modules (multi-tile polyominoes built from the Rube Goldberg primitives). */
@@ -1063,6 +1154,13 @@ export const ENEMY_PIECES: readonly PieceDefinition[] = [
   enemyShuttleDoubler,
   enemyEchoFrame,
   enemyPingpongShuttle,
+  enemySyncGate,
+  enemyPortalIn,
+  enemyPortalOut,
+  enemyRetaliationCore,
+  enemyOverflowCore,
+  enemyFuseCannon,
+  enemyTuningFork,
 ];
 
 /** Multi-tile modules (2+ cells) — the polyomino hardware both fighters build with. */

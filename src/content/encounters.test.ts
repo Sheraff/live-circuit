@@ -131,6 +131,13 @@ const TWINS: Array<[string, string, string, string]> = [
   ["shuttle_doubler", "enemy_shuttle_doubler", "Shuttle 2×", "2×⇄"],
   ["echo_frame", "enemy_echo_frame", "Echo Frame", "FRM"],
   ["pingpong_shuttle", "enemy_pingpong_shuttle", "Ping-Pong Shuttle", "PP-2×"],
+  ["sync_gate", "enemy_sync_gate", "Sync Gate", "SNC"],
+  ["portal_in", "enemy_portal_in", "Portal In", "P-IN"],
+  ["portal_out", "enemy_portal_out", "Portal Out", "P-OUT"],
+  ["retaliation_core", "enemy_retaliation_core", "Retaliation Core", "RET"],
+  ["overflow_core", "enemy_overflow_core", "Overflow Core", "OVF"],
+  ["fuse_cannon", "enemy_fuse_cannon", "Fuse Cannon", "F-DMG"],
+  ["tuning_fork", "enemy_tuning_fork", "Tuning Fork", "FORK"],
 ];
 
 /** Arc 2 hardware: shipped in the kit (and the Workbench) ahead of the Arc 2 campaign that fields it. */
@@ -146,6 +153,16 @@ const ARC2_RIVAL_TWINS = [
   "enemy_shuttle_doubler",
   "enemy_echo_frame",
   "enemy_pingpong_shuttle",
+];
+/** Arc 3 rival twins: shipped in Phase 0 ahead of the Arc 3 ("Clockwork") campaign levels that field them. */
+const ARC3_RIVAL_TWINS = [
+  "enemy_sync_gate",
+  "enemy_portal_in",
+  "enemy_portal_out",
+  "enemy_retaliation_core",
+  "enemy_overflow_core",
+  "enemy_fuse_cannon",
+  "enemy_tuning_fork",
 ];
 
 const kitOf = (e: EncounterDefinition) => [...e.playerStarterPieces.map((p) => p.defId), ...e.playerTrayDefIds];
@@ -209,7 +226,17 @@ describe("piece kit", () => {
   });
 
   it("welds every module cell onto its neighbour: each internal output feeds a matching input", () => {
-    for (const id of [...AUTOMATION_MODULE_IDS, "pingpong_shuttle", "enemy_pingpong_shuttle", "enemy_rail_spur", "enemy_resonator"]) {
+    for (const id of [
+      ...AUTOMATION_MODULE_IDS,
+      "pingpong_shuttle",
+      "enemy_pingpong_shuttle",
+      "fuse_cannon",
+      "enemy_fuse_cannon",
+      "tuning_fork",
+      "enemy_tuning_fork",
+      "enemy_rail_spur",
+      "enemy_resonator",
+    ]) {
       const def = PIECE_DEFS[id];
       const at = (dx: number, dy: number) => def.cells.find((c) => c.dx === dx && c.dy === dy);
       for (const c of def.cells) {
@@ -297,6 +324,32 @@ describe("piece kit", () => {
       [-1, 0, "conduit"],
     ]);
     expect(PIECE_DEFS.enemy_resonator.cells[0].ports.S).toBe("output");
+    expect(shape("fuse_cannon")).toEqual([
+      [0, 0, "accumulator"],
+      [0, -1, "damage_sink"],
+    ]);
+    expect(PIECE_DEFS.fuse_cannon).toMatchObject({ name: "Fuse Cannon", shortLabel: "F-DMG", cost: 3, owner: "player" });
+    expect(shape("enemy_fuse_cannon")).toEqual([
+      [0, 0, "accumulator"],
+      [0, 1, "damage_sink"],
+    ]);
+    expect(shape("tuning_fork")).toEqual([
+      [0, 0, "resonator"],
+      [-1, 0, "conduit"],
+      [1, 0, "conduit"],
+      [-1, 1, "sync_gate"],
+      [1, 1, "sync_gate"],
+    ]);
+    expect(PIECE_DEFS.tuning_fork).toMatchObject({ name: "Tuning Fork", shortLabel: "FORK", cost: 5, owner: "player" });
+    expect(PIECE_DEFS.tuning_fork.cells[0].resonator?.wingCellIndices).toEqual([1, 2]);
+    expect(shape("enemy_tuning_fork")).toEqual([
+      [0, 0, "resonator"],
+      [1, 0, "conduit"],
+      [-1, 0, "conduit"],
+      [1, -1, "sync_gate"],
+      [-1, -1, "sync_gate"],
+    ]);
+    expect(PIECE_DEFS.enemy_tuning_fork.cells[0].resonator?.wingCellIndices).toEqual([1, 2]);
     for (const id of NEW_PLAYER_PIECES.filter((id) => PIECE_DEFS[id].cells.length > 1)) expect(MULTI_TILE_PIECE_IDS).toContain(id);
   });
 
@@ -462,7 +515,7 @@ describe("piece kit", () => {
     for (const id of AUTOMATION_MODULE_IDS.filter((m) => !ARC2_PLAYER_MODULES.includes(m))) expect(campaignIds.has(id), id).toBe(true);
     const enemyIds = new Set(ENCOUNTERS.flatMap(rivalIdsOf));
     for (const def of ENEMY_PIECES.filter((d) => d.cells.length > 1 || NEW_ENEMY_PIECES.includes(d.id))) {
-      if (ARC2_RIVAL_TWINS.includes(def.id)) continue;
+      if (ARC2_RIVAL_TWINS.includes(def.id) || ARC3_RIVAL_TWINS.includes(def.id)) continue;
       if (["enemy_alternator", "enemy_splitter", "enemy_adder", "enemy_elbow", "enemy_crossover"].includes(def.id)) continue;
       expect(enemyIds.has(def.id), def.id).toBe(true);
     }
@@ -694,10 +747,10 @@ describe("encounter signature rhythms (12 passive ticks)", () => {
     const { results, final } = simulate(BRIDGE, 12);
     expect(damageByTick(results, "enemy")).toEqual({
       4: [[5, 2]],
-      5: [[2, 4]],
-      8: [[2, 4]],
+      6: [[2, 4]],
+      9: [[2, 4]],
       10: [[5, 4]],
-      11: [[2, 4]],
+      12: [[2, 4]],
     });
     // The Aegis Pulse (0,2) shields every odd tick from 3; the Shield Switch's welded clamp (4,1) on 6 and 12.
     expect(shieldByTick(results, "enemy")).toEqual({
@@ -969,8 +1022,8 @@ describe("balance: The Bridge (fusion)", () => {
     ["place", "forge_junction", 4, 2, 0],
   ];
 
-  it("passive play loses on tick 17", () => {
-    expect(result(playLine(BRIDGE, {}))).toEqual({ outcome: "defeat", tick: 17, playerHp: 0, enemyHp: 30 });
+  it("passive play loses on tick 18", () => {
+    expect(result(playLine(BRIDGE, {}))).toEqual({ outcome: "defeat", tick: 18, playerHp: 0, enemyHp: 30 });
   });
 
   it("naive play loses: one cannon, or twin cannons whose 2-orbs fizzle against the Aegis Pulse", () => {
@@ -978,7 +1031,7 @@ describe("balance: The Bridge (fusion)", () => {
       ["rot", "starter-core-west", 3],
       ["place", "rail_cannon", 0, 2, 0],
     ];
-    expect(result(playLine(BRIDGE, { 1: west }))).toMatchObject({ outcome: "defeat", tick: 17, enemyHp: 28 });
+    expect(result(playLine(BRIDGE, { 1: west }))).toMatchObject({ outcome: "defeat", tick: 18, enemyHp: 28 });
     const twin = playLine(BRIDGE, {
       1: west,
       2: [
@@ -986,7 +1039,7 @@ describe("balance: The Bridge (fusion)", () => {
         ["place", "rail_cannon", 5, 2, 0],
       ],
     });
-    expect(result(twin)).toMatchObject({ outcome: "defeat", tick: 17, enemyHp: 12 });
+    expect(result(twin)).toMatchObject({ outcome: "defeat", tick: 18, enemyHp: 12 });
   });
 
   it("wins with the Wormhole Forge: Portals carry the west core into a fused (2 + 2) + 2 = 6", () => {
@@ -1014,7 +1067,7 @@ describe("balance: The Bridge (fusion)", () => {
         ["place", "rail_cannon", 4, 0, 0],
       ],
     });
-    expect(result(odd)).toMatchObject({ outcome: "defeat", tick: 17, enemyHp: 2 });
+    expect(result(odd)).toMatchObject({ outcome: "defeat", tick: 18, enemyHp: 2 });
   });
 });
 

@@ -376,6 +376,10 @@ export function PcbPieceLayer(props: PcbPieceLayerProps) {
                     componentActionAnim().producerStampKeys.has(k());
                   const isAccumCharging = () =>
                     kind() === "accumulator" && componentActionAnim().accumChargeKeys.has(k());
+                  const isAccumLit = () =>
+                    kind() === "accumulator" && (ref().state.storedValue > 0 || isAccumCharging());
+                  const isAccumReady = () =>
+                    kind() === "accumulator" && ref().state.countdown <= 1 && ref().state.storedValue > 0 && !frozen();
                   const isSplitterFlash = () =>
                     kind() === "splitter" && componentActionAnim().splitterSqueezeKeys.has(k()) && componentActionAnim().splitterFlash > 0.08;
                   const isRetalCharging = () =>
@@ -415,7 +419,11 @@ export function PcbPieceLayer(props: PcbPieceLayerProps) {
                     if (kd === "harmonic") return isTransformFlash() ? "#FBCFE8" : machineTintFill(kd);
                     if (kd === "combiner") return isCombineFlash() ? "#CCFBF1" : machineTintFill(kd);
                     if (kd === "wrapper_in") return isCombineFlash() ? "#BAE6FD" : machineTintFill(kd);
-                    if (kd === "accumulator") return isAccumCharging() ? "#FDF2D8" : machineTintFill(kd);
+                    if (kd === "accumulator") {
+                      if (isAccumCharging()) return "#FDF2D8";
+                      if (isAccumReady()) return "#FDF0D2";
+                      return ref().state.storedValue > 0 ? machineTintFill(kd) : "#F5F2EA";
+                    }
                     if (kd === "splitter") return isSplitterFlash() ? "#F6ECFD" : machineTintFill(kd);
                     if (kd === "resonator") return isResFlash() ? "#FEF3C7" : machineTintFill(kd);
                     if (kd === "sync_gate") {
@@ -448,7 +456,10 @@ export function PcbPieceLayer(props: PcbPieceLayerProps) {
                     }
                     if (kd === "resonator" && isResFlash()) return "#F59E0B";
                     if (kd === "splitter" && isSplitterFlash()) return PALETTE.slow;
-                    if (kd === "accumulator" && isAccumCharging()) return PALETTE.orb;
+                    if (kd === "accumulator") {
+                      if (isAccumCharging() || isAccumReady()) return PALETTE.orb;
+                      return ref().state.storedValue > 0 ? PALETTE.acc : PALETTE.ink3;
+                    }
                     return tileAccentColor(kd);
                   };
 
@@ -457,7 +468,7 @@ export function PcbPieceLayer(props: PcbPieceLayerProps) {
                     isCombineFlash() ||
                     isResFlash() ||
                     isStamp() ||
-                    isAccumCharging() ||
+                    isAccumLit() ||
                     isSplitterFlash() ||
                     isRetalCharging() ||
                     isSyncWaiting() ||
@@ -471,8 +482,6 @@ export function PcbPieceLayer(props: PcbPieceLayerProps) {
                     const pulseBoost = isAccumCharging() ? componentActionAnim().accumPulse * 10 : 0;
                     return Math.min(86, 14 + ref().state.storedValue * 6.2 + pulseBoost);
                   };
-                  const isAccumReady = () =>
-                    kind() === "accumulator" && ref().state.countdown <= 1 && ref().state.storedValue > 0 && !frozen();
 
                   return (
                     <g pointer-events="none">

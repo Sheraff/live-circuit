@@ -100,7 +100,9 @@ export function PcbMachineBays(props: PcbMachineBaysProps) {
             kind() === "producer" || kind() === "rotary_producer"
               ? (ref().cellDef.producer?.cadence ?? 2)
               : kind() === "accumulator"
-                ? accumCfg().releaseEvery
+                ? ref().state.storedValue > 0
+                  ? accumCfg().releaseEvery
+                  : 0
                 : 0;
           if (total <= 0) return [];
           const cd = Math.max(1, Math.min(total, ref().state.countdown || total));
@@ -336,76 +338,157 @@ export function PcbMachineBays(props: PcbMachineBaysProps) {
                 </g>
               </Match>
 
-              {/* ACCUMULATOR: Full-bleed amber reservoir + central Σ bay + corner cadence ticks */}
+              {/* ACCUMULATOR: Dormant inert chamber until first charge lights the warm amber 3-tick fuse */}
               <Match when={kind() === "accumulator"}>
-                <g transform={`translate(${c().x.toFixed(1)}, ${c().y.toFixed(1)})`}>
-                  <circle
-                    cx={0}
-                    cy={0}
-                    r={CHAMBER_R}
-                    fill={PALETTE.slab}
-                    stroke={isAccumCharging() ? PALETTE.orb : PALETTE.acc}
-                    stroke-width={isAccumCharging() ? 2.5 : 1.9}
-                    stroke-opacity={0.82}
-                  />
-                  <Show when={!hasOrbHere()}>
-                    <text
-                      x={0}
-                      y={0.8}
-                      text-anchor="middle"
-                      dominant-baseline="central"
-                      fill={PALETTE.acc}
-                      font-family="var(--font-sans)"
-                      font-size={ref().state.storedValue >= 10 ? "15.5" : "18"}
-                      font-weight={800}
-                      transform={counterRotTransform(0, 0)}
-                    >
-                      {ref().state.storedValue > 0 ? ref().state.storedValue : "Σ"}
-                    </text>
-                  </Show>
-                  {/* TL Corner: Permanent Σ / ΣN stamp */}
-                  <rect
-                    x={-43}
-                    y={-43}
-                    width={ref().state.storedValue > 0 ? 28 : 21}
-                    height={15}
-                    rx={3.5}
-                    fill={PALETTE.acc}
-                  />
-                  <text
-                    x={ref().state.storedValue > 0 ? -29 : -32.5}
-                    y={-35.2}
-                    text-anchor="middle"
-                    dominant-baseline="central"
-                    fill={PALETTE.slab}
-                    font-family="var(--font-mono)"
-                    font-size="9.5"
-                    font-weight={700}
-                  >
-                    {ref().state.storedValue > 0 ? `Σ${ref().state.storedValue}` : "Σ"}
-                  </text>
-                  {/* TR Corner: Cadence ticks */}
-                  <For each={cadenceSegments()} keyed={(seg) => seg.idx}>
-                    {(seg) => {
-                      const total = () => cadenceSegments().length;
-                      const w = 6;
-                      const gap = 2;
-                      const startX = () => 42 - (total() * w + (total() - 1) * gap);
-                      return (
-                        <rect
-                          x={startX() + seg().idx * (w + gap)}
-                          y={-41}
-                          width={w}
-                          height={6.5}
-                          rx={1.2}
-                          fill={seg().filled ? PALETTE.acc : PALETTE.slab}
-                          stroke={PALETTE.acc}
-                          stroke-width={1.1}
+                {(() => {
+                  const stored = () => ref().state.storedValue;
+                  const lit = () => stored() > 0 || isAccumCharging();
+                  const ready = () => stored() > 0 && ref().state.countdown <= 1 && !frozen();
+                  const cd = () => Math.max(1, Math.min(accumCfg().releaseEvery, ref().state.countdown || accumCfg().releaseEvery));
+                  return (
+                    <g transform={`translate(${c().x.toFixed(1)}, ${c().y.toFixed(1)})`}>
+                      <g class={{ "pcb-plunger-armed": ready() && !hasOrbHere() && !animNow() }}>
+                        <circle
+                          cx={0}
+                          cy={0}
+                          r={CHAMBER_R}
+                          fill={lit() ? "#FFFDF7" : PALETTE.slab}
+                          stroke={isAccumCharging() || ready() ? PALETTE.orb : PALETTE.acc}
+                          stroke-width={isAccumCharging() || ready() ? 2.6 : lit() ? 2.1 : 1.6}
+                          stroke-opacity={lit() ? 0.96 : 0.44}
+                          stroke-dasharray={lit() ? undefined : "4.5 3.5"}
                         />
-                      );
-                    }}
-                  </For>
-                </g>
+                        <Show when={!hasOrbHere()}>
+                          <Show
+                            when={stored() > 0}
+                            fallback={
+                              <g>
+                                <text
+                                  x={0}
+                                  y={-3.5}
+                                  text-anchor="middle"
+                                  dominant-baseline="central"
+                                  fill={PALETTE.acc}
+                                  font-family="var(--font-sans)"
+                                  font-size="15.5"
+                                  font-weight={800}
+                                  opacity={0.48}
+                                  transform={counterRotTransform(0, -3.5)}
+                                >
+                                  Σ
+                                </text>
+                                <text
+                                  x={0}
+                                  y={10.8}
+                                  text-anchor="middle"
+                                  dominant-baseline="central"
+                                  fill={PALETTE.ink3}
+                                  font-family="var(--font-mono)"
+                                  font-size="7.5"
+                                  font-weight={700}
+                                  letter-spacing="0.06em"
+                                  opacity={0.85}
+                                  transform={counterRotTransform(0, 10.8)}
+                                >
+                                  IDLE
+                                </text>
+                              </g>
+                            }
+                          >
+                            <text
+                              x={0}
+                              y={0.8}
+                              text-anchor="middle"
+                              dominant-baseline="central"
+                              fill={ready() ? PALETTE.orbHot : PALETTE.acc}
+                              font-family="var(--font-sans)"
+                              font-size={stored() >= 10 ? "15.5" : "18.5"}
+                              font-weight={800}
+                              transform={counterRotTransform(0, 0)}
+                            >
+                              {stored()}
+                            </text>
+                          </Show>
+                        </Show>
+                      </g>
+                      {/* TL Corner: Quiet hollow Σ when inert; bold warm amber ΣN stamp while lit */}
+                      <rect
+                        x={-43}
+                        y={-43}
+                        width={stored() >= 10 ? 31 : stored() > 0 ? 28 : 21}
+                        height={15}
+                        rx={3.5}
+                        fill={stored() > 0 ? (ready() ? "#D97706" : PALETTE.acc) : PALETTE.slab}
+                        stroke={stored() > 0 ? "none" : PALETTE.acc}
+                        stroke-width={stored() > 0 ? 0 : 1.2}
+                        stroke-opacity={stored() > 0 ? 1 : 0.52}
+                      />
+                      <text
+                        x={stored() >= 10 ? -27.5 : stored() > 0 ? -29 : -32.5}
+                        y={-35.2}
+                        text-anchor="middle"
+                        dominant-baseline="central"
+                        fill={stored() > 0 ? PALETTE.slab : PALETTE.acc}
+                        opacity={stored() > 0 ? 1 : 0.65}
+                        font-family="var(--font-mono)"
+                        font-size="9.5"
+                        font-weight={700}
+                      >
+                        {stored() > 0 ? `Σ${stored()}` : "Σ"}
+                      </text>
+                      {/* TR Corner: Lit fuse progress ticks + remaining ticks ONLY while charged (inert = hidden) */}
+                      <Show when={stored() > 0 && !frozen() && !showRotate()}>
+                        <g>
+                          <For each={cadenceSegments()} keyed={(seg) => seg.idx}>
+                            {(seg) => {
+                              const total = () => cadenceSegments().length;
+                              const w = 6;
+                              const gap = 2;
+                              const startX = () => 42 - (total() * w + (total() - 1) * gap);
+                              return (
+                                <rect
+                                  x={startX() + seg().idx * (w + gap)}
+                                  y={-42}
+                                  width={w}
+                                  height={5.5}
+                                  rx={1.2}
+                                  fill={
+                                    seg().ready
+                                      ? PALETTE.orb
+                                      : seg().filled
+                                        ? PALETTE.acc
+                                        : "#FDF3DC"
+                                  }
+                                  stroke={seg().ready ? PALETTE.orbHot : PALETTE.acc}
+                                  stroke-width={1.1}
+                                />
+                              );
+                            }}
+                          </For>
+                          <circle
+                            cx={25.5}
+                            cy={-31.5}
+                            r={2}
+                            fill={ready() ? PALETTE.orbHot : PALETTE.orb}
+                          />
+                          <text
+                            x={42}
+                            y={-31.3}
+                            text-anchor="end"
+                            dominant-baseline="central"
+                            fill={ready() ? PALETTE.orbHot : PALETTE.acc}
+                            font-family="var(--font-mono)"
+                            font-size="8.6"
+                            font-weight={800}
+                            transform={counterRotTransform(36, -31.3)}
+                          >
+                            {`${cd()}t`}
+                          </text>
+                        </g>
+                      </Show>
+                    </g>
+                  );
+                })()}
               </Match>
 
               {/* ALTERNATOR: Full-bleed steel switchgate + hinged mechanical toggle-arm */}
@@ -830,9 +913,15 @@ export function PcbMachineBays(props: PcbMachineBaysProps) {
                       const st = ref().piece.cellStates[i];
                       return st && st.orb !== null && st.frozenTurns === 0;
                     });
+                  const anySiblingLoaded = () =>
+                    gates().some((i) => {
+                      const st = ref().piece.cellStates[i];
+                      return st && st.orb !== null && st.frozenTurns === 0;
+                    });
                   const waiting = () => loaded() && !partnerReady() && !frozen();
                   const bothReady = () => loaded() && partnerReady() && !frozen();
                   const releasing = () => componentActionAnim().syncReleaseCellKeys.has(k());
+                  const awaitingMe = () => !loaded() && anySiblingLoaded() && !frozen() && !releasing();
                   const rt = () => (releasing() ? componentActionAnim().syncSnapT : 0);
                   const outDir = () => DIRECTIONS.find((d) => ref().ports[d] === "output") ?? "N";
                   const outAngle = () => dirAngleDeg(outDir()) + 90;
@@ -888,13 +977,27 @@ export function PcbMachineBays(props: PcbMachineBaysProps) {
                           />
                         )}
                       </For>
+                      {/* Subtle pulsing amber partner-target ring on the empty tine while its sibling holds */}
+                      <Show when={awaitingMe()}>
+                        <circle
+                          cx={0}
+                          cy={0}
+                          r={CHAMBER_R + 3.5}
+                          fill="none"
+                          stroke="#F59E0B"
+                          stroke-width={2}
+                          stroke-dasharray="5.5 4"
+                          stroke-linecap="round"
+                          class="pcb-sync-tension"
+                        />
+                      </Show>
                       <circle
                         cx={0}
                         cy={0}
                         r={CHAMBER_R}
                         fill={PALETTE.slab}
-                        stroke={ringColor()}
-                        stroke-width={waiting() || bothReady() || releasing() ? 2.5 : 1.9}
+                        stroke={awaitingMe() ? "#D97706" : ringColor()}
+                        stroke-width={waiting() || bothReady() || releasing() ? 2.5 : awaitingMe() ? 2.1 : 1.9}
                         stroke-opacity={0.88}
                       />
                       <Show when={!hasOrbHere()}>
@@ -950,6 +1053,35 @@ export function PcbMachineBays(props: PcbMachineBaysProps) {
                       >
                         ⇶
                       </text>
+                      {/* TR Corner: Crisp amber HOLD cue when this tine is holding for its partner */}
+                      <Show when={waiting() && !releasing() && !showRotate()}>
+                        <g>
+                          <rect
+                            x={16}
+                            y={-43}
+                            width={27}
+                            height={14}
+                            rx={3}
+                            fill="#FEF3C7"
+                            stroke={PALETTE.momentum}
+                            stroke-width={1.15}
+                          />
+                          <text
+                            x={29.5}
+                            y={-35.7}
+                            text-anchor="middle"
+                            dominant-baseline="central"
+                            fill={PALETTE.momentum}
+                            font-family="var(--font-mono)"
+                            font-size="7.8"
+                            font-weight={800}
+                            letter-spacing="0.03em"
+                            transform={counterRotTransform(29.5, -35.7)}
+                          >
+                            HOLD
+                          </text>
+                        </g>
+                      </Show>
                     </g>
                   );
                 })()}

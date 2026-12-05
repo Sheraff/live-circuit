@@ -61,6 +61,8 @@ interface MiniSyncBridge {
   midY: number;
   angleDeg: number;
   dist: number;
+  gapped: boolean;
+  archSign: 1 | -1;
 }
 
 interface MiniResonatorCoil {
@@ -197,6 +199,8 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
     const syncBridges: MiniSyncBridge[] = [];
     const syncCells = cells.filter((c) => c.cellDef.kind === "sync_gate");
     if (syncCells.length >= 2) {
+      const spineCells = cells.filter((c) => c.cellDef.kind === "resonator");
+      const fallbackSpine = spineCells.length > 0 ? spineCells : cells.filter((c) => c.cellDef.kind !== "sync_gate");
       for (let i = 0; i < syncCells.length - 1; i++) {
         const a = syncCells[i];
         const b = syncCells[i + 1];
@@ -206,16 +210,38 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
         const y1 = oa.y + MINI_CELL / 2;
         const x2 = ob.x + MINI_CELL / 2;
         const y2 = ob.y + MINI_CELL / 2;
+        const midX = (x1 + x2) / 2;
+        const midY = (y1 + y2) / 2;
+        const dist = Math.hypot(x2 - x1, y2 - y1);
+        const gapped = Math.hypot(b.x - a.x, b.y - a.y) > 1.4;
+        let archSign: 1 | -1 = -1;
+        if (gapped && fallbackSpine.length > 0) {
+          let sx = 0;
+          let sy = 0;
+          for (const sc of fallbackSpine) {
+            const os = originFn(sc.x, sc.y);
+            sx += os.x + MINI_CELL / 2;
+            sy += os.y + MINI_CELL / 2;
+          }
+          sx /= fallbackSpine.length;
+          sy /= fallbackSpine.length;
+          const ux = (x2 - x1) / (dist || 1);
+          const uy = (y2 - y1) / (dist || 1);
+          const dot = (sx - midX) * -uy + (sy - midY) * ux;
+          archSign = dot >= 0 ? 1 : -1;
+        }
         syncBridges.push({
           key: `msb-${i}`,
           x1,
           y1,
           x2,
           y2,
-          midX: (x1 + x2) / 2,
-          midY: (y1 + y2) / 2,
+          midX,
+          midY,
           angleDeg: (Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI,
-          dist: Math.hypot(x2 - x1, y2 - y1),
+          dist,
+          gapped,
+          archSign,
         });
       }
     }
@@ -1323,34 +1349,69 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
         }}
       </For>
 
-      {/* Physical horizontal steel latch bar bridging side-by-side Sync Gate chambers */}
+      {/* Physical machined steel latch bar (straight for adjacent Sync Gate; U-arch around open notch for Tuning Fork) */}
       <For each={layout().syncBridges} keyed={(sb) => sb.key}>
-        {(sb) => (
-          <g transform={`translate(${sb().midX.toFixed(1)}, ${sb().midY.toFixed(1)}) rotate(${sb().angleDeg.toFixed(1)})`}>
-            <rect
-              x={-sb().dist * 0.34}
-              y={-3.2}
-              width={sb().dist * 0.68}
-              height={6.4}
-              rx={2}
-              fill={PALETTE.sync}
-              stroke={PALETTE.slab}
-              stroke-width={0.9}
-            />
-            <line
-              x1={-sb().dist * 0.24}
-              y1={0}
-              x2={sb().dist * 0.24}
-              y2={0}
-              stroke={PALETTE.slab}
-              stroke-width={1.1}
-              stroke-linecap="round"
-              opacity={0.75}
-            />
-            <circle cx={-sb().dist * 0.26} cy={0} r={2} fill="#F59E0B" stroke={PALETTE.sync} stroke-width={0.8} />
-            <circle cx={sb().dist * 0.26} cy={0} r={2} fill="#F59E0B" stroke={PALETTE.sync} stroke-width={0.8} />
-          </g>
-        )}
+        {(sb) => {
+          const archEdgeX = MINI_CELL / 2 + MINI_GUTTER + 3;
+          const archY = () => sb().archSign * (MINI_CELL / 2 + MINI_GUTTER + 2.5);
+          const cr = 4.5;
+          const archPath = () => {
+            const s = sb().archSign;
+            const ay = archY();
+            return `M ${-archEdgeX},0 L ${-archEdgeX},${ay - s * cr} Q ${-archEdgeX},${ay} ${-archEdgeX + cr},${ay} L ${archEdgeX - cr},${ay} Q ${archEdgeX},${ay} ${archEdgeX},${ay - s * cr} L ${archEdgeX},0`;
+          };
+          return (
+            <g transform={`translate(${sb().midX.toFixed(1)}, ${sb().midY.toFixed(1)}) rotate(${sb().angleDeg.toFixed(1)})`}>
+              <Show
+                when={sb().gapped}
+                fallback={
+                  <>
+                    <rect
+                      x={-sb().dist * 0.34}
+                      y={-3.2}
+                      width={sb().dist * 0.68}
+                      height={6.4}
+                      rx={2}
+                      fill={PALETTE.sync}
+                      stroke={PALETTE.slab}
+                      stroke-width={0.9}
+                    />
+                    <line
+                      x1={-sb().dist * 0.24}
+                      y1={0}
+                      x2={sb().dist * 0.24}
+                      y2={0}
+                      stroke={PALETTE.slab}
+                      stroke-width={1.1}
+                      stroke-linecap="round"
+                      opacity={0.75}
+                    />
+                    <circle cx={-sb().dist * 0.26} cy={0} r={2} fill="#F59E0B" stroke={PALETTE.sync} stroke-width={0.8} />
+                    <circle cx={sb().dist * 0.26} cy={0} r={2} fill="#F59E0B" stroke={PALETTE.sync} stroke-width={0.8} />
+                  </>
+                }
+              >
+                <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+                  <path d={archPath()} stroke={PALETTE.slab} stroke-width={5.6} />
+                  <path d={archPath()} stroke={PALETTE.sync} stroke-width={3.8} />
+                  <path d={archPath()} stroke={PALETTE.slab} stroke-width={1} opacity={0.78} />
+                  <rect
+                    x={-3.2}
+                    y={archY() - 3.4}
+                    width={6.4}
+                    height={6.8}
+                    rx={1.4}
+                    fill="#334155"
+                    stroke={PALETTE.slab}
+                    stroke-width={0.7}
+                  />
+                  <circle cx={-archEdgeX} cy={0} r={2.3} fill="#F59E0B" stroke={PALETTE.sync} stroke-width={0.9} />
+                  <circle cx={archEdgeX} cy={0} r={2.3} fill="#F59E0B" stroke={PALETTE.sync} stroke-width={0.9} />
+                </g>
+              </Show>
+            </g>
+          );
+        }}
       </For>
       {/* Clean empty-socket corner brackets for Echo Frame in Parts Bin (no cluttered overhead arc) */}
       <For each={layout().wrapperBridges} keyed={(wb) => wb.key}>

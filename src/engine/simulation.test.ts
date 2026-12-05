@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PIECE_DEFS } from "../content/pieces";
-import { canMovePiece, canRemovePiece, canRotatePiece, flipPiece, rotatePiece } from "./actions";
+import { canMovePiece, canRemovePiece, canRotatePiece, flipPiece, removePiece, rotatePiece } from "./actions";
 import {
   addRotation,
   cellKey,
@@ -358,10 +358,49 @@ describe("orb stepping", () => {
     expect(orbValue(state, "player", 2, 1)).toBe(12);
   });
 
-  it("keeps an empty accumulator armed at countdown 1", () => {
-    let state = makeState({ player: [{ instanceId: "cap", defId: "capacitor", x: 2, y: 2, rotation: 0 }] });
-    state = run(state, 5).state;
-    expect(cell(state, "player", 2, 2)).toMatchObject({ countdown: 1, storedValue: 0, orb: null });
+  it("holds countdown at releaseEvery while empty; lights on first charge, releases on 3rd unfrozen tick, release-tick arrivals join the blast", () => {
+    // Empty Capacitor stays inert at countdown 3 forever.
+    let idle = makeState({ player: [{ instanceId: "cap", defId: "capacitor", x: 2, y: 2, rotation: 0 }] });
+    idle = run(idle, 5).state;
+    expect(cell(idle, "player", 2, 2)).toMatchObject({ countdown: 3, storedValue: 0, orb: null });
+
+    // Waiting 2 empty ticks then charging on tick 3 lights the fuse on tick 3 and releases on tick 5;
+    // a second orb arriving on tick 5 joins the departing blast.
+    let state = makeState({
+      player: [
+        { instanceId: "cap", defId: "capacitor", x: 2, y: 2, rotation: 0 },
+        { instanceId: "s", defId: "straight_pipe", x: 2, y: 3, rotation: 0 },
+        { instanceId: "w", defId: "elbow_pipe", x: 1, y: 2, rotation: 0 },
+        { instanceId: "out", defId: "straight_pipe", x: 2, y: 1, rotation: 0 },
+      ],
+    });
+    // Ticks 1-2: empty → stays at countdown 3.
+    state = run(state, 2).state;
+    expect(cell(state, "player", 2, 2)).toMatchObject({ countdown: 3, storedValue: 0, orb: null });
+    // Tick 3: first arrival (3) lights the 3-tick fuse (consumes 1 count → countdown 2).
+    state = setPlayerOrb(state, "s", 3);
+    const t3 = stepTick(state, DEFS);
+    state = t3.nextState;
+    expect(ofType(t3.events, "accumulate_charge")).toEqual([expect.objectContaining({ addedValue: 3, storedValue: 3 })]);
+    expect(ofType(t3.events, "accumulate_release")).toEqual([]);
+    expect(cell(state, "player", 2, 2)).toMatchObject({ countdown: 2, storedValue: 3, orb: null });
+    // Tick 4: 2nd unfrozen tick → countdown 1.
+    const t4 = stepTick(state, DEFS);
+    state = t4.nextState;
+    expect(ofType(t4.events, "accumulate_release")).toEqual([]);
+    expect(cell(state, "player", 2, 2)).toMatchObject({ countdown: 1, storedValue: 3, orb: null });
+    // Tick 5: 3rd unfrozen tick — arrival (4) from W joins the blast (3 + 4 = 7)!
+    state = setPlayerOrb(state, "w", 4);
+    const t5 = stepTick(state, DEFS);
+    state = t5.nextState;
+    expect(ofType(t5.events, "accumulate_charge")).toEqual([expect.objectContaining({ addedValue: 4, storedValue: 7 })]);
+    expect(ofType(t5.events, "accumulate_release")).toEqual([expect.objectContaining({ value: 7 })]);
+    expect(cell(state, "player", 2, 2)).toMatchObject({ countdown: 3, storedValue: 0 });
+    expect(orbValue(state, "player", 2, 2)).toBe(7);
+    // Tick 6: blast leaves North; Capacitor stays empty and inert at countdown 3.
+    const t6 = stepTick(state, DEFS);
+    expect(orbValue(t6.nextState, "player", 2, 1)).toBe(7);
+    expect(cell(t6.nextState, "player", 2, 2)).toMatchObject({ countdown: 3, storedValue: 0, orb: null });
   });
 
   it("producers fire on their countdown and keep their cadence", () => {
@@ -2523,5 +2562,254 @@ describe("re-orienting loaded momentum tiles", () => {
     expect(ofType(t2.events, "transform")).toEqual([
       expect.objectContaining({ side: "player", x: 1, y: 3, fromValue: 3, toValue: 4, momentumStreak: 1 }),
     ]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Arc 3 ("Clockwork"): Capacitor fuse rule, Echo/Portal scoping, new welds & rival twins
+// ---------------------------------------------------------------------------
+
+describe("Arc 3 Capacitor fuse rule & Echo/Portal scoping", () => {
+  it("Pulse Core → Capacitor acts as a 2:1 reduction gear (releases 4 on t5, t9, t13…)", () => {
+    const state = makeState({
+      player: [
+        at("core", "pulse_core", 2, 3),
+        at("cap", "capacitor", 2, 2),
+        at("cannon", "rail_cannon", 2, 1),
+      ],
+    });
+    const { results } = run(state, 14);
+    const releases = results.flatMap((r, i) => ofType(r.events, "accumulate_release").map((e) => [i + 1, e.value]));
+    expect(releases).toEqual([
+      [5, 4],
+      [9, 4],
+      [13, 4],
+    ]);
+    const hits = results.flatMap((r, i) => ofType(r.events, "damage").map((e) => [i + 1, e.raw]));
+    expect(hits).toEqual([
+      [6, 4],
+      [10, 4],
+      [14, 4],
+    ]);
+  });
+
+  it("Echo Frame [Capacitor] preserves socket-scoped echo tag across the fuse and exits cleanly on pass 2 (no infinite loop)", () => {
+    const state = makeState({
+      player: [
+        primed("feed", "straight_pipe", 2, 4, 2),
+        at("frame", "echo_frame", 2, 3), // +IN at (2,3), socket at (2,2), ⟲×2 at (2,1)
+        at("cap", "capacitor", 2, 2),
+        at("cannon", "rail_cannon", 2, 0),
+      ],
+    });
+    const { results, state: end } = run(state, 14);
+    // Pass 1: enters cap on t2, releases t4, echoes at wrapper_out on t5 → back to +IN.
+    // Pass 2: enters cap on t6 (banking echo tag), releases t8 with echo tag, exits wrapper_out cleanly on t9, hits cannon on t10.
+    expect(ticksOf(results, (e) => e.type === "wrapper_echo")).toEqual([5]);
+    const releases = results.flatMap((r, i) => ofType(r.events, "accumulate_release").map((e) => [i + 1, e.value]));
+    expect(releases).toEqual([
+      [4, 2],
+      [8, 2],
+    ]);
+    const hits = results.flatMap((r, i) => ofType(r.events, "damage").map((e) => [i + 1, e.raw]));
+    expect(hits).toEqual([[10, 2]]);
+    expect(cell(end, "player", 2, 2)).toMatchObject({ storedValue: 0, countdown: 3, orb: null });
+    expect(cell(end, "player", 2, 2).storedEchoFromPieceId).toBeUndefined();
+  });
+
+  it("Echo Frame [Capacitor] clears banked storedEchoFromPieceId if the Echo Frame is removed mid-fuse", () => {
+    let state = makeState({
+      player: [
+        primed("feed", "straight_pipe", 2, 4, 2),
+        at("frame", "echo_frame", 2, 3),
+        at("cap", "capacitor", 2, 2),
+      ],
+    });
+    // Run 6 ticks: pass 2 orb has just entered cap on t6 with storedEchoFromPieceId = "frame".
+    state = run(state, 6).state;
+    expect(cell(state, "player", 2, 2).storedEchoFromPieceId).toBe("frame");
+    expect(cell(state, "player", 2, 2).storedValue).toBe(2);
+    // Remove the Echo Frame mid-fuse!
+    const removed = removePiece(state, DEFS, "frame");
+    expect(removed.ok).toBe(true);
+    state = removed.state;
+    // Tick 7 re-validates and clears the stale storedEchoFromPieceId; tick 8 releases an untagged orb.
+    state = stepTick(state, DEFS).nextState;
+    expect(cell(state, "player", 2, 2).storedEchoFromPieceId).toBeUndefined();
+    const t8 = stepTick(state, DEFS);
+    expect(ofType(t8.events, "accumulate_release")).toEqual([expect.objectContaining({ value: 2 })]);
+    expect(cell(t8.nextState, "player", 2, 2).orb).toEqual(expect.objectContaining({ value: 2 }));
+    expect(cell(t8.nextState, "player", 2, 2).orb?.echoedFromPieceId).toBeUndefined();
+  });
+
+  it("Portal landing strips stale echoedFromPieceId when an orb warps out of an Echo Frame socket", () => {
+    let state = makeState({
+      player: [
+        at("frame", "echo_frame", 1, 3), // +IN at (1,3), socket at (1,2), ⟲×2 at (1,1)
+        at("pin", "portal_in", 1, 2),
+        at("pout", "portal_out", 4, 2),
+      ],
+    });
+    // Seat an orb with an active echo tag on wrapper_in (1,3) so it enters portal_in at (1,2) and warps to (4,2).
+    state = patchPlayerCell(state, "frame", { orb: { id: 777, value: 3, echoedFromPieceId: "frame" } }, 0);
+    const t1 = stepTick(state, DEFS);
+    expect(ofType(t1.events, "portal_warp")).toEqual([
+      expect.objectContaining({ fromX: 1, fromY: 2, toX: 4, toY: 2, value: 3 }),
+    ]);
+    const landed = cell(t1.nextState, "player", 4, 2).orb;
+    expect(landed).toMatchObject({ id: 777, value: 3 });
+    expect(landed?.echoedFromPieceId).toBeUndefined();
+  });
+
+  it("rival portal channels are isolated per board: player and enemy portals on channel 0 never cross boards", () => {
+    const state = makeState({
+      player: [
+        primed("p-feed", "straight_pipe", 0, 4, 3),
+        at("p-in", "portal_in", 0, 3),
+        at("p-out", "portal_out", 4, 1),
+        at("p-cannon", "rail_cannon", 4, 0),
+      ],
+      enemy: [
+        primed("e-feed", "enemy_conduit", 4, 0, 5),
+        at("e-in", "enemy_portal_in", 4, 1),
+        at("e-out", "enemy_portal_out", 0, 3),
+        at("e-cannon", "enemy_cannon", 0, 4),
+      ],
+    });
+    const { results } = run(state, 2);
+    expect(ofType(results[0].events, "portal_warp")).toEqual([
+      expect.objectContaining({ side: "player", fromX: 0, fromY: 3, toX: 4, toY: 1, value: 3, channel: 0 }),
+      expect.objectContaining({ side: "enemy", fromX: 4, fromY: 1, toX: 0, toY: 3, value: 5, channel: 0 }),
+    ]);
+    expect(ofType(results[0].events, "orb_clash")).toEqual([]);
+    expect(orbValue(results[0].nextState, "player", 4, 1)).toBe(3);
+    expect(orbValue(results[0].nextState, "enemy", 0, 3)).toBe(5);
+    expect(ofType(results[1].events, "damage")).toEqual([
+      expect.objectContaining({ sourceSide: "player", x: 4, y: 0, raw: 3 }),
+      expect.objectContaining({ sourceSide: "enemy", x: 0, y: 4, raw: 5 }),
+    ]);
+  });
+});
+
+describe("Arc 3 welds (Fuse Cannon, Tuning Fork) & rival twins", () => {
+  it("Fuse Cannon banks S and W inputs on a 3-tick fuse and fires one blast into its welded Rail Cannon", () => {
+    const state = makeState({
+      player: [
+        primed("south", "straight_pipe", 2, 4, 3),
+        primed("west", "elbow_pipe", 1, 3, 2),
+        at("fc", "fuse_cannon", 2, 3), // accumulator at (2,3), damage_sink at (2,2)
+      ],
+    });
+    const { results } = run(state, 5);
+    // Tick 1: S(3) + W(2) bank 5, countdown 3 → 2. Tick 2: 2 → 1. Tick 3: releases 5. Tick 4: hits for 5.
+    expect(ofType(results[0].events, "accumulate_charge")).toEqual([expect.objectContaining({ addedValue: 5, storedValue: 5 })]);
+    expect(ticksOf(results, (e) => e.type === "accumulate_release")).toEqual([3]);
+    const hits = results.flatMap((r, i) => ofType(r.events, "damage").map((e) => [i + 1, e.x, e.y, e.raw]));
+    expect(hits).toEqual([[4, 2, 2, 5]]);
+  });
+
+  it("Tuning Fork latches asymmetric lanes and fires a synchronized a | a+b | b triple volley worth 2(a + b)", () => {
+    // Tuning Fork anchored at (2,2):
+    //   wings (1,2) & (3,2), core (2,2), tines (1,3) & (3,3).
+    // Left lane arrives at tine (1,3) on t1 (value 2); right lane arrives at tine (3,3) on t2 (value 3).
+    const rig = makeState({
+      width: 5,
+      height: 6,
+      player: [
+        at("fork", "tuning_fork", 2, 2),
+        primed("left", "straight_pipe", 1, 4, 2), // enters tine (1,3) on t1
+        primed("right-a", "straight_pipe", 3, 5, 3), // t1 → (3,4)
+        at("right-b", "straight_pipe", 3, 4), // t2 → tine (3,3)
+        at("c1", "rail_cannon", 1, 1),
+        at("c2", "rail_cannon", 2, 1),
+        at("c3", "rail_cannon", 3, 1),
+      ],
+    });
+    const { results } = run(rig, 5);
+    // t1: left(2) latches in tine (1,3), right(3) steps to (3,4). No sync release yet.
+    expect(ofType(results[0].events, "sync_release")).toEqual([]);
+    expect(orbValue(results[0].nextState, "player", 1, 3)).toBe(2);
+    // t2: right(3) arrives at tine (3,3). Both tines are now loaded at end of t2.
+    expect(ofType(results[1].events, "sync_release")).toEqual([]);
+    expect(orbValue(results[1].nextState, "player", 1, 3)).toBe(2);
+    expect(orbValue(results[1].nextState, "player", 3, 3)).toBe(3);
+    // t3: both tines fire together into wings (1,2)=2 & (3,2)=3, and resonator core (2,2) rings 5 on the same tick!
+    expect(ofType(results[2].events, "sync_release")).toHaveLength(1);
+    expect(ofType(results[2].events, "produce")).toEqual([
+      expect.objectContaining({ side: "player", x: 2, y: 2, value: 5, source: "resonator" }),
+    ]);
+    expect([
+      orbValue(results[2].nextState, "player", 1, 2),
+      orbValue(results[2].nextState, "player", 2, 2),
+      orbValue(results[2].nextState, "player", 3, 2),
+    ]).toEqual([2, 5, 3]);
+    // t4: all three orbs hit the three cannons simultaneously: 2 | 5 | 3 = 10 = 2(2 + 3)!
+    const volley = ofType(results[3].events, "damage")
+      .map((d) => [d.x, d.raw])
+      .sort((a, b) => a[0] - b[0]);
+    expect(volley).toEqual([
+      [1, 2],
+      [2, 5],
+      [3, 3],
+    ]);
+    expect(results[3].delta.playerRawDamageDealt).toBe(10);
+  });
+
+  it("Arc 3 rival twins are honest 180° twins across all rotations and flips, and enemy_tuning_fork fires a 3-column volley South", () => {
+    const ARC3_TWINS: Array<[string, string]> = [
+      ["sync_gate", "enemy_sync_gate"],
+      ["portal_in", "enemy_portal_in"],
+      ["portal_out", "enemy_portal_out"],
+      ["retaliation_core", "enemy_retaliation_core"],
+      ["overflow_core", "enemy_overflow_core"],
+      ["fuse_cannon", "enemy_fuse_cannon"],
+      ["tuning_fork", "enemy_tuning_fork"],
+    ];
+    const ROTATIONS: Rotation[] = [0, 1, 2, 3];
+    const shape = (c: ReturnType<typeof transformCellDef>) => ({
+      dx: c.dx,
+      dy: c.dy,
+      kind: c.kind,
+      ports: c.ports,
+      accumulator: c.accumulator,
+      portal: c.portal,
+      resonator: c.resonator,
+      reactiveProducer: c.reactiveProducer,
+    });
+    for (const [playerId, rivalId] of ARC3_TWINS) {
+      const base = DEFS[playerId];
+      const twin = DEFS[rivalId];
+      expect(twin).toMatchObject({ name: base.name, shortLabel: base.shortLabel, owner: "enemy", cost: 0 });
+      for (const rotation of ROTATIONS) {
+        for (const flipped of [false, true]) {
+          const twinCells = twin.cells.map((c) => shape(transformCellDef(c, rotation, flipped)));
+          const baseCells = base.cells.map((c) => shape(transformCellDef(c, addRotation(rotation, 2), flipped)));
+          expect(twinCells, `${rivalId} r${rotation}${flipped ? " flipped" : ""}`).toEqual(baseCells);
+        }
+      }
+    }
+
+    // Functional check: enemy_tuning_fork anchored at (2,2) has tines at (3,1) and (1,1), wings at (3,2) and (1,2), core at (2,2).
+    const rivalFork = makeState({
+      enemy: [
+        at("efork", "enemy_tuning_fork", 2, 2),
+        primed("e-left", "enemy_conduit", 1, 0, 2),
+        primed("e-right", "enemy_conduit", 3, 0, 4),
+        at("ec1", "enemy_cannon", 1, 3),
+        at("ec2", "enemy_cannon", 2, 3),
+        at("ec3", "enemy_cannon", 3, 3),
+      ],
+    });
+    const { results } = run(rivalFork, 3);
+    // t1: both orbs enter tines; t2: sync release into wings + core rings 6; t3: 2 | 6 | 4 = 12 hits player.
+    const hits = ofType(results[2].events, "damage")
+      .map((d) => [d.x, d.raw])
+      .sort((a, b) => a[0] - b[0]);
+    expect(hits).toEqual([
+      [1, 2],
+      [2, 6],
+      [3, 4],
+    ]);
+    expect(results[2].delta.enemyRawDamageDealt).toBe(12);
   });
 });

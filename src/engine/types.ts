@@ -228,6 +228,11 @@ export interface CellRuntimeState {
   countdown: number;
   /** Charge held by accumulators. */
   storedValue: number;
+  /**
+   * Socket-scoped wrapper echo tag banked by an accumulator while sitting inside an Echo Frame's
+   * socket, so a second-pass orb exits cleanly instead of looping infinitely.
+   */
+  storedEchoFromPieceId?: string;
   /** Alternator switch position: index of the active output. Preserved on rotation, reset on move. */
   altIndex: 0 | 1;
   /** Orb travelling on a crossover's lane B. Always `null` for other kinds. */

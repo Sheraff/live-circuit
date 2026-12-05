@@ -1,4 +1,4 @@
-import { addRotation, createCellStates, flipPose, getFootprint, isPoseEquivalent, validateFootprint } from "./geometry";
+import { addRotation, createCellStates, flipPose, getAccumulatorConfig, getFootprint, isPoseEquivalent, validateFootprint } from "./geometry";
 import { cloneCellState, takeSnapshot } from "./simulation";
 import type {
   ActionResult,
@@ -431,7 +431,19 @@ export function movePiece(
           x: toX,
           y: toY,
           cellStates:
-            restoredCells ?? p.cellStates.map((c) => ({ ...c, orb: null, secondaryOrb: null, storedValue: 0, altIndex: 0 as const })),
+            restoredCells ??
+            p.cellStates.map((c, i) => {
+              const cellDef = def.cells[i];
+              const { storedEchoFromPieceId: _droppedEcho, ...rest } = c;
+              return {
+                ...rest,
+                orb: null,
+                secondaryOrb: null,
+                storedValue: 0,
+                altIndex: 0 as const,
+                ...(cellDef?.kind === "accumulator" ? { countdown: getAccumulatorConfig(cellDef).releaseEvery } : {}),
+              };
+            }),
         }
       : p,
   );
