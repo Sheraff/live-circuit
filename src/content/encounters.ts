@@ -2,7 +2,8 @@ import type { EncounterDefinition, PiecePlacementSpec } from "../engine/types";
 import { ARC1, ARC1_ENCOUNTERS } from "./campaign/arc1";
 import type { CampaignArc } from "./campaign/arc1";
 import { ARC2, ARC2_ENCOUNTERS } from "./campaign/arc2";
-export { ARC1, ARC1_ENCOUNTERS, ARC2, ARC2_ENCOUNTERS };
+import { PROTO_DOUBLER, PROTO_HARMONIC, PROTO_WRAPPER, PROTOTYPE_ENCOUNTERS } from "./prototypes";
+export { ARC1, ARC1_ENCOUNTERS, ARC2, ARC2_ENCOUNTERS, PROTO_DOUBLER, PROTO_WRAPPER, PROTO_HARMONIC, PROTOTYPE_ENCOUNTERS };
 export type { CampaignArc };
 
 export const CAMPAIGN_ARCS: readonly CampaignArc[] = [ARC1, ARC2];
@@ -493,6 +494,9 @@ export const WORKBENCH: EncounterDefinition = {
     "alternator_gate",
     "splitter_wedge",
     "booster_coil",
+    "doubler",
+    "echo_frame",
+    "harmonic_resonator",
     "core_elbow",
     "cap_elbow",
   ],
@@ -515,10 +519,11 @@ export const LEGACY_TEST_ENCOUNTERS: readonly EncounterDefinition[] = [METRONOME
 /** Backward-compatible alias for the legacy 4 test encounters (used by `encounters.test.ts`). */
 export const CAMPAIGN_ENCOUNTERS: readonly EncounterDefinition[] = ENCOUNTERS.filter((e) => !e.isSandbox);
 
-/** Every playable encounter across Campaign arcs, Legacy Test Levels, and Sandbox. */
+/** Every playable encounter across Campaign arcs, Loop Prototypes, Legacy Test Levels, and Sandbox. */
 export const ALL_ENCOUNTERS: readonly EncounterDefinition[] = [
   ...ARC1_ENCOUNTERS,
   ...ARC2_ENCOUNTERS,
+  ...PROTOTYPE_ENCOUNTERS,
   ...LEGACY_TEST_ENCOUNTERS,
   WORKBENCH,
 ];

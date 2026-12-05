@@ -73,6 +73,22 @@ interface MiniResonatorCoil {
   dist: number;
 }
 
+interface MiniWrapperBridge {
+  key: string;
+  midX: number;
+  midY: number;
+  angleDeg: number;
+  dist: number;
+}
+
+interface MiniHarmonicBridge {
+  key: string;
+  midX: number;
+  midY: number;
+  angleDeg: number;
+  dist: number;
+}
+
 export function PieceMiniSvg(props: PieceMiniSvgProps) {
   const rotation = () => props.rotation ?? 0;
   const flipped = () => Boolean(props.flipped);
@@ -216,6 +232,47 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
       }
     }
 
+    const wrapperBridges: MiniWrapperBridge[] = [];
+    const wIn = cells.find((c) => c.cellDef.kind === "wrapper_in");
+    const wOut = cells.find((c) => c.cellDef.kind === "wrapper_out");
+    if (wIn && wOut) {
+      const oa = originFn(wIn.x, wIn.y);
+      const ob = originFn(wOut.x, wOut.y);
+      const x1 = oa.x + MINI_CELL / 2;
+      const y1 = oa.y + MINI_CELL / 2;
+      const x2 = ob.x + MINI_CELL / 2;
+      const y2 = ob.y + MINI_CELL / 2;
+      wrapperBridges.push({
+        key: "mwb-0",
+        midX: (x1 + x2) / 2,
+        midY: (y1 + y2) / 2,
+        angleDeg: (Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI,
+        dist: Math.hypot(x2 - x1, y2 - y1),
+      });
+    }
+
+    const harmonicBridges: MiniHarmonicBridge[] = [];
+    const hCells = cells.filter((c) => c.cellDef.kind === "harmonic");
+    if (hCells.length >= 2) {
+      for (let i = 0; i < hCells.length - 1; i++) {
+        const a = hCells[i];
+        const b = hCells[i + 1];
+        const oa = originFn(a.x, a.y);
+        const ob = originFn(b.x, b.y);
+        const x1 = oa.x + MINI_CELL / 2;
+        const y1 = oa.y + MINI_CELL / 2;
+        const x2 = ob.x + MINI_CELL / 2;
+        const y2 = ob.y + MINI_CELL / 2;
+        harmonicBridges.push({
+          key: `mhb-${i}`,
+          midX: (x1 + x2) / 2,
+          midY: (y1 + y2) / 2,
+          angleDeg: (Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI,
+          dist: Math.hypot(x2 - x1, y2 - y1),
+        });
+      }
+    }
+
     return {
       cells,
       viewSize,
@@ -228,6 +285,8 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
       portConnectors,
       syncBridges,
       resonatorCoils,
+      wrapperBridges,
+      harmonicBridges,
     };
   });
 
@@ -1113,6 +1172,56 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
                 </g>
               </Match>
 
+              {/* WRAPPER IN / OUT: cerulean Echo Frame end-caps with return-loop crest */}
+              <Match when={kind() === "wrapper_in"}>
+                <g transform={`translate(${cx().toFixed(1)}, ${cy().toFixed(1)})`}>
+                  <circle cx={0} cy={0} r={11.5} fill={PALETTE.slab} stroke={PALETTE.wrapper} stroke-width={1.6} />
+                  <path
+                    d="M -4.8,3.2 A 6,6 0 1,1 5.2,2.2"
+                    fill="none"
+                    stroke={PALETTE.wrapper}
+                    stroke-width={2}
+                    stroke-linecap="round"
+                  />
+                  <polygon points="5.4,4.8 7.5,-0.5 2.2,1.6" fill={PALETTE.wrapper} />
+                </g>
+              </Match>
+
+              <Match when={kind() === "wrapper_out"}>
+                <g transform={`translate(${cx().toFixed(1)}, ${cy().toFixed(1)})`}>
+                  <circle cx={0} cy={0} r={11.5} fill={PALETTE.slab} stroke={PALETTE.wrapper} stroke-width={1.6} />
+                  <path
+                    d="M 4.8,-3.2 A 6,6 0 1,1 -5.2,-2.2"
+                    fill="none"
+                    stroke={PALETTE.wrapper}
+                    stroke-width={2}
+                    stroke-linecap="round"
+                  />
+                  <polygon points="-5.4,-4.8 -7.5,0.5 -2.2,-1.6" fill={PALETTE.wrapper} />
+                </g>
+              </Match>
+
+              {/* HARMONIC RESONATOR: rose-magenta twin wave (≈) bay */}
+              <Match when={kind() === "harmonic"}>
+                <g transform={`translate(${cx().toFixed(1)}, ${cy().toFixed(1)})`}>
+                  <circle cx={0} cy={0} r={11.5} fill={PALETTE.slab} stroke={PALETTE.harmonic} stroke-width={1.6} />
+                  <path
+                    d="M -6.5,-2.4 Q -3.2,-6.2 0,-2.4 T 6.5,-2.4"
+                    fill="none"
+                    stroke={PALETTE.harmonic}
+                    stroke-width={2}
+                    stroke-linecap="round"
+                  />
+                  <path
+                    d="M -6.5,2.8 Q -3.2,-1 0,2.8 T 6.5,2.8"
+                    fill="none"
+                    stroke={PALETTE.harmonic}
+                    stroke-width={2}
+                    stroke-linecap="round"
+                  />
+                </g>
+              </Match>
+
               {/* COMBINER: single teal fusion bay (+) */}
               <Match when={kind() === "combiner"}>
                 <g transform={`translate(${cx().toFixed(1)}, ${cy().toFixed(1)})`}>
@@ -1183,6 +1292,62 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
             />
             <circle cx={-sb().dist * 0.26} cy={0} r={2} fill="#F59E0B" stroke={PALETTE.sync} stroke-width={0.8} />
             <circle cx={sb().dist * 0.26} cy={0} r={2} fill="#F59E0B" stroke={PALETTE.sync} stroke-width={0.8} />
+          </g>
+        )}
+      </For>
+      {/* Twin cerulean side rails bridging Echo Frame caps around its open middle socket */}
+      <For each={layout().wrapperBridges} keyed={(wb) => wb.key}>
+        {(wb) => {
+          const half = () => wb().dist / 2;
+          const railY = MINI_CELL * 0.45;
+          const sockHalf = MINI_CELL * 0.4;
+          return (
+            <g transform={`translate(${wb().midX.toFixed(1)}, ${wb().midY.toFixed(1)}) rotate(${wb().angleDeg.toFixed(1)})`}>
+              {/* Dashed open socket box in the middle */}
+              <rect
+                x={-sockHalf}
+                y={-sockHalf}
+                width={sockHalf * 2}
+                height={sockHalf * 2}
+                rx={4}
+                fill={PALETTE.wrapper}
+                fill-opacity={0.08}
+                stroke={PALETTE.wrapper}
+                stroke-width={1.1}
+                stroke-dasharray="3.5 3"
+              />
+              {/* Twin structural side rails connecting entry and exit caps */}
+              <line x1={-half() + 14} y1={-railY} x2={half() - 14} y2={-railY} stroke={PALETTE.wrapper} stroke-width={2.6} stroke-linecap="round" />
+              <line x1={-half() + 14} y1={railY} x2={half() - 14} y2={railY} stroke={PALETTE.wrapper} stroke-width={2.6} stroke-linecap="round" />
+              {/* Return-echo chevron pointing from exit (+x) back to entry (-x) */}
+              <polygon points="-3.5,-22.8 2.5,-20.2 2.5,-25.4" fill={PALETTE.wrapper} />
+              <polygon points="-3.5,22.8 2.5,20.2 2.5,25.4" fill={PALETTE.wrapper} />
+            </g>
+          );
+        }}
+      </For>
+
+      {/* Rose-magenta tuning bridge spanning side-by-side Harmonic Resonator chambers */}
+      <For each={layout().harmonicBridges} keyed={(hb) => hb.key}>
+        {(hb) => (
+          <g transform={`translate(${hb().midX.toFixed(1)}, ${hb().midY.toFixed(1)}) rotate(${hb().angleDeg.toFixed(1)})`}>
+            <rect
+              x={-hb().dist * 0.32}
+              y={-3.4}
+              width={hb().dist * 0.64}
+              height={6.8}
+              rx={3.4}
+              fill={PALETTE.harmonic}
+              stroke={PALETTE.slab}
+              stroke-width={0.9}
+            />
+            <path
+              d="M -8,0 Q -4,-3.5 0,0 T 8,0"
+              fill="none"
+              stroke={PALETTE.slab}
+              stroke-width={1.3}
+              stroke-linecap="round"
+            />
           </g>
         )}
       </For>

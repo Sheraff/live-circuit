@@ -57,7 +57,13 @@ export type TileKind =
   /** Momentum rail: adds `+1`, `+2`, `+3`… across consecutive momentum tiles (streak). */
   | "momentum"
   /** Multi-input transformer: simultaneous arrivals are summed into one orb instead of clashing. */
-  | "combiner";
+  | "combiner"
+  /** Wrapping bracket entry cap: feeds a 1-tile open socket and receives single-pass echoes from `wrapper_out`. */
+  | "wrapper_in"
+  /** Wrapping bracket exit cap: loops first-pass orbs back to `wrapper_in` once, then lets second-pass orbs exit. */
+  | "wrapper_out"
+  /** Paired harmonic transformer: equal-value orbs arriving on all `harmonic` cells of the piece on the same tick both double. */
+  | "harmonic";
 
 export type SinkKind = "damage_sink" | "shield_sink" | "slow_sink" | "mana_sink";
 
@@ -69,6 +75,11 @@ export interface Orb {
    * dropped as soon as the orb enters any other tile.
    */
   momentumStreak?: number;
+  /**
+   * Instance id of the wrapping bracket (`echo_frame`) that just echoed this orb back for its
+   * second pass through the wrapped socket. Cleared when the orb reaches `wrapper_out` a second time.
+   */
+  echoedFromPieceId?: string;
 }
 
 export interface ProducerConfig {
@@ -526,6 +537,24 @@ export type TickEvent =
       toX: number;
       toY: number;
       channel: number;
+    }
+  | {
+      /** A wrapping bracket's exit cap looped an orb back to its entry cap for a second pass through the socket. */
+      type: "wrapper_echo";
+      side: Side;
+      orbId: number;
+      value: number;
+      fromX: number;
+      fromY: number;
+      toX: number;
+      toY: number;
+    }
+  | {
+      /** Equal-value orbs arrived on all harmonic cells of one piece on the same tick and doubled together. */
+      type: "harmonic_resonate";
+      side: Side;
+      instanceId: string;
+      cells: Array<{ x: number; y: number; orbId: number; fromValue: number; toValue: number }>;
     }
   | {
       /** A combiner merged simultaneous arrivals into one orb. */

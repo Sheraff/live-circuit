@@ -1129,6 +1129,8 @@ const FORECAST_PRIORITY: Record<string, number> = {
   slow_hit_target: 72,
   slow_hit_source: 68,
   portal_warp: 64,
+  wrapper_echo: 64,
+  harmonic_resonate: 63,
   combine: 62,
   slow_miss: 60,
   sync_release: 58,
@@ -1219,6 +1221,19 @@ export function computeCellEchoes(
         if (ev.side === side) {
           setEcho(ev.fromX, ev.fromY, "portal_warp", { text: "◎", tone: "neutral" });
           setEcho(ev.toX, ev.toY, "portal_warp", { text: "◎", tone: "neutral" });
+        }
+        break;
+      case "wrapper_echo":
+        if (ev.side === side) {
+          setEcho(ev.fromX, ev.fromY, "wrapper_echo", { text: "⟲", tone: "neutral" });
+          setEcho(ev.toX, ev.toY, "wrapper_echo", { text: "⟲", tone: "neutral" });
+        }
+        break;
+      case "harmonic_resonate":
+        if (ev.side === side) {
+          for (const cell of ev.cells) {
+            setEcho(cell.x, cell.y, "harmonic_resonate", { text: `≈${cell.toValue}`, tone: "neutral" });
+          }
         }
         break;
       case "combine":
@@ -1441,6 +1456,19 @@ export function computeCellForecasts(
           setChip(ev.toX, ev.toY, "portal_warp", { text: "◎", tone: "ice" });
         }
         break;
+      case "wrapper_echo":
+        if (ev.side === side) {
+          setChip(ev.fromX, ev.fromY, "wrapper_echo", { text: "⟲", tone: "shd" });
+          setChip(ev.toX, ev.toY, "wrapper_echo", { text: "⟲", tone: "shd" });
+        }
+        break;
+      case "harmonic_resonate":
+        if (ev.side === side) {
+          for (const cell of ev.cells) {
+            setChip(cell.x, cell.y, "harmonic_resonate", { text: `≈${cell.toValue}`, tone: "mult" });
+          }
+        }
+        break;
       case "combine":
         if (ev.side === side) {
           const expr = `${ev.inputValues.join("+")}→${ev.outputValue}`;
@@ -1524,6 +1552,8 @@ export const PALETTE = {
   sync: "#475569",
   resonator: "#B45309",
   skimmer: "#B86A1E",
+  wrapper: "#0284C7",
+  harmonic: "#DB2777",
 } as const;
 
 export interface OrbVisualProfile {
@@ -1574,6 +1604,9 @@ export function isMachineTile(kind: TileKind): boolean {
     case "sync_gate":
     case "portal_in":
     case "portal_out":
+    case "wrapper_in":
+    case "wrapper_out":
+    case "harmonic":
     case "damage_sink":
     case "shield_sink":
     case "slow_sink":
@@ -1620,6 +1653,11 @@ export function machineTintFill(kind: TileKind): string {
     case "portal_in":
     case "portal_out":
       return "#F8E8FA";
+    case "wrapper_in":
+    case "wrapper_out":
+      return "#E0F2FE";
+    case "harmonic":
+      return "#FCE7F3";
     case "damage_sink":
       return "#FCEAE7";
     case "shield_sink":
@@ -1969,6 +2007,11 @@ export function tileAccentColor(kind: TileKind): string {
     case "portal_in":
     case "portal_out":
       return PALETTE.portal;
+    case "wrapper_in":
+    case "wrapper_out":
+      return PALETTE.wrapper;
+    case "harmonic":
+      return PALETTE.harmonic;
     case "momentum":
       return PALETTE.momentum;
     case "skimmer":

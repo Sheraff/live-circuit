@@ -7,6 +7,7 @@ import {
   ENCOUNTERS_BY_ID,
   LEGACY_TEST_ENCOUNTERS,
   PIECE_DEFS,
+  PROTOTYPE_ENCOUNTERS,
   WORKBENCH,
 } from "./content";
 import {
@@ -123,6 +124,8 @@ const MACHINE_EVENT_TYPES: ReadonlySet<TickEvent["type"]> = new Set([
   "produce",
   "mana_gain",
   "portal_warp",
+  "wrapper_echo",
+  "harmonic_resonate",
   "combine",
 ]);
 
@@ -325,7 +328,18 @@ function toAudioEvents(events: readonly TickEvent[]): AudioEventLike[] {
         out.push({ type: "mana_gain", amount: ev.amount, value: ev.orbValue, side: ev.side });
         break;
       case "portal_warp":
+      case "wrapper_echo":
         out.push({ type: "portal_warp", value: ev.value, side: ev.side });
+        break;
+      case "harmonic_resonate":
+        if (ev.cells.length > 0) {
+          out.push({
+            type: "transform",
+            toValue: ev.cells[0].toValue,
+            value: ev.cells[0].toValue,
+            side: ev.side,
+          });
+        }
         break;
       case "skim":
         out.push({ type: "skim", value: ev.inputValue, side: ev.side });
@@ -555,6 +569,16 @@ function describeEncounterNav(enc: EncounterDefinition): EncounterNav {
         isSandbox: false,
       };
     }
+  }
+  const protoIdx = PROTOTYPE_ENCOUNTERS.findIndex((e) => e.id === enc.id);
+  if (protoIdx !== -1) {
+    return {
+      prevId: protoIdx > 0 ? PROTOTYPE_ENCOUNTERS[protoIdx - 1].id : null,
+      nextId: protoIdx + 1 < PROTOTYPE_ENCOUNTERS.length ? PROTOTYPE_ENCOUNTERS[protoIdx + 1].id : null,
+      prefix: `PROTO ${protoIdx + 1}/${PROTOTYPE_ENCOUNTERS.length}`,
+      title: enc.name,
+      isSandbox: false,
+    };
   }
   const legacyIdx = LEGACY_TEST_ENCOUNTERS.findIndex((e) => e.id === enc.id);
   if (legacyIdx !== -1) {
@@ -2736,6 +2760,7 @@ export function App() {
       <Show when={campaignOpen()}>
         <CampaignModal
           arcs={CAMPAIGN_ARCS}
+          prototypeLevels={PROTOTYPE_ENCOUNTERS}
           legacyLevels={LEGACY_TEST_ENCOUNTERS}
           workbench={WORKBENCH}
           currentEncounterId={encounter().id}

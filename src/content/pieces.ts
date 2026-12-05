@@ -195,6 +195,52 @@ const boosterCoil: PieceDefinition = {
   cells: [{ dx: 0, dy: 0, kind: "adder", ports: ports({ S: "input", N: "output" }), adder: { delta: 2 } }],
 };
 
+const doubler: PieceDefinition = {
+  id: "doubler",
+  name: "Doubler",
+  shortLabel: "2×",
+  description: "1-tile multiplier (S → N). Doubles every orb passing through with no ceiling.",
+  cost: 3,
+  owner: "player",
+  cells: [
+    {
+      dx: 0,
+      dy: 0,
+      kind: "multiplier",
+      ports: ports({ S: "input", N: "output" }),
+      multiplier: { factor: 2 },
+    },
+  ],
+};
+
+const echoFrame: PieceDefinition = {
+  id: "echo_frame",
+  name: "Echo Frame",
+  shortLabel: "FRM",
+  description:
+    "3-tile wrapping bracket: occupies entry (S → N) and exit (S → N) caps with an open 1-tile socket in the middle. Any orb leaving the socket loops back to the entry once so the slotted tile runs twice (preserving Momentum streaks), then exits on its second pass.",
+  cost: 3,
+  owner: "player",
+  cells: [
+    { dx: 0, dy: 0, kind: "wrapper_in", ports: ports({ S: "input", N: "output" }) },
+    { dx: 0, dy: -2, kind: "wrapper_out", ports: ports({ S: "input", N: "output" }) },
+  ],
+};
+
+const harmonicResonator: PieceDefinition = {
+  id: "harmonic_resonator",
+  name: "Harmonic Resonator",
+  shortLabel: "HRM",
+  description:
+    "2-tile paired transformer (two parallel S → N lanes). Whenever equal-value orbs arrive on both tiles on the same tick, BOTH orbs double.",
+  cost: 3,
+  owner: "player",
+  cells: [
+    { dx: 0, dy: 0, kind: "harmonic", ports: ports({ S: "input", N: "output" }) },
+    { dx: 1, dy: 0, kind: "harmonic", ports: ports({ S: "input", N: "output" }) },
+  ],
+};
+
 // ---------------------------------------------------------------------------
 // Player kit — multi-tile modules
 // ---------------------------------------------------------------------------
@@ -887,6 +933,9 @@ export const PLAYER_PIECES: readonly PieceDefinition[] = [
   counterArm,
   aegisConverter,
   flywheelBase,
+  doubler,
+  echoFrame,
+  harmonicResonator,
 ];
 
 /** Welded automation modules (multi-tile polyominoes built from the Rube Goldberg primitives). */

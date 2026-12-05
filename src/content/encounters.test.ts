@@ -168,9 +168,11 @@ describe("piece kit", () => {
         if (c.kind === "adder") expect(c.adder?.delta).toBe(2);
         if (c.kind === "reactive_producer") expect(c.reactiveProducer).toBeDefined();
       }
-      // Multi-tile modules are connected polyominoes.
+      // Multi-tile modules are connected polyominoes (wrapping brackets bridge a 1-tile open socket).
+      const isWrapper = def.cells.some((x) => x.kind === "wrapper_in");
       for (const c of def.cells.slice(1)) {
-        expect(def.cells.some((o) => Math.abs(o.dx - c.dx) + Math.abs(o.dy - c.dy) === 1)).toBe(true);
+        const maxDist = isWrapper ? 2 : 1;
+        expect(def.cells.some((o) => o !== c && Math.abs(o.dx - c.dx) + Math.abs(o.dy - c.dy) <= maxDist)).toBe(true);
       }
     }
   });

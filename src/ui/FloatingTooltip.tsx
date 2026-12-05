@@ -74,6 +74,9 @@ const BRIEF_DESC: Record<string, string> = {
   splitter_wedge: "Splits each orb in half",
   crossover_bridge: "Two lanes cross without clashing",
   booster_coil: "Adds +2 to every orb",
+  doubler: "Doubles every passing orb (2×)",
+  echo_frame: "Wraps 1 tile · echoes orbs through twice",
+  harmonic_resonator: "Equal-value twin arrivals both double",
   // Player kit — multi-tile modules
   overclock_arm: "2× multiplier, elbow & Armor counterweight",
   twin_bus: "Slow core welded to shield",

@@ -154,14 +154,28 @@ export function zeroDelta(): TickDelta {
   };
 }
 
-/** The orb as it leaves a momentum streak: any non-momentum tile drops `momentumStreak`. */
+/** The orb as it leaves a momentum streak: any non-momentum tile drops `momentumStreak` (keeps echo tag). */
 function plainOrb(orb: Orb): Orb {
-  return { id: orb.id, value: orb.value };
+  return orb.echoedFromPieceId
+    ? { id: orb.id, value: orb.value, echoedFromPieceId: orb.echoedFromPieceId }
+    : { id: orb.id, value: orb.value };
 }
 
-/** How a cell catches an orb untouched (frozen catch, lane staging): only momentum rails keep the streak. */
+/** Preserves an active single-pass wrapper echo tag across a single-tile transform. */
+function carryEcho(src: Orb, out: Orb): Orb {
+  return src.echoedFromPieceId ? { ...out, echoedFromPieceId: src.echoedFromPieceId } : out;
+}
+
+/** Strips an active wrapper echo tag once the orb finishes its second pass through `wrapper_out`. */
+function stripEcho(orb: Orb): Orb {
+  if (!orb.echoedFromPieceId) return orb;
+  const { echoedFromPieceId: _dropped, ...rest } = orb;
+  return rest;
+}
+
+/** How a cell catches an orb untouched (frozen catch, lane staging): momentum and wrapper caps keep the streak. */
 function settleOrb(kind: PieceCellDef["kind"], orb: Orb): Orb {
-  return kind === "momentum" ? orb : plainOrb(orb);
+  return kind === "momentum" || kind === "wrapper_in" || kind === "wrapper_out" ? orb : plainOrb(orb);
 }
 
 // ---------------------------------------------------------------------------
@@ -477,7 +491,7 @@ function collectExits(
         secondaryDir,
       });
       return [
-        { orb: { id: orb.id, value: high }, dir: primaryDir },
+        { orb: carryEcho(orb, { id: orb.id, value: high }), dir: primaryDir },
         { orb: lowOrb, dir: secondaryDir },
       ];
     }
@@ -502,7 +516,7 @@ function collectExits(
         skimDir,
       });
       return [
-        { orb: { id: orb.id, value: mainValue }, dir: mainDir },
+        { orb: carryEcho(orb, { id: orb.id, value: mainValue }), dir: mainDir },
         { orb: skimOrb, dir: skimDir },
       ];
     }
@@ -866,6 +880,14 @@ export function stepTick(
       if (!portalExits.has(channel)) portalExits.set(channel, ref);
     }
     const warps = new Map<string, Array<{ orb: Orb; from: BoardCellRef }>>();
+    const wrapperInByPiece = new Map<string, BoardCellRef>();
+    for (const ref of maps[side].values()) {
+      if (ref.cellDef.kind === "wrapper_in") {
+        wrapperInByPiece.set(ref.piece.instanceId, ref);
+      }
+    }
+    const wrapperEchoes = new Map<string, Array<{ orb: Orb; from: BoardCellRef }>>();
+    const harmonicArrivals = new Map<string, BoardCellRef[]>();
 
     for (const [key, ref] of maps[side]) {
       const st = ref.state;
@@ -880,14 +902,17 @@ export function stepTick(
         case "adder":
         case "multiplier":
         case "momentum":
-        case "combiner": {
+        case "combiner":
+        case "wrapper_in":
+        case "harmonic": {
           if (!list) continue;
           if (kind === "combiner" && list.length >= 2) {
             // Simultaneous arrivals merge into one orb (the first arrival's id carries on).
             const inputValues = list.map((a) => a.orb.value);
             const outputValue = inputValues.reduce((sum, v) => sum + v, 0);
             const orbId = list[0].orb.id;
-            st.orb = { id: orbId, value: outputValue };
+            const echoTag = list.find((a) => a.orb.echoedFromPieceId)?.orb.echoedFromPieceId;
+            st.orb = echoTag ? { id: orbId, value: outputValue, echoedFromPieceId: echoTag } : { id: orbId, value: outputValue };
             events.push({ type: "combine", side, x: ref.x, y: ref.y, orbId, inputValues, outputValue });
             continue;
           }
@@ -899,12 +924,12 @@ export function stepTick(
           const orb = list[0].orb;
           if (kind === "adder") {
             const nextVal = orb.value + getAdderConfig(ref.cellDef).delta;
-            st.orb = { id: orb.id, value: nextVal };
+            st.orb = carryEcho(orb, { id: orb.id, value: nextVal });
             events.push({ type: "transform", side, x: ref.x, y: ref.y, orbId: orb.id, fromValue: orb.value, toValue: nextVal });
           } else if (kind === "multiplier") {
             // Multipliers never overheat: mega combos (1 → 2 → 4 → … → 64) are the reward for a tight loop.
             const nextVal = orb.value * getMultiplierConfig(ref.cellDef).factor;
-            st.orb = { id: orb.id, value: nextVal };
+            st.orb = carryEcho(orb, { id: orb.id, value: nextVal });
             events.push({ type: "transform", side, x: ref.x, y: ref.y, orbId: orb.id, fromValue: orb.value, toValue: nextVal });
           } else if (kind === "momentum") {
             if (side === "player" && unsettledMomentumIds.has(ref.piece.instanceId)) {
@@ -913,7 +938,7 @@ export function stepTick(
             } else {
               // Each consecutive rail adds one more than the last: +1, +2, +3…
               const step = momentumStep(orb.value, orb.momentumStreak ?? 0);
-              st.orb = { id: orb.id, value: step.value, momentumStreak: step.streak };
+              st.orb = carryEcho(orb, { id: orb.id, value: step.value, momentumStreak: step.streak });
               events.push({
                 type: "transform",
                 side,
@@ -925,10 +950,43 @@ export function stepTick(
                 momentumStreak: step.streak,
               });
             }
+          } else if (kind === "wrapper_in") {
+            // Wrapper entry preserves momentum streak so Momentum Rails slotted inside streak across both passes.
+            st.orb = { ...orb };
+          } else if (kind === "harmonic") {
+            st.orb = plainOrb(orb);
+            const arrived = harmonicArrivals.get(ref.piece.instanceId);
+            if (arrived) arrived.push(ref);
+            else harmonicArrivals.set(ref.piece.instanceId, [ref]);
           } else {
             // Conduits & routers act on emit (step 2), so they simply catch the orb here.
             st.orb = plainOrb(orb);
           }
+          continue;
+        }
+        case "wrapper_out": {
+          if (!list) continue;
+          const orb = list[0].orb;
+          if (st.frozenTurns > 0) {
+            st.orb = { ...orb };
+            continue;
+          }
+          if (orb.echoedFromPieceId === ref.piece.instanceId) {
+            // Second pass through this wrapper's socket: strip echo tag (keeping momentumStreak) and emit next tick.
+            st.orb = stripEcho(orb);
+            continue;
+          }
+          const entry = wrapperInByPiece.get(ref.piece.instanceId);
+          if (!entry) {
+            st.orb = { ...orb };
+            continue;
+          }
+          const entryKey = cellKey(entry.x, entry.y);
+          const echoedOrb: Orb = { ...orb, echoedFromPieceId: ref.piece.instanceId };
+          const pending = wrapperEchoes.get(entryKey);
+          const echo = { orb: echoedOrb, from: ref };
+          if (pending) pending.push(echo);
+          else wrapperEchoes.set(entryKey, [echo]);
           continue;
         }
         case "portal_in": {
@@ -1028,6 +1086,57 @@ export function stepTick(
         continue;
       }
       exit.state.orb = landing[0].orb;
+    }
+
+    // Resolve wrapping-bracket echoes back into `wrapper_in` (clash if another orb also arrived there).
+    for (const [entryKey, landing] of wrapperEchoes) {
+      const entry = maps[side].get(entryKey) as BoardCellRef;
+      for (const { orb, from } of landing) {
+        events.push({
+          type: "wrapper_echo",
+          side,
+          orbId: orb.id,
+          value: orb.value,
+          fromX: from.x,
+          fromY: from.y,
+          toX: entry.x,
+          toY: entry.y,
+        });
+      }
+      const resting = entry.state.orb;
+      if (landing.length + (resting !== null ? 1 : 0) >= 2) {
+        const cancelledValues = [...(resting ? [resting.value] : []), ...landing.map((w) => w.orb.value)];
+        entry.state.orb = null;
+        events.push({ type: "orb_clash", side, x: entry.x, y: entry.y, cancelledValues });
+        continue;
+      }
+      entry.state.orb = landing[0].orb;
+    }
+
+    // Resolve paired Harmonic Resonators: if every harmonic cell of a piece received an equal-value
+    // orb on this tick (and none are frozen), all of them double together.
+    for (const [instanceId, arrivedRefs] of harmonicArrivals) {
+      const totalHarmonic = arrivedRefs[0].def.cells.filter((c) => c.kind === "harmonic").length;
+      if (totalHarmonic < 2 || arrivedRefs.length !== totalHarmonic) continue;
+      const firstVal = arrivedRefs[0].state.orb?.value;
+      if (firstVal === undefined) continue;
+      if (!arrivedRefs.every((r) => r.state.orb !== null && r.state.orb.value === firstVal)) continue;
+      const doubled = firstVal * 2;
+      for (const r of arrivedRefs) {
+        r.state.orb = { ...r.state.orb!, value: doubled };
+      }
+      events.push({
+        type: "harmonic_resonate",
+        side,
+        instanceId,
+        cells: arrivedRefs.map((r) => ({
+          x: r.x,
+          y: r.y,
+          orbId: r.state.orb!.id,
+          fromValue: firstVal,
+          toValue: doubled,
+        })),
+      });
     }
   }
 

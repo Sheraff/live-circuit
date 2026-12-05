@@ -428,9 +428,17 @@ function buildPreShiftEnemyBoard(
         if (ev.side === "enemy") consumedCells.add(cellKey(ev.x, ev.y));
         break;
       case "portal_warp":
+      case "wrapper_echo":
         if (ev.side === "enemy") {
           consumedCells.add(cellKey(ev.fromX, ev.fromY));
           arrivedByCell.set(cellKey(ev.toX, ev.toY), { id: ev.orbId, value: ev.value });
+        }
+        break;
+      case "harmonic_resonate":
+        if (ev.side === "enemy") {
+          for (const cell of ev.cells) {
+            arrivedByCell.set(cellKey(cell.x, cell.y), { id: cell.orbId, value: cell.toValue });
+          }
         }
         break;
       case "combine":
@@ -1192,9 +1200,15 @@ export function PcbBoard(
             }
             break;
           case "portal_warp":
+          case "wrapper_echo":
             if (ev.side === side) {
               set.add(cellKey(ev.fromX, ev.fromY));
               set.add(cellKey(ev.toX, ev.toY));
+            }
+            break;
+          case "harmonic_resonate":
+            if (ev.side === side) {
+              for (const cell of ev.cells) set.add(cellKey(cell.x, cell.y));
             }
             break;
           case "damage":
@@ -1249,7 +1263,7 @@ export function PcbBoard(
       for (const ev of anim.events) {
         if (ev.type === "produce" && ev.side === side) producedIds.add(ev.orbId);
         else if (ev.type === "accumulate_release" && ev.side === side) accumRelIds.add(ev.orbId);
-        else if (ev.type === "portal_warp" && ev.side === side) portalWarpIds.add(ev.orbId);
+        else if ((ev.type === "portal_warp" || ev.type === "wrapper_echo") && ev.side === side) portalWarpIds.add(ev.orbId);
       }
       const machineStarted = phaseReached(anim, "machine");
       const machineFinished = phasePassed(anim, "machine");
@@ -1272,7 +1286,7 @@ export function PcbBoard(
           set.add(cellKey(ev.x, ev.y));
         } else if (ev.type === "mana_gain" && ev.side === side && !phasePassed(anim, mgPhase)) {
           set.add(cellKey(ev.x, ev.y));
-        } else if (ev.type === "portal_warp" && ev.side === side && (!machineStarted || (anim.phase === "machine" && anim.phaseProgress < 0.44))) {
+        } else if ((ev.type === "portal_warp" || ev.type === "wrapper_echo") && ev.side === side && (!machineStarted || (anim.phase === "machine" && anim.phaseProgress < 0.44))) {
           set.add(cellKey(ev.fromX, ev.fromY));
         } else if (ev.type === "accumulate_charge" && ev.side === side && !phasePassed(anim, "machine")) {
           set.add(cellKey(ev.x, ev.y));
@@ -1287,7 +1301,7 @@ export function PcbBoard(
     return set;
   });
 
-  // Transform, Combine, Momentum & Resonator cells flashing during the `machine` beat
+  // Transform, Combine, Momentum, Harmonic & Resonator cells flashing during the `machine` beat
   const transformingCellKeys = createMemo(() => {
     const anim = animNow();
     const set = new Set<string>();
@@ -1295,9 +1309,36 @@ export function PcbBoard(
     for (const ev of anim.events) {
       if (ev.type === "transform" && ev.side === props.side) {
         set.add(cellKey(ev.x, ev.y));
+      } else if (ev.type === "harmonic_resonate" && ev.side === props.side) {
+        for (const cell of ev.cells) set.add(cellKey(cell.x, cell.y));
       }
     }
     return set;
+  });
+
+  const harmonicResonatingIds = createMemo(() => {
+    const anim = animNow();
+    const set = new Set<string>();
+    if (!anim || anim.phase !== "machine") return set;
+    for (const ev of anim.events) {
+      if (ev.type === "harmonic_resonate" && ev.side === props.side) {
+        set.add(ev.instanceId);
+      }
+    }
+    return set;
+  });
+
+  const wrapperEchoPairs = createMemo(() => {
+    const anim = animNow();
+    const map = new Map<string, number>();
+    if (!anim || anim.phase !== "machine") return map;
+    const mt = clamp01(anim.phaseProgress);
+    for (const ev of anim.events) {
+      if (ev.type === "wrapper_echo" && ev.side === props.side) {
+        map.set(`${ev.fromX},${ev.fromY}->${ev.toX},${ev.toY}`, mt);
+      }
+    }
+    return map;
   });
 
   const combiningCellKeys = createMemo(() => {
@@ -2399,7 +2440,7 @@ export function PcbBoard(
       const portalWarpDests = new Set<string>();
       const flowMoveDests = new Set<string>();
       for (const ev of anim.events) {
-        if (ev.type === "portal_warp" && ev.side === side) {
+        if ((ev.type === "portal_warp" || ev.type === "wrapper_echo") && ev.side === side) {
           portalWarpDests.add(cellKey(ev.toX, ev.toY));
         } else if (ev.type === "orb_move" && ev.side === side) {
           flowMoveDests.add(cellKey(ev.toX, ev.toY));
@@ -2637,9 +2678,13 @@ export function PcbBoard(
           toValue: ev.toValue,
           momentumStreak: ev.momentumStreak,
         });
+      } else if (ev.type === "harmonic_resonate" && ev.side === side) {
+        for (const cell of ev.cells) {
+          transformByOrbId.set(cell.orbId, { fromValue: cell.fromValue, toValue: cell.toValue });
+        }
       } else if (ev.type === "combine" && ev.side === side) {
         combineOrbIds.add(ev.orbId);
-      } else if (ev.type === "portal_warp" && ev.side === side) {
+      } else if ((ev.type === "portal_warp" || ev.type === "wrapper_echo") && ev.side === side) {
         portalWarpOrbIds.add(ev.orbId);
         portalWarps.push({
           id: ev.orbId,
@@ -3985,7 +4030,7 @@ export function PcbBoard(
       const portalWarpDestKeys = new Set<string>();
       const flowMoveDestKeys = new Set<string>();
       for (const ev of anim.events) {
-        if (ev.type === "portal_warp" && ev.side === side) {
+        if ((ev.type === "portal_warp" || ev.type === "wrapper_echo") && ev.side === side) {
           portalWarpDestKeys.add(cellKey(ev.toX, ev.toY));
         } else if (ev.type === "orb_move" && ev.side === side) {
           flowMoveDestKeys.add(cellKey(ev.toX, ev.toY));
@@ -4161,6 +4206,31 @@ export function PcbBoard(
                 color: PALETTE.slab,
               });
             }
+          } else if (ev.type === "wrapper_echo" && ev.side === side) {
+            const mx = (cellCenter(ev.fromX, ev.fromY).x + cellCenter(ev.toX, ev.toY).x) / 2;
+            const my = (cellCenter(ev.fromX, ev.fromY).y + cellCenter(ev.toX, ev.toY).y) / 2;
+            batch.push({
+              x: clampX(mx),
+              y: Math.max(22, my - 30),
+              text: `⟲ ${ev.value}`,
+              bg: PALETTE.wrapper,
+              border: "#BAE6FD",
+              color: PALETTE.slab,
+            });
+          } else if (ev.type === "harmonic_resonate" && ev.side === side) {
+            const first = ev.cells[0];
+            const last = ev.cells[ev.cells.length - 1];
+            const mx = (cellCenter(first.x, first.y).x + cellCenter(last.x, last.y).x) / 2;
+            const my = (cellCenter(first.x, first.y).y + cellCenter(last.x, last.y).y) / 2;
+            batch.push({
+              x: clampX(mx),
+              y: Math.max(22, my - 30),
+              text: `≈ 2× → ${first.toValue}`,
+              bg: PALETTE.harmonic,
+              border: "#FBCFE8",
+              color: PALETTE.slab,
+              scale: 1.08,
+            });
           } else if (ev.type === "combine" && ev.side === side) {
             const c = cellCenter(ev.x, ev.y);
             batch.push({
@@ -4620,6 +4690,63 @@ export function PcbBoard(
               return out;
             };
 
+            const wrapperBridges = () => {
+              const wIn = grp().cells.find((c) => c.cellDef.kind === "wrapper_in");
+              const wOut = grp().cells.find((c) => c.cellDef.kind === "wrapper_out");
+              if (!wIn || !wOut) return [];
+              const ca = cellCenter(wIn.x, wIn.y);
+              const cb = cellCenter(wOut.x, wOut.y);
+              const echoKey = `${wOut.x},${wOut.y}->${wIn.x},${wIn.y}`;
+              const echoT = wrapperEchoPairs().get(echoKey) ?? null;
+              return [
+                {
+                  key: `wb-${grp().instanceId}`,
+                  midX: (ca.x + cb.x) / 2,
+                  midY: (ca.y + cb.y) / 2,
+                  dist: Math.hypot(cb.x - ca.x, cb.y - ca.y),
+                  angleDeg: (Math.atan2(cb.y - ca.y, cb.x - ca.x) * 180) / Math.PI,
+                  echoT,
+                },
+              ];
+            };
+
+            const harmonicBridges = () => {
+              const hCells = grp().cells.filter((c) => c.cellDef.kind === "harmonic");
+              if (hCells.length < 2) return [];
+              const resonating = harmonicResonatingIds().has(grp().instanceId);
+              const anim = animNow();
+              const resT = resonating && anim && anim.phase === "machine" ? clamp01(anim.phaseProgress) : 0;
+              const out: Array<{
+                key: string;
+                midX: number;
+                midY: number;
+                dist: number;
+                angleDeg: number;
+                resonating: boolean;
+                resT: number;
+                syncedIdle: boolean;
+              }> = [];
+              for (let i = 0; i < hCells.length - 1; i++) {
+                const a = hCells[i];
+                const b = hCells[i + 1];
+                const ca = cellCenter(a.x, a.y);
+                const cb = cellCenter(b.x, b.y);
+                const syncedIdle =
+                  a.state.orb !== null && b.state.orb !== null && a.state.orb.value === b.state.orb.value;
+                out.push({
+                  key: `hb-${grp().instanceId}-${i}`,
+                  midX: (ca.x + cb.x) / 2,
+                  midY: (ca.y + cb.y) / 2,
+                  dist: Math.hypot(cb.x - ca.x, cb.y - ca.y),
+                  angleDeg: (Math.atan2(cb.y - ca.y, cb.x - ca.x) * 180) / Math.PI,
+                  resonating,
+                  resT,
+                  syncedIdle,
+                });
+              }
+              return out;
+            };
+
             const lockedBolts = () => {
               if (props.side !== "player" || !grp().piece.locked) return [];
               const owned = new Set(grp().cells.map((c) => cellKey(c.x, c.y)));
@@ -4734,6 +4861,7 @@ export function PcbBoard(
                       }
                       if (kd === "multiplier") return isTransformFlash() ? "#C9EED8" : machineTintFill(kd);
                       if (kd === "adder") return isTransformFlash() ? "#C3ECE4" : machineTintFill(kd);
+                      if (kd === "harmonic") return isTransformFlash() ? "#FBCFE8" : machineTintFill(kd);
                       if (kd === "combiner") return isCombineFlash() ? "#CCFBF1" : machineTintFill(kd);
                       if (kd === "accumulator") return isAccumCharging() ? "#FDF2D8" : machineTintFill(kd);
                       if (kd === "splitter") return isSplitterFlash() ? "#F6ECFD" : machineTintFill(kd);
@@ -6518,6 +6646,125 @@ export function PcbBoard(
                             </g>
                           </Match>
 
+                          {/* WRAPPER IN: cerulean Echo Frame entry cap (receives echoes from Exit) */}
+                          <Match when={kind() === "wrapper_in"}>
+                            <g transform={`translate(${c().x.toFixed(1)}, ${c().y.toFixed(1)})`}>
+                              <circle
+                                cx={0}
+                                cy={0}
+                                r={CHAMBER_R}
+                                fill={PALETTE.slab}
+                                stroke={PALETTE.wrapper}
+                                stroke-width={2.1}
+                              />
+                              <Show when={!hasOrbHere()}>
+                                <path
+                                  d="M -9.5,6.2 A 12,12 0 1,1 10.4,4.4"
+                                  fill="none"
+                                  stroke={PALETTE.wrapper}
+                                  stroke-width={2.8}
+                                  stroke-linecap="round"
+                                />
+                                <polygon points="10.2,9.2 14.4,-0.8 4.4,3.2" fill={PALETTE.wrapper} />
+                              </Show>
+                              <rect x={-43} y={-43} width={22} height={15} rx={3.5} fill={PALETTE.wrapper} />
+                              <text
+                                x={-32}
+                                y={-35.2}
+                                text-anchor="middle"
+                                dominant-baseline="central"
+                                fill={PALETTE.slab}
+                                font-family="var(--font-mono)"
+                                font-size="9.5"
+                                font-weight={800}
+                              >
+                                IN
+                              </text>
+                            </g>
+                          </Match>
+
+                          {/* WRAPPER OUT: cerulean Echo Frame exit cap (loops first pass back to Entry) */}
+                          <Match when={kind() === "wrapper_out"}>
+                            <g transform={`translate(${c().x.toFixed(1)}, ${c().y.toFixed(1)})`}>
+                              <circle
+                                cx={0}
+                                cy={0}
+                                r={CHAMBER_R}
+                                fill={PALETTE.slab}
+                                stroke={PALETTE.wrapper}
+                                stroke-width={2.1}
+                              />
+                              <Show when={!hasOrbHere()}>
+                                <path
+                                  d="M 9.5,-6.2 A 12,12 0 1,1 -10.4,-4.4"
+                                  fill="none"
+                                  stroke={PALETTE.wrapper}
+                                  stroke-width={2.8}
+                                  stroke-linecap="round"
+                                />
+                                <polygon points="-10.2,-9.2 -14.4,0.8 -4.4,-3.2" fill={PALETTE.wrapper} />
+                              </Show>
+                              <rect x={-43} y={-43} width={26} height={15} rx={3.5} fill={PALETTE.wrapper} />
+                              <text
+                                x={-30}
+                                y={-35.2}
+                                text-anchor="middle"
+                                dominant-baseline="central"
+                                fill={PALETTE.slab}
+                                font-family="var(--font-mono)"
+                                font-size="9"
+                                font-weight={800}
+                              >
+                                ⟲×2
+                              </text>
+                            </g>
+                          </Match>
+
+                          {/* HARMONIC RESONATOR: rose-magenta twin wave (≈) doubling bay */}
+                          <Match when={kind() === "harmonic"}>
+                            <g transform={`translate(${c().x.toFixed(1)}, ${c().y.toFixed(1)})`}>
+                              <g transform={`scale(${isTransformFlash() ? "1.09" : "1"})`}>
+                                <circle
+                                  cx={0}
+                                  cy={0}
+                                  r={CHAMBER_R}
+                                  fill={PALETTE.slab}
+                                  stroke={PALETTE.harmonic}
+                                  stroke-width={isTransformFlash() ? 3 : 2.1}
+                                />
+                                <Show when={!hasOrbHere()}>
+                                  <path
+                                    d="M -13,-4.8 Q -6.5,-12.5 0,-4.8 T 13,-4.8"
+                                    fill="none"
+                                    stroke={PALETTE.harmonic}
+                                    stroke-width={3.1}
+                                    stroke-linecap="round"
+                                  />
+                                  <path
+                                    d="M -13,5.2 Q -6.5,-2.5 0,5.2 T 13,5.2"
+                                    fill="none"
+                                    stroke={PALETTE.harmonic}
+                                    stroke-width={3.1}
+                                    stroke-linecap="round"
+                                  />
+                                </Show>
+                              </g>
+                              <rect x={-43} y={-43} width={24} height={15} rx={3.5} fill={PALETTE.harmonic} />
+                              <text
+                                x={-31}
+                                y={-35.2}
+                                text-anchor="middle"
+                                dominant-baseline="central"
+                                fill={PALETTE.slab}
+                                font-family="var(--font-mono)"
+                                font-size="9.5"
+                                font-weight={800}
+                              >
+                                ≈2×
+                              </text>
+                            </g>
+                          </Match>
+
                           {/* COMBINER: Full-bleed teal fusion tile + single r=24 aperture bay */}
                           <Match when={kind() === "combiner"}>
                             <g transform={`translate(${c().x.toFixed(1)}, ${c().y.toFixed(1)})`}>
@@ -6907,6 +7154,147 @@ export function PcbBoard(
                               stroke={waitingTension() && !sb().loadedB ? "#F59E0B" : PALETTE.sync}
                               stroke-width={1.5}
                             />
+                          </g>
+                        );
+                      }}
+                    </For>
+                  </g>
+                </Show>
+
+                {/* Echo Frame Twin Outer Bracket Rails spanning the open middle socket (pointer-events="none" so socket stays clickable!) */}
+                <Show when={wrapperBridges().length > 0}>
+                  <g pointer-events="none">
+                    <For each={wrapperBridges()} keyed={(wb) => wb.key}>
+                      {(wb) => {
+                        const half = () => wb().dist / 2;
+                        const railY = CELL_SIZE / 2 - 2.5;
+                        const sockHalf = CELL_SIZE / 2 - 4;
+                        const echoing = () => wb().echoT !== null;
+                        const et = () => wb().echoT ?? 0;
+                        // Pulse travels from Exit (+half) back to Entry (-half) along BOTH outer rails!
+                        const pulseX = () => lerp(half() - 28, -half() + 28, easeInOutQuad(et()));
+                        return (
+                          <g transform={`translate(${wb().midX.toFixed(1)}, ${wb().midY.toFixed(1)}) rotate(${wb().angleDeg.toFixed(1)})`}>
+                            {/* Crisp dashed open-socket frame so the player immediately sees the swappable middle slot */}
+                            <rect
+                              x={-sockHalf}
+                              y={-sockHalf}
+                              width={sockHalf * 2}
+                              height={sockHalf * 2}
+                              rx={7}
+                              fill={echoing() ? "#38BDF8" : "none"}
+                              fill-opacity={echoing() ? (1 - et()) * 0.14 : 0}
+                              stroke={PALETTE.wrapper}
+                              stroke-width={echoing() ? 2.4 : 1.6}
+                              stroke-dasharray="7 5"
+                              stroke-opacity={echoing() ? 0.95 : 0.45}
+                            />
+                            {/* Twin rigid cerulean side rails bridging Entry (-x) and Exit (+x) outside the socket */}
+                            <line
+                              x1={-half() + 24}
+                              y1={-railY}
+                              x2={half() - 24}
+                              y2={-railY}
+                              stroke={PALETTE.slab}
+                              stroke-width={8.5}
+                              stroke-linecap="round"
+                            />
+                            <line
+                              x1={-half() + 24}
+                              y1={-railY}
+                              x2={half() - 24}
+                              y2={-railY}
+                              stroke={echoing() ? "#0EA5E9" : PALETTE.wrapper}
+                              stroke-width={echoing() ? 5 : 4}
+                              stroke-linecap="round"
+                            />
+                            <line
+                              x1={-half() + 24}
+                              y1={railY}
+                              x2={half() - 24}
+                              y2={railY}
+                              stroke={PALETTE.slab}
+                              stroke-width={8.5}
+                              stroke-linecap="round"
+                            />
+                            <line
+                              x1={-half() + 24}
+                              y1={railY}
+                              x2={half() - 24}
+                              y2={railY}
+                              stroke={echoing() ? "#0EA5E9" : PALETTE.wrapper}
+                              stroke-width={echoing() ? 5 : 4}
+                              stroke-linecap="round"
+                            />
+                            {/* Return-echo chevrons along both rails pointing Exit (+x) → Entry (-x) */}
+                            <polygon points={`-6,${-railY} 5,${-railY - 4.8} 5,${-railY + 4.8}`} fill={PALETTE.slab} stroke={PALETTE.wrapper} stroke-width={1.2} />
+                            <polygon points={`-6,${railY} 5,${railY - 4.8} 5,${railY + 4.8}`} fill={PALETTE.slab} stroke={PALETTE.wrapper} stroke-width={1.2} />
+                            {/* Live electric cerulean return sparks zipping down both rails on wrapper_echo! */}
+                            <Show when={echoing()}>
+                              <g opacity={1 - et() * 0.25}>
+                                <circle cx={pulseX()} cy={-railY} r={11} fill="#38BDF8" fill-opacity={0.45} />
+                                <circle cx={pulseX()} cy={-railY} r={5.5} fill="#E0F2FE" stroke={PALETTE.wrapper} stroke-width={2} />
+                                <circle cx={pulseX()} cy={railY} r={11} fill="#38BDF8" fill-opacity={0.45} />
+                                <circle cx={pulseX()} cy={railY} r={5.5} fill="#E0F2FE" stroke={PALETTE.wrapper} stroke-width={2} />
+                              </g>
+                            </Show>
+                          </g>
+                        );
+                      }}
+                    </For>
+                  </g>
+                </Show>
+
+                {/* Harmonic Resonator Tuning-Fork Wave Bridge spanning its twin cells */}
+                <Show when={harmonicBridges().length > 0}>
+                  <g pointer-events="none">
+                    <For each={harmonicBridges()} keyed={(hb) => hb.key}>
+                      {(hb) => {
+                        const halfSpan = () => hb().dist * 0.34;
+                        const active = () => hb().resonating;
+                        const rt = () => hb().resT;
+                        return (
+                          <g transform={`translate(${hb().midX.toFixed(1)}, ${hb().midY.toFixed(1)}) rotate(${hb().angleDeg.toFixed(1)})`}>
+                            <Show when={active()}>
+                              <line
+                                x1={-halfSpan() - 12}
+                                y1={0}
+                                x2={halfSpan() + 12}
+                                y2={0}
+                                stroke="#F472B6"
+                                stroke-width={lerp(24, 6, easeOutCubic(rt()))}
+                                stroke-opacity={(1 - rt()) * 0.7}
+                                stroke-linecap="round"
+                              />
+                              <circle
+                                cx={0}
+                                cy={0}
+                                r={lerp(10, 42, easeOutCubic(rt()))}
+                                fill="none"
+                                stroke={PALETTE.harmonic}
+                                stroke-width={lerp(3.5, 1, rt())}
+                                stroke-opacity={(1 - rt()) * 0.85}
+                              />
+                            </Show>
+                            <rect
+                              x={-halfSpan()}
+                              y={-6.5}
+                              width={halfSpan() * 2}
+                              height={13}
+                              rx={6.5}
+                              fill={active() ? "#F472B6" : hb().syncedIdle ? PALETTE.harmonic : "#9D174D"}
+                              stroke={active() ? "#FCE7F3" : PALETTE.slab}
+                              stroke-width={active() ? 2 : 1.5}
+                            />
+                            <path
+                              d="M -20,0 Q -10,-5.5 0,0 T 20,0"
+                              fill="none"
+                              stroke={PALETTE.slab}
+                              stroke-width={2.1}
+                              stroke-linecap="round"
+                            />
+                            <circle cx={-halfSpan() + 6} cy={0} r={3.6} fill={active() || hb().syncedIdle ? "#FCE7F3" : PALETTE.slab} stroke={PALETTE.harmonic} stroke-width={1.2} />
+                            <circle cx={halfSpan() - 6} cy={0} r={3.6} fill={active() || hb().syncedIdle ? "#FCE7F3" : PALETTE.slab} stroke={PALETTE.harmonic} stroke-width={1.2} />
                           </g>
                         );
                       }}

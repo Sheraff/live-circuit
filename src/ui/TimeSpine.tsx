@@ -154,9 +154,15 @@ function buildLineage(events: readonly TickEvent[], into: Lineage = new Map()): 
         addCell(into, ev.orbId, ev.side, ev.fromX, ev.fromY);
         break;
       case "portal_warp":
-        // The orb jumps straight through the wormhole: both mouths join its trail.
+      case "wrapper_echo":
+        // The orb jumps straight through the wormhole / wrapper bracket: both caps join its trail.
         addCell(into, ev.orbId, ev.side, ev.fromX, ev.fromY);
         addCell(into, ev.orbId, ev.side, ev.toX, ev.toY);
+        break;
+      case "harmonic_resonate":
+        for (const cell of ev.cells) {
+          addCell(into, cell.orbId, ev.side, cell.x, cell.y);
+        }
         break;
       case "skim":
         // The peeled orb is born from the main orb: it inherits its whole provenance.
@@ -483,6 +489,9 @@ const KIND_NOUN: Record<TileKind, string> = {
   rotary_producer: "rotary core",
   momentum: "momentum rail",
   combiner: "combiner",
+  wrapper_in: "echo frame",
+  wrapper_out: "echo frame",
+  harmonic: "harmonic",
 };
 
 /** Glyph for a tile kind, for the iconic rival-shift badges (`+ ×2`, `+ ⛨`, `− +2`). */
@@ -509,6 +518,9 @@ const KIND_ICON: Record<TileKind, string> = {
   rotary_producer: "↻",
   momentum: "»",
   combiner: "⊕",
+  wrapper_in: "⟲",
+  wrapper_out: "⟲",
+  harmonic: "≈",
 };
 
 /** Most meaningful kinds first: a piece is named after its highest-signal cell. */
@@ -1042,11 +1054,15 @@ export function computeScrubTrails(
             (ev.type === "produce" || ev.type === "accumulate_release") && ev.side === side && ev.orbId === orb.id,
         );
         if (born) break;
-        // Walk the tick backwards: a wormhole warp (machine beat) lands after the flow move into
-        // the portal mouth, so it is unwound first.
+        // Walk the tick backwards: a wormhole warp or wrapper echo (machine beat) lands after the flow
+        // move into the portal/exit cap, so it is unwound first.
         const warp = events.find(
-          (ev): ev is Extract<TickEvent, { type: "portal_warp" }> =>
-            ev.type === "portal_warp" && ev.side === side && ev.orbId === orb.id && ev.toX === cur.x && ev.toY === cur.y,
+          (ev): ev is Extract<TickEvent, { type: "portal_warp" | "wrapper_echo" }> =>
+            (ev.type === "portal_warp" || ev.type === "wrapper_echo") &&
+            ev.side === side &&
+            ev.orbId === orb.id &&
+            ev.toX === cur.x &&
+            ev.toY === cur.y,
         );
         if (warp) {
           cur = { x: warp.fromX, y: warp.fromY };
