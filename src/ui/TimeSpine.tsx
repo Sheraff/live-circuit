@@ -164,6 +164,9 @@ function buildLineage(events: readonly TickEvent[], into: Lineage = new Map()): 
           addCell(into, cell.orbId, ev.side, cell.x, cell.y);
         }
         break;
+      case "shuttle_slide":
+        addCell(into, ev.orbId, ev.side, ev.fromX, ev.fromY);
+        break;
       case "skim":
         // The peeled orb is born from the main orb: it inherits its whole provenance.
         addCell(into, ev.orbId, ev.side, ev.x, ev.y);
@@ -492,6 +495,7 @@ const KIND_NOUN: Record<TileKind, string> = {
   wrapper_in: "echo frame",
   wrapper_out: "echo frame",
   harmonic: "harmonic",
+  shuttle_doubler: "shuttle 2×",
 };
 
 /** Glyph for a tile kind, for the iconic rival-shift badges (`+ ×2`, `+ ⛨`, `− +2`). */
@@ -521,6 +525,7 @@ const KIND_ICON: Record<TileKind, string> = {
   wrapper_in: "⟲",
   wrapper_out: "⟲",
   harmonic: "≈",
+  shuttle_doubler: "⇄2×",
 };
 
 /** Most meaningful kinds first: a piece is named after its highest-signal cell. */

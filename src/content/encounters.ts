@@ -2,8 +2,17 @@ import type { EncounterDefinition, PiecePlacementSpec } from "../engine/types";
 import { ARC1, ARC1_ENCOUNTERS } from "./campaign/arc1";
 import type { CampaignArc } from "./campaign/arc1";
 import { ARC2, ARC2_ENCOUNTERS } from "./campaign/arc2";
-import { PROTO_DOUBLER, PROTO_HARMONIC, PROTO_WRAPPER, PROTOTYPE_ENCOUNTERS } from "./prototypes";
-export { ARC1, ARC1_ENCOUNTERS, ARC2, ARC2_ENCOUNTERS, PROTO_DOUBLER, PROTO_WRAPPER, PROTO_HARMONIC, PROTOTYPE_ENCOUNTERS };
+import { PROTO_SHUTTLE_LOOP, PROTO_SHUTTLE_PINGPONG, PROTO_WRAPPER, PROTOTYPE_ENCOUNTERS } from "./prototypes";
+export {
+  ARC1,
+  ARC1_ENCOUNTERS,
+  ARC2,
+  ARC2_ENCOUNTERS,
+  PROTO_SHUTTLE_LOOP,
+  PROTO_SHUTTLE_PINGPONG,
+  PROTO_WRAPPER,
+  PROTOTYPE_ENCOUNTERS,
+};
 export type { CampaignArc };
 
 export const CAMPAIGN_ARCS: readonly CampaignArc[] = [ARC1, ARC2];
@@ -497,6 +506,7 @@ export const WORKBENCH: EncounterDefinition = {
     "doubler",
     "echo_frame",
     "harmonic_resonator",
+    "shuttle_doubler",
     "core_elbow",
     "cap_elbow",
   ],

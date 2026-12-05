@@ -63,7 +63,9 @@ export type TileKind =
   /** Wrapping bracket exit cap: loops first-pass orbs back to `wrapper_in` once, then lets second-pass orbs exit. */
   | "wrapper_out"
   /** Paired harmonic transformer: equal-value orbs arriving on all `harmonic` cells of the piece on the same tick both double. */
-  | "harmonic";
+  | "harmonic"
+  /** 2-tile sliding doubler: one emerald 2× cartridge sits on lane 0 or 1, doubles the orb crossing it, and slides to the other lane. */
+  | "shuttle_doubler";
 
 export type SinkKind = "damage_sink" | "shield_sink" | "slow_sink" | "mana_sink";
 
@@ -555,6 +557,20 @@ export type TickEvent =
       side: Side;
       instanceId: string;
       cells: Array<{ x: number; y: number; orbId: number; fromValue: number; toValue: number }>;
+    }
+  | {
+      /** Shuttle 2× doubled an orb on its active lane and slid its 2× cartridge onto the sibling lane. */
+      type: "shuttle_slide";
+      side: Side;
+      instanceId: string;
+      fromX: number;
+      fromY: number;
+      toX: number;
+      toY: number;
+      orbId: number;
+      fromValue: number;
+      toValue: number;
+      toLane: 0 | 1;
     }
   | {
       /** A combiner merged simultaneous arrivals into one orb. */

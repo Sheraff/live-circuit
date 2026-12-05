@@ -441,6 +441,11 @@ function buildPreShiftEnemyBoard(
           }
         }
         break;
+      case "shuttle_slide":
+        if (ev.side === "enemy") {
+          arrivedByCell.set(cellKey(ev.fromX, ev.fromY), { id: ev.orbId, value: ev.toValue });
+        }
+        break;
       case "combine":
         if (ev.side === "enemy") {
           arrivedByCell.set(cellKey(ev.x, ev.y), { id: ev.orbId, value: ev.outputValue });
@@ -1211,6 +1216,12 @@ export function PcbBoard(
               for (const cell of ev.cells) set.add(cellKey(cell.x, cell.y));
             }
             break;
+          case "shuttle_slide":
+            if (ev.side === side) {
+              set.add(cellKey(ev.fromX, ev.fromY));
+              set.add(cellKey(ev.toX, ev.toY));
+            }
+            break;
           case "damage":
             if (ev.sourceSide === side) set.add(cellKey(ev.x, ev.y));
             break;
@@ -1311,6 +1322,8 @@ export function PcbBoard(
         set.add(cellKey(ev.x, ev.y));
       } else if (ev.type === "harmonic_resonate" && ev.side === props.side) {
         for (const cell of ev.cells) set.add(cellKey(cell.x, cell.y));
+      } else if (ev.type === "shuttle_slide" && ev.side === props.side) {
+        set.add(cellKey(ev.fromX, ev.fromY));
       }
     }
     return set;
@@ -1336,6 +1349,22 @@ export function PcbBoard(
     for (const ev of anim.events) {
       if (ev.type === "wrapper_echo" && ev.side === props.side) {
         map.set(`${ev.fromX},${ev.fromY}->${ev.toX},${ev.toY}`, mt);
+      }
+    }
+    return map;
+  });
+
+  const shuttleSlideByPiece = createMemo(() => {
+    const anim = animNow();
+    const map = new Map<string, { fromLane: 0 | 1; toLane: 0 | 1; t: number }>();
+    if (!anim) return map;
+    const inMachine = anim.phase === "machine";
+    const beforeMachine = !phaseReached(anim, "machine");
+    const t = inMachine ? clamp01(anim.phaseProgress) : beforeMachine ? 0 : 1;
+    for (const ev of anim.events) {
+      if (ev.type === "shuttle_slide" && ev.side === props.side) {
+        const fromLane: 0 | 1 = ev.toLane === 0 ? 1 : 0;
+        map.set(ev.instanceId, { fromLane, toLane: ev.toLane, t });
       }
     }
     return map;
@@ -2691,6 +2720,8 @@ export function PcbBoard(
         for (const cell of ev.cells) {
           transformByOrbId.set(cell.orbId, { fromValue: cell.fromValue, toValue: cell.toValue });
         }
+      } else if (ev.type === "shuttle_slide" && ev.side === side) {
+        transformByOrbId.set(ev.orbId, { fromValue: ev.fromValue, toValue: ev.toValue });
       } else if (ev.type === "combine" && ev.side === side) {
         combineOrbIds.add(ev.orbId);
       } else if (ev.type === "portal_warp" && ev.side === side) {
@@ -3051,15 +3082,14 @@ export function PcbBoard(
             headings: null,
           });
         } else if (inMachine) {
-          // Match the exact curved jumper control point bowing toward -y in (Entry → Exit) local frame!
+          // Tight crisp hop right over the middle tile (no giant looping arc!)
           const dx = fromC.x - toC.x;
           const dy = fromC.y - toC.y;
           const dist = Math.hypot(dx, dy) || 1;
-          // In local frame where Entry=(-half,0) and Exit=(+half,0), local -y unit vector is (dy/dist, -dx/dist).
           const nx = dy / dist;
           const ny = -dx / dist;
-          const ctrlX = (fromC.x + toC.x) / 2 + nx * 94;
-          const ctrlY = (fromC.y + toC.y) / 2 + ny * 94;
+          const ctrlX = (fromC.x + toC.x) / 2 + nx * 46;
+          const ctrlY = (fromC.y + toC.y) / 2 + ny * 46;
           const u = easeInOutQuad(machineT);
           const inv = 1 - u;
           const arcX = inv * inv * fromC.x + 2 * inv * u * ctrlX + u * u * toC.x;
@@ -4303,6 +4333,16 @@ export function PcbBoard(
               color: PALETTE.slab,
               scale: 1.08,
             });
+          } else if (ev.type === "shuttle_slide" && ev.side === side) {
+            const c = cellCenter(ev.fromX, ev.fromY);
+            batch.push({
+              x: clampX(c.x),
+              y: Math.max(22, c.y - 26),
+              text: `×2 → ${ev.toValue}`,
+              bg: PALETTE.mult,
+              border: PALETTE.slab,
+              color: PALETTE.slab,
+            });
           } else if (ev.type === "combine" && ev.side === side) {
             const c = cellCenter(ev.x, ev.y);
             batch.push({
@@ -4823,6 +4863,43 @@ export function PcbBoard(
               return out;
             };
 
+            const shuttleBridges = () => {
+              const sCells = grp().cells.filter((c) => c.cellDef.kind === "shuttle_doubler");
+              if (sCells.length < 2) return [];
+              const c0 = cellCenter(sCells[0].x, sCells[0].y);
+              const c1 = cellCenter(sCells[1].x, sCells[1].y);
+              const slide = shuttleSlideByPiece().get(grp().instanceId);
+              const activeLane: 0 | 1 = grp().piece.cellStates[0]?.altIndex ?? 0;
+              // Slide smoothly from fromLane → toLane during machine beat (starts at 0.25 after orb doubles!)
+              let pos = activeLane === 0 ? 0 : 1;
+              let sliding = false;
+              let slideProgress = 0;
+              if (slide) {
+                const raw = clamp01((slide.t - 0.18) / 0.72);
+                const eased = easeOutBack(raw, 1.35);
+                pos = lerp(slide.fromLane, slide.toLane, eased);
+                sliding = slide.t > 0 && slide.t < 1;
+                slideProgress = raw;
+              }
+              return [
+                {
+                  key: `sh-${grp().instanceId}`,
+                  x0: c0.x,
+                  y0: c0.y,
+                  x1: c1.x,
+                  y1: c1.y,
+                  midX: (c0.x + c1.x) / 2,
+                  midY: (c0.y + c1.y) / 2,
+                  dist: Math.hypot(c1.x - c0.x, c1.y - c0.y),
+                  angleDeg: (Math.atan2(c1.y - c0.y, c1.x - c0.x) * 180) / Math.PI,
+                  headX: lerp(c0.x, c1.x, pos),
+                  headY: lerp(c0.y, c1.y, pos),
+                  sliding,
+                  slideProgress,
+                },
+              ];
+            };
+
             const lockedBolts = () => {
               if (props.side !== "player" || !grp().piece.locked) return [];
               const owned = new Set(grp().cells.map((c) => cellKey(c.x, c.y)));
@@ -4935,7 +5012,7 @@ export function PcbBoard(
                       if (kd === "producer" || kd === "rotary_producer") {
                         return isStamp() ? "#FDECC8" : machineTintFill(kd);
                       }
-                      if (kd === "multiplier") return isTransformFlash() ? "#C9EED8" : machineTintFill(kd);
+                      if (kd === "multiplier" || kd === "shuttle_doubler") return isTransformFlash() ? "#C9EED8" : machineTintFill(kd);
                       if (kd === "adder") return isTransformFlash() ? "#C3ECE4" : machineTintFill(kd);
                       if (kd === "harmonic") return isTransformFlash() ? "#FBCFE8" : machineTintFill(kd);
                       if (kd === "combiner") return isCombineFlash() ? "#CCFBF1" : machineTintFill(kd);
@@ -6841,6 +6918,22 @@ export function PcbBoard(
                             </g>
                           </Match>
 
+                          {/* SHUTTLE DOUBLER: clean recessed track dock (physical sliding 2× head renders on shuttleBridges!) */}
+                          <Match when={kind() === "shuttle_doubler"}>
+                            <g transform={`translate(${c().x.toFixed(1)}, ${c().y.toFixed(1)})`}>
+                              <circle
+                                cx={0}
+                                cy={0}
+                                r={CHAMBER_R}
+                                fill={PALETTE.slab}
+                                stroke={PALETTE.mult}
+                                stroke-width={1.6}
+                                stroke-dasharray="6 4"
+                                stroke-opacity={0.55}
+                              />
+                            </g>
+                          </Match>
+
                           {/* COMBINER: Full-bleed teal fusion tile + single r=24 aperture bay */}
                           <Match when={kind() === "combiner"}>
                             <g transform={`translate(${c().x.toFixed(1)}, ${c().y.toFixed(1)})`}>
@@ -7237,7 +7330,7 @@ export function PcbBoard(
                   </g>
                 </Show>
 
-                {/* Echo Frame Curved Cerulean Jumper Arc (Exit → Entry) + Empty-Socket Corner Brackets */}
+                {/* Echo Frame Empty-Socket Corner Brackets + Live Jump-Back Launch/Catch Rings (ZERO cluttered cables!) */}
                 <Show when={wrapperBridges().length > 0}>
                   <g pointer-events="none">
                     <For each={wrapperBridges()} keyed={(wb) => wb.key}>
@@ -7245,22 +7338,16 @@ export function PcbBoard(
                         const half = () => wb().dist / 2;
                         const echoing = () => wb().echoT !== null;
                         const et = () => wb().echoT ?? 0;
-                        // Quadratic Bezier overhead jumper arching cleanly along -y rim from Exit (+half) → Entry (-half)
-                        const startX = () => half() - 18;
-                        const endX = () => -half() + 18;
-                        const arcPath = () => `M ${startX().toFixed(1)} -12 Q 0 -94 ${endX().toFixed(1)} -12`;
                         const u = () => easeInOutQuad(et());
                         const inv = () => 1 - u();
-                        // Apex of curve sits at (0, -53), pointing cleanly West (Exit → Entry)
-                        const apexY = -53;
                         const landT = () => clamp01((et() - 0.65) / 0.35);
                         const sock = CELL_SIZE / 2 - 8;
                         const tick = 14;
                         return (
                           <g transform={`translate(${wb().midX.toFixed(1)}, ${wb().midY.toFixed(1)}) rotate(${wb().angleDeg.toFixed(1)})`}>
-                            {/* Empty-socket corner brackets ONLY when the middle cell is vacant — zero clutter once slotted! */}
+                            {/* Empty-socket corner brackets ONLY when the middle cell is vacant */}
                             <Show when={!wb().socketOccupied}>
-                              <g stroke={PALETTE.wrapper} stroke-width={2} stroke-linecap="round" fill="none" opacity={0.62}>
+                              <g stroke={PALETTE.wrapper} stroke-width={2} stroke-linecap="round" fill="none" opacity={0.68}>
                                 <path d={`M ${-sock} ${-sock + tick} L ${-sock} ${-sock} L ${-sock + tick} ${-sock}`} />
                                 <path d={`M ${sock - tick} ${-sock} L ${sock} ${-sock} L ${sock} ${-sock + tick}`} />
                                 <path d={`M ${-sock} ${sock - tick} L ${-sock} ${sock} L ${-sock + tick} ${sock}`} />
@@ -7268,48 +7355,7 @@ export function PcbBoard(
                               </g>
                             </Show>
 
-                            {/* Crisp white halo under curved cerulean jumper cable */}
-                            <path
-                              d={arcPath()}
-                              fill="none"
-                              stroke={PALETTE.slab}
-                              stroke-width={echoing() ? 9.5 : 7}
-                              stroke-linecap="round"
-                              opacity={echoing() ? 0.92 : 0.78}
-                            />
-                            {/* Cerulean dashed jumper arc connecting Exit (+x) back to Entry (-x) */}
-                            <path
-                              d={arcPath()}
-                              fill="none"
-                              stroke={echoing() ? "#0EA5E9" : PALETTE.wrapper}
-                              stroke-width={echoing() ? 4.4 : 2.8}
-                              stroke-dasharray={echoing() ? "9 5" : "7 5"}
-                              stroke-linecap="round"
-                              opacity={echoing() ? 1 : 0.75}
-                            />
-                            {/* Soft luminous wake glow along jumper arc during live jump-back */}
-                            <Show when={echoing()}>
-                              <path
-                                d={arcPath()}
-                                fill="none"
-                                stroke="#38BDF8"
-                                stroke-width={10}
-                                stroke-opacity={0.34 * (1 - et() * 0.4)}
-                                stroke-linecap="round"
-                              />
-                            </Show>
-                            {/* Jumper plug anchor dots on Exit & Entry caps */}
-                            <circle cx={startX()} cy={-12} r={4.2} fill={echoing() ? "#38BDF8" : PALETTE.wrapper} stroke={PALETTE.slab} stroke-width={1.5} />
-                            <circle cx={endX()} cy={-12} r={4.2} fill={echoing() ? "#38BDF8" : PALETTE.wrapper} stroke={PALETTE.slab} stroke-width={1.5} />
-                            {/* Apex return-loop chevron pill pointing Exit (+x) → Entry (-x) */}
-                            <polygon
-                              points={`-8,${apexY} 5,${apexY - 6} 2,${apexY} 5,${apexY + 6}`}
-                              fill={echoing() ? "#0EA5E9" : PALETTE.wrapper}
-                              stroke={PALETTE.slab}
-                              stroke-width={1.5}
-                              stroke-linejoin="round"
-                            />
-                            {/* Launch ring on Exit [0..0.42] and catch ring on Entry [0.65..1.0] during jump-back */}
+                            {/* Launch ring on Exit [0..0.45] and catch ring on Entry [0.65..1.0] during jump-back */}
                             <Show when={echoing() && et() < 0.45}>
                               <circle
                                 cx={half()}
@@ -7332,11 +7378,11 @@ export function PcbBoard(
                                 stroke-opacity={(1 - landT() * 0.7) * 0.9}
                               />
                             </Show>
-                            {/* Subtle shadow dot sliding under the jumping orb */}
+                            {/* Subtle soft shadow dot sliding under the jumping orb */}
                             <Show when={echoing()}>
                               <ellipse
-                                cx={inv() * inv() * half() + u() * u() * -half() + 2 * inv() * u() * 0}
-                                cy={4}
+                                cx={inv() * inv() * half() + u() * u() * -half()}
+                                cy={6}
                                 rx={lerp(10, 16, Math.sin(Math.PI * u()))}
                                 ry={lerp(4, 6, Math.sin(Math.PI * u()))}
                                 fill={PALETTE.ink}
@@ -7346,6 +7392,86 @@ export function PcbBoard(
                           </g>
                         );
                       }}
+                    </For>
+                  </g>
+                </Show>
+
+                {/* Shuttle 2× Machined Steel Slider Rail + Physical Sliding Emerald 2× Cartridge */}
+                <Show when={shuttleBridges().length > 0}>
+                  <g pointer-events="none">
+                    <For each={shuttleBridges()} keyed={(sh) => sh.key}>
+                      {(sh) => (
+                        <g>
+                          {/* Machined horizontal guide rail bridging both tracks across the gutter */}
+                          <g transform={`translate(${sh().midX.toFixed(1)}, ${sh().midY.toFixed(1)}) rotate(${sh().angleDeg.toFixed(1)})`}>
+                            <rect
+                              x={-sh().dist * 0.5}
+                              y={-5}
+                              width={sh().dist}
+                              height={10}
+                              rx={5}
+                              fill="#334155"
+                              stroke={PALETTE.slab}
+                              stroke-width={1.6}
+                            />
+                            <line
+                              x1={-sh().dist * 0.42}
+                              y1={0}
+                              x2={sh().dist * 0.42}
+                              y2={0}
+                              stroke="#CBD5E1"
+                              stroke-width={2}
+                              stroke-linecap="round"
+                              opacity={0.78}
+                            />
+                            {/* Rail end-stops */}
+                            <circle cx={-sh().dist * 0.44} cy={0} r={3} fill="#94A3B8" />
+                            <circle cx={sh().dist * 0.44} cy={0} r={3} fill="#94A3B8" />
+                          </g>
+
+                          {/* Physical sliding emerald 2× cartridge (stays upright & crisp regardless of board rotation!) */}
+                          <g transform={`translate(${sh().headX.toFixed(1)}, ${sh().headY.toFixed(1)})`}>
+                            {/* Crisp emerald housing frame */}
+                            <rect
+                              x={-28}
+                              y={-28}
+                              width={56}
+                              height={56}
+                              rx={10}
+                              fill={PALETTE.mult}
+                              fill-opacity={sh().sliding ? 0.96 : 0.9}
+                              stroke={PALETTE.slab}
+                              stroke-width={2.4}
+                            />
+                            {/* Inner machined bevel ring */}
+                            <rect
+                              x={-22}
+                              y={-22}
+                              width={44}
+                              height={44}
+                              rx={7}
+                              fill="none"
+                              stroke="#A7F3D0"
+                              stroke-width={1.4}
+                              stroke-opacity={sh().sliding ? 0.9 : 0.55}
+                            />
+                            {/* Bold 2× badge */}
+                            <text
+                              x={0}
+                              y={1}
+                              text-anchor="middle"
+                              dominant-baseline="central"
+                              fill={PALETTE.slab}
+                              font-family="var(--font-mono)"
+                              font-size="18"
+                              font-weight={800}
+                              letter-spacing="-0.03em"
+                            >
+                              2×
+                            </text>
+                          </g>
+                        </g>
+                      )}
                     </For>
                   </g>
                 </Show>

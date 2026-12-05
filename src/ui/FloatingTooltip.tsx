@@ -77,6 +77,7 @@ const BRIEF_DESC: Record<string, string> = {
   doubler: "Doubles every passing orb (2×)",
   echo_frame: "Wraps 1 tile · echoes orbs through twice",
   harmonic_resonator: "Equal-value twin arrivals both double",
+  shuttle_doubler: "2× head slides to sibling track on trigger",
   // Player kit — multi-tile modules
   overclock_arm: "2× multiplier, elbow & Armor counterweight",
   twin_bus: "Slow core welded to shield",

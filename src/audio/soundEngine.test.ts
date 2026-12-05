@@ -502,14 +502,18 @@ describe("SoundEngine", () => {
     expect(Math.max(...rotateSends)).toBeLessThanOrEqual(0.06);
 
     for (const play of [
-      () => engine.playShield(6),
       () => engine.playSlow(true),
       () => engine.playVictory(),
-      () => engine.playProduce(),
+      () => engine.playPortalWarp(),
     ]) {
       const sends = sendLevelsFor(play);
       expect(Math.max(...sends)).toBeGreaterThanOrEqual(0.28);
       expect(Math.max(...sends)).toBeLessThanOrEqual(0.38);
+    }
+    // Routine mechanical/shield/produce cues stay dry and grounded (zero bell-wash!)
+    for (const play of [() => engine.playProduce(), () => engine.playSplit(), () => engine.playShield(6)]) {
+      const sends = sendLevelsFor(play);
+      expect(Math.max(...sends)).toBeLessThanOrEqual(0.18);
     }
 
     // Hover is fully dry
@@ -696,7 +700,8 @@ describe("SoundEngine", () => {
     }
     expect(ladder[0].fundamental).toBeCloseTo(659.25); // E5
     expect(ladder[3].fundamental).toBeCloseTo(1318.51); // E6
-    expect(ladder[3].voices).toBeGreaterThan(ladder[0].voices); // fifth sparkle at high tiers
+    // Stays clean & damped (no extra shrill sparkle bell layer at high tiers)
+    expect(ladder[3].voices).toBe(ladder[0].voices);
 
     const high = probe(64);
     const extreme = probe(99999);
@@ -1593,18 +1598,17 @@ describe("SoundEngine", () => {
     expect(ctx.bufferSources.length).toBeGreaterThanOrEqual(1);
   });
 
-  it("voices the splitter as a two-partial crystalline chime a fifth apart", () => {
+  it("voices the splitter as a dry twin caliper-snap panned apart (zero metallic bells)", () => {
     const { engine, getCtx } = createHarness();
     engine.unlock();
     const ctx = getCtx()!;
     engine.playSplit(0.02);
     const freqs = ctx.oscillators.map(startFreq);
-    expect(freqs).toContain(880);
-    expect(freqs.some((f) => Math.abs(f - 1318.51) < 0.01)).toBe(true);
-    const carrierA = ctx.oscillators.find((o) => startFreq(o) === 880)!;
-    const carrierB = ctx.oscillators.find((o) => Math.abs(startFreq(o) - 1318.51) < 0.01)!;
-    expect(carrierA.startedAt).toBeCloseTo(ctx.currentTime + 0.02);
-    expect(carrierB.startedAt!).toBeGreaterThan(carrierA.startedAt!);
+    expect(freqs).toHaveLength(2);
+    expect(Math.max(...freqs)).toBeLessThan(600);
+    const [tapA, tapB] = ctx.oscillators;
+    expect(tapA.startedAt).toBeCloseTo(ctx.currentTime + 0.02);
+    expect(tapB.startedAt!).toBeGreaterThan(tapA.startedAt!);
     // Panned apart like the two outgoing lanes.
     const pans = ctx.panners.map((p) => p.pan.value);
     expect(pans.some((v) => v < -0.2)).toBe(true);
@@ -1911,25 +1915,41 @@ describe("SoundEngine", () => {
       expect(ctx.panners.some((p) => p.pan.value > 0.3)).toBe(true);
     });
 
-    it("voices the combiner as converging voices into a fifth that climbs gently with outputValue", () => {
+    it("voices the combiner as a grounded low-mid magnetic thump that climbs gently with outputValue", () => {
       const lowRoot = (() => {
         const { engine, getCtx } = createHarness();
         engine.unlock();
         engine.playCombine(2);
-        return Math.min(...getCtx()!.oscillators.map(startFreq).filter((f) => f > 300));
+        return Math.min(...getCtx()!.oscillators.map(startFreq).filter((f) => f > 120));
       })();
       const { engine, getCtx } = createHarness();
       engine.unlock();
       engine.playCombine(32);
-      const highRoot = Math.min(...getCtx()!.oscillators.map(startFreq).filter((f) => f > 300));
+      const highRoot = Math.min(...getCtx()!.oscillators.map(startFreq).filter((f) => f > 120));
       expect(highRoot).toBeGreaterThan(lowRoot);
-      // Never shrill: the root stays under D5-ish even for huge fusions.
+      // Never shrill: stays warmly in the low-mid register even for huge fusions.
       const { engine: e3, getCtx: g3 } = createHarness();
       e3.unlock();
       e3.playCombine(10_000);
-      expect(Math.min(...g3()!.oscillators.map(startFreq).filter((f) => f > 300))).toBeLessThan(600);
+      expect(Math.max(...g3()!.oscillators.map(startFreq))).toBeLessThan(500);
       // Non-finite input never throws.
       expect(() => e3.playCombine(Number.NaN)).not.toThrow();
+    });
+
+    it("voices wrapper_echo (spring-hop) and shuttle_slide (rail slide + detent) as dry non-bell cues", () => {
+      const { engine, getCtx } = createHarness();
+      engine.unlock();
+      const ctx = getCtx()!;
+      expect(engine.playCueForEvent({ type: "wrapper_echo", value: 6 }, 0.02)).toBe(true);
+      const echoMaxFreq = Math.max(...ctx.oscillators.map(startFreq));
+      expect(echoMaxFreq).toBeLessThan(650);
+
+      const before = ctx.oscillators.length;
+      const beforeBuf = ctx.bufferSources.length;
+      expect(engine.playCueForEvent({ type: "shuttle_slide", toValue: 12 }, 0.04)).toBe(true);
+      expect(ctx.oscillators.slice(before).length).toBeGreaterThanOrEqual(2);
+      expect(ctx.bufferSources.slice(beforeBuf).length).toBeGreaterThanOrEqual(2);
+      expect(Math.max(...ctx.oscillators.slice(before).map(startFreq))).toBeLessThan(650);
     });
 
     it("voices the sync release as a twin latch snap 18 ms apart, a release breath and a unison fifth", () => {

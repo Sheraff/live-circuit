@@ -910,6 +910,20 @@ export function stepTick(
     };
     const wrapperEchoes = new Map<string, Array<{ orb: Orb; from: BoardCellRef }>>();
     const harmonicArrivals = new Map<string, BoardCellRef[]>();
+    // Snapshot each Shuttle 2× piece's active lane (`altIndex` on cell 0) before Step 5 so simultaneous
+    // arrivals on both lanes cannot double twice on the same tick.
+    const shuttleActiveLane = new Map<string, 0 | 1>();
+    const shuttleCellsByPiece = new Map<string, BoardCellRef[]>();
+    for (const ref of maps[side].values()) {
+      if (ref.cellDef.kind === "shuttle_doubler") {
+        if (!shuttleActiveLane.has(ref.piece.instanceId)) {
+          shuttleActiveLane.set(ref.piece.instanceId, ref.piece.cellStates[0]?.altIndex ?? 0);
+        }
+        const siblings = shuttleCellsByPiece.get(ref.piece.instanceId);
+        if (siblings) siblings.push(ref);
+        else shuttleCellsByPiece.set(ref.piece.instanceId, [ref]);
+      }
+    }
 
     for (const [key, ref] of maps[side]) {
       const st = ref.state;
@@ -926,7 +940,8 @@ export function stepTick(
         case "momentum":
         case "combiner":
         case "wrapper_in":
-        case "harmonic": {
+        case "harmonic":
+        case "shuttle_doubler": {
           if (!list) continue;
           if (kind === "combiner" && list.length >= 2) {
             // Simultaneous arrivals merge into one orb (the first arrival's id carries on).
@@ -983,6 +998,32 @@ export function stepTick(
             const arrived = harmonicArrivals.get(ref.piece.instanceId);
             if (arrived) arrived.push(ref);
             else harmonicArrivals.set(ref.piece.instanceId, [ref]);
+          } else if (kind === "shuttle_doubler") {
+            const activeLane = shuttleActiveLane.get(ref.piece.instanceId) ?? 0;
+            if (ref.cellIndex === activeLane) {
+              const factor = getMultiplierConfig(ref.cellDef).factor;
+              const nextVal = orb.value * factor;
+              const nextLane: 0 | 1 = activeLane === 0 ? 1 : 0;
+              ref.piece.cellStates[0].altIndex = nextLane;
+              st.orb = carryEcho(orb, { id: orb.id, value: nextVal });
+              const siblings = shuttleCellsByPiece.get(ref.piece.instanceId) ?? [];
+              const destCell = siblings.find((s) => s.cellIndex === nextLane) ?? ref;
+              events.push({
+                type: "shuttle_slide",
+                side,
+                instanceId: ref.piece.instanceId,
+                fromX: ref.x,
+                fromY: ref.y,
+                toX: destCell.x,
+                toY: destCell.y,
+                orbId: orb.id,
+                fromValue: orb.value,
+                toValue: nextVal,
+                toLane: nextLane,
+              });
+            } else {
+              st.orb = plainOrb(orb);
+            }
           } else {
             // Conduits & routers act on emit (step 2), so they simply catch the orb here.
             st.orb = plainOrb(orb);

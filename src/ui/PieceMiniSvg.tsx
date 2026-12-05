@@ -89,6 +89,18 @@ interface MiniHarmonicBridge {
   dist: number;
 }
 
+interface MiniShuttleBridge {
+  key: string;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  midX: number;
+  midY: number;
+  angleDeg: number;
+  dist: number;
+}
+
 export function PieceMiniSvg(props: PieceMiniSvgProps) {
   const rotation = () => props.rotation ?? 0;
   const flipped = () => Boolean(props.flipped);
@@ -273,6 +285,30 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
       }
     }
 
+    const shuttleBridges: MiniShuttleBridge[] = [];
+    const sCells = cells.filter((c) => c.cellDef.kind === "shuttle_doubler");
+    if (sCells.length >= 2) {
+      const a = sCells[0];
+      const b = sCells[1];
+      const oa = originFn(a.x, a.y);
+      const ob = originFn(b.x, b.y);
+      const x0 = oa.x + MINI_CELL / 2;
+      const y0 = oa.y + MINI_CELL / 2;
+      const x1 = ob.x + MINI_CELL / 2;
+      const y1 = ob.y + MINI_CELL / 2;
+      shuttleBridges.push({
+        key: "msh-0",
+        x0,
+        y0,
+        x1,
+        y1,
+        midX: (x0 + x1) / 2,
+        midY: (y0 + y1) / 2,
+        angleDeg: (Math.atan2(y1 - y0, x1 - x0) * 180) / Math.PI,
+        dist: Math.hypot(x1 - x0, y1 - y0),
+      });
+    }
+
     return {
       cells,
       viewSize,
@@ -287,6 +323,7 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
       resonatorCoils,
       wrapperBridges,
       harmonicBridges,
+      shuttleBridges,
     };
   });
 
@@ -1222,6 +1259,22 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
                 </g>
               </Match>
 
+              {/* SHUTTLE DOUBLER: recessed track dock (active 2× cartridge rendered on shuttleBridges!) */}
+              <Match when={kind() === "shuttle_doubler"}>
+                <g transform={`translate(${cx().toFixed(1)}, ${cy().toFixed(1)})`}>
+                  <circle
+                    cx={0}
+                    cy={0}
+                    r={11.5}
+                    fill={PALETTE.slab}
+                    stroke={PALETTE.mult}
+                    stroke-width={1.2}
+                    stroke-dasharray="3.2 2.4"
+                    opacity={0.72}
+                  />
+                </g>
+              </Match>
+
               {/* COMBINER: single teal fusion bay (+) */}
               <Match when={kind() === "combiner"}>
                 <g transform={`translate(${cx().toFixed(1)}, ${cy().toFixed(1)})`}>
@@ -1295,30 +1348,77 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
           </g>
         )}
       </For>
-      {/* Curved cerulean overhead jumper arc bridging Echo Frame caps across its open middle socket */}
+      {/* Clean empty-socket corner brackets for Echo Frame in Parts Bin (no cluttered overhead arc) */}
       <For each={layout().wrapperBridges} keyed={(wb) => wb.key}>
         {(wb) => {
-          const half = () => wb().dist / 2;
           const sockHalf = MINI_CELL * 0.36;
           const tick = 6;
-          const arcD = () => `M ${(half() - 9).toFixed(1)} -6 Q 0 -42 ${(-half() + 9).toFixed(1)} -6`;
           return (
             <g transform={`translate(${wb().midX.toFixed(1)}, ${wb().midY.toFixed(1)}) rotate(${wb().angleDeg.toFixed(1)})`}>
-              {/* Empty-socket corner brackets */}
-              <g stroke={PALETTE.wrapper} stroke-width={1.2} stroke-linecap="round" fill="none" opacity={0.68}>
+              <g stroke={PALETTE.wrapper} stroke-width={1.4} stroke-linecap="round" fill="none" opacity={0.78}>
                 <path d={`M ${-sockHalf} ${-sockHalf + tick} L ${-sockHalf} ${-sockHalf} L ${-sockHalf + tick} ${-sockHalf}`} />
                 <path d={`M ${sockHalf - tick} ${-sockHalf} L ${sockHalf} ${-sockHalf} L ${sockHalf} ${-sockHalf + tick}`} />
                 <path d={`M ${-sockHalf} ${sockHalf - tick} L ${-sockHalf} ${sockHalf} L ${-sockHalf + tick} ${sockHalf}`} />
                 <path d={`M ${sockHalf - tick} ${sockHalf} L ${sockHalf} ${sockHalf} L ${sockHalf} ${sockHalf - tick}`} />
               </g>
-              {/* Overhead curved jumper arc */}
-              <path d={arcD()} fill="none" stroke={PALETTE.slab} stroke-width={4.6} stroke-linecap="round" opacity={0.85} />
-              <path d={arcD()} fill="none" stroke={PALETTE.wrapper} stroke-width={2.1} stroke-dasharray="4 3" stroke-linecap="round" />
-              {/* Return chevron at arc apex pointing Exit (+x) → Entry (-x) */}
-              <polygon points="-4.5,-24 3,-27.2 1.2,-24 3,-20.8" fill={PALETTE.wrapper} stroke={PALETTE.slab} stroke-width={0.8} />
             </g>
           );
         }}
+      </For>
+
+      {/* Shuttle 2× machined slider rail + chunky emerald 2× cartridge seated on Track 0 */}
+      <For each={layout().shuttleBridges} keyed={(sh) => sh.key}>
+        {(sh) => (
+          <g>
+            {/* Horizontal steel guide rail connecting both tracks */}
+            <g transform={`translate(${sh().midX.toFixed(1)}, ${sh().midY.toFixed(1)}) rotate(${sh().angleDeg.toFixed(1)})`}>
+              <rect
+                x={-sh().dist * 0.48}
+                y={-2.6}
+                width={sh().dist * 0.96}
+                height={5.2}
+                rx={2.6}
+                fill="#475569"
+                stroke={PALETTE.slab}
+                stroke-width={0.9}
+              />
+              <line
+                x1={-sh().dist * 0.36}
+                y1={0}
+                x2={sh().dist * 0.36}
+                y2={0}
+                stroke="#CBD5E1"
+                stroke-width={1.1}
+                stroke-linecap="round"
+              />
+            </g>
+            {/* Emerald 2× cartridge seated on cell 0 */}
+            <g transform={`translate(${sh().x0.toFixed(1)}, ${sh().y0.toFixed(1)})`}>
+              <rect
+                x={-13}
+                y={-12}
+                width={26}
+                height={24}
+                rx={5}
+                fill={PALETTE.mult}
+                stroke={PALETTE.slab}
+                stroke-width={1.4}
+              />
+              <text
+                x={0}
+                y={0.6}
+                text-anchor="middle"
+                dominant-baseline="central"
+                fill={PALETTE.slab}
+                font-family="var(--font-mono)"
+                font-size="11"
+                font-weight={800}
+              >
+                2×
+              </text>
+            </g>
+          </g>
+        )}
       </For>
 
       {/* Rose-magenta tuning bridge spanning side-by-side Harmonic Resonator chambers */}

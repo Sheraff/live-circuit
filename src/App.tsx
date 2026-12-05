@@ -126,6 +126,7 @@ const MACHINE_EVENT_TYPES: ReadonlySet<TickEvent["type"]> = new Set([
   "portal_warp",
   "wrapper_echo",
   "harmonic_resonate",
+  "shuttle_slide",
   "combine",
 ]);
 
@@ -332,6 +333,9 @@ function toAudioEvents(events: readonly TickEvent[]): AudioEventLike[] {
         break;
       case "wrapper_echo":
         out.push({ type: "wrapper_echo", value: ev.value, side: ev.side });
+        break;
+      case "shuttle_slide":
+        out.push({ type: "shuttle_slide", toValue: ev.toValue, value: ev.toValue, side: ev.side });
         break;
       case "harmonic_resonate":
         if (ev.cells.length > 0) {

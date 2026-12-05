@@ -2,85 +2,166 @@ import type { EncounterDefinition } from "../engine/types";
 
 /**
  * LOOP PROTOTYPE LAB — 3 sandbox-style showcase encounters, each starting with a
- * fully built loop around one candidate mechanic so you can immediately see, feel,
- * and tinker with how it plays before designing a campaign arc around it.
+ * fully built machine around a candidate mechanic so you can immediately feel
+ * how it plays, looks, and sounds.
  *
- *   1. `proto-01-doubler`  — 1-Tile Doubler (`doubler`, `2×`)
- *   2. `proto-02-wrapper`  — 3-Tile Wrapper (`echo_frame`, `[IN] [socket] [OUT]`)
- *   3. `proto-03-harmonic` — 2-Tile Harmonic Resonator (`harmonic_resonator`, `[≈ | ≈]`)
+ *   1. `proto-01-shuttle-loop`     — Shuttle 2× (`shuttle_doubler`) in an Alternating Flywheel Loop
+ *   2. `proto-02-shuttle-pingpong` — Shuttle 2× (`shuttle_doubler`) in a 1-Core Skim Attack/Shield Ping-Pong
+ *   3. `proto-03-wrapper`          — 3-Tile Wrapper (`echo_frame`) in a 12-tick Heavy Echo Reactor
  */
 
 /**
- * PROTOTYPE 1 — 1-TILE DOUBLER (5×5, 10M, 99/250 HP).
+ * PROTOTYPE 1 — SHUTTLE 2×: LOOP (5×6, 10M, 99/300 HP).
  *
- * Pre-built Self-Charging 2×3 Flywheel:
+ * Pre-built Alternating Shuttle Flywheel:
  *
  *        x=0   x=1   x=2   x=3   x=4
- *   y=0   .     .    DMG    .     .     DMG (2,0) rot 0 (in S)
- *   y=1   .    ELB ◀ VLV    .     .     VLV (2,1) rot 0 F (in S → out W; 1 CW click → out N into DMG!)
- *   y=2   .    PIP    2×    .     .     2×  (2,2) doubler rot 0 (in S → out N)
- *   y=3   .    ELB ▶ CMB    .     .     CMB (2,3) rot 0 F (in S & W → out N)
- *   y=4   .     .    PLS    .     .     PLS (2,4) primed 2-orb
+ *   y=0  DMG ◀ VLV ◀ ELB    .     .     DMG (0,0) rot 3 (in E)
+ *                                       VLV (1,0) rot 3 F (in E → out S; 1 CW click → out W into DMG!)
+ *                                       ELB (2,0) rot 0 F (in S → out W)
+ *   y=1   .    PIP   CMB ◀ ELB    .     CMB_top (2,1) rot 0 (in S & E → out N)
+ *                                       ELB (3,1) rot 0 F (in S → out W)
+ *   y=2   .    PIP  [2×]  [  ]    .     shuttle_doubler (2,2) rot 0: Track A (2,2) & Track B (3,2), both S → N!
+ *   y=3   .    PIP   ALT ▶ ELB    .     ALT (2,3) rot 0 (in S → out N into Track A & out E into ELB(3,3)!)
+ *                                       ELB (3,3) rot 1 F (in W → out N into Track B!)
+ *   y=4   .    ELB ▶ CMB    .     .     CMB_bot (2,4) rot 0 F (in S & W → out N into ALT!)
+ *   y=5   .     .    PLS    .     .     PLS (2,5) primed 2-orb
  *
- * Three interleaved orb trains all merge +2 and double every 6 ticks with zero clashes:
- * 4 → 12 → 28 → 60 → 124 → 252… Left-click the top valve elbow once to fire straight North.
+ * The Alternator sends consecutive orbs alternately into Track A (2×!) and Track B (2×!), so the
+ * physical emerald 2× cartridge slides left ↔ right on every trigger — and because Track B is 2
+ * tiles longer (matching Pulse cadence 2), paired doubled orbs fuse together at CMB_top and loop
+ * back to escalate into triple digits! Click VLV (1,0) ONCE to dump a megabeam West into DMG (0,0).
  */
-export const PROTO_DOUBLER: EncounterDefinition = {
-  id: "proto-01-doubler",
-  name: "1-Tile Doubler",
-  subtitle: "Self-charging 2× flywheel",
+export const PROTO_SHUTTLE_LOOP: EncounterDefinition = {
+  id: "proto-01-shuttle-loop",
+  name: "Shuttle 2× · Loop",
+  subtitle: "Alternating sliding-2× flywheel",
   difficulty: 1,
   hints: [
-    "Hit Space (or A for auto-run) to watch the 3 orb trains climb 4 → 12 → 28 → 60 → 124 with zero clashes.",
-    "Left-click the top-right valve elbow (just below the Rail Cannon) ONCE to point it North and launch the charged orb straight through the rival's ⛨ 7 shield.",
-    "Try swapping the top valve elbow for a Splitter (hands-free linear escalation), or dropping a Momentum Rail / second Doubler into the return lane.",
+    "Hit Space (or A) and watch the emerald 2× cartridge physically slide left ↔ right between Track A and Track B as the Alternator feeds them in turn.",
+    "Because Track B is 2 tiles longer (matching your Pulse Core's cadence), consecutive doubled orbs arrive together at the top Combiner, fuse, and loop back to climb into huge orbs!",
+    "Left-click the top-left valve elbow (right next to the Rail Cannon) ONCE to point it West and fire a megabeam — or swap the valve for a Splitter from the Bin.",
   ],
   description:
-    "Prototype 1: a clean 1-tile Doubler (2×, S → N) in a pre-built self-charging Combiner loop. Every lap, each returning orb merges +2 with a fresh Pulse orb and doubles (4 → 12 → 28 → 60 → 124…) with zero clashes. Click the valve elbow directly below the Rail Cannon ONCE to pop a megabeam — or remix the loop with the parts in the Bin.",
+    "Prototype 1 (Shuttle 2×): a 2-tile sliding doubler whose emerald 2× head shifts to the sibling track every time it doubles an orb. Here an Alternator Gate feeds both tracks in turn so the 2× head shuttles left ↔ right continuously, fusing paired doubled orbs at the top Combiner and looping them into triple digits. Left-click the elbow beside the Rail Cannon ONCE to pop the valve!",
   boardWidth: 5,
-  boardHeight: 5,
+  boardHeight: 6,
   playerMaxHp: 99,
-  enemyMaxHp: 250,
+  enemyMaxHp: 300,
   playerMaxMana: 10,
   playerStarterPieces: [
-    { instanceId: "p1-core", defId: "pulse_core", x: 2, y: 4, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 2 }] },
-    { instanceId: "p1-combiner", defId: "combiner", x: 2, y: 3, rotation: 0, flipped: true },
-    { instanceId: "p1-doubler", defId: "doubler", x: 2, y: 2, rotation: 0 },
-    { instanceId: "p1-valve", defId: "elbow_pipe", x: 2, y: 1, rotation: 0, flipped: true },
-    { instanceId: "p1-elbow-tl", defId: "elbow_pipe", x: 1, y: 1, rotation: 3, flipped: true },
-    { instanceId: "p1-pipe", defId: "straight_pipe", x: 1, y: 2, rotation: 2 },
-    { instanceId: "p1-elbow-bl", defId: "elbow_pipe", x: 1, y: 3, rotation: 2, flipped: true },
-    { instanceId: "p1-cannon", defId: "rail_cannon", x: 2, y: 0, rotation: 0 },
+    { instanceId: "p1-core", defId: "pulse_core", x: 2, y: 5, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 2 }] },
+    { instanceId: "p1-cmb-bot", defId: "combiner", x: 2, y: 4, rotation: 0, flipped: true },
+    { instanceId: "p1-alt", defId: "alternator_gate", x: 2, y: 3, rotation: 0 },
+    { instanceId: "p1-elb-br", defId: "elbow_pipe", x: 3, y: 3, rotation: 1, flipped: true },
+    { instanceId: "p1-shuttle", defId: "shuttle_doubler", x: 2, y: 2, rotation: 0 },
+    { instanceId: "p1-elb-tr", defId: "elbow_pipe", x: 3, y: 1, rotation: 0, flipped: true },
+    { instanceId: "p1-cmb-top", defId: "combiner", x: 2, y: 1, rotation: 0 },
+    { instanceId: "p1-elb-top", defId: "elbow_pipe", x: 2, y: 0, rotation: 0, flipped: true },
+    { instanceId: "p1-valve", defId: "elbow_pipe", x: 1, y: 0, rotation: 3, flipped: true },
+    { instanceId: "p1-cannon", defId: "rail_cannon", x: 0, y: 0, rotation: 3 },
+    { instanceId: "p1-pip-1", defId: "straight_pipe", x: 1, y: 1, rotation: 2 },
+    { instanceId: "p1-pip-2", defId: "straight_pipe", x: 1, y: 2, rotation: 2 },
+    { instanceId: "p1-pip-3", defId: "straight_pipe", x: 1, y: 3, rotation: 2 },
+    { instanceId: "p1-elb-bl", defId: "elbow_pipe", x: 1, y: 4, rotation: 2, flipped: true },
   ],
   playerTrayDefIds: [
-    "doubler",
+    "shuttle_doubler",
     "splitter_wedge",
     "combiner",
+    "alternator_gate",
     "momentum_straight",
     "momentum_straight",
-    "momentum_elbow",
     "momentum_elbow",
     "booster_coil",
     "heavy_core",
     "elbow_pipe",
-    "elbow_pipe",
     "rail_cannon",
   ],
   enemyInitialPieces: [
-    // Sparring shield dummy: 2 → Rail Spur (+1, +2 = 5) → Booster (+2 = 7) → ⛨ 7 on every even tick.
-    { instanceId: "p1-e-shd-core", defId: "enemy_emitter", x: 2, y: 0, rotation: 0 },
-    { instanceId: "p1-e-shd-spur", defId: "enemy_rail_spur", x: 2, y: 1, rotation: 0 },
-    { instanceId: "p1-e-shd-boost", defId: "enemy_adder", x: 2, y: 3, rotation: 0 },
-    { instanceId: "p1-e-shd-clamp", defId: "enemy_barrier", x: 2, y: 4, rotation: 0 },
-    // Gentle 2-dmg clock on x=0 so you have ~150 ticks to experiment.
-    { instanceId: "p1-e-gun-core", defId: "enemy_slow_emitter", x: 0, y: 3, rotation: 0 },
-    { instanceId: "p1-e-gun", defId: "enemy_cannon", x: 0, y: 4, rotation: 0 },
+    // Sparring shield dummy: ⛨ 7 on every even tick.
+    { instanceId: "p1-e-shd-core", defId: "enemy_emitter", x: 2, y: 1, rotation: 0 },
+    { instanceId: "p1-e-shd-spur", defId: "enemy_rail_spur", x: 2, y: 2, rotation: 0 },
+    { instanceId: "p1-e-shd-boost", defId: "enemy_adder", x: 2, y: 4, rotation: 0 },
+    { instanceId: "p1-e-shd-clamp", defId: "enemy_barrier", x: 2, y: 5, rotation: 0 },
+    // Gentle clock on x=0.
+    { instanceId: "p1-e-gun-core", defId: "enemy_slow_emitter", x: 0, y: 4, rotation: 0 },
+    { instanceId: "p1-e-gun", defId: "enemy_cannon", x: 0, y: 5, rotation: 0 },
   ],
   scriptedEvents: [],
 };
 
 /**
- * PROTOTYPE 2 — 3-TILE WRAPPER / ECHO FRAME (6×5, 10M, 99/250 HP).
+ * PROTOTYPE 2 — SHUTTLE 2×: SKIM PING-PONG (5×5, 10M, 99/120 HP).
+ *
+ * Pre-built 1-Core Clockwork Tower (NO loop — pure two-lane synergy!):
+ *
+ *        x=0   x=1   x=2   x=3   x=4
+ *   y=0   .     .    DMG   SHD    .     DMG (2,0) rot 0 (in S), SHD (3,0) rot 0 (in S)
+ *   y=1   .     .   [2×]  [  ]    .     shuttle_doubler (2,1) rot 0: Track A (2,1) & Track B (3,1)
+ *   y=2   .     .    MOM   MOM    .     MOM_L (2,2) rot 0, MOM_R (3,2) rot 0
+ *   y=3   .     .    SKM ▶ ELB    .     SKM (2,3) rot 0 (main N, skim E), ELB (3,3) rot 1 F (W → N)
+ *   y=4   .     .    HVY    .     .     HVY (2,4) primed 3-orb
+ *
+ * One Heavy Core feeds Skim Pipe: main 2 rides Momentum (+1 = 3) into Track A on tick 3 → DOUBLES
+ * to 6 dmg and slides the 2× head right onto Track B! One tick later (tick 4), the skimmed 1 rides
+ * Momentum (+1 = 2) into Track B → DOUBLES to ⛨ 4 shield and slides the 2× head RIGHT BACK onto
+ * Track A! Catches every rival 4-hit cleanly while firing 6-dmg shots every 3 ticks.
+ */
+export const PROTO_SHUTTLE_PINGPONG: EncounterDefinition = {
+  id: "proto-02-shuttle-pingpong",
+  name: "Shuttle 2× · Ping-Pong",
+  subtitle: "1-core offense/shield shuttle",
+  difficulty: 1,
+  hints: [
+    "Hit Space (or A) and watch ONE Heavy Core drive BOTH lanes: the main orb hits Track A (doubling to 6 dmg and kicking the 2× head right), then one tick later the skimmed 1-orb hits Track B (doubling to ⛨ 4 shield and kicking the 2× head right back left!).",
+    "Notice the rival fires 4-dmg shots on ticks 5, 8, 11… — your doubled ⛨ 4 shield blocks 100% of them!",
+    "Try stretching either lane with Momentum Bends or a Rail Spur from the Bin — notice how if both orbs arrive on the same tick or the wrong order, the shuttle falls out of ping-pong rhythm!",
+  ],
+  description:
+    "Prototype 2 (Shuttle 2× without a loop): a single Heavy Core + Skim Pipe feeds both tracks of Shuttle 2× staggered by 1 tick. The main orb hits Track A first (3 → 6 dmg, kicking the 2× head right), and one tick later the skimmed 1-orb hits Track B (2 → ⛨ 4 shield, kicking the 2× head right back onto Track A). Pure two-lane clockwork!",
+  boardWidth: 5,
+  boardHeight: 5,
+  playerMaxHp: 99,
+  enemyMaxHp: 120,
+  playerMaxMana: 10,
+  playerStarterPieces: [
+    { instanceId: "p2s-core", defId: "heavy_core", x: 2, y: 4, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 3 }] },
+    { instanceId: "p2s-skim", defId: "skim_pipe", x: 2, y: 3, rotation: 0 },
+    { instanceId: "p2s-elb", defId: "elbow_pipe", x: 3, y: 3, rotation: 1, flipped: true },
+    { instanceId: "p2s-mom-l", defId: "momentum_straight", x: 2, y: 2, rotation: 0 },
+    { instanceId: "p2s-mom-r", defId: "momentum_straight", x: 3, y: 2, rotation: 0 },
+    { instanceId: "p2s-shuttle", defId: "shuttle_doubler", x: 2, y: 1, rotation: 0 },
+    { instanceId: "p2s-cannon", defId: "rail_cannon", x: 2, y: 0, rotation: 0 },
+    { instanceId: "p2s-clamp", defId: "aegis_clamp", x: 3, y: 0, rotation: 0 },
+  ],
+  playerTrayDefIds: [
+    "shuttle_doubler",
+    "momentum_bar",
+    "momentum_straight",
+    "momentum_elbow",
+    "momentum_elbow",
+    "alternator_gate",
+    "splitter_wedge",
+    "combiner",
+    "booster_coil",
+    "pulse_core",
+    "elbow_pipe",
+    "rail_cannon",
+  ],
+  enemyInitialPieces: [
+    // Fires 4-dmg shots on ticks 5, 8, 11… — perfectly caught by the player's doubled ⛨ 4 shield!
+    { instanceId: "p2s-e-core", defId: "enemy_heavy_emitter", x: 3, y: 0, rotation: 0 },
+    { instanceId: "p2s-e-mom", defId: "enemy_momentum_straight", x: 3, y: 1, rotation: 0 },
+    { instanceId: "p2s-e-p1", defId: "enemy_conduit", x: 3, y: 2, rotation: 0 },
+    { instanceId: "p2s-e-p2", defId: "enemy_conduit", x: 3, y: 3, rotation: 0 },
+    { instanceId: "p2s-e-gun", defId: "enemy_cannon", x: 3, y: 4, rotation: 0 },
+  ],
+  scriptedEvents: [],
+};
+
+/**
+ * PROTOTYPE 3 — 3-TILE WRAPPER / ECHO FRAME (6×5, 10M, 99/450 HP).
  *
  * Pre-built 12-tick Heavy Echo Reactor (Echo Frame wrapping a 1-tile Doubler):
  *
@@ -90,24 +171,19 @@ export const PROTO_DOUBLER: EncounterDefinition = {
  *   y=2  HVY ▶ CMB ▶ [IN] [2×] [OUT] ▶ SPL    echo_frame (2,2) rot 1 wrapping doubler (3,2) rot 1!
  *   y=3   .    ELB ◀ PIP ◀ PIP ◀ PIP ◀ ELB    12-tick cycle matches Heavy Core cadence 3!
  *   y=4   .     .     .     .     .     .
- *
- * Every orb runs through the slotted tile inside the Echo Frame, zips back down the bracket rails,
- * runs through it a SECOND time (Doubler → 4×!), splits half into the Rail Cannon and half back
- * into the Combiner: hands-free exponential escalation (6 → 18 → 42 → 90 → 186…)!
- * Hot-swap the center socket (3,2) with Momentum Rail, Booster Coil, or Skim Pipe from the Bin!
  */
 export const PROTO_WRAPPER: EncounterDefinition = {
-  id: "proto-02-wrapper",
+  id: "proto-03-wrapper",
   name: "3-Tile Wrapper",
   subtitle: "Slotted Echo Frame loop",
   difficulty: 1,
   hints: [
-    "Hit Space (or A) and watch each orb enter the Echo Frame, cross the slotted 2× Doubler, zip back along the bracket rails, and cross 2× a SECOND time (4× total) — climbing 6 → 18 → 42 → 90 hands-free!",
-    "Drag the 2× Doubler right OUT of the Echo Frame's open middle socket and drop in a Momentum Rail (+1 then +2), a Booster Coil (+2 then +2), or a Skim Pipe (double-skims!) from the Bin.",
-    "Try placing a second Echo Frame from the Bin on a fresh lane to feel how the open socket snaps around existing tiles.",
+    "Hit Space (or A) and watch each orb enter the Echo Frame, cross the slotted 2× Doubler, hop back to the Entry cap, and cross 2× a SECOND time (4× total) — climbing 6 → 18 → 42 → 90 hands-free!",
+    "Drag the 2× Doubler right OUT of the Echo Frame's open middle socket and drop in a Momentum Rail (+1 then +2), a Booster Coil (+2 then +2), a Skim Pipe, or an Alternator Gate from the Bin.",
+    "Try placing a second Echo Frame from the Bin on a fresh lane to see the empty-socket corner brackets.",
   ],
   description:
-    "Prototype 2: the 3-tile Echo Frame occupies its entry and exit caps while leaving the middle cell open as a socket. Every orb leaving the socket echoes back through it ONCE before exiting — turning the slotted 2× Doubler into a hands-free 4× reactor (6 → 18 → 42 → 90…). Pull the middle tile out and plug in a Momentum Rail, Booster Coil, or Skim Pipe to feel the socket mechanic!",
+    "Prototype 3: the 3-tile Echo Frame occupies its entry and exit caps while leaving the middle cell open as a socket. Every orb leaving the socket hops back to Entry ONCE before exiting — turning the slotted tile into a double-pass reactor (6 → 18 → 42 → 90…). Pull the middle tile out and plug in a Momentum Rail, Booster Coil, Skim Pipe, or Alternator Gate!",
   boardWidth: 6,
   boardHeight: 5,
   playerMaxHp: 99,
@@ -141,7 +217,7 @@ export const PROTO_WRAPPER: EncounterDefinition = {
     "rail_cannon",
   ],
   enemyInitialPieces: [
-    // Sparring shield dummy: 3 → Momentum (+1 = 4) → Booster (+2 = 6) → ⛨ 6 every 3 ticks.
+    // Sparring shield dummy: ⛨ 6 every 3 ticks.
     { instanceId: "p2-e-shd-core", defId: "enemy_heavy_emitter", x: 5, y: 1, rotation: 0 },
     { instanceId: "p2-e-shd-mom", defId: "enemy_momentum_straight", x: 5, y: 2, rotation: 0 },
     { instanceId: "p2-e-shd-boost", defId: "enemy_adder", x: 5, y: 3, rotation: 0 },
@@ -153,86 +229,8 @@ export const PROTO_WRAPPER: EncounterDefinition = {
   scriptedEvents: [],
 };
 
-/**
- * PROTOTYPE 3 — 2-TILE HARMONIC RESONATOR (6×5, 10M, 99/250 HP).
- *
- * Pre-built Symmetric Twin-Wing Butterfly Loop:
- *
- *        x=0   x=1   x=2   x=3   x=4   x=5
- *   y=0   .     .    DMG    .     .     .     DMG (2,0) rot 0 (in S)
- *   y=1   .    ELB ◀ VLV   ELB ▶ ELB    .     VLV (2,1) rot 0 F (1 CW click → out N into DMG!)
- *   y=2   .    PIP   H_L   H_R   PIP    .     harmonic_resonator (2,2) rot 0 (H_L & H_R, S → N)
- *   y=3   .    ELB ▶ CMB   CMB ◀ ELB    .     mirrored 6-tile wings!
- *   y=4   .     .    PLS   PLS    .     .     two primed Pulse Cores
- *
- * Equal-value orbs hit H_L and H_R on the exact same tick, doubling BOTH (4 → 12 → 28 → 60 → 124…).
- * Left-click the left valve elbow once to fire — and watch how breaking symmetry silences resonance!
- */
-export const PROTO_HARMONIC: EncounterDefinition = {
-  id: "proto-03-harmonic",
-  name: "Harmonic Resonator",
-  subtitle: "Symmetric butterfly loop",
-  difficulty: 1,
-  hints: [
-    "Hit Space (or A) and watch both mirrored butterfly wings hit the 2-tile Harmonic Resonator on the same tick with equal values — doubling BOTH orbs every lap (4 → 12 → 28 → 60 → 124…).",
-    "Left-click the left valve elbow (directly below the Rail Cannon) ONCE to fire a megabeam — and notice how breaking symmetry stops the next lap from resonating!",
-    "For a hands-free symmetric rig: replace BOTH top elbows above the Resonator with Splitters, or add matching Booster Coils / Momentum Rails to both return lanes to keep them in harmony.",
-  ],
-  description:
-    "Prototype 3: the 2-tile Harmonic Resonator doubles BOTH orbs whenever equal-value orbs arrive on its twin lanes on the same tick. Two mirrored Pulse wings share the Resonator down the center, climbing 4 → 12 → 28 → 60 → 124… in lockstep. Click the left valve elbow once to fire — or keep both wings symmetric with matching Splitters, Boosters, or Momentum Rails from the Bin.",
-  boardWidth: 6,
-  boardHeight: 5,
-  playerMaxHp: 99,
-  enemyMaxHp: 450,
-  playerMaxMana: 10,
-  playerStarterPieces: [
-    // Twin primed Pulse Cores
-    { instanceId: "p3-core-l", defId: "pulse_core", x: 2, y: 4, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 2 }] },
-    { instanceId: "p3-core-r", defId: "pulse_core", x: 3, y: 4, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 2 }] },
-    // Mirrored Combiners
-    { instanceId: "p3-cmb-l", defId: "combiner", x: 2, y: 3, rotation: 0, flipped: true },
-    { instanceId: "p3-cmb-r", defId: "combiner", x: 3, y: 3, rotation: 0 },
-    // Central 2-tile Harmonic Resonator
-    { instanceId: "p3-harmonic", defId: "harmonic_resonator", x: 2, y: 2, rotation: 0 },
-    // Left wing (CCW, with 1-click valve below Rail Cannon)
-    { instanceId: "p3-valve-l", defId: "elbow_pipe", x: 2, y: 1, rotation: 0, flipped: true },
-    { instanceId: "p3-elbow-tl", defId: "elbow_pipe", x: 1, y: 1, rotation: 3, flipped: true },
-    { instanceId: "p3-pipe-l", defId: "straight_pipe", x: 1, y: 2, rotation: 2 },
-    { instanceId: "p3-elbow-bl", defId: "elbow_pipe", x: 1, y: 3, rotation: 2, flipped: true },
-    { instanceId: "p3-cannon", defId: "rail_cannon", x: 2, y: 0, rotation: 0 },
-    // Right wing (CW mirror)
-    { instanceId: "p3-elbow-tr-in", defId: "elbow_pipe", x: 3, y: 1, rotation: 0 },
-    { instanceId: "p3-elbow-tr-out", defId: "elbow_pipe", x: 4, y: 1, rotation: 1 },
-    { instanceId: "p3-pipe-r", defId: "straight_pipe", x: 4, y: 2, rotation: 2 },
-    { instanceId: "p3-elbow-br", defId: "elbow_pipe", x: 4, y: 3, rotation: 2 },
-  ],
-  playerTrayDefIds: [
-    "harmonic_resonator",
-    "splitter_wedge",
-    "splitter_wedge",
-    "booster_coil",
-    "booster_coil",
-    "momentum_straight",
-    "momentum_straight",
-    "rail_cannon",
-    "elbow_pipe",
-    "elbow_pipe",
-  ],
-  enemyInitialPieces: [
-    // Sparring shield dummy: 2 → Rail Spur (5) → Booster (7) → ⛨ 7 on every even tick.
-    { instanceId: "p3-e-shd-core", defId: "enemy_emitter", x: 2, y: 0, rotation: 0 },
-    { instanceId: "p3-e-shd-spur", defId: "enemy_rail_spur", x: 2, y: 1, rotation: 0 },
-    { instanceId: "p3-e-shd-boost", defId: "enemy_adder", x: 2, y: 3, rotation: 0 },
-    { instanceId: "p3-e-shd-clamp", defId: "enemy_barrier", x: 2, y: 4, rotation: 0 },
-    // Gentle clock on x=0.
-    { instanceId: "p3-e-gun-core", defId: "enemy_slow_emitter", x: 0, y: 3, rotation: 0 },
-    { instanceId: "p3-e-gun", defId: "enemy_cannon", x: 0, y: 4, rotation: 0 },
-  ],
-  scriptedEvents: [],
-};
-
 export const PROTOTYPE_ENCOUNTERS: readonly EncounterDefinition[] = [
-  PROTO_DOUBLER,
+  PROTO_SHUTTLE_LOOP,
+  PROTO_SHUTTLE_PINGPONG,
   PROTO_WRAPPER,
-  PROTO_HARMONIC,
 ];

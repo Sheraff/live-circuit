@@ -1131,6 +1131,7 @@ const FORECAST_PRIORITY: Record<string, number> = {
   portal_warp: 64,
   wrapper_echo: 64,
   harmonic_resonate: 63,
+  shuttle_slide: 63,
   combine: 62,
   slow_miss: 60,
   sync_release: 58,
@@ -1234,6 +1235,11 @@ export function computeCellEchoes(
           for (const cell of ev.cells) {
             setEcho(cell.x, cell.y, "harmonic_resonate", { text: `≈${cell.toValue}`, tone: "neutral" });
           }
+        }
+        break;
+      case "shuttle_slide":
+        if (ev.side === side) {
+          setEcho(ev.fromX, ev.fromY, "shuttle_slide", { text: `→${ev.toValue}`, tone: "neutral" });
         }
         break;
       case "combine":
@@ -1469,6 +1475,11 @@ export function computeCellForecasts(
           }
         }
         break;
+      case "shuttle_slide":
+        if (ev.side === side) {
+          setChip(ev.fromX, ev.fromY, "shuttle_slide", { text: `→${ev.toValue}`, tone: "mult" });
+        }
+        break;
       case "combine":
         if (ev.side === side) {
           const expr = `${ev.inputValues.join("+")}→${ev.outputValue}`;
@@ -1607,6 +1618,7 @@ export function isMachineTile(kind: TileKind): boolean {
     case "wrapper_in":
     case "wrapper_out":
     case "harmonic":
+    case "shuttle_doubler":
     case "damage_sink":
     case "shield_sink":
     case "slow_sink":
@@ -1637,6 +1649,7 @@ export function machineTintFill(kind: TileKind): string {
     case "reactive_producer":
       return "#F7EEEB";
     case "multiplier":
+    case "shuttle_doubler":
       return "#E6F5EC";
     case "adder":
       return "#E2F5F1";
@@ -1989,6 +2002,7 @@ export function tileAccentColor(kind: TileKind): string {
     case "mana_sink":
       return PALETTE.mana;
     case "multiplier":
+    case "shuttle_doubler":
       return PALETTE.mult;
     case "adder":
       return PALETTE.adder;

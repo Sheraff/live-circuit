@@ -95,6 +95,8 @@ export interface TickBatchSummary {
   portalWarps?: number;
   /** Echo Frame spring-jump returns (machine beat). */
   wrapperEchoes?: readonly number[];
+  /** Shuttle 2× rail slides (machine beat). */
+  shuttleSlides?: readonly number[];
   /** Skim-pipe taps (flow beat). */
   skims?: number;
   /** Combiner fused output values (machine beat). */
@@ -602,6 +604,7 @@ interface SideBatch {
   manaGains: number;
   portalWarps: number;
   wrapperEchoes: number[];
+  shuttleSlides: number[];
   skims: number;
   combines: number[];
   syncReleases: number;
@@ -630,6 +633,7 @@ function emptySideBatch(): SideBatch {
     manaGains: 0,
     portalWarps: 0,
     wrapperEchoes: [],
+    shuttleSlides: [],
     skims: 0,
     combines: [],
     syncReleases: 0,
@@ -1806,42 +1810,44 @@ export class SoundEngine {
     });
   }
 
-  /** Warm Rhodes / marimba soft FM bell pluck when a generator produces an orb. */
+  /** Soft muted wooden-felt pop when a generator emits an orb (grounded, zero ringing bell). */
   playProduce(offsetSec = 0): void {
     const ready = this.prepareCue(offsetSec);
     if (!ready) return;
     const { ctx, t } = ready;
+    const pitch = this.vary();
 
-    this.bell(ctx, {
-      freq: 523.25, // C5
+    this.tone(ctx, {
+      type: "sine",
+      freq: 196 * pitch,
+      endFreq: 262 * pitch,
+      pitchTime: 0.032,
+      pitchCurve: "exp",
       startTime: t,
-      duration: 0.42,
-      gain: 0.12,
-      ratio: 1,
-      index: 1.6,
-      indexDecay: 0.07,
-      harmonic: 0.35,
-      lowpass: 4200,
-      wet: WET.bell,
-      pan: -0.12,
+      duration: 0.055,
+      attack: 0.002,
+      gain: 0.052,
+      filterType: "lowpass",
+      filterFreq: 900,
+      wet: 0.07,
+      pan: -0.1,
     });
-    // Soft mallet contact
+    // Soft felt mallet tick
     this.noise(ctx, {
       startTime: t,
-      duration: 0.004,
-      attack: 0.0004,
-      gain: 0.03,
+      duration: 0.005,
+      attack: 0.0005,
+      gain: 0.022,
       filterType: "bandpass",
-      filterFreq: 3000,
-      q: 1.5,
+      filterFreq: 1800,
+      q: 1.8,
       wet: WET.click,
     });
   }
 
   /**
-   * Balatro / Mini Metro-style escalating harmonic pluck. Each value doubling climbs two
-   * rungs of a bright Lydian ladder and the strike gets brighter (FM index), richer
-   * (octave shimmer + fifth sparkle) and roomier.
+   * Escalating warm marimba/wood-key pluck for value transforms (`+2`, `2×`, etc.).
+   * Climbs the Lydian ladder cleanly in ONE crisp damped voice — musical without bell fatigue.
    */
   playTransform(toValue: number, offsetSec = 0): void {
     const ready = this.prepareCue(offsetSec);
@@ -1853,63 +1859,38 @@ export class SoundEngine {
     const rung = clamp(Math.round(Math.log2(safeVal) * 2), 0, lastRung);
     const target = TRANSFORM_LADDER_HZ[rung];
     const energy = rung / lastRung; // 0 → 1
-    const pan = (rung % 2 === 0 ? -1 : 1) * (0.1 + energy * 0.15);
+    const pan = (rung % 2 === 0 ? -1 : 1) * (0.1 + energy * 0.14);
 
-    // Main Rhodes/kalimba pluck (carrier = target pitch, created first), landing just
-    // after the grace note
+    // Single warm damped wooden-pluck voice (tight lowpass so high tiers stay silky, never piercing)
     this.bell(ctx, {
       freq: target,
-      startTime: t + 0.018,
-      duration: 0.3 + energy * 0.22,
-      gain: 0.11 + energy * 0.02,
+      startTime: t + 0.012,
+      duration: 0.16 + energy * 0.1,
+      gain: 0.078 + energy * 0.018,
       ratio: 1,
-      index: 1.1 + energy * 1.8,
-      indexDecay: 0.05 + energy * 0.03,
-      harmonic: 0.2 + energy * 0.3,
-      lowpass: Math.min(7000, target * 4.5),
-      wet: 0.28 + energy * 0.08,
+      index: 0.75 + energy * 0.9,
+      indexDecay: 0.028 + energy * 0.015,
+      harmonic: 0.12 + energy * 0.14,
+      lowpass: Math.min(2800, target * 2.8),
+      wet: 0.14 + energy * 0.05,
       pan,
     });
-    // Grace note a fourth below → the ear hears an upward step every time
-    this.bell(ctx, {
-      freq: target * 0.75,
-      startTime: t,
-      duration: 0.06,
-      gain: 0.03 + energy * 0.01,
-      ratio: 1,
-      index: 0.8,
-      indexDecay: 0.02,
-      wet: 0.2,
-      pan: -pan,
-    });
-    // Soft octave shimmer, louder & longer as the value grows
+    // Subtle lower wood-body anchor a fifth below (dry triangle, not a ringing bell)
     this.tone(ctx, {
-      type: "sine",
-      freq: target * 2,
-      startTime: t + 0.026,
-      duration: 0.16 + energy * 0.22,
-      attack: 0.004,
-      gain: 0.018 + energy * 0.035,
-      wet: WET.glass,
-      pan: pan * -0.6,
+      type: "triangle",
+      freq: target * 0.5,
+      startTime: t,
+      duration: 0.065,
+      attack: 0.003,
+      gain: 0.036 + energy * 0.012,
+      filterType: "lowpass",
+      filterFreq: 1100,
+      wet: 0.08,
+      pan: -pan * 0.6,
     });
-    // High tiers: an added fifth sparkle for that "jackpot" lift
-    if (energy >= 0.55) {
-      this.bell(ctx, {
-        freq: target * 1.5,
-        startTime: t + 0.06,
-        duration: 0.22 + energy * 0.12,
-        gain: 0.03 * energy,
-        ratio: 2.76,
-        index: 0.6,
-        indexDecay: 0.03,
-        wet: WET.bloom,
-        pan: pan * 0.5,
-      });
-    }
   }
 
-  /** Subtle resonant rising capacitor hum-pluck. */
+  /** Subtle warm capacitor hum-swell + dry relay click (no high bell). */
   playAccumulateCharge(offsetSec = 0): void {
     const ready = this.prepareCue(offsetSec);
     if (!ready) return;
@@ -1918,28 +1899,27 @@ export class SoundEngine {
     this.tone(ctx, {
       type: "triangle",
       freq: 196,
-      endFreq: 330,
-      pitchTime: 0.1,
+      endFreq: 310,
+      pitchTime: 0.09,
       startTime: t,
-      duration: 0.11,
-      attack: 0.012,
-      gain: 0.1,
+      duration: 0.1,
+      attack: 0.01,
+      gain: 0.085,
       filterType: "bandpass",
-      filterFreq: 600,
-      filterEndFreq: 1900,
-      q: 5,
-      wet: 0.14,
+      filterFreq: 560,
+      filterEndFreq: 1400,
+      q: 4,
+      wet: 0.1,
     });
-    this.bell(ctx, {
-      freq: 783.99, // G5
-      startTime: t + 0.055,
-      duration: 0.08,
-      gain: 0.035,
-      ratio: 2,
-      index: 0.6,
-      indexDecay: 0.02,
-      wet: 0.18,
-      pan: 0.15,
+    this.noise(ctx, {
+      startTime: t + 0.045,
+      duration: 0.006,
+      attack: 0.0005,
+      gain: 0.028,
+      filterType: "bandpass",
+      filterFreq: 2200,
+      q: 3,
+      wet: WET.click,
     });
   }
 
@@ -2005,7 +1985,7 @@ export class SoundEngine {
     });
   }
 
-  /** Glassy crystalline barrier chord (A5 + fifth + ninth) with crisp attack and air. */
+  /** Solid damped ceramic-brass barrier lock when a shield raises (warm low-mid, zero high wind-chimes). */
   playShield(value: number, offsetSec = 0): void {
     const ready = this.prepareCue(offsetSec);
     if (!ready) return;
@@ -2013,45 +1993,41 @@ export class SoundEngine {
 
     const strength = clamp(finiteOr(value, 3) / 12, 0.25, 1);
 
-    // Glassy attack
+    // Crisp pneumatic clamp click
     this.noise(ctx, {
       startTime: t,
-      duration: 0.008,
-      attack: 0.0005,
-      gain: 0.07,
-      filterType: "highpass",
-      filterFreq: 6000,
-      q: 0.8,
-      wet: 0.2,
+      duration: 0.012,
+      attack: 0.001,
+      gain: 0.055,
+      filterType: "bandpass",
+      filterFreq: 2600,
+      q: 2.2,
+      wet: 0.08,
     });
-    const voices = [
-      { freq: 880.0, gain: 0.075, dur: 0.5, pan: -0.22, delay: 0.002 }, // A5
-      { freq: 1318.51, gain: 0.058, dur: 0.44, pan: 0.22, delay: 0.008 }, // E6 (fifth)
-      { freq: 1975.53, gain: 0.03, dur: 0.34, pan: 0.0, delay: 0.014 }, // B6 (ninth)
-    ];
-    for (const v of voices) {
-      this.bell(ctx, {
-        freq: v.freq,
-        startTime: t + v.delay,
-        duration: v.dur + strength * 0.1,
-        gain: v.gain + strength * 0.025,
-        ratio: 2.76,
-        index: 0.9,
-        indexDecay: 0.05,
-        wet: WET.glass,
-        pan: v.pan,
-      });
-    }
-    // Soft air shimmer
-    this.noise(ctx, {
-      startTime: t + 0.004,
-      duration: 0.22,
-      attack: 0.03,
-      gain: 0.022 + strength * 0.01,
-      filterType: "highpass",
-      filterFreq: 8000,
-      q: 0.5,
-      wet: WET.bloom,
+    // Warm low-mid damped fifth chord (A3 + E4) — feels like a solid cobalt barrier locking shut
+    this.tone(ctx, {
+      type: "triangle",
+      freq: 220, // A3
+      startTime: t + 0.003,
+      duration: 0.16 + strength * 0.06,
+      attack: 0.004,
+      gain: 0.08 + strength * 0.025,
+      filterType: "lowpass",
+      filterFreq: 1100 + strength * 400,
+      wet: 0.14,
+      pan: -0.18,
+    });
+    this.tone(ctx, {
+      type: "sine",
+      freq: 329.63, // E4 (warm fifth)
+      startTime: t + 0.008,
+      duration: 0.14 + strength * 0.05,
+      attack: 0.004,
+      gain: 0.058 + strength * 0.02,
+      filterType: "lowpass",
+      filterFreq: 1400,
+      wet: 0.16,
+      pan: 0.18,
     });
   }
 
@@ -2579,51 +2555,55 @@ export class SoundEngine {
   }
 
   /**
-   * Splitter: a clean dual-interval crystalline chime — the orb cleaves into two glassy
-   * partials a perfect fifth apart (A5 + E6), panned apart like the two outgoing lanes.
+   * Splitter: crisp dry twin mechanical caliper-snaps panned L/R (tactile wood/ceramic cleave,
+   * zero metallic ringing bells).
    */
   playSplit(offsetSec = 0): void {
     const ready = this.prepareCue(offsetSec);
     if (!ready) return;
     const { ctx, t } = ready;
+    const pitch = this.vary();
 
-    // Lower partial (created first, exactly on the offset)
-    this.bell(ctx, {
-      freq: 880.0, // A5
+    // Left wood-tap
+    this.tone(ctx, {
+      type: "triangle",
+      freq: 360 * pitch,
+      endFreq: 280 * pitch,
+      pitchTime: 0.02,
       startTime: t,
-      duration: 0.26,
-      gain: 0.07,
-      ratio: 3.5,
-      index: 0.9,
-      indexDecay: 0.035,
-      harmonic: 0.2,
-      lowpass: 6000,
-      wet: WET.glass,
-      pan: -0.32,
-    });
-    // Upper partial, a hair later so the ear hears the cleave
-    this.bell(ctx, {
-      freq: 1318.51, // E6
-      startTime: t + 0.016,
-      duration: 0.24,
+      duration: 0.034,
+      attack: 0.001,
       gain: 0.06,
-      ratio: 3.5,
-      index: 0.9,
-      indexDecay: 0.035,
-      harmonic: 0.2,
-      lowpass: 7000,
-      wet: WET.glass,
-      pan: 0.32,
+      filterType: "lowpass",
+      filterFreq: 1400,
+      wet: 0.06,
+      pan: -0.34,
     });
-    // Glass "tick" of the cleave itself
+    // Right wood-tap, 16 ms later so the ear hears the physical cleave
+    this.tone(ctx, {
+      type: "triangle",
+      freq: 460 * pitch,
+      endFreq: 350 * pitch,
+      pitchTime: 0.02,
+      startTime: t + 0.016,
+      duration: 0.034,
+      attack: 0.001,
+      gain: 0.055,
+      filterType: "lowpass",
+      filterFreq: 1600,
+      wet: 0.06,
+      pan: 0.34,
+    });
+    // Tight dry cleave tick
     this.noise(ctx, {
       startTime: t,
-      duration: 0.006,
-      attack: 0.0004,
-      gain: 0.04,
-      filterType: "highpass",
-      filterFreq: 6000,
-      wet: 0.2,
+      duration: 0.007,
+      attack: 0.0005,
+      gain: 0.042,
+      filterType: "bandpass",
+      filterFreq: 3200,
+      q: 2.5,
+      wet: WET.click,
     });
   }
 
@@ -2732,57 +2712,124 @@ export class SoundEngine {
   }
 
   /**
-   * Echo Frame jump-back: tactile two-beat ceramic spring-hop — a tight wooden launch pluck
-   * with a fast upward pitch arc (Exit → Entry), landing 64 ms later on a bright harmonic
-   * ceramic ping so the loop-back reads unmistakably as a local rebound (not a portal whoosh).
+   * Echo Frame jump-back: tactile non-bell spring-hop — a muted wooden launch upward glide
+   * (Exit → Entry) landing 62 ms later on a soft ceramic seat knock.
    */
   playWrapperEcho(value = 2, offsetSec = 0): void {
     const ready = this.prepareCue(offsetSec);
     if (!ready) return;
     const { ctx, t } = ready;
     const pitch = this.vary();
-    const boost = Math.min(1.22, 1 + Math.log2(Math.max(1, value)) * 0.04);
+    const boost = Math.min(1.18, 1 + Math.log2(Math.max(1, value)) * 0.03);
 
-    // 1. Tactile spring-launch click + rising rebound glide (Exit cap)
+    // 1. Muted spring-hop upward glide
     this.tone(ctx, {
       type: "triangle",
-      freq: 523.25 * pitch * boost, // C5
-      endFreq: 783.99 * pitch * boost, // G5
-      pitchTime: 0.055,
+      freq: 260 * pitch * boost,
+      endFreq: 420 * pitch * boost,
+      pitchTime: 0.052,
       pitchCurve: "exp",
       startTime: t,
-      duration: 0.068,
+      duration: 0.062,
       attack: 0.003,
-      gain: 0.052,
-      wet: WET.bloom * 0.65,
+      gain: 0.062,
+      filterType: "lowpass",
+      filterFreq: 1600,
+      wet: 0.08,
+      pan: 0.2,
+    });
+    // 2. Soft ceramic rebound knock as the orb lands back in Entry
+    this.tone(ctx, {
+      type: "sine",
+      freq: 392 * pitch * boost,
+      endFreq: 310 * pitch * boost,
+      pitchTime: 0.03,
+      startTime: t + 0.062,
+      duration: 0.045,
+      attack: 0.002,
+      gain: 0.058,
+      filterType: "lowpass",
+      filterFreq: 1400,
+      wet: 0.08,
+      pan: -0.2,
+    });
+    this.noise(ctx, {
+      startTime: t + 0.062,
+      duration: 0.008,
+      attack: 0.0006,
+      gain: 0.028,
+      filterType: "bandpass",
+      filterFreq: 2100,
+      q: 2.5,
+      wet: WET.click,
+      pan: -0.2,
+    });
+  }
+
+  /**
+   * Shuttle 2× rail slide (*ka-chk!*): dry metallic rail glide + crisp mechanical detent stop
+   * + warm low-mid 2× boost thrum (zero high ringing bells).
+   */
+  playShuttleSlide(toValue = 4, offsetSec = 0): void {
+    const ready = this.prepareCue(offsetSec);
+    if (!ready) return;
+    const { ctx, t } = ready;
+    const pitch = this.vary();
+    const energy = clamp(Math.log2(Math.max(1, finiteOr(toValue, 4))) / 6, 0, 1);
+
+    // 1. Dry machined rail slide friction
+    this.noise(ctx, {
+      startTime: t,
+      duration: 0.036,
+      attack: 0.003,
+      gain: 0.048,
+      filterType: "bandpass",
+      filterFreq: 1200,
+      filterEndFreq: 2400,
+      q: 3.2,
+      wet: 0.06,
+      pan: -0.22,
+    });
+    // 2. Crisp mechanical detent stop click + low chassis knock at end of travel
+    this.noise(ctx, {
+      startTime: t + 0.026,
+      duration: 0.008,
+      attack: 0.0005,
+      gain: 0.062,
+      filterType: "bandpass",
+      filterFreq: 2800,
+      q: 2.6,
+      wet: WET.click,
       pan: 0.22,
     });
-    // Short airy arc brush mid-hop
-    this.noise(ctx, {
-      startTime: t + 0.01,
-      duration: 0.055,
-      attack: 0.008,
-      gain: 0.024,
-      filterType: "bandpass",
-      filterFreq: 1600,
-      filterEndFreq: 3100,
-      q: 4.5,
-      wet: WET.glass * 0.5,
-      pan: 0,
+    this.tone(ctx, {
+      type: "sine",
+      freq: 190 * pitch,
+      endFreq: 95 * pitch,
+      pitchTime: 0.028,
+      pitchCurve: "exp",
+      startTime: t + 0.026,
+      duration: 0.042,
+      attack: 0.001,
+      gain: 0.075,
+      filterType: "lowpass",
+      filterFreq: 650,
+      wet: 0.06,
+      pan: 0.22,
     });
-    // 2. Crisp ascending ceramic rebound chime as the orb seats back in Entry cap
-    this.bell(ctx, {
-      freq: 1046.5 * pitch * boost, // C6 (clean octave above launch)
-      startTime: t + 0.064,
-      duration: 0.16,
-      gain: 0.044,
-      ratio: 2.0,
-      index: 0.55,
-      indexDecay: 0.022,
-      harmonic: 0.2,
-      lowpass: 6400,
-      wet: WET.bloom,
-      pan: -0.22,
+    // 3. Warm mid-range 2× boost thrum (climbs gently with doubled value)
+    this.tone(ctx, {
+      type: "triangle",
+      freq: (246.94 + energy * 190) * pitch,
+      endFreq: (293.66 + energy * 230) * pitch,
+      pitchTime: 0.045,
+      startTime: t + 0.008,
+      duration: 0.11,
+      attack: 0.004,
+      gain: 0.068 + energy * 0.018,
+      filterType: "lowpass",
+      filterFreq: 1500 + energy * 900,
+      wet: 0.12,
     });
   }
 
@@ -2877,9 +2924,8 @@ export class SoundEngine {
   }
 
   /**
-   * Combiner fusion: two Rhodes notes a tritone-ish apart converge (glide) onto a warm harmonic
-   * fifth. The root climbs gently with `outputValue` (log scale, capped) so bigger fusions ring
-   * slightly higher and fuller.
+   * Combiner fusion: two warm low-mid magnetic voices pull together into a single grounded
+   * wooden-bass thump + crisp contact clack (zero high bells).
    */
   playCombine(outputValue: number, offsetSec = 0): void {
     const ready = this.prepareCue(offsetSec);
@@ -2888,64 +2934,63 @@ export class SoundEngine {
 
     const safeVal = Number.isFinite(outputValue) ? Math.max(1, outputValue) : 1;
     const energy = clamp(Math.log2(safeVal) / 5, 0, 1); // 1 → 0, 32+ → 1
-    const root = 392.0 * Math.pow(2, (energy * 7) / 12); // G4 → up to D5
-    const fifth = root * 1.5;
+    const root = 174.61 * Math.pow(2, (energy * 6) / 12); // F3 → up to B3
 
-    // Two converging input voices (left & right) gliding into the fifth
+    // Left & right converging warm glides
     this.tone(ctx, {
       type: "triangle",
-      freq: root * 0.94,
+      freq: root * 0.92,
       endFreq: root,
-      pitchTime: 0.05,
+      pitchTime: 0.042,
       pitchCurve: "linear",
       startTime: t,
-      duration: 0.09,
+      duration: 0.075,
       attack: 0.004,
-      gain: 0.04,
+      gain: 0.045,
       filterType: "lowpass",
-      filterFreq: 2600,
+      filterFreq: 900,
       wet: WET.body,
-      pan: -0.35,
+      pan: -0.32,
     });
     this.tone(ctx, {
       type: "triangle",
-      freq: fifth * 1.06,
-      endFreq: fifth,
-      pitchTime: 0.05,
+      freq: root * 1.56,
+      endFreq: root * 1.5,
+      pitchTime: 0.042,
       pitchCurve: "linear",
       startTime: t,
-      duration: 0.09,
+      duration: 0.075,
       attack: 0.004,
-      gain: 0.035,
+      gain: 0.036,
       filterType: "lowpass",
-      filterFreq: 3200,
+      filterFreq: 1100,
       wet: WET.body,
-      pan: 0.35,
+      pan: 0.32,
     });
-    // Fused warm chord: root + fifth bells, centered
-    this.bell(ctx, {
-      freq: root,
-      startTime: t + 0.05,
-      duration: 0.34 + energy * 0.14,
-      gain: 0.08 + energy * 0.02,
-      ratio: 1,
-      index: 1.2 + energy * 0.9,
-      indexDecay: 0.06,
-      harmonic: 0.3,
-      lowpass: 4800,
-      wet: WET.bell,
+    // Grounded magnetic thump + subtle ceramic click at the fusion moment
+    this.tone(ctx, {
+      type: "sine",
+      freq: root * 1.25,
+      endFreq: root * 0.85,
+      pitchTime: 0.065,
+      pitchCurve: "exp",
+      startTime: t + 0.042,
+      duration: 0.11 + energy * 0.04,
+      attack: 0.002,
+      gain: 0.095 + energy * 0.02,
+      filterType: "lowpass",
+      filterFreq: 950,
+      wet: 0.1,
     });
-    this.bell(ctx, {
-      freq: fifth,
-      startTime: t + 0.056,
-      duration: 0.3 + energy * 0.12,
-      gain: 0.05 + energy * 0.015,
-      ratio: 1,
-      index: 1,
-      indexDecay: 0.05,
-      harmonic: 0.2,
-      lowpass: 5600,
-      wet: WET.bell,
+    this.noise(ctx, {
+      startTime: t + 0.042,
+      duration: 0.007,
+      attack: 0.0005,
+      gain: 0.032,
+      filterType: "bandpass",
+      filterFreq: 2000,
+      q: 2.2,
+      wet: WET.click,
     });
   }
 
@@ -3909,6 +3954,12 @@ export class SoundEngine {
         return true;
       }
 
+      case "shuttle_slide": {
+        const val = event.toValue ?? event.value ?? event.amount ?? 4;
+        this.playShuttleSlide(val, offsetSec);
+        return true;
+      }
+
       case "skim":
       case "skimmer":
       case "orb_skim":
@@ -4123,6 +4174,7 @@ export class SoundEngine {
       manaGains: summary.manaGains ?? 0,
       portalWarps: summary.portalWarps ?? 0,
       wrapperEchoes: [...(summary.wrapperEchoes ?? [])],
+      shuttleSlides: [...(summary.shuttleSlides ?? [])],
       skims: summary.skims ?? 0,
       combines: [...(summary.combines ?? [])],
       syncReleases: summary.syncReleases ?? 0,
@@ -4212,6 +4264,10 @@ export class SoundEngine {
 
           case "wrapper_echo":
             b.wrapperEchoes.push(ev.value ?? ev.toValue ?? ev.amount ?? 2);
+            break;
+
+          case "shuttle_slide":
+            b.shuttleSlides.push(ev.toValue ?? ev.value ?? ev.amount ?? 4);
             break;
 
           case "skim":
@@ -4513,6 +4569,11 @@ export class SoundEngine {
     if (b.wrapperEchoes.length > 0) {
       const topEchoes = [...b.wrapperEchoes].sort((x, y) => y - x).slice(0, 2);
       topEchoes.forEach((val, idx) => this.playWrapperEcho(val, at(INTRA.portalWarp + idx * 0.035)));
+    }
+
+    if (b.shuttleSlides.length > 0) {
+      const topSlides = [...b.shuttleSlides].sort((x, y) => y - x).slice(0, 2);
+      topSlides.forEach((val, idx) => this.playShuttleSlide(val, at(INTRA.transform + idx * 0.03)));
     }
 
     // One charge arpeggio however many Dynamos banked mana this tick.

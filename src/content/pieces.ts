@@ -241,6 +241,20 @@ const harmonicResonator: PieceDefinition = {
   ],
 };
 
+const shuttleDoubler: PieceDefinition = {
+  id: "shuttle_doubler",
+  name: "Shuttle 2×",
+  shortLabel: "2×⇄",
+  description:
+    "2-tile sliding doubler (two parallel S → N tracks). The emerald 2× head sits on one track, doubles the orb crossing it, and physically slides onto the other track. Alternate both tracks (with a loop, Alternator, or Skim Pipe) to keep doubling!",
+  cost: 3,
+  owner: "player",
+  cells: [
+    { dx: 0, dy: 0, kind: "shuttle_doubler", ports: ports({ S: "input", N: "output" }), multiplier: { factor: 2 } },
+    { dx: 1, dy: 0, kind: "shuttle_doubler", ports: ports({ S: "input", N: "output" }), multiplier: { factor: 2 } },
+  ],
+};
+
 // ---------------------------------------------------------------------------
 // Player kit — multi-tile modules
 // ---------------------------------------------------------------------------
@@ -936,6 +950,7 @@ export const PLAYER_PIECES: readonly PieceDefinition[] = [
   doubler,
   echoFrame,
   harmonicResonator,
+  shuttleDoubler,
 ];
 
 /** Welded automation modules (multi-tile polyominoes built from the Rube Goldberg primitives). */
