@@ -1,0 +1,111 @@
+{
+ "tile": "empty_ceramic",
+ "title": "Empty Ceramic",
+ "root": "EmptyCeramic",
+ "ports": [],
+ "kind": "blank",
+ "spec": {
+  "tileSize": 1.0,
+  "portPlane": 0.5,
+  "traySize": 0.992,
+  "trayH": 0.135,
+  "floorZ": 0.1,
+  "portW": 0.262,
+  "slateTopZ": 0.084,
+  "railGauge": 0.162,
+  "railR": 0.024,
+  "railZ": 0.11400000000000002,
+  "marbleR": 0.072,
+  "marbleRideZ": 0.16552669211195303,
+  "marbleBoost": 1.15
+ },
+ "path": [],
+ "anchors": {},
+ "casters": [
+  "S_Ceramic",
+  "S_CeramicFloor"
+ ],
+ "movers": [],
+ "emissive": [],
+ "contact": {
+  "key": "1x1",
+  "quad": [
+   -0.66,
+   0.66,
+   -0.66,
+   0.66
+  ],
+  "z": 0.0012
+ },
+ "portCheck": {},
+ "triangles": {
+  "Tray": 822
+ },
+ "trianglesTotal": 822,
+ "trianglesBeforeCull": 828,
+ "batches": {
+  "S_Ceramic": {
+   "material": "Ceramic",
+   "triangles": 816,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CeramicFloor": {
+   "material": "CeramicFloor",
+   "triangles": 6,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  }
+ },
+ "materials": [
+  "Ceramic",
+  "CeramicFloor"
+ ],
+ "clones": {},
+ "drawCalls": 2,
+ "atlas": {
+  "size": 1024,
+  "fill": 0.375
+ },
+ "bytes": {
+  "glb": 36572,
+  "aoWebp": 27454
+ },
+ "glb": {
+  "nodes": [
+   "S_Ceramic",
+   "S_CeramicFloor",
+   "EmptyCeramic"
+  ],
+  "primitives": 2,
+  "materials": [
+   [
+    "Ceramic",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CeramicFloor",
+    "OPAQUE",
+    true
+   ]
+  ],
+  "images": [
+   [
+    "empty_ceramic_ao",
+    "image/webp",
+    27454
+   ]
+  ],
+  "extensions": [
+   "KHR_draco_mesh_compression",
+   "EXT_texture_webp"
+  ]
+ }
+}

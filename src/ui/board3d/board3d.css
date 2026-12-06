@@ -1,0 +1,530 @@
+/* ----------------------------------------------------------------------------
+ * 3D board stage (lazy chunk): canvas + crisp projected HUD
+ * ---------------------------------------------------------------------------- */
+
+/* ----------------------------------------------------------------------------
+ * Full-viewport 3D workbench layout:
+ * Canvas fills 100vw × 100vh edge-to-edge; static HUD cards float in the four
+ * empty isometric diamond corners (TL Parts, TR Rival HP, BL Player HP, BR Time).
+ * ---------------------------------------------------------------------------- */
+
+.workbench--3d {
+  display: block;
+}
+
+/* No full-width topbar in 3D: float level nav top-left and utility actions top-right so the rival board gets 100% vertical height. */
+.workbench--3d .topbar {
+  position: fixed;
+  top: 12px;
+  left: 14px;
+  right: 14px;
+  height: auto;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: transparent;
+  border-bottom: none;
+  pointer-events: none;
+  z-index: 30;
+}
+
+.workbench--3d .topbar-brand {
+  display: none;
+}
+
+.workbench--3d .level-nav {
+  pointer-events: auto;
+}
+
+.workbench--3d .topbar-actions {
+  pointer-events: auto;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+  background: rgba(245, 242, 234, 0.86);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(210, 201, 182, 0.9);
+  box-shadow: 0 4px 14px rgba(29, 28, 26, 0.07);
+}
+
+.workbench--3d .workspace {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  max-width: none;
+  height: 100vh;
+  margin: 0;
+  padding: 0;
+  display: block;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 10;
+}
+
+.workbench--3d .arena-column,
+.workbench--3d .arena-inner--3d {
+  display: contents;
+}
+
+.workbench--3d .parts-rail,
+.workbench--3d .fighter-strip,
+.workbench--3d .time-rail {
+  pointer-events: auto;
+  z-index: 20;
+}
+
+/* Top-Left corner: Parts Bin (below level nav pill, stays above player board SW edge) */
+.workbench--3d .parts-rail {
+  position: fixed;
+  top: 50px;
+  left: 14px;
+  width: 228px;
+  height: auto;
+  max-height: clamp(230px, calc(100vh - 530px), 60vh);
+  background: rgba(245, 242, 234, 0.9);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(210, 201, 182, 0.92);
+  box-shadow: 0 6px 22px rgba(29, 28, 26, 0.08), 0 1px 3px rgba(29, 28, 26, 0.06);
+}
+
+.workbench--3d .parts-rail--remove-zone {
+  background: rgba(252, 234, 231, 0.95);
+  border-color: var(--dmg);
+}
+
+/* Floating Fighter Cards: Rival at Top-Right (by rival board), You at Bottom-Left (by player board) */
+.workbench--3d .fighter-strip {
+  position: fixed;
+  width: 264px;
+  margin: 0;
+  padding: 8px 11px 9px;
+  border-radius: var(--radius-md);
+  background: rgba(245, 242, 234, 0.9);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(210, 201, 182, 0.92);
+  box-shadow: 0 6px 22px rgba(29, 28, 26, 0.08), 0 1px 3px rgba(29, 28, 26, 0.06);
+}
+
+.workbench--3d .fighter-strip--rival {
+  top: 50px;
+  right: 14px;
+}
+
+.workbench--3d .fighter-strip--player {
+  bottom: 14px;
+  left: 14px;
+}
+
+.workbench--3d .fighter-strip--provenance {
+  background: rgba(252, 234, 231, 0.95);
+}
+
+.workbench--3d .fighter-strip--provenance-shd {
+  background: rgba(232, 239, 252, 0.95);
+}
+
+/* Bottom-Right corner: Time Spine + Transport Dock (stays below rival board NE edge) */
+.workbench--3d .time-rail {
+  position: fixed;
+  bottom: 14px;
+  right: 14px;
+  width: 264px;
+  height: auto;
+  max-height: clamp(250px, calc(100vh - 505px), 62vh);
+  gap: 8px;
+}
+
+.workbench--3d .time-spine {
+  flex: 0 1 auto;
+}
+
+.workbench--3d .spine-section,
+.workbench--3d .transport-dock,
+.workbench--3d .outcome-dock {
+  background: rgba(245, 242, 234, 0.9);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 6px 22px rgba(29, 28, 26, 0.08), 0 1px 3px rgba(29, 28, 26, 0.06);
+}
+
+.board3d-stage {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 1;
+  pointer-events: auto;
+  border: none;
+  border-radius: 0;
+  background: #ebe7da;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.board3d-stage--forecast::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 2px var(--ink);
+  z-index: 5;
+}
+
+.board3d-stage--orbit {
+  cursor: grab;
+}
+
+.board3d-stage--orbit:active {
+  cursor: grabbing;
+}
+
+.board3d-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.board3d-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+.board3d-status--error {
+  color: var(--dmg);
+  text-transform: none;
+}
+
+.board3d-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  font-family: var(--font-mono);
+}
+
+/* Orb value badges ----------------------------------------------------------- */
+.b3d-orb-tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  translate: -50% -135%;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(29, 28, 26, 0.84);
+  color: #fff6df;
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1.35;
+  white-space: nowrap;
+  box-shadow: 0 1px 3px rgba(29, 28, 26, 0.25);
+  will-change: transform;
+}
+
+.b3d-orb-tag--hot {
+  background: rgba(232, 93, 4, 0.92);
+}
+
+.b3d-orb-tag--crit {
+  background: rgba(217, 45, 32, 0.95);
+}
+
+.b3d-orb-tag-streak {
+  font-size: 8.5px;
+  color: #ffd27a;
+}
+
+/* Stand-in tile labels ------------------------------------------------------ */
+.b3d-tile-tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  translate: -50% -50%;
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  border: 1px solid rgba(29, 28, 26, 0.55);
+  background: rgba(251, 250, 246, 0.9);
+  color: var(--ink);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.b3d-tile-tag--enemy {
+  background: rgba(236, 229, 214, 0.92);
+}
+
+/* Engagement lane HUD ------------------------------------------------------- */
+.b3d-lane {
+  position: absolute;
+  left: 0;
+  top: 0;
+  translate: -50% -50%;
+}
+
+.b3d-lane-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.b3d-chip {
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: rgba(251, 250, 246, 0.88);
+  border: 1px solid var(--hairline);
+  color: var(--ink-2);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.b3d-chip--shield {
+  color: var(--shield);
+  border-color: var(--shield);
+}
+
+.b3d-chip--forecast {
+  background: var(--ink);
+  color: var(--slab);
+  border-color: var(--ink);
+}
+
+.b3d-preview {
+  display: inline-flex;
+  gap: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(29, 28, 26, 0.82);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.b3d-preview-hit--rival {
+  color: #ffb4a6;
+}
+
+.b3d-preview-hit--you {
+  color: #ff8f7a;
+}
+
+.b3d-preview-clash {
+  color: #ffd27a;
+}
+
+.b3d-preview-idle {
+  color: rgba(255, 255, 255, 0.6);
+}
+
+/* Beat callouts ---------------------------------------------------------- */
+.b3d-callout {
+  position: absolute;
+  translate: -50% -50%;
+  padding: 2px 9px;
+  border-radius: var(--radius-sm);
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  color: #fff;
+  background: var(--ink);
+  box-shadow: 0 4px 14px rgba(29, 28, 26, 0.25);
+  animation: b3dCallout 620ms cubic-bezier(0.2, 0.9, 0.25, 1.15) both;
+}
+
+.b3d-callout--enemy {
+  margin-top: -18px;
+}
+
+.b3d-callout--player {
+  margin-top: 18px;
+}
+
+.b3d-callout--dmg {
+  background: var(--dmg);
+}
+
+.b3d-callout--shd {
+  background: var(--shield);
+}
+
+.b3d-callout--mult {
+  background: var(--mult);
+}
+
+.b3d-callout--warn {
+  background: var(--orb-hot);
+}
+
+@keyframes b3dCallout {
+  0% {
+    opacity: 0;
+    scale: 0.6;
+  }
+  30% {
+    opacity: 1;
+    scale: 1.08;
+  }
+  100% {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+/* Camera controls ---------------------------------------------------------- */
+.b3d-controls {
+  position: absolute;
+  right: 290px;
+  bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+  pointer-events: auto;
+  z-index: 25;
+}
+
+.b3d-controls-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.b3d-readout-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.b3d-fov-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(210, 201, 182, 0.9);
+  background: rgba(251, 250, 246, 0.88);
+  backdrop-filter: blur(8px);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.b3d-fov-slider {
+  width: 92px;
+  height: 12px;
+  margin: 0;
+  accent-color: var(--ink);
+  cursor: pointer;
+}
+
+.b3d-readout {
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(210, 201, 182, 0.9);
+  background: rgba(251, 250, 246, 0.88);
+  backdrop-filter: blur(8px);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.b3d-readout:hover {
+  color: var(--ink);
+  border-color: var(--ink-3);
+}
+
+.b3d-readout--copied {
+  background: var(--ink);
+  color: var(--slab);
+  border-color: var(--ink);
+}
+
+.b3d-cam-group {
+  display: inline-flex;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  background: rgba(251, 250, 246, 0.9);
+  backdrop-filter: blur(8px);
+}
+
+@media (max-width: 960px) {
+  .workbench--3d .parts-rail {
+    width: 196px;
+    max-height: clamp(200px, 38vh, 340px);
+  }
+
+  .workbench--3d .fighter-strip {
+    width: 210px;
+  }
+
+  .workbench--3d .time-rail {
+    width: 224px;
+    max-height: clamp(220px, 42vh, 360px);
+  }
+}
+
+.b3d-ctl {
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--hairline);
+  background: rgba(251, 250, 246, 0.9);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.b3d-ctl--seg {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+
+.b3d-ctl--seg + .b3d-ctl--seg {
+  border-left: 1px solid var(--hairline);
+}
+
+.b3d-ctl:hover {
+  color: var(--ink);
+  border-color: var(--ink-3);
+}
+
+.b3d-ctl--on,
+.b3d-ctl--on:hover {
+  background: var(--ink);
+  color: var(--slab);
+  border-color: var(--ink);
+}

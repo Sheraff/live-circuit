@@ -1,0 +1,340 @@
+{
+ "_doc": "Runtime manifest of public/3d (promoted from 3d-prototype/mini-board-r187/assets/manifest.json). Frozen copy: the prototype's manifest may change without breaking the game.",
+ "three": "0.187.0",
+ "spec": {
+  "tileSize": 1.0,
+  "portPlane": 0.5,
+  "traySize": 0.992,
+  "trayH": 0.135,
+  "floorZ": 0.1,
+  "portW": 0.262,
+  "slateTopZ": 0.084,
+  "railGauge": 0.162,
+  "railR": 0.024,
+  "railZ": 0.11400000000000002,
+  "marbleR": 0.072,
+  "marbleRideZ": 0.16552669211195303,
+  "marbleBoost": 1.15
+ },
+ "board": {
+  "pitch": 1.0,
+  "thickness": 0.03,
+  "edgeBevel": 0.008,
+  "cornerR": 0.07,
+  "margin": 0.07,
+  "gridLineW": 0.0045,
+  "crossArm": 0.0155,
+  "duelGap": 0.94
+ },
+ "contact": {
+  "1x1": {
+   "file": "textures/contact_1x1.png",
+   "cells": [
+    1,
+    1
+   ],
+   "size": [
+    256,
+    256
+   ],
+   "pad": 0.16,
+   "z": 0.0012,
+   "bytes": 43782
+  },
+  "1x3": {
+   "file": "textures/contact_1x3.png",
+   "cells": [
+    1,
+    3
+   ],
+   "size": [
+    256,
+    644
+   ],
+   "pad": 0.16,
+   "z": 0.0012,
+   "bytes": 121096
+  },
+  "1x2": {
+   "file": "textures/contact_1x2.png",
+   "cells": [
+    1,
+    2
+   ],
+   "size": [
+    256,
+    448
+   ],
+   "pad": 0.16,
+   "z": 0.0012,
+   "bytes": 80899
+  }
+ },
+ "tiles": {
+  "pulse_core": {
+   "title": "Pulse Core",
+   "glb": "pulse_core.glb",
+   "meta": "pulse_core.json",
+   "kind": "source",
+   "ports": [
+    "E"
+   ],
+   "contact": "1x1",
+   "triangles": 10062,
+   "bytes": 721960
+  },
+  "heavy_core": {
+   "title": "Heavy Core",
+   "glb": "heavy_core.glb",
+   "meta": "heavy_core.json",
+   "kind": "source",
+   "ports": [
+    "E"
+   ],
+   "contact": "1x1",
+   "triangles": 15716,
+   "bytes": 827592
+  },
+  "booster_coil": {
+   "title": "Booster Coil",
+   "glb": "booster_coil.glb",
+   "meta": "booster_coil.json",
+   "kind": "through",
+   "ports": [
+    "W",
+    "E"
+   ],
+   "contact": "1x1",
+   "triangles": 7538,
+   "bytes": 775812
+  },
+  "rail_cannon": {
+   "title": "Rail Cannon",
+   "glb": "rail_cannon.glb",
+   "meta": "rail_cannon.json",
+   "kind": "sink",
+   "ports": [
+    "W"
+   ],
+   "contact": "1x1",
+   "triangles": 11130,
+   "bytes": 649852
+  },
+  "aegis_clamp": {
+   "title": "Aegis Clamp",
+   "glb": "aegis_clamp.glb",
+   "meta": "aegis_clamp.json",
+   "kind": "sink",
+   "ports": [
+    "W"
+   ],
+   "contact": "1x1",
+   "triangles": 16179,
+   "bytes": 844556
+  },
+  "splitter": {
+   "title": "Splitter",
+   "glb": "splitter.glb",
+   "meta": "splitter.json",
+   "kind": "splitter",
+   "ports": [
+    "W",
+    "N",
+    "S"
+   ],
+   "contact": "1x1",
+   "triangles": 7293,
+   "bytes": 718712
+  },
+  "alternator_gate": {
+   "title": "Alternator Gate",
+   "glb": "alternator_gate.glb",
+   "meta": "alternator_gate.json",
+   "kind": "gate",
+   "ports": [
+    "W",
+    "E",
+    "S"
+   ],
+   "contact": "1x1",
+   "triangles": 18122,
+   "bytes": 853244
+  },
+  "momentum_bend": {
+   "title": "Momentum Bend",
+   "glb": "momentum_bend.glb",
+   "meta": "momentum_bend.json",
+   "kind": "through",
+   "ports": [
+    "W",
+    "S"
+   ],
+   "contact": "1x1",
+   "triangles": 11339,
+   "bytes": 850752
+  },
+  "resonator": {
+   "title": "Resonator",
+   "glb": "resonator.glb",
+   "meta": "resonator.json",
+   "kind": "resonator",
+   "ports": [
+    {
+     "key": "W@0,-1",
+     "side": "W",
+     "cell": [
+      0,
+      -1
+     ],
+     "role": "in"
+    },
+    {
+     "key": "E@0,-1",
+     "side": "E",
+     "cell": [
+      0,
+      -1
+     ],
+     "role": "out"
+    },
+    {
+     "key": "E@0,0",
+     "side": "E",
+     "cell": [
+      0,
+      0
+     ],
+     "role": "out"
+    },
+    {
+     "key": "W@0,1",
+     "side": "W",
+     "cell": [
+      0,
+      1
+     ],
+     "role": "in"
+    },
+    {
+     "key": "E@0,1",
+     "side": "E",
+     "cell": [
+      0,
+      1
+     ],
+     "role": "out"
+    }
+   ],
+   "contact": "1x3",
+   "triangles": 27669,
+   "bytes": 994944,
+   "cells": [
+    [
+     0,
+     -1
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     1
+    ]
+   ]
+  },
+  "shuttle_2x": {
+   "title": "Shuttle 2x",
+   "glb": "shuttle_2x.glb",
+   "meta": "shuttle_2x.json",
+   "kind": "shuttle",
+   "ports": [
+    {
+     "key": "W@0,0",
+     "side": "W",
+     "cell": [
+      0,
+      0
+     ],
+     "role": "in"
+    },
+    {
+     "key": "E@0,0",
+     "side": "E",
+     "cell": [
+      0,
+      0
+     ],
+     "role": "out"
+    },
+    {
+     "key": "W@0,1",
+     "side": "W",
+     "cell": [
+      0,
+      1
+     ],
+     "role": "in"
+    },
+    {
+     "key": "E@0,1",
+     "side": "E",
+     "cell": [
+      0,
+      1
+     ],
+     "role": "out"
+    }
+   ],
+   "contact": "1x2",
+   "triangles": 10144,
+   "bytes": 780360,
+   "cells": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     1
+    ]
+   ]
+  },
+  "straight_pipe": {
+   "title": "Straight Pipe",
+   "glb": "straight_pipe.glb",
+   "meta": "straight_pipe.json",
+   "kind": "through",
+   "ports": [
+    "W",
+    "E"
+   ],
+   "contact": "1x1",
+   "triangles": 2482,
+   "bytes": 99648
+  },
+  "elbow_pipe": {
+   "title": "Elbow Pipe",
+   "glb": "elbow_pipe.glb",
+   "meta": "elbow_pipe.json",
+   "kind": "through",
+   "ports": [
+    "E",
+    "N"
+   ],
+   "contact": "1x1",
+   "triangles": 4877,
+   "bytes": 160192
+  },
+  "empty_ceramic": {
+   "title": "Empty Ceramic",
+   "glb": "empty_ceramic.glb",
+   "meta": "empty_ceramic.json",
+   "kind": "blank",
+   "ports": [],
+   "contact": "1x1",
+   "triangles": 822,
+   "bytes": 36572
+  }
+ }
+}

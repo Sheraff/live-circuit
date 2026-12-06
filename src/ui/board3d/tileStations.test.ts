@@ -1,0 +1,198 @@
+import { describe, expect, it } from "vitest";
+import { PIECE_DEFS } from "../../content/pieces";
+import { DIRECTIONS, OPPOSITE, getFootprint } from "../../engine/geometry";
+import type { BoardState, Direction, PlacedPiece, Rotation } from "../../engine/types";
+import { KIT_SPEC, tileMeta } from "./assetMeta";
+import { mapBoard } from "./pieceMapping";
+import type { CellMapping } from "./pieceMapping";
+import { CONVOY_MIN_GAP, cellRoute, convoyGap, moveAt, restPoint, restToRest, stationOf } from "./tileStations";
+import type { CellRoute } from "./tileStations";
+
+function piece(defId: string, x: number, y: number, rotation: Rotation, flipped = false, id = `${defId}@${x},${y}`): PlacedPiece {
+  const def = PIECE_DEFS[defId];
+  return {
+    instanceId: id,
+    defId,
+    x,
+    y,
+    rotation,
+    flipped,
+    cellStates: def.cells.map(() => ({ orb: null, frozenTurns: 0, overheatTurns: 0, countdown: 1, storedValue: 0, altIndex: 0, secondaryOrb: null })),
+  };
+}
+
+function cellsOf(pieces: PlacedPiece[]): Map<string, CellMapping> {
+  const board: BoardState = { width: 12, height: 12, pieces };
+  return mapBoard("player", board, PIECE_DEFS).cells as Map<string, CellMapping>;
+}
+
+/** A tile-frame point of a placement at (4, 4), unturned and unmirrored, in grid space. */
+const local = (lx: number, ly: number): { x: number; y: number } => ({ x: 4 + lx, y: 4 - ly });
+
+describe("tileStations: the three rest stations", () => {
+  it("classifies every kind", () => {
+    expect(stationOf("splitter")).toBe("ENTRY");
+    expect(stationOf("skimmer")).toBe("ENTRY");
+    expect(stationOf("alternator")).toBe("ENTRY");
+    expect(stationOf("shuttle_doubler")).toBe("EXIT");
+    expect(stationOf("portal_out")).toBe("EXIT");
+    for (const k of ["producer", "adder", "combiner", "conduit", "momentum", "harmonic", "resonator", "damage_sink", "shield_sink"] as const) {
+      expect(stationOf(k), k).toBe("CENTER");
+    }
+  });
+
+  it("Splitter: the orb parks on the entry rails, clear of the steel prow", () => {
+    // splitter_wedge r1: input W.. use the model's own frame: the 3D splitter enters from its W side
+    const cells = cellsOf([piece("splitter_wedge", 4, 4, 1)]);
+    const m = cells.get("4,4")!;
+    expect(m.assetId).toBe("splitter");
+    expect(m.tile.quarterTurnsCCW).toBe(0);
+    expect(m.tile.flipped).toBe(false);
+    const r = cellRoute(m, "W", "N");
+    expect(r.station).toBe("ENTRY");
+    expect(r.restS).toBeCloseTo(0.17, 6);
+    const p = restPoint(r), a = tileMeta("splitter").anchors;
+    const tip = local(a.tip[0], a.tip[1]), hit = local(a.hit[0], a.hit[1]);
+    const toTip = Math.hypot(p.x - tip.x, p.y - tip.y) - KIT_SPEC.marbleR;
+    const toHit = Math.hypot(p.x - hit.x, p.y - hit.y) - KIT_SPEC.marbleR;
+    expect(toTip).toBeGreaterThanOrEqual(0.08);
+    expect(toHit).toBeGreaterThanOrEqual(0.04);
+  });
+
+  it("Alternator Gate: the orb parks outside the swing of the cam (~8 cm)", () => {
+    const cells = cellsOf([piece("alternator_gate", 4, 4, 1)]); // in W, out E (straight) / S (turned)
+    const m = cells.get("4,4")!;
+    expect(m.assetId).toBe("alternator_gate");
+    const a = tileMeta("alternator_gate").anchors;
+    for (const out of m.ports.outs) {
+      const r = cellRoute(m, m.ports.ins[0], out);
+      expect(r.station).toBe("ENTRY");
+      const p = restPoint(r), pivot = local(a.pivot[0], a.pivot[1]);
+      const clearance = Math.hypot(p.x - pivot.x, p.y - pivot.y) - a.swingRadius - KIT_SPEC.marbleR;
+      expect(clearance, out).toBeGreaterThanOrEqual(0.075);
+    }
+    // both lanes share the entry run: the rest does not depend on the way the orb will go
+    const [o1, o2] = m.ports.outs;
+    const p1 = restPoint(cellRoute(m, m.ports.ins[0], o1)), p2 = restPoint(cellRoute(m, m.ports.ins[0], o2));
+    expect(Math.hypot(p1.x - p2.x, p1.y - p2.y)).toBeLessThan(1e-6);
+  });
+
+  it("Shuttle 2x: the grown orb parks past the carriage tunnel (~9 cm)", () => {
+    const cells = cellsOf([piece("shuttle_doubler", 4, 4, 0)]);
+    const a = tileMeta("shuttle_2x").anchors;
+    for (const key of ["4,4", "5,4"]) {
+      const m = cells.get(key)!;
+      expect(m.assetId).toBe("shuttle_2x");
+      const r = cellRoute(m, "S", "N");
+      expect(r.station).toBe("EXIT");
+      expect(r.length - r.restS).toBeCloseTo(0.15, 6);
+      const p = restPoint(r);
+      // the carriage sits over the lane centre: |track offset| past its half length
+      const along = Math.abs(p.y - m.y);
+      const clearance = along - a.head.hx - KIT_SPEC.marbleR * a.grow;
+      expect(clearance, key).toBeGreaterThanOrEqual(0.085);
+      // and the rest is on the exit side (north, toward the enemy)
+      expect(p.y).toBeLessThan(m.y);
+    }
+  });
+
+  it("CENTER: cores seat the orb in the dish, sinks in the cup, rails mid-track", () => {
+    const cells = cellsOf([piece("pulse_core", 4, 4, 0), piece("rail_cannon", 6, 4, 0), piece("aegis_clamp", 8, 4, 0), piece("booster_coil", 4, 7, 0), piece("elbow_pipe", 6, 7, 0)]);
+    const core = cellRoute(cells.get("4,4")!, null, "N");
+    expect(core.seat).toBe("dish");
+    expect(core.seatZ).toBeCloseTo(tileMeta("pulse_core").anchors.marbleRest[2], 6);
+    const cp = restPoint(core);
+    expect(Math.hypot(cp.x - 4, cp.y - 4)).toBeLessThan(0.01);
+    for (const key of ["6,4", "8,4"]) {
+      const sink = cellRoute(cells.get(key)!, "S", null);
+      expect(sink.seat).toBe("cup");
+      expect(sink.restS).toBeGreaterThan(0.4);
+      expect(sink.restS).toBeLessThan(0.5);
+    }
+    const coil = cellRoute(cells.get("4,7")!, "S", "N");
+    expect(coil.restS).toBeCloseTo(coil.length / 2, 6);
+    const elbow = cellRoute(cells.get("6,7")!, "S", "E");
+    expect(elbow.restS).toBeCloseTo(elbow.length / 2, 6);
+  });
+
+  it("routes are continuous across every port seam", () => {
+    const cells = cellsOf([piece("straight_pipe", 4, 6, 0), piece("alternator_gate", 4, 5, 0), piece("splitter_wedge", 4, 4, 0), piece("elbow_pipe", 3, 4, 3)]);
+    const a = cellRoute(cells.get("4,6")!, "S", "N"), b = cellRoute(cells.get("4,5")!, "S", "N"), c = cellRoute(cells.get("4,4")!, "S", "W");
+    const end = (r: CellRoute) => r.pts[r.pts.length - 1];
+    expect(Math.hypot(end(a).x - b.pts[0].x, end(a).y - b.pts[0].y)).toBeLessThan(1e-6);
+    expect(Math.hypot(end(b).x - c.pts[0].x, end(b).y - c.pts[0].y)).toBeLessThan(1e-6);
+    expect(end(c).x).toBeCloseTo(3.5, 6); // the splitter's W branch ends on the W port
+  });
+});
+
+describe("tileStations: convoy spacing", () => {
+  // A (4, 5) feeds B (4, 4) northwards; B passes on to C through `bOut`.
+  const FEEDERS: [string, Rotation][] = [["straight_pipe", 0], ["booster_coil", 0], ["alternator_gate", 0], ["shuttle_doubler", 0], ["pulse_core", 0], ["heavy_core", 0]];
+  const MIDDLES: [string, Rotation, boolean][] = [
+    ["straight_pipe", 0, false], ["elbow_pipe", 0, false], ["elbow_pipe", 0, true], ["booster_coil", 0, false], ["alternator_gate", 0, false], ["alternator_gate", 0, true],
+    ["splitter_wedge", 0, false], ["shuttle_doubler", 0, false], ["shuttle_doubler", 0, true], ["momentum_elbow", 0, false], ["momentum_elbow", 0, true],
+  ];
+  const RECEIVERS = ["straight_pipe", "splitter_wedge", "alternator_gate", "shuttle_doubler", "rail_cannon", "aegis_clamp", "booster_coil", "combiner"];
+
+  /** A receiver posed so that its (first) input faces `from`, its footprint clear of `taken`. */
+  function receiver(defId: string, x: number, y: number, inSide: Direction, taken: Set<string>): PlacedPiece | null {
+    const def = PIECE_DEFS[defId];
+    for (const flipped of [false, true]) {
+      for (const rotation of [0, 1, 2, 3] as Rotation[]) {
+        const foot = getFootprint(def, x, y, rotation, flipped);
+        const own = foot.find((c) => c.x === x && c.y === y)!;
+        if (own.ports[inSide] !== "input") continue;
+        if (foot.some((c) => taken.has(`${c.x},${c.y}`))) continue;
+        return piece(defId, x, y, rotation, flipped, "C");
+      }
+    }
+    return null;
+  }
+
+  it("rest -> rest moves of a convoy never come closer than 0.30 through u in [0, 1]", () => {
+    let pairs = 0;
+    for (const [aId, aRot] of FEEDERS) {
+      for (const [bId, bRot, bFlip] of MIDDLES) {
+        const A = piece(aId, 4, 5, aRot, false, "A"), B = piece(bId, 4, 4, bRot, bFlip, "B");
+        const taken = new Set<string>();
+        for (const p of [A, B]) for (const c of getFootprint(PIECE_DEFS[p.defId], p.x, p.y, p.rotation, !!p.flipped)) taken.add(`${c.x},${c.y}`);
+        if (taken.size !== PIECE_DEFS[aId].cells.length + PIECE_DEFS[bId].cells.length) continue; // overlap
+        const bCells = cellsOf([A, B]);
+        const mA = bCells.get("4,5")!, mB = bCells.get("4,4")!;
+        if (!mA.ports.outs.includes("N") || !mB.ports.ins.includes("S")) continue;
+        for (const bOut of mB.ports.outs) {
+          const d = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] }[bOut];
+          const cx = 4 + d[0], cy = 4 + d[1];
+          for (const cId of RECEIVERS) {
+            const C = receiver(cId, cx, cy, OPPOSITE[bOut], taken);
+            if (!C) continue;
+            const cells = cellsOf([A, B, C]);
+            const mC = cells.get(`${cx},${cy}`)!;
+            const rA = cellRoute(cells.get("4,5")!, null, "N");
+            const rB1 = cellRoute(cells.get("4,4")!, "S", bOut);
+            const rB0 = cellRoute(cells.get("4,4")!, "S", bOut);
+            const rC = cellRoute(mC, OPPOSITE[bOut], mC.ports.outs[0] ?? null);
+            const lead = restToRest(rB0, rC), trail = restToRest(rA, rB1);
+            for (let i = 0; i <= 100; i++) {
+              const u = i / 100;
+              const p = moveAt(lead, u * lead.length), q = moveAt(trail, u * trail.length);
+              const gap = Math.hypot(p.x - q.x, p.y - q.y);
+              expect(gap, `${aId} -> ${bId}${bFlip ? "~" : ""} -${bOut}-> ${cId} @ u=${u}`).toBeGreaterThanOrEqual(CONVOY_MIN_GAP);
+            }
+            pairs++;
+          }
+        }
+      }
+    }
+    expect(pairs).toBeGreaterThan(100);
+  });
+
+  it("every ENTRY / CENTER / EXIT pair keeps a track gap >= 0.30", () => {
+    const cells = cellsOf([piece("splitter_wedge", 2, 2, 0), piece("alternator_gate", 4, 2, 0), piece("shuttle_doubler", 6, 2, 0), piece("straight_pipe", 2, 5, 0), piece("elbow_pipe", 4, 5, 0), piece("booster_coil", 6, 5, 0)]);
+    const routes: CellRoute[] = [];
+    for (const m of cells.values()) for (const out of m.ports.outs) routes.push(cellRoute(m, m.ports.ins[0] ?? null, out));
+    for (const behind of routes) for (const ahead of routes) expect(convoyGap(ahead, behind)).toBeGreaterThanOrEqual(CONVOY_MIN_GAP);
+    expect(new Set(routes.map((r) => r.station))).toEqual(new Set(["ENTRY", "CENTER", "EXIT"]));
+    expect(DIRECTIONS.length).toBe(4);
+  });
+});

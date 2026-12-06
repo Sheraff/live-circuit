@@ -1,0 +1,199 @@
+import { describe, expect, it } from "vitest";
+import { PIECE_DEFS } from "../../content/pieces";
+import { DIRECTIONS, transformOffset, transformPorts } from "../../engine/geometry";
+import type { BoardState, Direction, PieceDefinition, PlacedPiece, Ports, Rotation } from "../../engine/types";
+import { TILE_METAS } from "./assetMeta";
+import { tileFootprintCells } from "./boardCoords";
+import { HERO_TILE_IDS, SINGLE_TILE_PORTS, heroCells, mapBoard, posePorts } from "./pieceMapping";
+import type { HeroTileAssetId, SingleTileAssetId } from "./pieceMapping";
+import { sampleSegments } from "./trackMath";
+import type { PortSide, TileAssetId } from "./types";
+
+const ARC1: readonly [string, TileAssetId][] = [
+  ["pulse_core", "pulse_core"],
+  ["enemy_emitter", "pulse_core"],
+  ["heavy_core", "heavy_core"],
+  ["enemy_heavy_emitter", "heavy_core"],
+  ["enemy_slow_emitter", "heavy_core"],
+  ["booster_coil", "booster_coil"],
+  ["enemy_adder", "booster_coil"],
+  ["rail_cannon", "rail_cannon"],
+  ["enemy_cannon", "rail_cannon"],
+  ["aegis_clamp", "aegis_clamp"],
+  ["enemy_barrier", "aegis_clamp"],
+  ["splitter_wedge", "splitter"],
+  ["enemy_splitter", "splitter"],
+  ["alternator_gate", "alternator_gate"],
+  ["enemy_alternator", "alternator_gate"],
+  ["momentum_elbow", "momentum_bend"],
+  ["enemy_momentum_elbow", "momentum_bend"],
+  ["resonator", "resonator"],
+  ["enemy_resonator", "resonator"],
+  ["shuttle_doubler", "shuttle_2x"],
+  ["enemy_shuttle_doubler", "shuttle_2x"],
+  ["straight_pipe", "straight_pipe"],
+  ["enemy_conduit", "straight_pipe"],
+  ["elbow_pipe", "elbow_pipe"],
+  ["enemy_elbow", "elbow_pipe"],
+];
+
+const ROTATIONS: readonly Rotation[] = [0, 1, 2, 3];
+const SIZE = 9;
+
+function boardWith(def: PieceDefinition, rotation: Rotation, flipped: boolean, blocked: { x: number; y: number }[] = []): BoardState {
+  const piece: PlacedPiece = {
+    instanceId: "p1",
+    defId: def.id,
+    x: 4,
+    y: 4,
+    rotation,
+    flipped,
+    cellStates: def.cells.map(() => ({ orb: null, frozenTurns: 0, overheatTurns: 0, countdown: 1, storedValue: 0, altIndex: 0, secondaryOrb: null })),
+  };
+  return { width: SIZE, height: SIZE, pieces: [piece], blockedCells: blocked };
+}
+
+/** World ports of every cell straight from geometry.ts (transformOffset + transformPorts), keyed "x,y". */
+function engineWorldCells(def: PieceDefinition, rotation: Rotation, flipped: boolean): Map<string, Ports> {
+  const out = new Map<string, Ports>();
+  for (const c of def.cells) {
+    const off = transformOffset(c.dx, c.dy, rotation, flipped);
+    out.set(`${4 + off.dx},${4 + off.dy}`, transformPorts(c.ports, rotation, flipped));
+  }
+  return out;
+}
+
+const byRole = (ports: Ports, role: "input" | "output"): Direction[] => DIRECTIONS.filter((d) => ports[d] === role);
+const sorted = (a: readonly string[]): string[] => [...a].sort();
+
+describe("3D tile port tables match the bundled tile metadata", () => {
+  it("single tiles: roles cover exactly the ports in <tile>.json, and the track runs in -> out", () => {
+    for (const [id, roles] of Object.entries(SINGLE_TILE_PORTS) as [SingleTileAssetId, { ins: readonly PortSide[]; outs: readonly PortSide[] }][]) {
+      const meta = TILE_METAS[id];
+      expect(sorted(meta.ports as PortSide[]), id).toEqual(sorted([...roles.ins, ...roles.outs]));
+      if (!meta.path.length) continue;
+      const track = sampleSegments(meta.path);
+      const first = track.pts[0], last = track.pts[track.pts.length - 1];
+      const portPoint = (s: PortSide): [number, number] => (s === "E" ? [0.5, 0] : s === "W" ? [-0.5, 0] : s === "N" ? [0, 0.5] : [0, -0.5]);
+      if (roles.ins.length) expect(Math.hypot(first.x - portPoint(roles.ins[0])[0], first.y - portPoint(roles.ins[0])[1]), `${id} starts at its input`).toBeLessThan(1e-6);
+      // the main track ends on an output (a gate's turned lane, a splitter's entry run stops at its prow)
+      if (roles.outs.length && id !== "splitter") expect(Math.hypot(last.x - portPoint(roles.outs[0])[0], last.y - portPoint(roles.outs[0])[1]), `${id} ends at its output`).toBeLessThan(1e-6);
+    }
+  });
+
+  it("multi-cell heroes: cells and roles come from <tile>.json", () => {
+    expect(heroCells("resonator").map((c) => c.cell)).toEqual([[0, -1], [0, 0], [0, 1]]);
+    expect(heroCells("shuttle_2x").map((c) => c.cell)).toEqual([[0, 0], [0, 1]]);
+    for (const id of HERO_TILE_IDS) for (const c of heroCells(id)) expect(c.ins.length + c.outs.length).toBeGreaterThan(0);
+  });
+});
+
+describe("pieceMapping: every Arc 1 piece and rival twin, all 8 poses", () => {
+  for (const [defId, assetId] of ARC1) {
+    it(`${defId} -> ${assetId}`, () => {
+      const def = PIECE_DEFS[defId];
+      expect(def, defId).toBeDefined();
+      for (const rotation of ROTATIONS) {
+        for (const flipped of [false, true]) {
+          const label = `${defId} r${rotation}${flipped ? " flipped" : ""}`;
+          const mapped = mapBoard("player", boardWith(def, rotation, flipped), PIECE_DEFS);
+          const engine = engineWorldCells(def, rotation, flipped);
+          // the dedicated model, never a stand-in, on every cell of the piece
+          expect(mapped.cells.size, label).toBe(engine.size);
+          expect(new Set(mapped.tiles.map((t) => t.assetId)), label).toEqual(new Set([assetId]));
+          expect(mapped.tiles.length, label).toBe(assetId === "resonator" || assetId === "shuttle_2x" ? 1 : def.cells.length);
+
+          for (const [key, ports] of engine) {
+            const m = mapped.cells.get(key);
+            expect(m, `${label} ${key}`).toBeDefined();
+            if (!m) continue;
+            expect(m.fallback, label).toBe(false);
+            const tile = m.tile;
+            const pose = { quarterTurnsCCW: tile.quarterTurnsCCW as 0 | 1 | 2 | 3, flipped: !!tile.flipped };
+            let roles: { ins: readonly PortSide[]; outs: readonly PortSide[] };
+            if (tile.assetId === "resonator" || tile.assetId === "shuttle_2x") {
+              const cell = heroCells(tile.assetId as HeroTileAssetId).find((c) => c.cell[0] === m.modelCell[0] && c.cell[1] === m.modelCell[1]);
+              expect(cell, label).toBeDefined();
+              roles = cell!;
+              // the model cell lands on this very engine cell
+              const [at] = tileFootprintCells({ x: tile.x, y: tile.y, quarterTurnsCCW: pose.quarterTurnsCCW, flipped: pose.flipped }, [m.modelCell]);
+              expect(`${at.x},${at.y}`, label).toBe(key);
+            } else {
+              roles = SINGLE_TILE_PORTS[tile.assetId as SingleTileAssetId];
+              expect(`${tile.x},${tile.y}`, label).toBe(key);
+            }
+            const posed = posePorts(roles, pose);
+            expect(sorted(posed.ins), `${label} ${key} inputs`).toEqual(sorted(byRole(ports, "input")));
+            expect(sorted(posed.outs), `${label} ${key} outputs`).toEqual(sorted(byRole(ports, "output")));
+          }
+
+          // a hero model's footprint covers exactly the piece's cells
+          for (const tile of mapped.tiles) {
+            const cells = TILE_METAS[tile.assetId].cells;
+            const foot = tileFootprintCells({ x: tile.x, y: tile.y, quarterTurnsCCW: tile.quarterTurnsCCW, flipped: tile.flipped }, cells);
+            for (const c of foot) expect(engine.has(`${c.x},${c.y}`), `${label} footprint ${c.x},${c.y}`).toBe(true);
+          }
+        }
+      }
+    });
+  }
+});
+
+describe("pieceMapping: welded and unmodelled hardware", () => {
+  it("decomposes welded multi-cell pieces cell by cell with stable per-cell ids", () => {
+    for (const defId of ["split_guard", "enemy_split_guard", "boost_elbow", "core_elbow", "boost_cannon", "enemy_boost_cannon", "t_regulator"]) {
+      const def = PIECE_DEFS[defId];
+      for (const rotation of ROTATIONS) {
+        for (const flipped of [false, true]) {
+          const mapped = mapBoard("enemy", boardWith(def, rotation, flipped), PIECE_DEFS);
+          expect(mapped.tiles.map((t) => t.id).sort(), defId).toEqual(def.cells.map((_, i) => `enemy:p1:${i}`).sort());
+          const engine = engineWorldCells(def, rotation, flipped);
+          for (const [key, ports] of engine) {
+            const m = mapped.cells.get(key)!;
+            if (m.assetId === "empty_ceramic") continue;
+            const posed = posePorts(SINGLE_TILE_PORTS[m.assetId as SingleTileAssetId], { quarterTurnsCCW: m.tile.quarterTurnsCCW as 0, flipped: !!m.tile.flipped });
+            expect(sorted(posed.ins), `${defId} ${key}`).toEqual(sorted(byRole(ports, "input")));
+            expect(sorted(posed.outs), `${defId} ${key}`).toEqual(sorted(byRole(ports, "output")));
+          }
+        }
+      }
+    }
+    // the welded hardware keeps its own model where a pose fits
+    const bc = mapBoard("player", boardWith(PIECE_DEFS.boost_cannon, 0, false), PIECE_DEFS);
+    expect(bc.tiles.map((t) => t.assetId).sort()).toEqual(["booster_coil", "rail_cannon"]);
+    const ce = mapBoard("player", boardWith(PIECE_DEFS.core_elbow, 1, true), PIECE_DEFS);
+    expect(ce.tiles.map((t) => t.assetId).sort()).toEqual(["elbow_pipe", "pulse_core"]);
+  });
+
+  it("stands unmodelled Arc 2/3 hardware in with a HUD badge so every level renders", () => {
+    for (const defId of ["armor_block", "combiner", "capacitor", "mana_sink", "cryo_rail", "crossover_bridge", "sync_gate", "portal_in", "portal_out", "doubler", "skim_pipe", "rotary_core"]) {
+      const def = PIECE_DEFS[defId];
+      for (const rotation of ROTATIONS) {
+        const mapped = mapBoard("player", boardWith(def, rotation, rotation % 2 === 1), PIECE_DEFS);
+        expect(mapped.cells.size, defId).toBe(def.cells.length);
+        for (const m of mapped.cells.values()) {
+          expect(m.fallback, defId).toBe(true);
+          expect(m.badge, defId).toBeTruthy();
+          expect(["empty_ceramic", "straight_pipe", "elbow_pipe"]).toContain(m.assetId);
+        }
+      }
+    }
+  });
+
+  it("maps every piece of the game without throwing", () => {
+    for (const def of Object.values(PIECE_DEFS)) {
+      for (const rotation of ROTATIONS) {
+        const mapped = mapBoard("enemy", boardWith(def, rotation, false), PIECE_DEFS);
+        expect(mapped.cells.size, def.id).toBe(def.cells.length);
+      }
+    }
+  });
+
+  it("pylons are the blank ceramic tile (not a stand-in) and hidden pieces are skipped", () => {
+    const def = PIECE_DEFS.pulse_core;
+    const board = boardWith(def, 0, false, [{ x: 0, y: 0 }, { x: 8, y: 8 }]);
+    const mapped = mapBoard("player", board, PIECE_DEFS, { hiddenInstanceId: "p1" });
+    expect(mapped.tiles.map((t) => t.assetId)).toEqual(["empty_ceramic", "empty_ceramic"]);
+    expect([...mapped.cells.values()].every((c) => c.kind === "pylon" && !c.fallback && c.badge === null)).toBe(true);
+  });
+});

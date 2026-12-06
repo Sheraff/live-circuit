@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { createMemo, createSignal, For, lazy, Loading, onSettled, Show } from "solid-js";
 import { soundEngine } from "./audio/soundEngine";
 import type { AudioEventLike } from "./audio/soundEngine";
 import {
@@ -50,6 +50,7 @@ import type {
   TickEvent,
   TickResult,
 } from "./engine";
+import type { Board3DHostApi } from "./ui/board3d/Board3DStage";
 import { CampaignModal } from "./ui/CampaignModal";
 import { EngagementBus } from "./ui/EngagementBus";
 import { boardPieceTooltip, dockPieceTooltip, FloatingTooltip } from "./ui/FloatingTooltip";
@@ -522,6 +523,31 @@ function FighterStrip(props: FighterStripProps) {
 }
 
 const COMPLETED_STORAGE_KEY = "live-circuit:completed-v1";
+const VIEW_MODE_STORAGE_KEY = "live-circuit:view-mode-v1";
+
+/** Center stage: the 2D PCB boards (default) or the 3D board (three.js, in its own lazy chunk). */
+type ViewMode = "2d" | "3d";
+
+/** Code-split: 2D players never download three.js or the 3D tile assets. */
+const Board3DStage = lazy(() => import("./ui/board3d/Board3DStage"));
+
+function loadViewMode(): ViewMode {
+  try {
+    const param = new URLSearchParams(window.location.search).get("view");
+    if (param === "2d" || param === "3d") return param;
+    return window.localStorage.getItem(VIEW_MODE_STORAGE_KEY) === "3d" ? "3d" : "2d";
+  } catch {
+    return "2d";
+  }
+}
+
+function saveViewMode(mode: ViewMode): void {
+  try {
+    window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, mode);
+  } catch {
+    // Ignore storage errors (private browsing, quota, etc.)
+  }
+}
 
 function loadCompletedIds(): ReadonlySet<string> {
   try {
@@ -675,6 +701,15 @@ export function App() {
   const [hintOpen, hintOpenNow, setHintOpen] = createMirror(false);
   const [revealedHintCount, revealedHintCountNow, setRevealedHintCount] = createMirror<number>(initialHintCount);
   const [muted, setMuted] = createSignal(soundEngine.isMuted());
+  const [viewMode, viewModeNow, setViewModeRaw] = createMirror<ViewMode>(loadViewMode());
+  /** Pointer geometry of the 3D stage once its engine is up (null in 2D or while it loads). */
+  let board3d: Board3DHostApi | null = null;
+  function setViewMode(mode: ViewMode) {
+    if (mode === viewModeNow()) return;
+    setHover(null);
+    setViewModeRaw(mode);
+    saveViewMode(mode);
+  }
   const [toast, setToast] = createSignal<Toast | null>(null);
 
   const encounterHints = createMemo<readonly string[]>(() => encounter().hints ?? []);
@@ -1069,6 +1104,13 @@ export function App() {
   // Pointer ↔ board geometry (exact SVG CTM, gutter-aware hit-testing)
   // -------------------------------------------------------------------------
   function clientPointToPlayerCell(clientX: number, clientY: number): CellPos | null {
+    if (viewModeNow() === "3d") {
+      if (document.elementFromPoint(clientX, clientY)?.closest(".parts-rail, .time-rail, .topbar, .fighter-strip")) {
+        return null;
+      }
+      const hit = board3d?.pickCell(clientX, clientY) ?? null;
+      return hit && hit.side === "player" ? { x: hit.x, y: hit.y } : null;
+    }
     const svg = boardSvg(playerWrapEl);
     const ctm = svg?.getScreenCTM();
     if (!ctm) return null;
@@ -1078,6 +1120,13 @@ export function App() {
   }
 
   function pointOverPlayerBoard(clientX: number, clientY: number): boolean {
+    if (viewModeNow() === "3d") {
+      if (document.elementFromPoint(clientX, clientY)?.closest(".parts-rail, .time-rail, .topbar, .fighter-strip")) {
+        return false;
+      }
+      const hit = board3d?.pickCell(clientX, clientY) ?? null;
+      return hit !== null && hit.side === "player";
+    }
     const r = playerWrapEl?.getBoundingClientRect();
     if (!r) return false;
     return clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom;
@@ -1085,6 +1134,7 @@ export function App() {
 
   /** Screen rect of a board cell, for anchoring the tooltip right beside it. */
   function cellClientRect(side: Side, x: number, y: number): TooltipAnchor | null {
+    if (viewModeNow() === "3d") return board3d?.cellClientRect(side, x, y) ?? null;
     const svg = boardSvg(side === "player" ? playerWrapEl : enemyWrapEl);
     const ctm = svg?.getScreenCTM();
     if (!ctm) return null;
@@ -2239,6 +2289,17 @@ export function App() {
     const g = gesture();
     return g && g.source === "board" && g.dragging ? g.instanceId : null;
   });
+  /** The cell frame on the 3D board: the drop cell while dragging, else the hovered cell (never while carrying). */
+  const board3dHoverCell = createMemo<{ side: Side; x: number; y: number } | null>(() => {
+    if (isDragging()) {
+      const c = dragTarget().cell;
+      return c ? { side: "player", x: c.x, y: c.y } : null;
+    }
+    const h = hover();
+    if (!h || h.kind !== "cell" || isScrubbing()) return null;
+    if (isCarrying() && h.side !== "player") return null;
+    return { side: h.side, x: h.x, y: h.y };
+  });
   // Last-tick echoes go quiet once the victory lap has moved the machine past the deciding tick.
   const lastEvents = () => (isScrubbing() || victoryLap() ? undefined : lastTickRecord()?.events);
   const busHoverColumn = () =>
@@ -2272,7 +2333,7 @@ export function App() {
   });
 
   return (
-    <div class="workbench">
+    <div class={["workbench", { "workbench--3d": viewMode() === "3d" }]}>
       <header class="topbar">
         <div class="topbar-brand">
           <span class="topbar-mark" aria-hidden="true" />
@@ -2380,6 +2441,26 @@ export function App() {
               <span>Hint</span>
             </button>
           </Show>
+          <div class="view-toggle" role="group" aria-label="Board view">
+            <button
+              type="button"
+              class={["view-toggle-btn", { "view-toggle-btn--on": viewMode() === "2d" }]}
+              aria-pressed={viewMode() === "2d" ? "true" : "false"}
+              title="Flat circuit board"
+              onClick={() => setViewMode("2d")}
+            >
+              2D
+            </button>
+            <button
+              type="button"
+              class={["view-toggle-btn", { "view-toggle-btn--on": viewMode() === "3d" }]}
+              aria-pressed={viewMode() === "3d" ? "true" : "false"}
+              title="3D marble board (Shift+drag to orbit)"
+              onClick={() => setViewMode("3d")}
+            >
+              3D
+            </button>
+          </div>
           <button
             type="button"
             class={["icon-btn", { "icon-btn--active": muted() }]}
@@ -2536,7 +2617,7 @@ export function App() {
         {/* Col 2 — Arena */}
         <section class="arena-column" aria-label="Arena">
           <div
-            class="arena-inner"
+            class={["arena-inner", { "arena-inner--3d": viewMode() === "3d" }]}
             style={{
               "--board-cols": String(encounter().boardWidth),
               "--board-rows": String(encounter().boardHeight),
@@ -2556,39 +2637,152 @@ export function App() {
               provenanceTone={fighterProvTone("enemy")}
             />
 
-            <div
-              class={[
-                "board-mat",
-                "board-mat--rival",
-                { "board-mat--shake": enemyShake(), "board-mat--forecast": isScrubbing() },
-              ]}
+            <Show
+              when={viewMode() === "3d"}
+              fallback={
+                <>
+                <div
+                  class={[
+                    "board-mat",
+                    "board-mat--rival",
+                    { "board-mat--shake": enemyShake(), "board-mat--forecast": isScrubbing() },
+                  ]}
+                >
+                  <div
+                    class="board-svg-wrap"
+                    ref={(el) => {
+                      enemyWrapEl = el;
+                    }}
+                  >
+                    <PcbBoard
+                      side="enemy"
+                      board={shownBoard("enemy")}
+                      pieceDefs={PIECE_DEFS}
+                      hoveredInstanceId={isCarrying() || isScrubbing() ? null : hoveredEnemyPieceId()}
+                      hoveredCell={isCarrying() ? null : enemyHoverCell()}
+                      nextTickPreview={previewTick()}
+                      lastTickEvents={lastEvents()}
+                      highlightedCells={provHighlightActive() ? focusedProv()!.enemyCells : null}
+                      isForecastScrub={isScrubbing()}
+                      spotlightForecast={spotlightForecast()}
+                      scrubTrails={enemyTrails()}
+                      animation={animation()}
+                      recentShiftById={isScrubbing() || victoryLap() ? null : recentShiftById()}
+                      shieldBanner={shieldBanners().enemy}
+                      encounterId={encounter().id}
+                      turn={combatState().turn}
+                      showRotateAffordance={false}
+                      onCellPointerDown={(_x, _y, e) => {
+                        if (e.button !== 0) return;
+                        stopAuto();
+                        if (stateNow().outcome !== "ongoing") {
+                          toggleLap();
+                          return;
+                        }
+                        if (scrubActiveNow()) exitScrub();
+                      }}
+                      onCellPointerEnter={(x, y) => setHover({ kind: "cell", side: "enemy", x, y })}
+                      onBoardLeave={() => {
+                        const h = hoverNow();
+                        if (h && h.kind === "cell" && h.side === "enemy") setHover(null);
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div class="bus-strip">
+                  <EngagementBus
+                    width={combatState().player.board.width}
+                    pieceDefs={PIECE_DEFS}
+                    nextTickPreview={previewTick()}
+                    animation={animation()}
+                    hoveredColumn={busHoverColumn()}
+                    highlightedColumns={focusedProv()?.columns ?? null}
+                    scriptedColumn={isScrubbing() ? null : scriptedColumn()}
+                  />
+                </div>
+
+                <div
+                  class={[
+                    "board-mat",
+                    "board-mat--player",
+                    { "board-mat--shake": playerShake(), "board-mat--forecast": isScrubbing() },
+                  ]}
+                >
+                  <Show when={isScrubbing()}>
+                    <div class="forecast-banner" title="Forecast · click the board to edit">
+                      +{scrubStep()} · {turnTag(viewState().turn)}→{turnTag(viewState().turn + 1)}
+                    </div>
+                  </Show>
+                  <div
+                    class="board-svg-wrap"
+                    ref={(el) => {
+                      playerWrapEl = el;
+                    }}
+                  >
+                    <PcbBoard
+                      side="player"
+                      board={shownBoard("player")}
+                      pieceDefs={PIECE_DEFS}
+                      hoveredInstanceId={isCarrying() || isScrubbing() ? null : hoveredPlayerPieceId()}
+                      hiddenInstanceId={hiddenInstanceId()}
+                      justPlacedId={justPlacedId()}
+                      justFlippedId={justFlippedId()}
+                      justFlippedSeq={justFlippedSeq()}
+                      rotatingHint={rotatingHint()}
+                      hoveredCell={isDragging() ? dragTarget().cell : playerHoverCell()}
+                      ghostFootprint={hypothetical().ghost}
+                      nextTickPreview={previewTick()}
+                      lastTickEvents={lastEvents()}
+                      highlightedCells={provHighlightActive() ? focusedProv()!.playerCells : null}
+                      isForecastScrub={isScrubbing()}
+                      spotlightForecast={spotlightForecast()}
+                      scrubTrails={playerTrails()}
+                      animation={animation()}
+                      shieldBanner={shieldBanners().player}
+                      encounterId={encounter().id}
+                      turn={combatState().turn}
+                      showRotateAffordance={!locked()}
+                      onCellPointerDown={(x, y, e) => onPlayerCellPointerDown(x, y, e)}
+                      onCellPointerEnter={(x, y) => {
+                        setHover({ kind: "cell", side: "player", x, y });
+                        applySmartPoseForPicked(x, y);
+                      }}
+                      onCellContextMenu={(x, y, e) => onPlayerCellContextMenu(x, y, e)}
+                      onFlipPiece={(instanceId) => {
+                        if (!busy()) tryFlip(instanceId);
+                      }}
+                      onBoardLeave={() => {
+                        const h = hoverNow();
+                        if (h && h.kind === "cell" && h.side === "player") setHover(null);
+                      }}
+                    />
+                  </div>
+                </div>
+                </>
+              }
             >
-              <div
-                class="board-svg-wrap"
-                ref={(el) => {
-                  enemyWrapEl = el;
-                }}
-              >
-                <PcbBoard
-                  side="enemy"
-                  board={shownBoard("enemy")}
+              <Loading fallback={<div class="board3d-loading">Loading 3D board…</div>}>
+                <Board3DStage
+                  width={encounter().boardWidth}
+                  height={encounter().boardHeight}
                   pieceDefs={PIECE_DEFS}
-                  hoveredInstanceId={isCarrying() || isScrubbing() ? null : hoveredEnemyPieceId()}
-                  hoveredCell={isCarrying() ? null : enemyHoverCell()}
-                  nextTickPreview={previewTick()}
-                  lastTickEvents={lastEvents()}
-                  highlightedCells={provHighlightActive() ? focusedProv()!.enemyCells : null}
-                  isForecastScrub={isScrubbing()}
-                  spotlightForecast={spotlightForecast()}
-                  scrubTrails={enemyTrails()}
+                  boards={{ player: shownBoard("player"), enemy: shownBoard("enemy") }}
+                  shields={{ player: viewState().player.shield, enemy: viewState().enemy.shield }}
                   animation={animation()}
-                  recentShiftById={isScrubbing() || victoryLap() ? null : recentShiftById()}
-                  shieldBanner={shieldBanners().enemy}
-                  encounterId={encounter().id}
-                  turn={combatState().turn}
-                  showRotateAffordance={false}
-                  onCellPointerDown={(_x, _y, e) => {
+                  previewTick={previewTick()}
+                  lastTickEvents={lastEvents() ?? null}
+                  hiddenInstanceId={hiddenInstanceId()}
+                  ghost={hypothetical().ghost}
+                  hoverCell={board3dHoverCell()}
+                  forecast={isScrubbing() ? `+${scrubStep()}` : null}
+                  onCellPointerDown={(side, x, y, e) => {
+                    if (side === "player") {
+                      onPlayerCellPointerDown(x, y, e);
+                      return;
+                    }
                     if (e.button !== 0) return;
+                    soundEngine.unlock();
                     stopAuto();
                     if (stateNow().outcome !== "ongoing") {
                       toggleLap();
@@ -2596,84 +2790,26 @@ export function App() {
                     }
                     if (scrubActiveNow()) exitScrub();
                   }}
-                  onCellPointerEnter={(x, y) => setHover({ kind: "cell", side: "enemy", x, y })}
-                  onBoardLeave={() => {
+                  onCellHover={(cell) => {
+                    if (cell) {
+                      setHover({ kind: "cell", side: cell.side, x: cell.x, y: cell.y });
+                      if (cell.side === "player") applySmartPoseForPicked(cell.x, cell.y);
+                      return;
+                    }
                     const h = hoverNow();
-                    if (h && h.kind === "cell" && h.side === "enemy") setHover(null);
+                    if (h && h.kind === "cell") setHover(null);
                   }}
+                  onCellContextMenu={(side, x, y, e) => {
+                    if (side === "player") onPlayerCellContextMenu(x, y, e);
+                    else e.preventDefault();
+                  }}
+                  onReady={(api) => {
+                    board3d = api;
+                  }}
+                  onFallback2D={() => setViewMode("2d")}
                 />
-              </div>
-            </div>
-
-            <div class="bus-strip">
-              <EngagementBus
-                width={combatState().player.board.width}
-                pieceDefs={PIECE_DEFS}
-                nextTickPreview={previewTick()}
-                animation={animation()}
-                hoveredColumn={busHoverColumn()}
-                highlightedColumns={focusedProv()?.columns ?? null}
-                scriptedColumn={isScrubbing() ? null : scriptedColumn()}
-              />
-            </div>
-
-            <div
-              class={[
-                "board-mat",
-                "board-mat--player",
-                { "board-mat--shake": playerShake(), "board-mat--forecast": isScrubbing() },
-              ]}
-            >
-              <Show when={isScrubbing()}>
-                <div class="forecast-banner" title="Forecast · click the board to edit">
-                  +{scrubStep()} · {turnTag(viewState().turn)}→{turnTag(viewState().turn + 1)}
-                </div>
-              </Show>
-              <div
-                class="board-svg-wrap"
-                ref={(el) => {
-                  playerWrapEl = el;
-                }}
-              >
-                <PcbBoard
-                  side="player"
-                  board={shownBoard("player")}
-                  pieceDefs={PIECE_DEFS}
-                  hoveredInstanceId={isCarrying() || isScrubbing() ? null : hoveredPlayerPieceId()}
-                  hiddenInstanceId={hiddenInstanceId()}
-                  justPlacedId={justPlacedId()}
-                  justFlippedId={justFlippedId()}
-                  justFlippedSeq={justFlippedSeq()}
-                  rotatingHint={rotatingHint()}
-                  hoveredCell={isDragging() ? dragTarget().cell : playerHoverCell()}
-                  ghostFootprint={hypothetical().ghost}
-                  nextTickPreview={previewTick()}
-                  lastTickEvents={lastEvents()}
-                  highlightedCells={provHighlightActive() ? focusedProv()!.playerCells : null}
-                  isForecastScrub={isScrubbing()}
-                  spotlightForecast={spotlightForecast()}
-                  scrubTrails={playerTrails()}
-                  animation={animation()}
-                  shieldBanner={shieldBanners().player}
-                  encounterId={encounter().id}
-                  turn={combatState().turn}
-                  showRotateAffordance={!locked()}
-                  onCellPointerDown={(x, y, e) => onPlayerCellPointerDown(x, y, e)}
-                  onCellPointerEnter={(x, y) => {
-                    setHover({ kind: "cell", side: "player", x, y });
-                    applySmartPoseForPicked(x, y);
-                  }}
-                  onCellContextMenu={(x, y, e) => onPlayerCellContextMenu(x, y, e)}
-                  onFlipPiece={(instanceId) => {
-                    if (!busy()) tryFlip(instanceId);
-                  }}
-                  onBoardLeave={() => {
-                    const h = hoverNow();
-                    if (h && h.kind === "cell" && h.side === "player") setHover(null);
-                  }}
-                />
-              </div>
-            </div>
+              </Loading>
+            </Show>
 
             <FighterStrip
               variant="player"

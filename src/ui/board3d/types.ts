@@ -1,0 +1,679 @@
+// Public API of the 3D board (`Board3DEngine`): everything the SolidJS layer needs to drive Renderer v3.
+//
+// Conventions (see boardCoords.ts for the pure helpers that implement them):
+//   * World space is three.js space: +X east, +Y up, +Z south. One cell is one world unit.
+//   * A grid cell is `(x, y)` with `x` in `[0, width - 1]` running west -> east (+X) and `y` in
+//     `[0, height - 1]` running north -> south (+Z), exactly as `src/engine/` counts them.
+//   * The enemy board lies north (-Z) with its row `y = height - 1` on the engagement lane; the player
+//     board lies south (+Z) with its row `y = 0` on the lane. `DUEL_GAP` separates the two grids.
+//   * Tile metadata (`TileMeta`) is in the tile's own Blender frame: +x east, +y NORTH, +z up. Use
+//     `tileLocalToWorld()` to place an anchor or a track point of a placed tile in the world.
+
+export type BoardSide = "player" | "enemy";
+
+/** The finalized Arc 1 tile set bundled from `src/ui/board3d/assets/`. */
+export const TILE_ASSET_IDS = [
+  "pulse_core",
+  "heavy_core",
+  "booster_coil",
+  "rail_cannon",
+  "aegis_clamp",
+  "splitter",
+  "alternator_gate",
+  "momentum_bend",
+  "resonator",
+  "shuttle_2x",
+  "straight_pipe",
+  "elbow_pipe",
+  "empty_ceramic",
+] as const;
+
+export type TileAssetId = (typeof TILE_ASSET_IDS)[number];
+
+export interface BoardSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+// ---------------------------------------------------------------------------------------------
+// kit numbers
+// ---------------------------------------------------------------------------------------------
+
+/** The numbers every tile was modelled on (`blender/spec.py`), world units. */
+export interface KitSpec {
+  readonly tileSize: number;
+  /** Distance from a tile centre to its port plane (rails of two neighbours meet exactly there). */
+  readonly portPlane: number;
+  readonly traySize: number;
+  /** Top of the ceramic tray rim. */
+  readonly trayH: number;
+  readonly floorZ: number;
+  readonly portW: number;
+  /** Top of the slate bed the rails run over. */
+  readonly slateTopZ: number;
+  /** Rail centre to rail centre. */
+  readonly railGauge: number;
+  readonly railR: number;
+  /** Height of the rail centre lines. */
+  readonly railZ: number;
+  readonly marbleR: number;
+  /** Centre height of a plain marble riding both rails. */
+  readonly marbleRideZ: number;
+  /** Size of a boosted marble, as a factor of `marbleR`. */
+  readonly marbleBoost: number;
+}
+
+/** The numbers the procedural boards are generated from (`blender/spec.py`, `export_glb.py`). */
+export interface BoardSpec {
+  readonly pitch: number;
+  readonly thickness: number;
+  readonly edgeBevel: number;
+  readonly cornerR: number;
+  /** Slab edge -> engraved frame line. */
+  readonly margin: number;
+  readonly gridLineW: number;
+  readonly crossArm: number;
+  /** Distance between the two grids, frame line to frame line. */
+  readonly duelGap: number;
+}
+
+export interface Board3DSpec extends KitSpec {
+  readonly board: BoardSpec;
+}
+
+// ---------------------------------------------------------------------------------------------
+// tile metadata (assets/<tile>.json), in the tile's Blender frame: +x east, +y north, +z up
+// ---------------------------------------------------------------------------------------------
+
+export type PortSide = "N" | "E" | "S" | "W";
+export type Vec2 = readonly [number, number];
+export type Vec3 = readonly [number, number, number];
+
+/** One piece of a track centre line: a straight run or a true circular arc (angles in radians). */
+export type TrackSegment =
+  | { readonly type: "line"; readonly a: Vec2; readonly b: Vec2 }
+  | { readonly type: "arc"; readonly c: Vec2; readonly r: number; readonly a0: number; readonly a1: number };
+
+/** A port of a multi-cell piece: which side of which of its cells. */
+export interface TilePortRef {
+  readonly key: string;
+  readonly side: PortSide;
+  readonly cell: Vec2;
+  readonly role: "in" | "out";
+}
+
+export type TileKind = "source" | "through" | "sink" | "blank" | "splitter" | "gate" | "resonator" | "shuttle";
+
+export interface SeatAnchors {
+  readonly marbleRest: Vec3;
+  readonly railStart: number;
+  readonly hopZ: number;
+  readonly socketR: number;
+  readonly socketRimZ: number;
+  readonly plungerAxis: Vec3;
+}
+export interface PulseCoreAnchors extends SeatAnchors {
+  readonly leds: readonly Vec3[];
+}
+export interface HeavyCoreAnchors extends SeatAnchors {
+  readonly plungerStroke: number;
+  readonly chargeBars: readonly Vec3[];
+  readonly chargeBarSize: Vec2;
+  readonly ticks: number;
+}
+export interface BoosterCoilAnchors {
+  readonly arches: readonly Vec3[];
+  readonly archInnerR: number;
+  readonly archOuterR: number;
+  readonly archDepth: number;
+}
+export interface CupAnchors {
+  readonly cup: Vec3;
+  readonly cupFloorZ: number;
+  readonly cupRimR: number;
+  readonly cupRimZ: number;
+  readonly ringR: number;
+  readonly bedRadius: number;
+}
+export interface RailCannonAnchors extends CupAnchors {
+  readonly jewel: Vec3;
+  readonly jewelR: number;
+  readonly muzzle: Vec3;
+  readonly muzzleDir: Vec3;
+  readonly barrelStart: number;
+  readonly barrelR: number;
+}
+export interface AegisClampAnchors extends CupAnchors {
+  readonly clamps: readonly {
+    readonly name: string;
+    readonly head: string;
+    readonly pivot: Vec3;
+    readonly hinge: Vec3;
+    readonly openDeg: number;
+    readonly liftDeg: number;
+  }[];
+  readonly padFaceY: number;
+  readonly pane: {
+    readonly origin: Vec3;
+    readonly halfWidth: number;
+    readonly height: number;
+    readonly thickness: number;
+    readonly chamfer: number;
+  };
+}
+export interface SplitterAnchors {
+  /** The two tracks the halves leave on (left of travel, right of travel). */
+  readonly branches: readonly (readonly TrackSegment[])[];
+  readonly childScale: number;
+  readonly hit: Vec2;
+  readonly tip: Vec3;
+  readonly bendCentreX: number;
+  readonly bendCentreY: number;
+  readonly innerRailR: number;
+  readonly rollZ: number;
+}
+export interface AlternatorGateAnchors {
+  /** The other lane (straight on); `TileMeta.path` is the turned one. */
+  readonly straight: readonly TrackSegment[];
+  readonly pivot: Vec2;
+  readonly swingRadius: number;
+  /** Radians the cam turns per switch. */
+  readonly switchAngle: number;
+  readonly switchSeconds: number;
+  readonly gears: readonly { readonly name: string; readonly teeth: number; readonly ratio: number; readonly origin: Vec2 }[];
+  readonly swing: { readonly turn: Vec2; readonly straight: Vec2 };
+  readonly rails: readonly (readonly Vec2[])[];
+  readonly railR: number;
+  readonly railZ: number;
+  readonly bedZ: number;
+  readonly leds: { readonly turn: Vec3; readonly straight: Vec3 };
+}
+export interface MomentumBendAnchors {
+  readonly bendCentre: Vec2;
+  readonly bendRadius: number;
+  /** The four coil bands: arc length along `TileMeta.path` and position. */
+  readonly coils: readonly { readonly s: number; readonly at: Vec3 }[];
+  /** Exit speed / entry speed. */
+  readonly gain: number;
+  readonly bendStart: number;
+  readonly bendEnd: number;
+  /** The track is banked through the bend, about `pivot` ([across, z]). */
+  readonly bank: { readonly deg: number; readonly ramp: number; readonly pivot: Vec2 };
+}
+export interface ResonatorAnchors {
+  readonly wings: readonly {
+    readonly name: string;
+    readonly cell: Vec2;
+    readonly path: readonly TrackSegment[];
+    readonly arch: Vec3;
+    readonly archS: number;
+    readonly archLed: Vec3;
+    readonly couplerLed: Vec3;
+    readonly coupler: readonly [Vec3, Vec3];
+  }[];
+  readonly core: {
+    readonly cell: Vec2;
+    readonly path: readonly TrackSegment[];
+    readonly marbleRest: Vec3;
+    readonly grow: number;
+    readonly railStart: number;
+    readonly hopZ: number;
+    readonly hopRise: number;
+    readonly hopDown: Vec2;
+    readonly ring: Vec3;
+  };
+  readonly archInnerR: number;
+  readonly archOuterR: number;
+  readonly archDepth: number;
+}
+export interface Shuttle2xAnchors {
+  readonly lanes: readonly {
+    readonly name: string;
+    readonly cell: Vec2;
+    readonly path: readonly TrackSegment[];
+    readonly dockS: number;
+    readonly pad: Vec3;
+    readonly padR: number;
+    readonly padGlow: string;
+  }[];
+  /** The carriage's travel from lane 0 to lane 1. */
+  readonly travel: Vec3;
+  readonly grow: number;
+  readonly growSpan: Vec2;
+  readonly head: { readonly hx: number; readonly z0: number; readonly z1: number };
+}
+export interface ElbowPipeAnchors {
+  readonly bendCentre: Vec2;
+  readonly bendRadius: number;
+}
+
+export interface TileAnchorsMap {
+  pulse_core: PulseCoreAnchors;
+  heavy_core: HeavyCoreAnchors;
+  booster_coil: BoosterCoilAnchors;
+  rail_cannon: RailCannonAnchors;
+  aegis_clamp: AegisClampAnchors;
+  splitter: SplitterAnchors;
+  alternator_gate: AlternatorGateAnchors;
+  momentum_bend: MomentumBendAnchors;
+  resonator: ResonatorAnchors;
+  shuttle_2x: Shuttle2xAnchors;
+  straight_pipe: Record<string, never>;
+  elbow_pipe: ElbowPipeAnchors;
+  empty_ceramic: Record<string, never>;
+}
+
+/** Metadata of one tile type: its ports, the very segments its rails were swept on, its anchors. */
+export interface TileMeta<K extends TileAssetId = TileAssetId> {
+  readonly tile: K;
+  readonly title: string;
+  /** Name of the root node inside the glTF. */
+  readonly root: string;
+  readonly kind: TileKind;
+  /** Sides of the origin cell, or (multi-cell pieces) side + cell. */
+  readonly ports: readonly (PortSide | TilePortRef)[];
+  readonly spec: KitSpec;
+  /** Cells of a multi-cell piece as `[i, j]` in its own frame (j counts NORTH). Absent: one cell. */
+  readonly cells?: readonly Vec2[];
+  /** `[x0, x1, y0, y1]` of a multi-cell piece. */
+  readonly footprint?: readonly [number, number, number, number];
+  /** The tile's main track centre line (tile space, travel order). */
+  readonly path: readonly TrackSegment[];
+  readonly anchors: TileAnchorsMap[K];
+  /** Names of the nodes that cast into the static shadow map / that a controller moves / that only emit. */
+  readonly casters: readonly string[];
+  readonly movers: readonly string[];
+  readonly emissive: readonly string[];
+  readonly contact?: { readonly key: string; readonly quad: readonly [number, number, number, number]; readonly z: number };
+  readonly trianglesTotal: number;
+}
+
+// ---------------------------------------------------------------------------------------------
+// tiles
+// ---------------------------------------------------------------------------------------------
+
+export interface PlacedTile3D {
+  /** Stable id of the placement (the engine diffs on it; mechanism states are keyed by it). */
+  readonly id: string;
+  readonly side: BoardSide;
+  readonly assetId: TileAssetId;
+  /** The cell the tile's origin cell stands on. */
+  readonly x: number;
+  readonly y: number;
+  /**
+   * Quarter turns counter-clockwise seen from above (E -> N -> W -> S). The 2D engine's `rotation` is
+   * clockwise: use `quarterTurnsCCWFromClockwise()`.
+   */
+  readonly quarterTurnsCCW: number;
+  /** Mirrored east <-> west in the tile's own frame, BEFORE the turn (as `PlacedPiece.flipped`). */
+  readonly flipped?: boolean;
+  /** Bolted down: four dark hex anchors on the corners of its footprint. */
+  readonly locked?: boolean;
+  /** Drawn darker and greyer (an inactive / unpowered tile). */
+  readonly dimmed?: boolean;
+}
+
+// ---------------------------------------------------------------------------------------------
+// mechanisms: what each animated tile shows, as plain numbers
+// ---------------------------------------------------------------------------------------------
+// Every state is a pure description of ONE instant: levels in 0..1 and "seconds since" clocks. A clock
+// that is negative (or left out) means "has not happened". The engine holds no timeline of its own, so
+// the same state always draws the same frame. `time` (seconds, any monotonic clock) only drives the
+// small ripples and shimmers; leave it out and they stand still.
+
+interface MechanismBase {
+  readonly time?: number;
+}
+
+/** Pulse Core: coil heat, status LEDs, plunger stroke, the caustic of the seated orb. */
+export interface PulseCoreState extends MechanismBase {
+  readonly kind: "pulse_core";
+  /**
+   * Charge of the cycle under way, 0..1 (the plunger cocks back with it): back to 0 at the kick. It may
+   * rise again while `sinceFire` still runs (the next cycle): the two simply add up.
+   */
+  readonly charge: number;
+  /** Seconds since the plunger kicked the orb out (it snaps forward, the coil flashes, then both relax). */
+  readonly sinceFire?: number;
+  /** How firmly an orb sits in the dish, 0..1 (its caustic and contact shade on the dish). */
+  readonly seat?: number;
+}
+
+/** Heavy Core: the Pulse Core's cycle counted out on three charge bars. */
+export interface HeavyCoreState extends MechanismBase {
+  readonly kind: "heavy_core";
+  readonly charge: number;
+  readonly sinceFire?: number;
+  readonly seat?: number;
+  /**
+   * Seconds since each charge bar switched on (negative: still dark). All three flash with the kick and
+   * go out; a bar lit again after it (`barSince[i] < sinceFire`) counts for the next cycle.
+   */
+  readonly barSince: readonly [number, number, number];
+}
+
+/** Booster Coil: each arch flares as an orb passes under it (`proximityPulse()` gives the level). */
+export interface BoosterCoilState extends MechanismBase {
+  readonly kind: "booster_coil";
+  readonly pulse: readonly [number, number];
+}
+
+/** Rail Cannon: capacitor jewel, barrel recoil, energy slot, muzzle flash and the bolt it fires. */
+export interface RailCannonState extends MechanismBase {
+  readonly kind: "rail_cannon";
+  /** Charge drawn out of the orb in the cup, 0..1: back to 0 at the shot. */
+  readonly charge: number;
+  /** Seconds since the shot. */
+  readonly sinceShot?: number;
+  /** How firmly an orb sits in the receiver cup, 0..1. */
+  readonly seat?: number;
+  /**
+   * The bolt: how far past the muzzle it flies (world units) and for how long. Defaults are the kit's
+   * (2.1 units in 0.5 s); pass the distance to the target across the lane for a cross-lane beam, or
+   * `boltReach: 0` for a shot without a bolt.
+   */
+  readonly boltReach?: number;
+  readonly boltSeconds?: number;
+}
+
+/** Aegis Clamp: the two jaws, the LED bar, the plasma barrier. */
+export interface AegisClampState extends MechanismBase {
+  readonly kind: "aegis_clamp";
+  /** Jaws: 0 open .. 1 gripping the orb. */
+  readonly grip: number;
+  /** The barrier: 0 gone .. 1 fully formed (it fizzles in and out). */
+  readonly shield: number;
+  /** Seconds since the barrier began to form (it snaps up bright, then settles). */
+  readonly sinceRaise?: number;
+  /** Seconds since the orb was spent into the barrier (a short flare around 0; may be negative just before). */
+  readonly sinceSpent?: number;
+  readonly seat?: number;
+  /** Size of the held orb as a factor of the kit marble (the jaws stop earlier on a bigger one). */
+  readonly orbScale?: number;
+}
+
+/** Splitter: the glint on the prow as an orb parts. */
+export interface SplitterState extends MechanismBase {
+  readonly kind: "splitter";
+  /** Seconds since an orb met the prow. */
+  readonly sinceSplit?: number;
+}
+
+/** Alternator Gate: turntable + gear train and the two tell-tales. */
+export interface AlternatorGateState extends MechanismBase {
+  readonly kind: "alternator_gate";
+  /** 0 = the next orb turns out of the side port .. 1 = it goes straight on. */
+  readonly f: number;
+  /** Half turns the cam has made so far (it only ever turns one way). Default: `f`. */
+  readonly turns?: number;
+}
+
+/** Momentum Bend: four coil bands, the boost trail behind the orb, the streak out of the exit. */
+export interface MomentumBendState extends MechanismBase {
+  readonly kind: "momentum_bend";
+  /** Level of each coil band, in the order of `anchors.coils`. */
+  readonly pulse: readonly [number, number, number, number];
+  /** The orb that drags the trail, if one is in the bend. */
+  readonly lead?: {
+    /** Its arc length along the tile's path, from the port it came in through. */
+    readonly s: number;
+    /** 0..1: how far it is up to its exit speed. */
+    readonly rush: number;
+    /** Its presence (`Orb3D.opacity`) and its size class (`Orb3D.radiusScale`). */
+    readonly opacity?: number;
+    readonly radiusScale?: number;
+  } | null;
+  /** Seconds since an orb shot out of the exit. */
+  readonly sinceExit?: number;
+  /** The orbs run the path backwards (in through its last port). */
+  readonly reverse?: boolean;
+}
+
+/** Resonator: the two arches, the two couplers, the core ring and the dish. */
+export interface ResonatorState extends MechanismBase {
+  readonly kind: "resonator";
+  readonly arch: readonly [number, number];
+  readonly coupler: readonly [number, number];
+  /** 0..1: how far the pickup pulse has run in along the couplers; negative: no pulse. */
+  readonly run?: number;
+  readonly ring: number;
+  readonly charge?: number;
+  readonly seat?: number;
+}
+
+/** Shuttle 2x: the carriage on its rods, its strips, the ring in each track. */
+export interface Shuttle2xState extends MechanismBase {
+  readonly kind: "shuttle_2x";
+  /** Carriage position: 0 over lane 0 .. 1 over lane 1. */
+  readonly f: number;
+  /** Progress of the slide under way, 0..1 (drives a low glow while it travels). */
+  readonly slide?: number;
+  /** How hard the strips flare, 0..1 (an orb under the carriage). */
+  readonly flare?: number;
+}
+
+export type TileMechanismState =
+  | PulseCoreState
+  | HeavyCoreState
+  | BoosterCoilState
+  | RailCannonState
+  | AegisClampState
+  | SplitterState
+  | AlternatorGateState
+  | MomentumBendState
+  | ResonatorState
+  | Shuttle2xState;
+
+export type TileMechanismKind = TileMechanismState["kind"];
+
+// ---------------------------------------------------------------------------------------------
+// orbs
+// ---------------------------------------------------------------------------------------------
+
+export interface Orb3D {
+  /**
+   * Centre of the orb. World coordinates by default. With `cell` set, `x` and `z` are offsets from the
+   * centre of that cell instead (+x east, +z south) and `y` is still the world height.
+   */
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly cell?: { readonly side: BoardSide; readonly x: number; readonly y: number };
+  /** Size class as a factor of the kit marble (1; 1.15 boosted; 0.8 a splitter half ...). */
+  readonly radiusScale?: number;
+  /**
+   * Presence, 0..1: an orb fades in and out by growing and shrinking, and its light fades with it.
+   * Values a little above 1 are a pop (overshoot) of the size alone.
+   */
+  readonly opacity?: number;
+  /** Charge emission, about 0.12 (idle ember) .. 0.95 (being drawn into a cannon). */
+  readonly glow?: number;
+  /** 0 cool amber .. 1 hot gold. */
+  readonly hot?: number;
+  /** What it sits on, tinting its body: 0 golden dish .. 1 copper coil .. 2 slate under rails (default). */
+  readonly below?: number;
+  /** How firmly it sits in a dish or a cup, 0..1. */
+  readonly seated?: number;
+  /**
+   * What it is seated in. "dish": a producer's golden dish, whose own caustic already carries most of
+   * the orb's light (default). "cup": a sink's receiver.
+   */
+  readonly seatKind?: "dish" | "cup";
+  /** Orientation (its clouds roll with it): `[x, y, z, w]`. See `advanceRoll()`. */
+  readonly quaternion?: readonly [number, number, number, number];
+  /**
+   * Or a rolling basis: the orb has rolled `distance` world units along the horizontal heading
+   * `(headingX, headingZ)`. Exact on a straight run; use `quaternion` to carry a roll round bends.
+   */
+  readonly roll?: { readonly headingX: number; readonly headingZ: number; readonly distance: number };
+}
+
+// ---------------------------------------------------------------------------------------------
+// ghost
+// ---------------------------------------------------------------------------------------------
+
+export interface Ghost3D {
+  /** Emerald when the placement is legal, crimson when it is not. */
+  readonly valid: boolean;
+  /** The translucent tile. Leave out to show only the cell frame. */
+  readonly tile?: {
+    readonly assetId: TileAssetId;
+    /** Default "player". */
+    readonly side?: BoardSide;
+    readonly x: number;
+    readonly y: number;
+    readonly quarterTurnsCCW: number;
+    readonly flipped?: boolean;
+  };
+  /** A frame drawn round this cell (the hovered one). */
+  readonly hoverCell?: { readonly side?: BoardSide; readonly x: number; readonly y: number } | null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// engine
+// ---------------------------------------------------------------------------------------------
+
+export interface ViewInsets {
+  readonly top?: number;
+  readonly right?: number;
+  readonly bottom?: number;
+  readonly left?: number;
+}
+
+export type CameraPresetId = "tabletop" | "angled" | "iso-persp" | "wide-iso" | "iso-ortho";
+
+export interface CameraReadout {
+  readonly projection: "perspective" | "orthographic";
+  /** Azimuth in degrees (0° = straight behind player looking north, +45° = southeast iso). */
+  readonly azimuthDeg: number;
+  /** Elevation above the tabletop in degrees (0° = horizon, 90° = top-down). */
+  readonly elevationDeg: number;
+  /** Vertical FOV in degrees (perspective only). */
+  readonly fovDeg: number | null;
+  /** World distance from camera to orbit target. */
+  readonly distance: number;
+  /** Camera zoom factor (relevant for orthographic zoom). */
+  readonly zoom: number;
+}
+
+export interface Board3DOptions {
+  /** Initial board size (default 4 x 4) and canvas size in CSS pixels (default: the canvas' client size). */
+  readonly boardWidth?: number;
+  readonly boardHeight?: number;
+  readonly width?: number;
+  readonly height?: number;
+  /** Camera projection & angle preset. Default: `"tabletop"`. */
+  readonly cameraPreset?: CameraPresetId;
+  /** Device pixel ratio of the canvas. Default: the display's, at most `maxPixelRatio` (2). */
+  readonly pixelRatio?: number;
+  readonly maxPixelRatio?: number;
+  /** Edges. "auto": FXAA in the composite at dpr >= 1.5, 4x MSAA of the scene target below. */
+  readonly antialias?: "auto" | "fxaa" | "msaa" | "none";
+  readonly bloom?: boolean;
+  readonly gtao?: boolean;
+  readonly vignette?: boolean;
+  /**
+   * true (default): `invalidate()` schedules ONE animation frame that draws; nothing runs while idle.
+   * false: the host calls `renderIfDirty()` from its own loop (the engine still schedules the frames
+   * its own motion needs: inspect orbit, camera return, the AO fading back in).
+   */
+  readonly autoRender?: boolean;
+  /** Holding Shift while dragging orbits the camera; it glides back on release. Default true. */
+  readonly shiftDragOrbit?: boolean;
+  /** CSS pixels of the canvas covered by HUD: the boards are framed in what is left. */
+  readonly viewInsets?: ViewInsets;
+  /** Called after a frame in which the camera or the framing changed (re-project HUD anchors here). */
+  readonly onViewChange?: () => void;
+}
+
+export interface PickedCell {
+  readonly side: BoardSide;
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface ScreenPoint {
+  /** CSS pixels from the canvas' top-left corner. */
+  readonly x: number;
+  readonly y: number;
+  /** Inside the canvas and inside the camera's depth range. */
+  readonly visible: boolean;
+}
+
+/** Counters for tests and a perf HUD. `unasked*` must stay 0: rebuilds the simulation caused. */
+export interface Board3DStats {
+  readonly framesDrawn: number;
+  readonly framesSkipped: number;
+  readonly shadowBakes: number;
+  readonly aoBakes: number;
+  readonly moverDraws: number;
+  readonly groundProbes: number;
+  readonly drawCalls: number;
+  readonly triangles: number;
+  readonly tiles: number;
+  readonly orbs: number;
+  readonly instancedBatches: number;
+  readonly instancedMeshes: number;
+  readonly pixelRatio: number;
+  readonly antialias: "fxaa" | "msaa" | "none";
+  readonly msaaSamples: number;
+  readonly bloomLevels: number;
+  readonly bufferSize: readonly [number, number];
+  readonly shadowMapSize: readonly [number, number];
+  readonly moverMapSize: readonly [number, number];
+  /** A frame is scheduled or needed (false: the engine is idle and draws nothing). */
+  readonly pending: boolean;
+}
+
+export interface Board3DEngine {
+  readonly canvas: HTMLCanvasElement;
+
+  /** Rebuilds the two procedural boards, re-frames the camera, re-fits the shadow frustums. Clears tiles and orbs. */
+  setBoardSize(width: number, height: number): void;
+  getBoardSize(): BoardSize;
+
+  /**
+   * The tiles on both boards. Diffed by `id`: only a real change of layout (a tile added, removed, moved,
+   * turned, flipped or swapped) rebuilds the static shadow map and the GTAO buffer; `locked` / `dimmed`
+   * changes do not.
+   */
+  syncTiles(tiles: readonly PlacedTile3D[]): void;
+
+  /** Mechanism state per tile id. A tile without an entry rests in its idle pose. */
+  syncMechanisms(states: ReadonlyMap<string, TileMechanismState>): void;
+
+  /** Up to 64 orbs (the rest are dropped): meshes, pooled shadow / light decals, the metals' gleam grid. */
+  syncOrbs(orbs: readonly Orb3D[]): void;
+
+  /** The placement ghost and / or the hovered-cell frame. Never rebuilds the static bake. */
+  setGhost(ghost: Ghost3D | null): void;
+
+  /** Inspect orbit on / off. Turning it off glides the camera back to the fixed isometric view. */
+  setOrbitEnabled(enabled: boolean): void;
+  isOrbitEnabled(): boolean;
+  /** Snaps back to the fixed view at once. */
+  resetCamera(): void;
+  setCameraPreset(preset: CameraPresetId): void;
+  getCameraPreset(): CameraPresetId;
+  /** Overrides vertical FOV (degrees, perspective presets only) and dolly-zooms smoothly to preserve framing. */
+  setFov(fovDeg: number): void;
+  getCameraReadout(): CameraReadout;
+  setViewInsets(insets: ViewInsets | null): void;
+
+  /** The cell under a pointer event's `clientX` / `clientY`, or null (the lane, the table). */
+  pickCell(clientX: number, clientY: number): PickedCell | null;
+  projectWorldToScreen(worldX: number, worldY: number, worldZ: number): ScreenPoint;
+  projectCellToScreen(side: BoardSide, x: number, y: number, localX?: number, localY?: number, worldY?: number): ScreenPoint;
+
+  getSpec(): Board3DSpec;
+  getTileMeta<K extends TileAssetId>(assetId: K): TileMeta<K>;
+
+  /** New canvas size in CSS pixels. */
+  resize(width: number, height: number): void;
+  /** Something changed: draw a frame (on the next animation frame when `autoRender` is on). */
+  invalidate(): void;
+  /** Draws a frame now if one is due. Returns whether it drew. */
+  renderIfDirty(): boolean;
+  getStats(): Board3DStats;
+  dispose(): void;
+}

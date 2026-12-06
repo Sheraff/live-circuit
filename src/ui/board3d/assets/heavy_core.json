@@ -1,0 +1,478 @@
+{
+ "tile": "heavy_core",
+ "title": "Heavy Core",
+ "root": "HeavyCore",
+ "ports": [
+  "E"
+ ],
+ "kind": "source",
+ "spec": {
+  "tileSize": 1.0,
+  "portPlane": 0.5,
+  "traySize": 0.992,
+  "trayH": 0.135,
+  "floorZ": 0.1,
+  "portW": 0.262,
+  "slateTopZ": 0.084,
+  "railGauge": 0.162,
+  "railR": 0.024,
+  "railZ": 0.11400000000000002,
+  "marbleR": 0.072,
+  "marbleRideZ": 0.16552669211195303,
+  "marbleBoost": 1.15
+ },
+ "path": [
+  {
+   "type": "line",
+   "a": [
+    0.0,
+    0.0
+   ],
+   "b": [
+    0.5,
+    0.0
+   ]
+  }
+ ],
+ "anchors": {
+  "marbleRest": [
+   0.0,
+   0.0,
+   0.11349999999999999
+  ],
+  "railStart": 0.168,
+  "hopZ": 0.199,
+  "socketR": 0.127,
+  "socketRimZ": 0.09,
+  "plungerAxis": [
+   1.0,
+   0.0,
+   0.0
+  ],
+  "plungerStroke": 0.03,
+  "chargeBars": [
+   [
+    -0.354,
+    -0.049,
+    0.226
+   ],
+   [
+    -0.354,
+    0.0,
+    0.226
+   ],
+   [
+    -0.354,
+    0.049,
+    0.226
+   ]
+  ],
+  "chargeBarSize": [
+   0.074,
+   0.036
+  ],
+  "ticks": 3
+ },
+ "casters": [
+  "S_ArmorBronze",
+  "S_Brass",
+  "S_Ceramic",
+  "S_CeramicFloor",
+  "S_CopperRail",
+  "S_CoreCoilWind",
+  "S_Gunmetal",
+  "S_Heatsink",
+  "S_Steel",
+  "S_SteelFunnel",
+  "Plunger"
+ ],
+ "movers": [
+  "Plunger"
+ ],
+ "emissive": [
+  "S_ChargeBar1_Lit",
+  "S_ChargeBar2_Lit",
+  "S_ChargeBar3_Lit"
+ ],
+ "contact": {
+  "key": "1x1",
+  "quad": [
+   -0.66,
+   0.66,
+   -0.66,
+   0.66
+  ],
+  "z": 0.0012
+ },
+ "portCheck": {
+  "E": {
+   "railEnd": 0.5,
+   "railCentreY": [
+    -0.08099999837577343,
+    0.08099999837577343
+   ],
+   "railCentreZ": [
+    0.11400000005960464,
+    0.11400000005960464
+   ],
+   "railRadius": [
+    0.023999996483325958,
+    0.023999996483325958
+   ],
+   "slateEnd": 0.5,
+   "slateTopZ": 0.08399999886751175,
+   "slateHalfWidth": 0.13099999725818634,
+   "linerEnd": 0.5,
+   "linerHalfWidth": 0.14800000190734863,
+   "trayEdge": 0.4959999918937683,
+   "maxError": 3.5166740422476472e-09
+  }
+ },
+ "triangles": {
+  "Tray": 1177,
+  "TroughLiner": 184,
+  "TroughSlate": 14,
+  "Ring": 2129,
+  "Coil": 1008,
+  "Socket": 2624,
+  "Armor": 2449,
+  "Bumpers": 920,
+  "Screws": 1760,
+  "Housing": 1309,
+  "ChargeBar1": 62,
+  "ChargeBar2": 62,
+  "ChargeBar3": 62,
+  "Arms": 582,
+  "Plunger": 712,
+  "Rails": 662
+ },
+ "trianglesTotal": 15716,
+ "trianglesBeforeCull": 17886,
+ "batches": {
+  "S_ArmorBronze": {
+   "material": "ArmorBronze",
+   "triangles": 2425,
+   "parts": [
+    "Armor"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Bore_NoShadow": {
+   "material": "Bore",
+   "triangles": 415,
+   "parts": [
+    "Armor",
+    "Screws",
+    "Housing"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Brass": {
+   "material": "Brass",
+   "triangles": 582,
+   "parts": [
+    "Arms"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Ceramic": {
+   "material": "Ceramic",
+   "triangles": 1128,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CeramicFloor": {
+   "material": "CeramicFloor",
+   "triangles": 49,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Champagne_NoShadow": {
+   "material": "Champagne",
+   "triangles": 1984,
+   "parts": [
+    "Socket"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_ChargeBar1_Lit": {
+   "material": "ChargeBar1",
+   "triangles": 62,
+   "parts": [
+    "ChargeBar1"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_ChargeBar2_Lit": {
+   "material": "ChargeBar2",
+   "triangles": 62,
+   "parts": [
+    "ChargeBar2"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_ChargeBar3_Lit": {
+   "material": "ChargeBar3",
+   "triangles": 62,
+   "parts": [
+    "ChargeBar3"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_CopperRail": {
+   "material": "CopperRail",
+   "triangles": 662,
+   "parts": [
+    "Rails"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CoreCoilWind": {
+   "material": "CoreCoilWind",
+   "triangles": 864,
+   "parts": [
+    "Coil"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Gold_NoShadow": {
+   "material": "Gold",
+   "triangles": 640,
+   "parts": [
+    "Socket"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Gunmetal": {
+   "material": "Gunmetal",
+   "triangles": 2745,
+   "parts": [
+    "Ring",
+    "Bumpers"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Heatsink": {
+   "material": "Heatsink",
+   "triangles": 439,
+   "parts": [
+    "Housing"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Slate_NoShadow": {
+   "material": "Slate",
+   "triangles": 14,
+   "parts": [
+    "TroughSlate"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Steel_NoShadow": {
+   "material": "Steel",
+   "triangles": 1375,
+   "parts": [
+    "Screws"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Steel": {
+   "material": "Steel",
+   "triangles": 1192,
+   "parts": [
+    "TroughLiner",
+    "Coil",
+    "Housing"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_SteelFunnel": {
+   "material": "SteelFunnel",
+   "triangles": 304,
+   "parts": [
+    "Ring"
+   ],
+   "caster": true,
+   "emissive": false
+  }
+ },
+ "materials": [
+  "ArmorBronze",
+  "Bore",
+  "Brass",
+  "Ceramic",
+  "CeramicFloor",
+  "Champagne",
+  "ChargeBar1",
+  "ChargeBar2",
+  "ChargeBar3",
+  "CopperRail",
+  "CoreCoilWind",
+  "Gold",
+  "Gunmetal",
+  "Heatsink",
+  "Slate",
+  "Steel",
+  "SteelFunnel"
+ ],
+ "clones": {
+  "ChargeBar1": "LEDAmber",
+  "ChargeBar2": "LEDAmber",
+  "ChargeBar3": "LEDAmber",
+  "CoreCoilWind": "CopperCoil"
+ },
+ "drawCalls": 19,
+ "atlas": {
+  "size": 2048,
+  "fill": 0.469
+ },
+ "bytes": {
+  "glb": 827592,
+  "aoWebp": 716552
+ },
+ "glb": {
+  "nodes": [
+   "Plunger",
+   "S_ArmorBronze",
+   "S_Bore_NoShadow",
+   "S_Brass",
+   "S_Ceramic",
+   "S_CeramicFloor",
+   "S_Champagne_NoShadow",
+   "S_ChargeBar1_Lit",
+   "S_ChargeBar2_Lit",
+   "S_ChargeBar3_Lit",
+   "S_CopperRail",
+   "S_CoreCoilWind",
+   "S_Gold_NoShadow",
+   "S_Gunmetal",
+   "S_Heatsink",
+   "S_Slate_NoShadow",
+   "S_Steel",
+   "S_Steel_NoShadow",
+   "S_SteelFunnel",
+   "HeavyCore"
+  ],
+  "primitives": 19,
+  "materials": [
+   [
+    "Brass",
+    "OPAQUE",
+    true
+   ],
+   [
+    "ArmorBronze",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Bore",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Ceramic",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CeramicFloor",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Champagne",
+    "OPAQUE",
+    true
+   ],
+   [
+    "ChargeBar1",
+    "OPAQUE",
+    false
+   ],
+   [
+    "ChargeBar2",
+    "OPAQUE",
+    false
+   ],
+   [
+    "ChargeBar3",
+    "OPAQUE",
+    false
+   ],
+   [
+    "CopperRail",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CoreCoilWind",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Gold",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Gunmetal",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Heatsink",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Slate",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Steel",
+    "OPAQUE",
+    true
+   ],
+   [
+    "SteelFunnel",
+    "OPAQUE",
+    true
+   ]
+  ],
+  "images": [
+   [
+    "heavy_core_ao",
+    "image/webp",
+    716552
+   ]
+  ],
+  "extensions": [
+   "KHR_draco_mesh_compression",
+   "KHR_materials_emissive_strength",
+   "EXT_texture_webp"
+  ]
+ }
+}

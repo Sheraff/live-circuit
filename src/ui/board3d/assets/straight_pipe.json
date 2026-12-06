@@ -1,0 +1,224 @@
+{
+ "tile": "straight_pipe",
+ "title": "Straight Pipe",
+ "root": "StraightPipe",
+ "ports": [
+  "W",
+  "E"
+ ],
+ "kind": "through",
+ "spec": {
+  "tileSize": 1.0,
+  "portPlane": 0.5,
+  "traySize": 0.992,
+  "trayH": 0.135,
+  "floorZ": 0.1,
+  "portW": 0.262,
+  "slateTopZ": 0.084,
+  "railGauge": 0.162,
+  "railR": 0.024,
+  "railZ": 0.11400000000000002,
+  "marbleR": 0.072,
+  "marbleRideZ": 0.16552669211195303,
+  "marbleBoost": 1.15
+ },
+ "path": [
+  {
+   "type": "line",
+   "a": [
+    -0.5,
+    0.0
+   ],
+   "b": [
+    0.5,
+    0.0
+   ]
+  }
+ ],
+ "anchors": {},
+ "casters": [
+  "S_Ceramic",
+  "S_CeramicFloor",
+  "S_CopperRail",
+  "S_Steel"
+ ],
+ "movers": [],
+ "emissive": [],
+ "contact": {
+  "key": "1x1",
+  "quad": [
+   -0.66,
+   0.66,
+   -0.66,
+   0.66
+  ],
+  "z": 0.0012
+ },
+ "portCheck": {
+  "W": {
+   "railEnd": 0.5,
+   "railCentreY": [
+    -0.08099999837577337,
+    0.08099999837577349
+   ],
+   "railCentreZ": [
+    0.11400000005960464,
+    0.11400000005960464
+   ],
+   "railRadius": [
+    0.023999996483325958,
+    0.023999996483325958
+   ],
+   "slateEnd": 0.5,
+   "slateTopZ": 0.08399999886751175,
+   "slateHalfWidth": 0.1309999972581864,
+   "linerEnd": 0.5,
+   "linerHalfWidth": 0.1480000019073487,
+   "trayEdge": 0.49599999189376837,
+   "maxError": 3.5166740422476472e-09
+  },
+  "E": {
+   "railEnd": 0.5,
+   "railCentreY": [
+    -0.08099999837577343,
+    0.08099999837577343
+   ],
+   "railCentreZ": [
+    0.11400000005960464,
+    0.11400000005960464
+   ],
+   "railRadius": [
+    0.023999996483325958,
+    0.023999996483325958
+   ],
+   "slateEnd": 0.5,
+   "slateTopZ": 0.08399999886751175,
+   "slateHalfWidth": 0.13099999725818634,
+   "linerEnd": 0.5,
+   "linerHalfWidth": 0.14800000190734863,
+   "trayEdge": 0.4959999918937683,
+   "maxError": 3.5166740422476472e-09
+  }
+ },
+ "triangles": {
+  "Tray": 1248,
+  "TroughLiner": 284,
+  "TroughSlate": 14,
+  "Rails": 936
+ },
+ "trianglesTotal": 2482,
+ "trianglesBeforeCull": 2580,
+ "batches": {
+  "S_Ceramic": {
+   "material": "Ceramic",
+   "triangles": 1240,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CeramicFloor": {
+   "material": "CeramicFloor",
+   "triangles": 8,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CopperRail": {
+   "material": "CopperRail",
+   "triangles": 936,
+   "parts": [
+    "Rails"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Slate_NoShadow": {
+   "material": "Slate",
+   "triangles": 14,
+   "parts": [
+    "TroughSlate"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Steel": {
+   "material": "Steel",
+   "triangles": 284,
+   "parts": [
+    "TroughLiner"
+   ],
+   "caster": true,
+   "emissive": false
+  }
+ },
+ "materials": [
+  "Ceramic",
+  "CeramicFloor",
+  "CopperRail",
+  "Slate",
+  "Steel"
+ ],
+ "clones": {},
+ "drawCalls": 5,
+ "atlas": {
+  "size": 1024,
+  "fill": 0.417
+ },
+ "bytes": {
+  "glb": 99648,
+  "aoWebp": 77970
+ },
+ "glb": {
+  "nodes": [
+   "S_Ceramic",
+   "S_CeramicFloor",
+   "S_CopperRail",
+   "S_Slate_NoShadow",
+   "S_Steel",
+   "StraightPipe"
+  ],
+  "primitives": 5,
+  "materials": [
+   [
+    "Ceramic",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CeramicFloor",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CopperRail",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Slate",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Steel",
+    "OPAQUE",
+    true
+   ]
+  ],
+  "images": [
+   [
+    "straight_pipe_ao",
+    "image/webp",
+    77970
+   ]
+  ],
+  "extensions": [
+   "KHR_draco_mesh_compression",
+   "EXT_texture_webp"
+  ]
+ }
+}

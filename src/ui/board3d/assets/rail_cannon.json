@@ -1,0 +1,390 @@
+{
+ "tile": "rail_cannon",
+ "title": "Rail Cannon",
+ "root": "RailCannon",
+ "ports": [
+  "W"
+ ],
+ "kind": "sink",
+ "spec": {
+  "tileSize": 1.0,
+  "portPlane": 0.5,
+  "traySize": 0.992,
+  "trayH": 0.135,
+  "floorZ": 0.1,
+  "portW": 0.262,
+  "slateTopZ": 0.084,
+  "railGauge": 0.162,
+  "railR": 0.024,
+  "railZ": 0.11400000000000002,
+  "marbleR": 0.072,
+  "marbleRideZ": 0.16552669211195303,
+  "marbleBoost": 1.15
+ },
+ "path": [
+  {
+   "type": "line",
+   "a": [
+    -0.5,
+    0.0
+   ],
+   "b": [
+    -0.132,
+    0.0
+   ]
+  }
+ ],
+ "anchors": {
+  "cup": [
+   -0.06,
+   0.0,
+   0.05700000000000001
+  ],
+  "cupFloorZ": 0.057,
+  "cupRimR": 0.084,
+  "cupRimZ": 0.09120000000000003,
+  "ringR": 0.11,
+  "jewel": [
+   0.13,
+   0.0,
+   0.148
+  ],
+  "jewelR": 0.026,
+  "muzzle": [
+   0.5,
+   0.0,
+   0.132
+  ],
+  "muzzleDir": [
+   1.0,
+   0.0,
+   0.0
+  ],
+  "barrelStart": 0.199,
+  "barrelR": 0.074,
+  "barrelWall": 0.017,
+  "bladeTopZ": 0.20400000000000001,
+  "bedRadius": 0.14332
+ },
+ "casters": [
+  "S_AnodRed",
+  "S_Ceramic",
+  "S_CeramicFloorBlush",
+  "S_Champagne",
+  "S_CopperRail",
+  "S_Heatsink",
+  "S_ReceiverRing",
+  "S_Steel",
+  "S_SteelFunnel",
+  "Barrel"
+ ],
+ "movers": [
+  "Barrel",
+  "BarrelGlow"
+ ],
+ "emissive": [
+  "BarrelGlow",
+  "S_CapacitorLED_Lit"
+ ],
+ "contact": {
+  "key": "1x1",
+  "quad": [
+   -0.66,
+   0.66,
+   -0.66,
+   0.66
+  ],
+  "z": 0.0012
+ },
+ "portCheck": {
+  "W": {
+   "railEnd": 0.5,
+   "railCentreY": [
+    -0.08100004307925696,
+    0.0809999536722899
+   ],
+   "railCentreZ": [
+    0.11400000005960464,
+    0.11400000005960464
+   ],
+   "railRadius": [
+    0.023999996483325958,
+    0.023999996483325958
+   ],
+   "slateEnd": 0.5,
+   "slateTopZ": 0.08399999886751175,
+   "slateHalfWidth": 0.13100004196166987,
+   "linerEnd": 0.5,
+   "linerHalfWidth": 0.14800004661083216,
+   "trayEdge": 0.49599999189376837,
+   "maxError": 4.6610832138416214e-08
+  }
+ },
+ "triangles": {
+  "Tray": 1437,
+  "TroughLiner": 167,
+  "TroughSlate": 119,
+  "Rails": 936,
+  "Bezel": 1116,
+  "Bowl": 3545,
+  "Cup": 1984,
+  "JewelRing": 320,
+  "CapacitorLED": 200,
+  "BarrelBase": 504,
+  "Barrel": 782,
+  "BarrelGlow": 20
+ },
+ "trianglesTotal": 11130,
+ "trianglesBeforeCull": 13784,
+ "batches": {
+  "S_AnodRed": {
+   "material": "AnodRed",
+   "triangles": 1116,
+   "parts": [
+    "Bezel"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Brass_NoShadow": {
+   "material": "Brass",
+   "triangles": 320,
+   "parts": [
+    "JewelRing"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_CapacitorLED_Lit": {
+   "material": "CapacitorLED",
+   "triangles": 200,
+   "parts": [
+    "CapacitorLED"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_Ceramic": {
+   "material": "Ceramic",
+   "triangles": 1383,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CeramicFloorBlush": {
+   "material": "CeramicFloorBlush",
+   "triangles": 54,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Champagne": {
+   "material": "Champagne",
+   "triangles": 1344,
+   "parts": [
+    "Cup"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CopperRail": {
+   "material": "CopperRail",
+   "triangles": 936,
+   "parts": [
+    "Rails"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Heatsink": {
+   "material": "Heatsink",
+   "triangles": 24,
+   "parts": [
+    "BarrelBase"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_ReceiverRing": {
+   "material": "ReceiverRing",
+   "triangles": 640,
+   "parts": [
+    "Cup"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Slate_NoShadow": {
+   "material": "Slate",
+   "triangles": 119,
+   "parts": [
+    "TroughSlate"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Steel": {
+   "material": "Steel",
+   "triangles": 647,
+   "parts": [
+    "TroughLiner",
+    "BarrelBase"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_SteelFunnel": {
+   "material": "SteelFunnel",
+   "triangles": 3545,
+   "parts": [
+    "Bowl"
+   ],
+   "caster": true,
+   "emissive": false
+  }
+ },
+ "materials": [
+  "AnodRed",
+  "ArmorBronze",
+  "BarrelGlow",
+  "Bore",
+  "Brass",
+  "CapacitorLED",
+  "Ceramic",
+  "CeramicFloorBlush",
+  "Champagne",
+  "CopperRail",
+  "Heatsink",
+  "ReceiverRing",
+  "Slate",
+  "Steel",
+  "SteelFunnel"
+ ],
+ "clones": {
+  "BarrelGlow": "EnergyGold",
+  "CapacitorLED": "LEDAmber",
+  "ReceiverRing": "Brass"
+ },
+ "drawCalls": 16,
+ "atlas": {
+  "size": 2048,
+  "fill": 0.532
+ },
+ "bytes": {
+  "glb": 649852,
+  "aoWebp": 572760
+ },
+ "glb": {
+  "nodes": [
+   "Barrel",
+   "BarrelGlow",
+   "S_AnodRed",
+   "S_Brass_NoShadow",
+   "S_CapacitorLED_Lit",
+   "S_Ceramic",
+   "S_CeramicFloorBlush",
+   "S_Champagne",
+   "S_CopperRail",
+   "S_Heatsink",
+   "S_ReceiverRing",
+   "S_Slate_NoShadow",
+   "S_Steel",
+   "S_SteelFunnel",
+   "RailCannon"
+  ],
+  "primitives": 16,
+  "materials": [
+   [
+    "AnodRed",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Bore",
+    "OPAQUE",
+    true
+   ],
+   [
+    "ArmorBronze",
+    "OPAQUE",
+    true
+   ],
+   [
+    "BarrelGlow",
+    "OPAQUE",
+    false
+   ],
+   [
+    "Brass",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CapacitorLED",
+    "OPAQUE",
+    false
+   ],
+   [
+    "Ceramic",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CeramicFloorBlush",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Champagne",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CopperRail",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Heatsink",
+    "OPAQUE",
+    true
+   ],
+   [
+    "ReceiverRing",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Slate",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Steel",
+    "OPAQUE",
+    true
+   ],
+   [
+    "SteelFunnel",
+    "OPAQUE",
+    true
+   ]
+  ],
+  "images": [
+   [
+    "rail_cannon_ao",
+    "image/webp",
+    572760
+   ]
+  ],
+  "extensions": [
+   "KHR_draco_mesh_compression",
+   "KHR_materials_emissive_strength",
+   "EXT_texture_webp"
+  ]
+ }
+}

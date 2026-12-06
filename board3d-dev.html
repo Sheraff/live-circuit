@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>board3d · dev harness</title>
+    <link rel="icon" href="data:," />
+    <style>
+      html, body { margin: 0; height: 100%; background: #ece8dc; overflow: hidden; }
+      #stage { display: block; width: 100vw; height: 100vh; }
+      #hud { position: fixed; left: 10px; top: 8px; font: 11px/1.45 ui-monospace, monospace; color: #4a4338; white-space: pre; pointer-events: none; }
+    </style>
+  </head>
+  <body>
+    <canvas id="stage"></canvas>
+    <div id="hud"></div>
+    <!-- Dev only (not part of the production build): ?size=5x4 &play=1 &t=1.2 &dpr=2 &aa=fxaa|msaa|none &hud=1 -->
+    <script type="module" src="/src/ui/board3d/dev/harness.ts"></script>
+  </body>
+</html>

@@ -361,6 +361,45 @@ button:focus-visible {
   gap: 6px;
 }
 
+.view-toggle {
+  display: inline-flex;
+  align-items: stretch;
+  height: 28px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.view-toggle-btn {
+  padding: 0 8px;
+  border: none;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+}
+
+.view-toggle-btn + .view-toggle-btn {
+  border-left: 1px solid var(--hairline);
+}
+
+.view-toggle-btn:hover {
+  color: var(--ink);
+}
+
+.view-toggle-btn--on {
+  background: var(--ink);
+  color: var(--slab);
+}
+
+.view-toggle-btn--on:hover {
+  color: var(--slab);
+}
+
 .icon-btn {
   display: inline-flex;
   align-items: center;
@@ -1015,6 +1054,26 @@ button:focus-visible {
   width: min(100%, calc((100vh - 228px) / 2 * (var(--board-cols, 5) / var(--board-rows, 5))));
   max-width: 100%;
   min-height: 0;
+}
+
+/* 3D view: the stage takes the whole arena width (the 2D square-board sizing does not apply) */
+.arena-inner--3d {
+  width: 100%;
+}
+
+.board3d-loading {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #ebe7da;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-2);
 }
 
 /* Fighter Strips (Rival Top, Player Bottom) */
