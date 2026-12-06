@@ -8,13 +8,16 @@
 //           built once and kept until a tile turns, the view changes or the camera moves ("static bake").
 //           While a tile turns or the camera travels the GTAO is suspended (faded out, not re-traced) and
 //           the turning tile gets a quarter-size shadow map; one clean rebuild follows when it settles.
-//   moving  marbles are in neither: the kit shades their shadow, contact and light analytically (kit.js).
+//   moving  marbles are in neither: two instanced decals per marble lay its shadow, its contact shade and its
+//           light over the static picture, and metals find the two marbles nearest them in a small grid
+//           texture and mirror them (kit.js). No shader loops over marbles: the pool holds 64.
 //           Parts a controller moves (jaws, cam, gears, carriage, plunger, barrel) are in neither as well:
 //           they are drawn from the key into a small map of their own (coverage + height, blurred) that
 //           every material reads for their shadow and their contact shade. It is redrawn only on frames
 //           in which one of them moved; nothing static is ever rebuilt for them.
-//   budget  a live window draws at the display's rate and at its pixel ratio (up to 2), with the bloom
-//           chain at most 960 px wide (?fps= ?dpr= ?bloomMax=). Captures (?size=) are exempt.
+//   budget  a live window draws at the display's rate and at its pixel ratio (up to 2); on a 2x display
+//           the edges are smoothed in the composite (FXAA) instead of by multisampling; the bloom is a
+//           quarter-size pyramid (?fps= ?dpr= ?aa= ?bloom=). Captures (?size=) keep 4x multisampling.
 //   light   one Cycles-baked HDR softbox studio (assets/studio_env.hdr) for everything + a shadowed key
 //
 //   view "board"  Pulse Core -> Straight -> Elbow -> Booster Coil -> Elbow -> Straight -> Rail Cannon
@@ -33,7 +36,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { SimplexNoise } from 'three/addons/math/SimplexNoise.js';
-import { b2t, createKit, createShieldMaterial, MAX_ORBS } from './kit.js';
+import { b2t, createKit, createShieldMaterial, createMarbleDecals } from './kit.js';
 import { createMarbleMaterial, createGlowTexture } from './marble.js';
 
 const params = new URLSearchParams(location.search);
@@ -45,19 +48,27 @@ const TONE = params.get('tm') || 'neutral';                // ?tm=aces|agx|neutr
 const ROT0 = Number(params.get('rot')) || 0;                // ?rot=1 -> solo tile starts N quarter turns round
 const flag = (name, dflt = true) => (params.has(name) ? params.get(name) !== '0' : dflt);
 const FX = { bloom: flag('bloom'), gtao: flag('gtao'), vignette: flag('vig'), orbs: flag('orbs') };   // ?bloom=0 ?gtao=0 ?vig=0 ?orbs=0 (keys B / G / V)
-// ?msaa=0|2|4|8 samples of the HDR scene target. Default: 4, or 2 on a 2x (Retina) display, where a CSS
-// pixel already holds four device pixels. Fixed-size captures (?size=) always default to 4.
+// Edges. ?aa=fxaa|msaa|none, ?msaa=0|2|4|8 (samples of the HDR scene target).
+//   2x (Retina) display   fxaa: the scene target is not multisampled at all (at 8 megapixels the 2x
+//                         multisampling of v2 was a quarter of the frame's GPU time), the composite smooths
+//                         the edges it finds, in the draw it makes anyway
+//   1x display, ?size=    msaa 4x, no fxaa (captures are what the plates and the tests compare)
+//   ?aa=msaa              multisampling as in v2 (2x on a 2x display, 4x otherwise), ?aa=none neither
+//   ?msaa=N alone         exactly N samples and no fxaa (the v2 switch, for A/B); with ?aa=fxaa: both
+const AA = ['fxaa', 'msaa', 'none'].includes(params.get('aa')) ? params.get('aa') : null;
 const MSAA = params.has('msaa') ? Number(params.get('msaa')) : null;
-const msaaFor = (pixelRatio) => MSAA ?? (!FIXED_SIZE && pixelRatio >= 1.5 ? 2 : 4);
+const retina = (pixelRatio) => !FIXED_SIZE && pixelRatio >= 1.5;
+const aaFor = (pixelRatio) => AA || (MSAA !== null ? (MSAA > 0 ? 'msaa' : 'none') : retina(pixelRatio) ? 'fxaa' : 'msaa');
+const msaaFor = (pixelRatio) => MSAA ?? (aaFor(pixelRatio) === 'msaa' ? (retina(pixelRatio) ? 2 : 4) : 0);
 // Interactive pixel budget (README, "Renderer v2"). None of it applies to a fixed-size capture.
 //   ?dpr=1.5      exact device pixel ratio of the canvas. Default: the display's, at most 2 (native Retina)
 //   ?fps=60       frame cap. Default 0: every display refresh (120 on a ProMotion panel)
-//   ?bloomMax=0   bloom chain at half the frame. Default: its first mip at most 960 px on its longer side
+//   ?bloom=fast   the bloom's first pass with 4 bilinear taps instead of 16 exact ones (A/B; ?bloom=0: no bloom)
 //   ?aoScale=1    resolution of the cached GTAO buffer, as a fraction of the frame. Default: 0.5 on a 2x
 //                 display (one AO texel per CSS pixel), 1 otherwise
 const DPR = Number(params.get('dpr')) || 0, DPR_MAX = 2;
 const FPS_CAP = params.has('fps') ? Math.max(0, Number(params.get('fps')) || 0) : 0;
-const BLOOM_MAX = params.has('bloomMax') ? Number(params.get('bloomMax')) || 0 : (FIXED_SIZE ? 0 : 960);
+const BLOOM_FAST = params.get('bloom') === 'fast';
 const AO_SCALE = Number(params.get('aoScale')) || 0;
 const aoScaleFor = (pixelRatio) => AO_SCALE || (!FIXED_SIZE && pixelRatio >= 1.5 ? 0.5 : 1);
 const pixelRatioFor = () => (FIXED_SIZE ? SS : DPR || +Math.min(window.devicePixelRatio, DPR_MAX).toFixed(3));
@@ -65,8 +76,12 @@ const pixelRatioFor = () => (FIXED_SIZE ? SS : DPR || +Math.min(window.devicePix
 const CACHE = { gtao: flag('gtaoCache'), shadow: flag('shadowCache') };   // ?gtaoCache=0 ?shadowCache=0
 const SEAT_SHADE = CACHE.gtao && FX.gtao;                   // a seated marble's contact shade is analytic (G does not toggle it)
 const MOVER_SHADOW = flag('movers');                        // ?movers=0 -> moving parts cast no shadow at all (A/B)
+const MOVERS_MAP = Number(params.get('moversMap')) || 0;    // ?moversMap=1536 -> size of the moving parts' map (default: at most 512)
 // ?instancing=0|1 -> never / always draw repeated static tiles as InstancedMesh. Default: where the layout asks (the duel)
 const INSTANCING = params.has('instancing') ? flag('instancing') : null;
+// ?stress=24 -> at least that many marbles at once: extra ones ride every circuit's rails between the
+// regular ones (they are not launched, caught or fired: a load test of the marble pool and its decals)
+const STRESS = Math.max(0, Number(params.get('stress')) || 0);
 const ON_DEMAND = flag('idle');                             // ?idle=0 -> redraw every frame even when nothing changes
 const PERF_HUD = params.get('perf') === '1';                // ?perf=1 -> frame time, draw calls, cache state
 const DEBUG = params.get('debug') || '';                    // ?debug=ao|aoraw|normal|depth|bright|movers -> look at one buffer
@@ -129,9 +144,8 @@ function resize() {
   sceneRT.setSize(buf.x, buf.y);
   const aoS = aoScaleFor(pr);
   gtao.setSize(Math.max(1, Math.round(buf.x * aoS)), Math.max(1, Math.round(buf.y * aoS)));
-  // the bloom chain starts at half the frame, or at BLOOM_MAX on its longer side, whichever is smaller
-  const bloomScale = BLOOM_MAX > 0 ? Math.min(1, 2 * BLOOM_MAX / Math.max(buf.x, buf.y)) : 1;
-  BLOOM.setSize(buf.x * bloomScale, buf.y * bloomScale);
+  BLOOM.setSize(buf.x, buf.y);                                  // (a quarter of the frame, whatever its size)
+  finish.uniforms.uPx.value.set(1 / buf.x, 1 / buf.y); finish.uniforms.uFxaa.value = aaFor(pr) === 'fxaa' ? 1 : 0;
   gtao.updatePdMaterial({ radius: POST.gtao.denoise.radius * pr * aoS });   // the denoise kernel is in pixels: keep its footprint on the board
   STATIC.ao = STATIC.snap = STATIC.told = true; invalidate();          // new buffers: the cached AO is gone
   // (a `fit` frame, [wide, high] in world units, is kept whole whatever the window's shape)
@@ -197,20 +211,55 @@ function setShadow(extent, size, centre) {
 
 // ---- ground --------------------------------------------------------------------------------
 // Most of the frame is empty tabletop. Only a rectangle around the board can show a shadow, a marble's
-// light or (at any size that matters) the micro-grain, so only that rectangle runs the full kit
-// material. The rest is the same material with those extras compiled out: no tri-planar grain (six
-// texture reads), no shadow map, no marble loop. Lighting code and uniforms are otherwise identical,
-// and the near material fades its extras to exactly zero along its rim (KIT_FADE), so the two meet
-// on the same number: there is no seam to see. ?ground=full -> the old single plane; ?ground=debug
-// tints the far part.
+// light or (at any size that matters) the micro-grain, so only that rectangle runs the kit material.
+// The rest is ONE colour: a flat plane without grain, without shadow and without a moving part over it,
+// under a distant key, an environment and an orthographic camera, looks the same everywhere. So the far
+// ground writes a constant and computes nothing: no environment lookup, no light, no texture per pixel.
+// The constant is not derived by hand: a small quad of the kit's own ground material (extras off) is
+// drawn far from the board into a 1 x 1 target whenever the camera turns or the view changes
+// (probeGround), and the far ground's vertex shader reads that texel. The near material fades its
+// extras to exactly zero along its rim (uKitFade), so the two meet on the same number: there is no
+// seam to see. ?ground=full -> the old single plane; ?ground=debug tints the far part.
 const GROUND = { mode: params.get('ground') || 'split', margin: 0.9, fade: 0.4, size: 30 };
 const groundMaterial = (extras) => kit.upgrade(new THREE.MeshStandardMaterial({ name: 'Ground', color: RIG.ground, roughness: 0.9, metalness: 0 }), extras);
 const groundNear = new THREE.Mesh(new THREE.BufferGeometry(), groundMaterial(
   { micro: 'board', grain: 0.16, grainRough: 0.08, mottle: 0.012, ...(GROUND.mode === 'full' ? {} : { fade: GROUND.fade }), ...((LOOK.materials || {}).Ground || {}) }));
-const groundFar = new THREE.Mesh(new THREE.BufferGeometry(), groundMaterial({ micro: 'board', grain: 0, orbs: false }));
-if (GROUND.mode === 'debug') groundFar.material.color.set('#E0B0C8');
-groundNear.receiveShadow = true; groundFar.receiveShadow = false;
-for (const g of [groundNear, groundFar]) { g.rotation.x = -Math.PI / 2; g.position.y = -0.03; scene.add(g); }
+const GROUND_PROBE = {
+  rt: new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false }),
+  quad: new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), groundMaterial({ micro: 'board', grain: 0, movers: false })),
+  camera: new THREE.OrthographicCamera(-0.05, 0.05, 0.05, -0.05, 1, 20),
+  seen: new THREE.Quaternion(0, 0, 0, 0), stale: true, draws: 0,
+};
+GROUND_PROBE.rt.texture.minFilter = GROUND_PROBE.rt.texture.magFilter = THREE.NearestFilter;
+const groundFar = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.ShaderMaterial({
+  name: 'GroundFar', toneMapped: false,
+  uniforms: { tProbe: { value: GROUND_PROBE.rt.texture }, uTint: { value: new THREE.Color(GROUND.mode === 'debug' ? '#F2B8D2' : '#FFFFFF') } },
+  vertexShader: /* glsl */`uniform sampler2D tProbe; uniform vec3 uTint; flat varying vec3 vColor;
+    void main() { vColor = texture2D( tProbe, vec2( 0.5 ) ).rgb * uTint; gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 ); }`,
+  fragmentShader: /* glsl */`flat varying vec3 vColor; void main() { gl_FragColor = vec4( vColor, 1.0 ); }`,
+}));
+groundNear.receiveShadow = true; groundFar.receiveShadow = false; GROUND_PROBE.quad.receiveShadow = false;
+for (const g of [groundNear, groundFar, GROUND_PROBE.quad]) { g.rotation.x = -Math.PI / 2; g.position.y = -0.03; scene.add(g); }
+GROUND_PROBE.quad.position.set(GROUND.size - 3, -0.03, GROUND.size - 3); GROUND_PROBE.quad.visible = false; GROUND_PROBE.quad.castShadow = false;
+// the far ground's colour: the kit's ground material as this camera sees it, measured (one draw, one pixel)
+function probeGround() {
+  const P = GROUND_PROBE;
+  if (!groundFar.visible || (!P.stale && P.seen.equals(camera.quaternion))) return false;
+  P.stale = false; P.seen.copy(camera.quaternion);
+  const shown = [groundNear, groundFar, DECALS.shade, DECALS.pool].map((o) => [o, o.visible]);
+  for (const [o] of shown) o.visible = false;
+  P.quad.visible = true;
+  P.camera.quaternion.copy(camera.quaternion);
+  P.camera.position.copy(P.quad.position).addScaledVector(camera.getWorldDirection(new THREE.Vector3()), -8); P.camera.updateMatrixWorld(true);
+  const auto = renderer.shadowMap.autoUpdate, background = scene.background;
+  renderer.shadowMap.autoUpdate = false; scene.background = null;
+  renderer.setRenderTarget(P.rt); renderer.render(scene, P.camera);
+  renderer.shadowMap.autoUpdate = auto; scene.background = background;
+  P.quad.visible = false;
+  for (const [o, v] of shown) o.visible = v;
+  P.draws++;
+  return true;
+}
 groundFar.visible = GROUND.mode !== 'full';
 // near: the rectangle (cx +- hx, cz +- hz) in world xz; far: four trapezoids from its corners out to
 // +-size. Both meshes use the very same corner coordinates, so the shared edges rasterise watertight.
@@ -304,94 +353,132 @@ const MOVER_LAYER = 2;                                      // solid moving part
   };
 }
 
-// ---- bloom: a compact chain, read straight from the scene target ---------------------------------------
-// The high-pass reads the HDR scene (x the cached AO, as the composite will show it) into a target at most
-// BLOOM_MAX wide, four taps per pixel so that nothing between them is skipped; five mips of separable
-// gaussian follow (ONE blur program, the kernel is a uniform), then one small draw adds them up. The
-// result is a texture the final composite samples: the bloom never touches a full-size buffer.
-// Stock high-pass lets a pixel through whole once it crosses the threshold, so a ceramic bevel at 1.2
-// would bloom as hard as an LED at 1.2. This one passes only what lies ABOVE the threshold, with a
-// soft knee: surfaces lit by the studio stay razor sharp, emitters carry the glow.
+// ---- bloom: a quarter-size pyramid, read straight from the scene target ---------------------------------------
+// v2 was a high-pass at half the frame (four taps of the scene and four of the AO per pixel) and five
+// separable gaussians of 7 to 23 taps, two passes each. v3 is a pyramid:
+//   prefilter  the scene straight down to a QUARTER of the frame. Every one of the 16 scene texels under a
+//              bloom texel is read exactly once and thresholded on its own, so a two-pixel LED strip gives
+//              all of its light whatever its position (v2 averaged first: a thin emitter lost part of it;
+//              and a cap on the chain's size, ?bloomMax=, skipped texels outright). No AO read.
+//   down       5 bilinear taps a level (centre + four diagonals: a [1 3 3 1] filter), halving down to a few texels
+//   up         4 bilinear taps a level (a quadratic B-spline), each level adding its own share on the way up
+// The shares (BLOOM.fit) are fitted, level by level, to the five gaussians v2 summed: same energy, same
+// widths. The result is ONE quarter-size texture the final composite reads with a single tap.
+// The threshold is unchanged: only what lies ABOVE it passes, with a soft knee, so surfaces lit by the
+// studio stay razor sharp and emitters carry the glow.
 const hdrTarget = () => new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false });
-const BLUR_FS = /* glsl */`
-  #define MAX_PAIRS 11
-  uniform sampler2D colorTexture;
-  uniform vec2 invSize, direction;
-  uniform float gaussianOffsets[ MAX_PAIRS ], gaussianWeights[ MAX_PAIRS ], centerWeight;
-  uniform int pairs;
-  varying vec2 vUv;
-  void main() {
-    vec4 sum = texture2D( colorTexture, vUv ) * centerWeight;
-    for ( int i = 0; i < MAX_PAIRS; i ++ ) {
-      if ( i >= pairs ) break;
-      vec2 o = direction * invSize * gaussianOffsets[ i ];
-      sum += ( texture2D( colorTexture, vUv + o ) + texture2D( colorTexture, vUv - o ) ) * gaussianWeights[ i ];
-    }
-    gl_FragColor = sum;
+const BLOOM_PASS = /* glsl */`
+  uniform float uThreshold, uKnee;
+  vec3 above( vec3 c ) {
+    c = clamp( c, 0.0, 48.0 );
+    float v = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) ), k = max( v - uThreshold, 0.0 );
+    return c * ( k * k / ( ( k + uKnee ) * max( v, 1e-4 ) ) );
   }`;
-// (UnrealBloomPass's kernel: sigma = radius / 3, adjacent taps merged into single bilinear fetches)
-function blurMaterial(kernelRadius, sigma = kernelRadius / 3) {
-  const c = Array.from({ length: kernelRadius }, (_, i) => 0.39894 * Math.exp(-0.5 * i * i / (sigma * sigma)) / sigma);
-  const offsets = new Array(11).fill(0), weights = new Array(11).fill(0);
-  let n = 0;
-  for (let i = 1; i < kernelRadius; i += 2, n++) { const wa = c[i], wb = i + 1 < kernelRadius ? c[i + 1] : 0; weights[n] = wa + wb; offsets[n] = i + wb / (wa + wb); }
-  return quadMaterial('Blur', { colorTexture: { value: null }, invSize: { value: new THREE.Vector2(1, 1) }, direction: { value: new THREE.Vector2(1, 0) },
-    gaussianOffsets: { value: offsets }, gaussianWeights: { value: weights }, centerWeight: { value: c[0] }, pairs: { value: n } }, BLUR_FS);
-}
-const BLUR_X = new THREE.Vector2(1, 0), BLUR_Y = new THREE.Vector2(0, 1);
-function blurInto(material, source, tmp, target, w, h) {
-  material.uniforms.invSize.value.set(1 / w, 1 / h);
-  material.uniforms.colorTexture.value = source.texture; material.uniforms.direction.value = BLUR_X; drawQuad(material, tmp);
-  material.uniforms.colorTexture.value = tmp.texture; material.uniforms.direction.value = BLUR_Y; drawQuad(material, target);
-}
 const BLOOM = {
-  enabled: FX.bloom, mips: 5, bright: hdrTarget(), tmp: [], mip: [], out: hdrTarget(), sizes: [],
-  blur: [6, 10, 14, 18, 22].map((r) => blurMaterial(r)),
-  highPass: quadMaterial('BloomHighPass', { tScene: { value: sceneRT.texture }, tAO: { value: gtao.pdRenderTarget.texture }, uTap: { value: new THREE.Vector2() },
-    uThreshold: { value: POST.bloom.threshold }, uKnee: { value: POST.bloom.knee }, uAO: { value: 0 }, uMask: { value: CACHE.gtao ? 1 : 0 }, uGain: { value: 1 } }, /* glsl */`
-    uniform sampler2D tScene, tAO;
-    uniform vec2 uTap;
-    uniform float uThreshold, uKnee, uAO, uMask, uGain;
-    varying vec2 vUv;
-    vec3 lit( vec2 uv ) {
-      vec4 s = texture2D( tScene, uv );
-      return clamp( s.rgb * mix( 1.0, texture2D( tAO, uv ).r, uAO * mix( 1.0, clamp( s.a, 0.0, 1.0 ), uMask ) ), 0.0, 48.0 );
-    }
+  enabled: FX.bloom, fast: BLOOM_FAST, max: 8, levels: 2, down: [], up: [], sizes: [], weights: [],
+  // what one level adds to the picture, as the sigma of a gaussian in frame pixels (a 1D simulation of this very chain)
+  sigma: [3.28, 6.54, 14.24, 29.03, 58.33, 116.8, 233.67, 467.38],
+  prefilter: quadMaterial('BloomPrefilter', { tScene: { value: sceneRT.texture }, uThreshold: { value: POST.bloom.threshold }, uKnee: { value: POST.bloom.knee },
+    uLast: { value: new THREE.Vector2() }, uPx: { value: new THREE.Vector2() } }, BLOOM_PASS + /* glsl */`
+    uniform sampler2D tScene;
+    uniform vec2 uLast, uPx;
     void main() {
-      vec3 c = 0.25 * ( lit( vUv + uTap ) + lit( vUv - uTap ) + lit( vUv + vec2( uTap.x, - uTap.y ) ) + lit( vUv + vec2( - uTap.x, uTap.y ) ) );
-      float v = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) );
-      float k = max( v - uThreshold, 0.0 );
-      k = k * k / ( k + uKnee );
-      gl_FragColor = vec4( c * ( k / max( v, 1e-4 ) ) * uGain, 1.0 );
+      vec3 sum = vec3( 0.0 );
+      #ifdef BLOOM_FAST
+        // ?bloom=fast: four bilinear taps, each the mean of 2 x 2 scene texels, thresholded per tap
+        vec2 at = floor( gl_FragCoord.xy ) * 4.0;
+        for ( int j = 0; j < 2; j ++ ) for ( int i = 0; i < 2; i ++ )
+          sum += above( texture2D( tScene, min( at + vec2( 1.0 + 2.0 * float( i ), 1.0 + 2.0 * float( j ) ), uLast ) * uPx ).rgb );
+        gl_FragColor = vec4( sum * 0.25, 1.0 );
+      #else
+        ivec2 at = ivec2( gl_FragCoord.xy ) * 4, last = ivec2( uLast );
+        for ( int j = 0; j < 4; j ++ ) for ( int i = 0; i < 4; i ++ )
+          sum += above( texelFetch( tScene, min( at + ivec2( i, j ), last ), 0 ).rgb );
+        gl_FragColor = vec4( sum * 0.0625, 1.0 );
+      #endif
     }`),
-  composite: quadMaterial('BloomComposite', { t1: { value: null }, t2: { value: null }, t3: { value: null }, t4: { value: null }, t5: { value: null },
-    uStrength: { value: POST.bloom.strength }, uRadius: { value: POST.bloom.radius } }, /* glsl */`
-    uniform sampler2D t1, t2, t3, t4, t5;
-    uniform float uStrength, uRadius;
+  downMaterial: quadMaterial('BloomDown', { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() } }, /* glsl */`
+    uniform sampler2D tSrc;
+    uniform vec2 uTexel;
     varying vec2 vUv;
-    float w( float f ) { return mix( f, 1.2 - f, uRadius ); }
     void main() {
-      gl_FragColor = vec4( 3.0 * uStrength * ( w( 1.0 ) * texture2D( t1, vUv ).rgb + w( 0.8 ) * texture2D( t2, vUv ).rgb + w( 0.6 ) * texture2D( t3, vUv ).rgb
-        + w( 0.4 ) * texture2D( t4, vUv ).rgb + w( 0.2 ) * texture2D( t5, vUv ).rgb ), 1.0 );
+      vec2 d = vec2( uTexel.x, - uTexel.y );
+      gl_FragColor = vec4( 0.5 * texture2D( tSrc, vUv ).rgb + 0.125 * ( texture2D( tSrc, vUv + uTexel ).rgb + texture2D( tSrc, vUv - uTexel ).rgb
+        + texture2D( tSrc, vUv + d ).rgb + texture2D( tSrc, vUv - d ).rgb ), 1.0 );
     }`),
-  setSize(width, height) {
-    let w = Math.max(1, Math.round(width / 2)), h = Math.max(1, Math.round(height / 2));
-    this.bright.setSize(w, h); this.out.setSize(w, h);
-    this.highPass.uniforms.uTap.value.set(0.25 / w, 0.25 / h);        // a quarter of a bloom texel: the four taps tile the footprint
-    for (let i = 0; i < this.mips; i++) {
-      this.sizes[i] = [w, h]; this.tmp[i].setSize(w, h); this.mip[i].setSize(w, h);
-      w = Math.max(1, Math.round(w / 2)); h = Math.max(1, Math.round(h / 2));
-    }
+  // out = own share of this level + the coarser levels, magnified (uGain: the coarsest level's share, when tSrc is it)
+  upMaterial: (first) => {
+    const m = quadMaterial(first ? 'BloomUpFirst' : 'BloomUp', { tSrc: { value: null }, tOwn: { value: null }, uTexel: { value: new THREE.Vector2() }, uOwnTexel: { value: new THREE.Vector2() },
+      uShare: { value: 1 }, uGain: { value: 1 } }, /* glsl */`
+      uniform sampler2D tSrc, tOwn;
+      uniform vec2 uTexel, uOwnTexel;
+      uniform float uShare, uGain;
+      varying vec2 vUv;
+      vec3 four( sampler2D t, vec2 o ) {
+        vec2 d = vec2( o.x, - o.y );
+        return 0.25 * ( texture2D( t, vUv + o ).rgb + texture2D( t, vUv - o ).rgb + texture2D( t, vUv + d ).rgb + texture2D( t, vUv - d ).rgb );
+      }
+      void main() {
+        #ifdef BLOOM_FIRST
+          vec3 own = four( tOwn, uOwnTexel );            // the finest level, through a 3 x 3 tent: no blocks when magnified 4x
+        #else
+          vec3 own = texture2D( tOwn, vUv ).rgb;
+        #endif
+        gl_FragColor = vec4( uShare * own + uGain * four( tSrc, uTexel ), 1.0 );
+      }`);
+    if (first) m.defines = { BLOOM_FIRST: '' };
+    return m;
   },
-  render(aoLevel) {
-    this.highPass.uniforms.uAO.value = aoLevel;
-    drawQuad(this.highPass, this.bright);
-    let source = this.bright;
-    for (let i = 0; i < this.mips; i++) { blurInto(this.blur[i], source, this.tmp[i], this.mip[i], ...this.sizes[i]); source = this.mip[i]; }
-    drawQuad(this.composite, this.out);
+  // Shares of the levels for a frame `long` pixels on its longer side. v2 summed five gaussians, each worth
+  // 3 x strength x w(i); in frame pixels their sigmas were q x [2, 6.96, 19.9, 52, 128.3], q being the
+  // size of a v2 bloom texel (2 px, more on a window past 1920: its chain was capped at 960). Each is
+  // split over the two pyramid levels that bracket it so that energy and variance are kept.
+  fit(long) {
+    const q = FIXED_SIZE ? 2 : Math.max(2, long / 960), S = this.sigma, n = this.levels, w = new Array(n).fill(0);
+    const mix = (f) => f + (1.2 - 2 * f) * POST.bloom.radius;
+    [[2, 1.0], [6.96, 0.8], [19.9, 0.6], [51.97, 0.4], [128.3, 0.2]].forEach(([sigma, f]) => {
+      const t = sigma * q, g = 3 * POST.bloom.strength * mix(f);
+      let k = 0;
+      while (k < n - 1 && S[k + 1] <= t) k++;
+      if (k === n - 1 || t <= S[k]) { w[k] += g; return; }
+      const a = (S[k + 1] ** 2 - t * t) / (S[k + 1] ** 2 - S[k] ** 2);
+      w[k] += g * a; w[k + 1] += g * (1 - a);
+    });
+    return w;
+  },
+  setSize(width, height) {
+    let w = Math.max(1, Math.ceil(width / 4)), h = Math.max(1, Math.ceil(height / 4));
+    this.prefilter.uniforms.uLast.value.set(width - 1, height - 1); this.prefilter.uniforms.uPx.value.set(1 / width, 1 / height);
+    finish.uniforms.uBloomUv.value.set(width / (4 * w), height / (4 * h));   // (a frame that is not a multiple of 4: the last texel hangs over)
+    // as many levels as the widest v2 gaussian needs, as long as there are texels to halve
+    const widest = 128.3 * (FIXED_SIZE ? 2 : Math.max(2, Math.max(width, height) / 960));
+    let n = 2;
+    while (n < this.max && this.sigma[n - 1] < widest && Math.min(w, h) >> (n - 1) >= 1) n++;
+    this.levels = n;
+    for (let i = 0; i < n; i++) {
+      this.sizes[i] = [w, h];
+      (this.down[i] ||= hdrTarget()).setSize(w, h);
+      if (i < n - 1) (this.up[i] ||= hdrTarget()).setSize(w, h);
+      w = Math.max(1, Math.ceil(w / 2)); h = Math.max(1, Math.ceil(h / 2));
+    }
+    this.weights = this.fit(Math.max(width, height));
+    finish.uniforms.tBloom.value = this.up[0].texture;
+  },
+  render() {
+    drawQuad(this.prefilter, this.down[0]);
+    const D = this.downMaterial.uniforms, n = this.levels;
+    for (let i = 1; i < n; i++) { D.tSrc.value = this.down[i - 1].texture; D.uTexel.value.set(1 / this.sizes[i - 1][0], 1 / this.sizes[i - 1][1]); drawQuad(this.downMaterial, this.down[i]); }
+    for (let i = n - 2; i >= 0; i--) {
+      const m = i === 0 ? this.upFirst : this.upRest, U = m.uniforms, coarsest = i === n - 2;
+      U.tSrc.value = (coarsest ? this.down[i + 1] : this.up[i + 1]).texture; U.uGain.value = coarsest ? this.weights[i + 1] : 1;
+      U.uTexel.value.set(0.5 / this.sizes[i + 1][0], 0.5 / this.sizes[i + 1][1]);
+      U.tOwn.value = this.down[i].texture; U.uOwnTexel.value.set(0.5 / this.sizes[i][0], 0.5 / this.sizes[i][1]); U.uShare.value = this.weights[i];
+      drawQuad(m, this.up[i]);
+    }
   },
 };
-for (let i = 0; i < BLOOM.mips; i++) { BLOOM.tmp.push(hdrTarget()); BLOOM.mip.push(hdrTarget()); BLOOM.composite.uniforms['t' + (i + 1)].value = BLOOM.mip[i].texture; }
+if (BLOOM.fast) BLOOM.prefilter.defines = { BLOOM_FAST: '' };
+BLOOM.upFirst = BLOOM.upMaterial(true); BLOOM.upRest = BLOOM.upMaterial(false);
 
 // ---- the final composite: the ONLY full-screen draw after the scene, straight to the canvas -------------------
 // scene x mix(1, AO, intensity) (the arithmetic of GTAOPass's own blend) + bloom, then tone mapping + sRGB
@@ -401,22 +488,47 @@ for (let i = 0; i < BLOOM.mips; i++) { BLOOM.tmp.push(hdrTarget()); BLOOM.mip.pu
 // cannot band. The scene's alpha is 1 everywhere except on a marble or a moving part (they write 0): those
 // are not in the cached AO buffer, so the AO found at their pixels belongs to what is behind them and is
 // skipped (uMask).
+// ?aa=fxaa (the default on a 2x display, where the scene target is then NOT multisampled): the edges are
+// smoothed here, in the same draw. It is FXAA 3.11's console kernel (Timothy Lottes): four corner taps find
+// an edge and its direction, a flat pixel leaves at once, an edge pixel takes four more taps along the edge.
+// It runs on the HDR scene before AO and bloom, in a range-compressed copy (c / (1 + luma), undone after),
+// so an edge between an LED at 6 and a shadow at 0.1 is blended the way the eye will see it tone-mapped.
 const finish = new THREE.ShaderMaterial({
   name: 'Final',
-  uniforms: { tScene: { value: sceneRT.texture }, tAO: { value: gtao.pdRenderTarget.texture }, tBloom: { value: BLOOM.out.texture },
-    uAO: { value: 0 }, uMask: { value: CACHE.gtao ? 1 : 0 }, uBloom: { value: 1 },
+  uniforms: { tScene: { value: sceneRT.texture }, tAO: { value: gtao.pdRenderTarget.texture }, tBloom: { value: null }, uBloomUv: { value: new THREE.Vector2(1, 1) },
+    uAO: { value: 0 }, uMask: { value: CACHE.gtao ? 1 : 0 }, uBloom: { value: 1 }, uFxaa: { value: 0 }, uPx: { value: new THREE.Vector2() },
     uVig: { value: new THREE.Vector3(POST.vignette.inner, POST.vignette.outer, FX.vignette ? POST.vignette.strength : 0) }, uTint: { value: new THREE.Color(...POST.vignette.tint) } },
   vertexShader: QUAD_VS, blending: THREE.NoBlending, depthTest: false, depthWrite: false,
   fragmentShader: /* glsl */`
     uniform sampler2D tScene, tAO, tBloom;
-    uniform float uAO, uMask, uBloom;
+    uniform float uAO, uMask, uBloom, uFxaa;
+    uniform vec2 uPx, uBloomUv;
     uniform vec3 uVig, uTint;
     varying vec2 vUv;
+    const vec3 LUMA = vec3( 0.2126, 0.7152, 0.0722 );
     float hash( vec2 p ) { vec3 q = fract( vec3( p.xyx ) * 0.1031 ); q += dot( q, q.yzx + 33.33 ); return fract( ( q.x + q.y ) * q.z ); }
+    vec3 squash( vec2 uv ) { vec3 c = max( texture2D( tScene, uv ).rgb, 0.0 ); return c / ( 1.0 + dot( c, LUMA ) ); }
+    float luma( vec3 c ) { return sqrt( dot( c, LUMA ) ); }                 // (of a squashed colour: about perceptual)
     void main() {
       vec4 scene = texture2D( tScene, vUv );
+      if ( uFxaa > 0.5 ) {
+        vec3 m = max( scene.rgb, 0.0 ); m /= 1.0 + dot( m, LUMA );
+        float lM = luma( m ), lNw = luma( squash( vUv - 0.5 * uPx ) ), lSe = luma( squash( vUv + 0.5 * uPx ) );
+        float lNe = luma( squash( vUv + vec2( 0.5, - 0.5 ) * uPx ) ), lSw = luma( squash( vUv + vec2( - 0.5, 0.5 ) * uPx ) );
+        float lMin = min( lM, min( min( lNw, lNe ), min( lSw, lSe ) ) ), lMax = max( lM, max( max( lNw, lNe ), max( lSw, lSe ) ) );
+        if ( lMax - lMin > max( 0.04, 0.125 * lMax ) ) {
+          vec2 dir = vec2( ( lSw + lSe ) - ( lNw + lNe ), ( lNw + lSw ) - ( lNe + lSe ) );   // along the edge
+          vec2 d1 = dir / max( length( dir ), 1e-5 );
+          vec3 a = squash( vUv - 0.5 * d1 * uPx ) + squash( vUv + 0.5 * d1 * uPx );
+          vec2 d2 = clamp( d1 / ( 8.0 * min( abs( d1.x ), abs( d1.y ) ) + 1e-5 ), - 2.0, 2.0 );
+          vec3 b = 0.25 * ( a + squash( vUv - 2.0 * d2 * uPx ) + squash( vUv + 2.0 * d2 * uPx ) );
+          float lB = luma( b );
+          vec3 r = ( lB < lMin || lB > lMax ) ? 0.5 * a : b;
+          scene.rgb = r / max( 1.0 - dot( r, LUMA ), 1e-3 );
+        }
+      }
       float k = uAO * mix( 1.0, clamp( scene.a, 0.0, 1.0 ), uMask );
-      gl_FragColor = vec4( scene.rgb * mix( 1.0, texture2D( tAO, vUv ).r, k ) + uBloom * texture2D( tBloom, vUv ).rgb, 1.0 );
+      gl_FragColor = vec4( scene.rgb * mix( 1.0, texture2D( tAO, vUv ).r, k ) + uBloom * texture2D( tBloom, vUv * uBloomUv ).rgb, 1.0 );
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
       vec4 c = gl_FragColor;
@@ -438,7 +550,7 @@ function debugView() {
   if (DEBUG === 'ao') { u.tDiffuse.value = gtao.pdRenderTarget.texture; u.uGain.value.w = 1; }
   else if (DEBUG === 'aoraw') u.tDiffuse.value = gtao.gtaoRenderTarget.texture;
   else if (DEBUG === 'normal') u.tDiffuse.value = gtao.normalRenderTarget.texture;
-  else if (DEBUG === 'bright') { u.tDiffuse.value = BLOOM.bright.texture; u.uGain.value.set(4, 4, 4, 0); }   // what the bloom sees (x4, so faint contributions show)
+  else if (DEBUG === 'bright') { u.tDiffuse.value = BLOOM.down[0].texture; u.uGain.value.set(4, 4, 4, 0); }   // what the bloom sees (x4, so faint contributions show)
   else if (DEBUG === 'movers') { u.tDiffuse.value = MOVERS.map.texture; u.uGain.value.set(1, 4, 1, 0); }
   else return null;
   return debugMaterial;
@@ -446,17 +558,28 @@ function debugView() {
 
 // ---- moving parts: their own small shadow map --------------------------------------------------------------
 // Everything a controller moves is drawn from the key light into a small half-float target: r = 1 (a solid
-// is here), g = its height. Two blur passes turn that into a soft silhouette and a locally averaged height
+// is here), g = its height. One blur pass turns that into a soft silhouette and a locally averaged height
 // (g / r). Every kit material reads it (kit.js, uKitMov): a point below a part, along the light, is in its
 // shadow; a point just below it also loses ambient light. The static shadow map and the GTAO buffer never
 // hear of it, so a jaw can swing and a carriage can slide for as long as they like without a rebuild.
+// v3: at most 512 x 512 (it was 1536 on the duel, blurred in two passes of five taps: 23.6 million texture
+// reads on every frame a jaw moved; now 1.3 million). The target is multisampled, so a silhouette still
+// crosses a texel smoothly, and the blur is five bilinear taps in one pass. It is redrawn only when a part's matrix
+// really changed (by more than 1e-4), not because a controller wrote the same pose again.
 const MOVERS = {
   map: new THREE.WebGLRenderTarget(4, 4, { format: THREE.RGFormat, type: THREE.HalfFloatType, depthBuffer: false }),
-  tmp: new THREE.WebGLRenderTarget(4, 4, { format: THREE.RGFormat, type: THREE.HalfFloatType, depthBuffer: false }),
-  target: new THREE.WebGLRenderTarget(4, 4, { format: THREE.RGFormat, type: THREE.HalfFloatType, depthBuffer: true }),
-  size: 0, draws: 0, stamp: null, sum: -1,
+  target: new THREE.WebGLRenderTarget(4, 4, { format: THREE.RGFormat, type: THREE.HalfFloatType, depthBuffer: true, samples: 4 }),
+  size: 0, max: 512, draws: 0, stamp: null, pose: new Float32Array(0), on: null,
   camera: new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 16),
-  blur: null, sigmaWorld: 0.011,
+  sigmaWorld: 0.011,                                          // the penumbra wanted, world units (as wide as the texels allow)
+  blur: quadMaterial('MoverBlur', { tSrc: { value: null }, uTap: { value: new THREE.Vector2() } }, /* glsl */`
+    uniform sampler2D tSrc;
+    uniform vec2 uTap;
+    varying vec2 vUv;
+    void main() {
+      vec2 d = vec2( uTap.x, - uTap.y );
+      gl_FragColor = 0.5 * texture2D( tSrc, vUv ) + 0.125 * ( texture2D( tSrc, vUv + uTap ) + texture2D( tSrc, vUv - uTap ) + texture2D( tSrc, vUv + d ) + texture2D( tSrc, vUv - d ) );
+    }`),
   depth: new THREE.ShaderMaterial({ name: 'MoverHeight', blending: THREE.NoBlending,
     vertexShader: /* glsl */`varying float vY; void main() { vec4 w = modelMatrix * vec4( position, 1.0 ); vY = w.y; gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: /* glsl */`varying float vY; void main() { gl_FragColor = vec4( 1.0, vY, 0.0, 1.0 ); }` }),
@@ -464,33 +587,39 @@ const MOVERS = {
 MOVERS.camera.layers.set(MOVER_LAYER);
 kit.movers.uKitMov.value = MOVERS.map.texture;
 MOVERS.look = kit.movers.uKitMovP.value.clone();              // (?shadowCache=0 draws the parts into the key's own map instead)
-// the frustum of the view's shadow map, at a size that keeps a texel about 6 mm on the board (12 on the duel)
+// the frustum of the view's shadow map; a texel is 12 mm on one tile and on the board, 21 mm on the duel
 function setMovers(extent, centre, size) {
   const M = MOVERS, c = M.camera;
   c.position.copy(centre).addScaledVector(RIG.keyDir, 8); c.up.set(0, 1, 0); c.lookAt(centre);
   Object.assign(c, { left: -extent, right: extent, top: extent, bottom: -extent }); c.updateProjectionMatrix(); c.updateMatrixWorld(true);
-  if (M.size !== size) { M.size = size; for (const rt of [M.map, M.tmp, M.target]) rt.setSize(size, size); }
-  const texel = 2 * extent / size, sigma = Math.max(M.sigmaWorld / texel, 0.8), radius = Math.min(22, Math.max(3, Math.ceil(3 * sigma)));
-  if (M.blur) M.blur.dispose();
-  M.blur = blurMaterial(radius, sigma);
+  if (M.size !== size) { M.size = size; M.map.setSize(size, size); M.target.setSize(size, size); }
+  // five taps: the centre (half the weight) and four diagonal ones `tap` texels out. Variance tap^2 / 2:
+  // the taps go out as far as the wanted penumbra asks, between 1 texel (a 3 x 3 tent) and 1.5 (no gaps yet)
+  const texel = 2 * extent / size, tap = Math.min(1.5, Math.max(1, Math.SQRT2 * M.sigmaWorld / texel));
+  M.blur.uniforms.uTap.value.set(tap / size, tap / size);
   kit.movers.uKitMovMat.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(c.projectionMatrix).multiply(c.matrixWorldInverse);
-  M.sum = -1;
+  M.stamp = null;
 }
 const _clear = new THREE.Color();
-// redraw it if a mover has moved since it was last drawn (their world matrices are the whole state)
+// redraw it if a mover is somewhere else than when it was last drawn (their world matrices are the whole state)
 function drawMovers(view) {
-  const M = MOVERS;
-  let sum = 0;
-  for (const o of view.solid) { o.updateWorldMatrix(true, false); const e = o.matrixWorld.elements; for (let i = 0; i < 16; i++) sum += e[i] * (i + 1.37); }
-  if (!MOVER_SHADOW) sum = 0;
-  if (sum === M.sum && M.stamp === view) return false;
-  M.sum = sum; M.stamp = view;
+  const M = MOVERS, parts = MOVER_SHADOW ? view.solid : [], n = parts.length * 16;
+  let moved = M.stamp !== view || M.pose.length !== n || M.on !== MOVER_SHADOW;
+  if (M.pose.length !== n) M.pose = new Float32Array(n);
+  for (let p = 0; p < parts.length; p++) {
+    parts[p].updateWorldMatrix(true, false);
+    const e = parts[p].matrixWorld.elements;
+    if (!moved) for (let i = 0; i < 16; i++) if (Math.abs(e[i] - M.pose[16 * p + i]) > 1e-4) { moved = true; break; }
+  }
+  if (!moved) return false;
+  for (let p = 0; p < parts.length; p++) M.pose.set(parts[p].matrixWorld.elements, 16 * p);
+  M.stamp = view; M.on = MOVER_SHADOW;
   const auto = renderer.shadowMap.autoUpdate, background = scene.background, clear = renderer.getClearColor(_clear).getHex(), alpha = renderer.getClearAlpha();
   renderer.shadowMap.autoUpdate = false; scene.background = null; scene.overrideMaterial = M.depth;
   renderer.setRenderTarget(M.target); renderer.setClearColor(0x000000, 0); renderer.clear();
-  if (MOVER_SHADOW && view.solid.length) renderer.render(scene, M.camera);
+  if (parts.length) renderer.render(scene, M.camera);
   scene.overrideMaterial = null; scene.background = background; renderer.shadowMap.autoUpdate = auto; renderer.setClearColor(clear, alpha);
-  blurInto(M.blur, M.target, M.tmp, M.map, M.size, M.size);
+  M.blur.uniforms.tSrc.value = M.target.texture; drawQuad(M.blur, M.map);
   M.draws++;
   return true;
 }
@@ -693,7 +822,7 @@ const LAYOUTS = {
 // `at` names the board a circuit stands on; cells are [column, row] on that board, row 3 of the player's
 // and row 0 of the rival's being the ones on the lane. q = 1 runs toward the rival, q = 3 back at the player.
 const DUEL_GAP = 0.94;                                      // between the two grids (blender/export_glb.py DUEL_GAP)
-LAYOUTS.duel = { board: 'board_duel', cells: [4, 4], fit: [9.9, 6.3], ortho: 6.3, target: [0.0, 0.0, 0.06], shadow: [5.3, 4096, 0.60], movers: 1536,
+LAYOUTS.duel = { board: 'board_duel', cells: [4, 4], fit: [9.9, 6.3], ortho: 6.3, target: [0.0, 0.0, 0.06], shadow: [5.3, 4096, 0.60],
   period: 3.6, instanced: true, title: 'Duel: two 4×4 boards',
   origins: { P: [0, -(2 + DUEL_GAP / 2)], R: [0, 2 + DUEL_GAP / 2] },
   circuits: [
@@ -862,14 +991,14 @@ function trackAt(track, key, v, out) {
 }
 
 // ---- marbles: a small pool shared by every view ------------------------------------------------------
-const POOL = MAX_ORBS;                                       // 16: as many as the kit shades (kit.js MAX_ORBS)
+const POOL = 64;                                             // marbles at once. No shader counts them (kit.js createMarbleDecals): raise it at will
 const boxes = (rig.studio || rig.tent).softboxes;            // the panels baked into the HDR
 const keyCard = boxes.find((c) => c.name.startsWith('key softbox'));
 const fillCard = boxes.find((c) => c.name.startsWith('fill'));
 const glowTex = createGlowTexture();
 const BELOW = { gold: new THREE.Color(0.80, 0.45, 0.11), coil: new THREE.Color(0.52, 0.27, 0.15), rail: new THREE.Color(0.26, 0.17, 0.11) };
 const GLOW_COOL = new THREE.Color(1.0, 0.40, 0.04), GLOW_HOT = new THREE.Color(1.0, 0.52, 0.10);
-// the marble as a light on its surroundings (kit.js, the orb loop): colour x (base + gain * glow)
+// the marble as a light on its surroundings (kit.js, createMarbleDecals): colour x (base + gain * glow)
 const ORB = { light: [1.0, 0.50, 0.11], base: 0.10, gain: 2.6, ...(LOOK.orb || {}) };
 const _wp = new THREE.Vector3();
 const marbles = Array.from({ length: POOL }, () => {
@@ -880,12 +1009,15 @@ const marbles = Array.from({ length: POOL }, () => {
     if (typeof v === 'number') mat.uniforms[k].value = v; else u.fromArray ? u.fromArray(v) : u.setRGB(...v);
   }
   const mesh = new THREE.Mesh(marbleGeometry, mat);
-  // no shadow-map caster: the kit shades every surface with the ball's analytic shadow, contact occlusion and glow
-  mesh.castShadow = false; mesh.receiveShadow = false; mesh.visible = false;
+  // no shadow-map caster: its decals (below) carry its shadow, contact occlusion and glow
+  mesh.castShadow = false; mesh.receiveShadow = false; mesh.visible = false; mesh.renderOrder = 3;
   const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: new THREE.Color(1.0, 0.55, 0.15), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 }));
   halo.renderOrder = 5; noAO.add(halo);
   return { mesh, mat, halo, st: null };
 });
+// what a marble does to its surroundings: two instanced quads each, over the static picture (kit.js)
+const DECALS = createMarbleDecals({ max: POOL, keyDir: RIG.keyDir, look: kit.look, gleam: kit.gleam });
+scene.add(DECALS.shade, DECALS.pool); noAO.add(DECALS.shade); noAO.add(DECALS.pool);
 const FX_WARM = new THREE.Color(1.0, 0.72, 0.34);
 const fxLight = new THREE.PointLight(FX_WARM.clone(), 0, 1.6, 2);                    // muzzle flash
 
@@ -1575,6 +1707,11 @@ function buildView(name) {
     reson: first('reson'), shuttle: first('shuttle'), gate: first('gate'), split: first('split'),
     tris: all.reduce((n, pl) => n + lib[pl.type].tris, 0) };
   view.batched = (INSTANCING ?? !!L.instanced) ? instanceStatics(view) : { batches: 0, merged: 0 };
+  // ?stress=N: riders per circuit and period, enough of them that N marbles are out at any one time
+  {
+    const riding = view.circuits.filter((c) => c.track.pts.length && !c.reson && !c.shuttle), share = riding.reduce((a, c) => a + c.tauEnd / T.period, 0);
+    view.stress = STRESS && share > 0 ? Math.min(12, Math.ceil(STRESS / share) + 1) : 0;
+  }
   if (ROT0 && L.solo) { view.spinTo = -ROT0 * Math.PI / 2; spin.rotation.y = view.spinTo; }
   view.sprites = [];
   group.traverse((o) => { if (o.isSprite) view.sprites.push(o); if (o.isSprite || o.userData.noAO) noAO.add(o); });
@@ -1661,6 +1798,16 @@ function marbleState(view, k, t, st) {
   const pull = K === SINK ? smooth((ph - K.drop) / (K.fire - K.drop)) : Math.max(0.22 * smooth((ph - AEGIS.grip[1]) / 0.3), smooth((ph - K.absorb + 0.12) / (K.fire - K.absorb)));
   st.scale = 1 - shrink; st.glow = lerp(lerp(0.13, 0.46, st.hot), 0.95, pull); st.light = lerp(0.03, 0.09, pull) * (1 - shrink);
   st.s = end.s; st.phase = 'cup';
+  return st.scale > 0.002;
+}
+
+// ?stress: one more marble on a circuit's rails, `t` being its own (shifted) clock. It fades in where the
+// rails begin and out where they end; the tiles react to it as to any other.
+function riderState(c, k, t, st) {
+  const rider = c.rider ||= Object.assign(Object.create(c), { source: null, sink: null, pre: null, fed: false, split: null });
+  if (!marbleState(rider, k, t, st)) return false;
+  const since = t - k * T.period;
+  st.scale *= smooth(since / 0.22) * smooth((c.tauEnd - since) / 0.22); st.rider = true;
   return st.scale > 0.002;
 }
 
@@ -1849,7 +1996,7 @@ function applyTimeline(view, t) {
   const P = T.period = view.L.period || T.period0;
   const all = [];
   let flash = 0, flashAt = null, lamp = null, lampLevel = 0;
-  // every circuit on its own clock; the pool is shared (a marble past the sixteenth is not shown)
+  // every circuit on its own clock; the pool is shared (a marble past the last of POOL is not shown)
   for (const c of view.circuits) {
     const tc = t - c.t0, tt = ((tc % P) + P) % P;
     alive = [];                                                     // this circuit's marbles: what its tiles react to
@@ -1868,6 +2015,12 @@ function applyTimeline(view, t) {
     // a resonator runs three at once: one through each wing, one out of the core
     for (let k = kHi; c.reson && k >= Math.floor((tc - c.reson.life) / P) - 1; k--) {
       for (let i = 0; i < 3 && room(); i++) { const st = next(); if (resonState(c, i, k, tc, st)) alive.push(st); }
+    }
+
+    // ?stress: riders between the regular marbles, evenly spaced in time
+    for (let j = 1; j < view.stress && c.track.pts.length && !c.reson && !c.shuttle; j++) {
+      const tr = tc - j * P / view.stress;
+      for (let k = Math.floor(tr / P) + 1; k >= Math.floor((tr - c.tauEnd) / P) - 1 && room(); k--) { const st = next(); if (riderState(c, k, tr, st)) alive.push(st); }
     }
 
     for (const pl of c.placed) {
@@ -1930,12 +2083,11 @@ function applyTimeline(view, t) {
   }
   alive = all;
 
-  kit.orbs.uKitOrbN.value = FX.orbs ? all.length : 0;              // the kit loops over this many (the live ones come first)
+  DECALS.begin();
   marbles.forEach((m, i) => {
     const st = alive[i];
     m.mesh.visible = !!st; m.st = st || null;
-    const orb = kit.orbs.uKitOrb.value[i], og = kit.orbs.uKitOrbGlow.value[i];
-    if (!st) { m.halo.material.opacity = 0; m.halo.visible = false; orb.set(0, 0, 0, 0); og.set(0, 0, 0, 0); kit.orbs.uKitOrbSeat.value[i] = 0; return; }
+    if (!st) { m.halo.material.opacity = 0; m.halo.visible = false; return; }
     m.mesh.position.copy(st.pos); m.mesh.quaternion.copy(st.q);
     m.mesh.scale.setScalar(Math.max(st.scale * st.grow, 1e-4));
     const u = m.mat.uniforms;
@@ -1950,17 +2102,17 @@ function applyTimeline(view, t) {
     m.halo.material.opacity = clamp01(0.30 * (st.glow - 0.12)) * clamp01(st.scale);       // the bloom carries most of the glow now
     m.halo.visible = m.halo.material.opacity > 0.003;
     m.halo.scale.setScalar((0.30 + 0.30 * st.glow) * st.grow);
-    // world-space ball for the kit: radius, light it throws, and how much it grounds itself (a ball
+    // world-space ball for its decals: radius, light it throws, and how much it grounds itself (a ball
     // seated in a dish is already shaded by the dish's own decals)
     // (and the Pulse Core's coil already carries the seated-marble caustic: most of the ball's light is in that decal)
     const dish = (st.phase === 'seated' || st.phase === 'launch') ? 1 - (ORB.dish ?? 0.7) * st.seat : 1;
     const size = st.scale * st.grow, lit = (ORB.base + ORB.gain * st.glow) * clamp01(st.scale) * dish;
     m.mesh.updateWorldMatrix(true, false); _wp.setFromMatrixPosition(m.mesh.matrixWorld);
-    orb.set(_wp.x, _wp.y, _wp.z, FX.orbs && size > 0.02 ? SPEC.marbleR * size : 0);
-    // the kit and the marble shade the seat themselves (kit.js uKitOrbSeat, marble.js uContact)
-    kit.orbs.uKitOrbSeat.value[i] = SEAT_SHADE ? st.seat * clamp01(st.scale) : 0;
-    og.set(ORB.light[0] * lit, ORB.light[1] * lit, ORB.light[2] * lit, clamp01(st.scale) * (1 - 0.85 * st.seat));
+    // (the decal and the marble shade the seat themselves: kit.js iSeat, marble.js uContact)
+    if (FX.orbs && size > 0.02) DECALS.add(_wp.x, _wp.y, _wp.z, SPEC.marbleR * size, ORB.light[0] * lit, ORB.light[1] * lit, ORB.light[2] * lit,
+      clamp01(st.scale) * (1 - 0.85 * st.seat), SEAT_SHADE ? st.seat * clamp01(st.scale) : 0);
   });
+  DECALS.end();
 
   // a glow that is off is not drawn at all (a view has dozens of them, most of them dark at any one time)
   for (const sp of view.sprites) sp.visible = sp.material.opacity > 0.003;
@@ -2046,7 +2198,7 @@ const ema = (old, v, k = 0.1) => (old === null ? v : old + (v - old) * k);
 const PERF = { frames: 0, skipped: 0, shadowBakes: 0, shadowLight: 0, aoBakes: 0, unasked: { shadow: 0, ao: 0 }, tick: null, cpu: null, gpu: null,
   last: { calls: 0, triangles: 0, bakeCalls: 0, bakeTriangles: 0, shadow: false, light: false, ao: false, aoStale: false, movers: false, idle: false },
   steady: { calls: 0, triangles: 0 }, moving: { calls: 0, triangles: 0 }, bake: { calls: 0, triangles: 0, shadow: false, ao: false } };
-const bloomSize = () => [BLOOM.bright.width, BLOOM.bright.height];
+const bloomSize = () => [...BLOOM.sizes[0]];
 // programs three has compiled so far: the kit's (every tile surface, the board, the ground) and the rest
 // (shadow depth + blur, GTAO, bloom, composite, marble, sprites, decals, shield)
 const programCount = () => { const all = renderer.info.programs || [], kitN = all.filter((p) => p.cacheKey.split(',').includes('kit')).length; return { all: all.length, kit: kitN, other: all.length - kitN }; };
@@ -2085,8 +2237,8 @@ const perfHud = PERF_HUD ? (() => {
         `shadow  ${!CACHE.shadow ? 'REDRAWN every frame (?shadowCache=0)' : L.light && !L.idle ? `half-size while the tile turns  (${PERF.shadowLight} so far)` : cached(L.shadow && !L.idle, PERF.shadowBakes, PERF.unasked.shadow)}`,
         `gtao    ${!FX.gtao ? 'off' : !CACHE.gtao ? 'RE-TRACED every frame (?gtaoCache=0)' : L.aoStale && !L.idle ? `suspended while moving  (${PERF.aoBakes} builds so far)` : cached(L.ao && !L.idle, PERF.aoBakes, PERF.unasked.ao) + `  ${ao.join('x')}`}`,
         `movers  ${v.solid.length} parts, own ${MOVERS.size}px map: ${L.movers && !L.idle ? 'redrawn' : 'kept'}  (${MOVERS.draws} draws; never a static rebuild)`,
-        `target  ${buf.x}x${buf.y} (${(buf.x * buf.y / 1e6).toFixed(2)} MP)  dpr ${pr}${FIXED_SIZE ? '' : pr < dpr ? ` (display ${dpr}: ?dpr=${dpr} lifts the cap)` : ` (display ${dpr})`}  msaa ${sceneRT.samples}x`,
-        `bloom   ${BLOOM.enabled ? bloomSize().join('x') + (BLOOM_MAX && !FIXED_SIZE ? `  (cap ${BLOOM_MAX} px)` : '') : 'off'}   post: 1 full-screen pass`,
+        `target  ${buf.x}x${buf.y} (${(buf.x * buf.y / 1e6).toFixed(2)} MP)  dpr ${pr}${FIXED_SIZE ? '' : pr < dpr ? ` (display ${dpr}: ?dpr=${dpr} lifts the cap)` : ` (display ${dpr})`}  aa ${aaFor(pr)}${sceneRT.samples ? ` (msaa ${sceneRT.samples}x)` : ''}`,
+        `bloom   ${BLOOM.enabled ? `${bloomSize().join('x')} pyramid, ${BLOOM.levels} levels${BLOOM.fast ? ' (fast first pass)' : ''}` : 'off'}   post: 1 full-screen pass`,
         `frames  ${PERF.frames} drawn, ${PERF.skipped} skipped`,
       ].join('\n');
     },
@@ -2154,10 +2306,22 @@ function frame(force = false) {
 
   // what moved: the parts' own shadow map, if one of them is somewhere else than when it was last drawn
   const movers = CACHE.shadow ? drawMovers(v) : false;
+  probeGround();                                                  // (only when the camera has turned: the far ground's colour)
+  {
+    // the marbles' decals read the static depth + normals of the GTAO bake, when it is of this very picture
+    const u = DECALS.uniforms;
+    u.tDepth.value = gtao.normalRenderTarget.depthTexture; u.tNormal.value = gtao.normalRenderTarget.texture;
+    u.uHasDepth.value = wantAO && CACHE.gtao && !aoStale && PERF.aoBakes > 0 ? 1 : 0;
+    u.uRes.value.set(sceneRT.width, sceneRT.height);
+    u.uInvProj.value.copy(camera.projectionMatrixInverse); u.uCamWorld.value.copy(camera.matrixWorld);
+    u.uViewProj.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    camera.getWorldDirection(u.uCamDir.value);
+    u.uPlaneY.value = SPEC.slateTopZ + 0.012 + v.spin.position.y;
+  }
   // the frame: scene -> bloom (small) -> one composite to the canvas
   renderer.setRenderTarget(sceneRT); renderer.render(scene, camera);
   const aoLevel = wantAO ? gtao.blendIntensity * (CACHE.gtao ? MOTION.fade : 1) : 0;
-  if (BLOOM.enabled || DEBUG === 'bright') BLOOM.render(aoLevel);
+  if (BLOOM.enabled || DEBUG === 'bright') BLOOM.render();
   finish.uniforms.uAO.value = aoLevel; finish.uniforms.uBloom.value = BLOOM.enabled ? 1 : 0;
   drawQuad((DEBUG && debugView()) || finish, null);
   if (perfHud) perfHud.end();
@@ -2183,6 +2347,7 @@ function setView(name) {
   current = views[name] ||= buildView(name);
   scene.add(current.group);
   STATIC.shadow = STATIC.ao = STATIC.snap = STATIC.told = true; invalidate();   // other casters, other frustum: rebuild the static bake
+  GROUND_PROBE.stale = true;
   T.period = current.L.period || T.period0;
   PERF.moving.calls = PERF.moving.triangles = 0;
   for (const m of marbles) current.spin.add(m.mesh, m.halo);
@@ -2190,13 +2355,14 @@ function setView(name) {
   const L = current.L;
   FRAME.ortho = L.ortho; FRAME.fit = L.fit || null; FRAME.target.copy(b2t(...L.target)); FRAME.iso.copy(FRAME.target).addScaledVector(camDir, 14);
   setShadow(L.shadow[0], L.shadow[1], FRAME.target);
-  // the movers' map: the same frustum, about 6 mm a texel
-  setMovers(L.shadow[0], FRAME.target, L.movers || (L.shadow[0] > 2 ? 1024 : 512));
+  // the movers' map: the same frustum, 12 mm a texel (256 px for one tile), never more than 512 px (?moversMap=)
+  setMovers(L.shadow[0], FRAME.target, MOVERS_MAP || Math.min(MOVERS.max, 2 ** Math.ceil(Math.log2(2 * L.shadow[0] / 0.0126))));
   kit.movers.uKitMovP.value.x = MOVERS.look.x * (CACHE.shadow ? 1 : 0); kit.movers.uKitMovP.value.y = MOVERS.look.y * (CACHE.shadow ? 1 : 0);
   {
     // near ground: the slab's footprint plus a margin wide enough for its shadow and the marbles' light
     const c = current.bounds.getCenter(new THREE.Vector3()), h = current.bounds.getSize(new THREE.Vector3()).multiplyScalar(0.5);
     setGround(c.x, c.z, h.x + GROUND.margin, h.z + GROUND.margin);
+    DECALS.setArea(c.x, c.z, Math.max(h.x, h.z) + 0.3);          // the grid in which metals find the marbles near them
   }
   resize();
   if (controls.enabled) { controls.target.copy(FRAME.target); camera.position.copy(FRAME.iso); camera.zoom = ZOOM; camera.updateProjectionMatrix(); controls.update(); }
@@ -2285,12 +2451,12 @@ window.viewer = {
     const mb = ctl('momentum_bend'), ag = ctl('alternator_gate'), rs = v.reson ? v.reson.pl.ctl.st : null, sh = v.shuttle ? v.shuttle.pl.ctl.st : null;
     return {
       view: v.name, t: r3(simTime), paused, orbit: controls.enabled, returning, revision: THREE.REVISION,
-      fx: { bloom: BLOOM.enabled, gtao: FX.gtao, vignette: finish.uniforms.uVig.value.z > 0, msaa: sceneRT.samples, hdr: sceneRT.texture.type === THREE.HalfFloatType },
+      fx: { bloom: BLOOM.enabled, gtao: FX.gtao, vignette: finish.uniforms.uVig.value.z > 0, msaa: sceneRT.samples, aa: aaFor(renderer.getPixelRatio()), fxaa: finish.uniforms.uFxaa.value > 0, hdr: sceneRT.texture.type === THREE.HalfFloatType },
       cache: { ...CACHE, shadowAuto: renderer.shadowMap.autoUpdate, shadowBakes: PERF.shadowBakes, aoBakes: PERF.aoBakes, drawn: PERF.frames, skipped: PERF.skipped,
         shadowLight: PERF.shadowLight, lastShadow: PERF.last.shadow, lastLight: PERF.last.light, lastAO: PERF.last.ao, aoStale: PERF.last.aoStale, aoFade: +MOTION.fade.toFixed(3),
         unasked: { ...PERF.unasked }, moverDraws: MOVERS.draws, moverMap: MOVERS.size, movers: v.solid.length, liveNodes: v.live.length, shadowMap: key.shadow.mapSize.x,
         aoBuffer: [gtao.pdRenderTarget.width, gtao.pdRenderTarget.height] },
-      orbs: kit.orbs.uKitOrb.value.filter((o) => o.w > 0).length,
+      orbs: DECALS.count, pool: POOL, stress: v.stress, groundProbes: GROUND_PROBE.draws,
       spinDeg: +THREE.MathUtils.radToDeg(v.spin.rotation.y).toFixed(1), lift: +v.spin.position.y.toFixed(4),
       cam: camera.position.toArray().map(r3),
       tiles: v.placed.map((p) => p.type), decor: v.decor.map((p) => p.type), pieces: v.pieces.map((p) => p.type), loaded: Object.keys(lib),
@@ -2319,7 +2485,7 @@ window.viewer = {
     bakeCalls: PERF.last.bakeCalls, bakeTriangles: PERF.last.bakeTriangles, rebuilt: { shadow: PERF.last.shadow, ao: PERF.last.ao },
     tiles: current.all.length, marbles: alive.length, batched: current.batched, materials: materialCount(current.group), kitPrograms: programCount().kit,
     steadyCalls: PERF.steady.calls, steadyTriangles: PERF.steady.triangles, movingCalls: PERF.moving.calls, movingTriangles: PERF.moving.triangles,
-    dpr: renderer.getPixelRatio(), fpsCap: FPS_CAP, msaa: sceneRT.samples, bloom: bloomSize(), buffer: renderer.getDrawingBufferSize(new THREE.Vector2()).toArray(),
+    dpr: renderer.getPixelRatio(), fpsCap: FPS_CAP, msaa: sceneRT.samples, aa: aaFor(renderer.getPixelRatio()), bloom: bloomSize(), bloomLevels: BLOOM.levels, bloomFast: BLOOM.fast, buffer: renderer.getDrawingBufferSize(new THREE.Vector2()).toArray(),
     programs: renderer.info.programs.length, textures: renderer.info.memory.textures, geometries: renderer.info.memory.geometries,
     size: renderer.getSize(new THREE.Vector2()).toArray() }),
 };

@@ -11,7 +11,7 @@
 //                                                            turns or the camera orbits, the 27-tile duel
 //                                                            (13 types, 8+ marbles, 0 rebuilds), render-on-
 //                                                            demand and the live window (native dpr up to
-//                                                            2, display rate, bloom <= 960 px), and reports
+//                                                            2, display rate, FXAA, bloom pyramid, ?stress=24), and reports
 //                                                            console errors
 //   node tools/capture.mjs info   [t]                        draw calls + triangles of every view: a steady
 //                                                            animated frame, a rebuild frame, the old path
@@ -161,7 +161,7 @@ try {
       'the simulation has caused no rebuild: the plunger and the barrel are drawn into the moving parts\' own small map instead', `${s.cache.movers} moving casters, ${s.cache.moverMap} px map, ${s.cache.moverDraws} draws`);
     const steady = await page.evaluate('window.viewer.info()');
     check(steady.steadyCalls > 0 && steady.steadyCalls <= 106, 'a steady board frame costs no more draw calls than before the renderer overhaul (106)', `${steady.steadyCalls} calls, ${steady.steadyTriangles} triangles`);
-    check(steady.kitPrograms <= 8 && steady.programs <= 26, 'the whole kit is at most 8 shader programs (it was one per combination of features: 16 on this board, 17 across all views)', `${steady.kitPrograms} kit programs, ${steady.programs} in all`);
+    check(steady.kitPrograms <= 8 && steady.programs <= 32, 'the whole kit is at most 8 shader programs: two tiers (base, detail) of three.js\'s own variants (it was one per combination of features: 16 on this board)', `${steady.kitPrograms} kit programs, ${steady.programs} in all`);
 
     // --- kit v2: one palette, static batches, shared contact decals
     const kit2 = await page.evaluate(`(() => { const w = window.viewer, pal = w.manifest.palette, out = { surfaces: pal.surfaces.length, emissive: pal.emissive.length, unused: pal.unused, stray: [], loose: [], calls: {}, decals: {}, marble: [] };
@@ -365,7 +365,7 @@ try {
         check(after.length > 5 && after.every((f) => lane(f, 2).pos[0] > 0.49), 'it rolls on out of the core port, like the other two out of theirs');
         const both = three[Math.floor(three.length * 0.12)];
         await page.evaluate(`window.viewer.setTime(${both.t})`); s = await state();
-        check(s.orbs === 3 && s.marbles.length === 3, 'all three marbles light the piece: three analytic orbs (shadow, light pool, reflections)', `${s.orbs} orbs`);
+        check(s.orbs === 3 && s.marbles.length === 3, 'all three marbles light the piece: three sets of decals (shadow, light pool) and mirror images', `${s.orbs} marbles with decals`);
       } else if (type === 'shuttle_2x') {
         // two periods: the carriage over track A for one pair of marbles, over track B for the next
         const sc2 = await page.evaluate(`(() => { const out = []; for (let i = 0; i <= 600; i++) out.push(window.viewer.sample(30 + ${2 * P} * i / 600)); return out; })()`);
@@ -436,7 +436,7 @@ try {
         // the frame of the concept: carriage over B, its orb just out of the tunnel, the other one at the ring of track A
         const shotAt = sc2.find((f) => dbl(f, 11) && dbl(f, 11).pos[0] > 0.18 && plain(f, 11));
         await page.evaluate(`window.viewer.setTime(${shotAt.t})`); s = await state();
-        check(s.orbs === 2 && s.shuttle.f === 1 && Math.abs(plain(s, 11).pos[0]) < 0.12, 'both marbles of a pair light the piece (two analytic orbs) while the carriage doubles the one on track B', `${s.orbs} orbs, open-track orb at x ${plain(s, 11).pos[0]}`);
+        check(s.orbs === 2 && s.shuttle.f === 1 && Math.abs(plain(s, 11).pos[0]) < 0.12, 'both marbles of a pair light the piece (two sets of decals) while the carriage doubles the one on track B', `${s.orbs} orbs, open-track orb at x ${plain(s, 11).pos[0]}`);
       } else if (type === 'momentum_bend') {
         const A = await page.evaluate('window.viewer.lib.momentum_bend.meta.anchors');
         const peaks = [0, 1, 2, 3].map((j) => sc.reduce((b, f, i) => (f.bend.pulse[j] > b[0] ? [f.bend.pulse[j], i] : b), [0, 0]));
@@ -602,7 +602,7 @@ try {
     await page.keyboard.press('Space');
     await page.evaluate('window.viewer.setTime(32.17)');          // cannon firing, arches lit, three marbles out
     s = await state();
-    check(s.orbs >= 2, 'moving marbles feed the analytic shadow / light-pool shader', `${s.orbs} orbs`);
+    check(s.orbs >= 2, 'moving marbles get their decals (shadow, contact, light pool) and are in the metals\' gleam grid', `${s.orbs} marbles with decals`);
     const frame = () => page.evaluate('window.viewer.dataURL()');
     const base = await frame();
     // the cached frame is the frame: forcing a full rebuild of shadow map + GTAO gives the same picture
@@ -657,7 +657,7 @@ try {
           hi('gateHi', f.gate.f); lo('gateLo', f.gate.f); hi('carriageHi', f.shuttle.f); lo('carriageLo', f.shuttle.f); hi('flare', f.shuttle.flare); hi('ring', f.reson.ring); hi('wing', Math.max(...f.reson.arch));
         }
         out.mean = +(out.sum / out.n).toFixed(2); return out; })()`);
-      check(duel.min >= 8 && duel.max <= 16, 'at least 8 marbles are rolling at every instant, never more than the pool of 16', `min ${duel.min}, mean ${duel.mean}, max ${duel.max}`);
+      check(duel.min >= 8 && duel.max <= s.pool && s.pool >= 64, 'at least 8 marbles are rolling at every instant; the pool holds 64 and no shader loops over them', `min ${duel.min}, mean ${duel.mean}, max ${duel.max}`);
       check(duel.jumps.length === 0, 'no marble ever jumps: the Resonator and the Shuttle hand theirs over to the circuits they feed without a seam', duel.jumps.slice(0, 6).join(' '));
       const z = duel.seen;
       check(z.plunger > 0.025 && z.bars > 0.9 && z.arch > 0.95 && z.bolt > 0.3 && z.recoil > 0.02 && z.shield > 0.9 && z.grip > 0.99 && z.spark > 0.5 && z.coils > 0.9 && z.streak > 0.5
@@ -667,14 +667,14 @@ try {
       // steady simulation: step the clock through two whole periods, drawing every frame. Nothing static may be rebuilt
       await page.evaluate('window.viewer.setTime(40)');
       const d0 = (await state()).cache;
-      const stepped = await page.evaluate(`(() => { const w = window.viewer; let n = 0, calls = 0, most = 0; for (let t = 40.3; t < 40 + 2 * ${PD}; t += 0.3) { w.setTime(t); const i = w.info(); n++; calls += i.calls; most = Math.max(most, i.calls); } return { n, mean: Math.round(calls / n), most }; })()`);
+      const stepped = await page.evaluate(`(() => { const w = window.viewer; let n = 0, calls = 0, most = 0; for (let t = 40.3; t < 40 + 2 * ${PD}; t += 0.05) { w.setTime(t); const i = w.info(); n++; calls += i.calls; most = Math.max(most, i.calls); } return { n, mean: Math.round(calls / n), most }; })()`);
       s = await state();
       check(s.cache.shadowBakes === d0.shadowBakes && s.cache.aoBakes === d0.aoBakes && s.cache.unasked.shadow === 0 && s.cache.unasked.ao === 0,
         '0 shadow-map rebuilds and 0 GTAO rebuilds while the duel runs (jaws, cams, carriage, plungers and barrels all move)', `${stepped.n} frames over two periods: shadow +${s.cache.shadowBakes - d0.shadowBakes}, GTAO +${s.cache.aoBakes - d0.aoBakes}, movers' map +${s.cache.moverDraws - d0.moverDraws}`);
       check(s.cache.moverDraws - d0.moverDraws >= stepped.n - 2 && s.cache.movers >= 20, 'the moving parts are grounded by their own map, redrawn as they move', `${s.cache.movers} moving casters, ${s.cache.moverMap} px`);
       const di = await page.evaluate('window.viewer.info()');
       check(di.batched.batches >= 20 && di.batched.merged >= 100, 'repeated static tiles are drawn as instanced batches', `${di.batched.merged} meshes in ${di.batched.batches} InstancedMesh`);
-      check(stepped.most <= 330 && di.kitPrograms <= 8 && di.programs <= 36, 'the duel frame: draw calls and shader programs stay bounded', `${stepped.mean} calls a frame on average (most ${stepped.most}), ${Math.round(di.frameTriangles).toLocaleString()} triangles, ${di.kitPrograms} kit programs of ${di.programs}, ${di.textures} textures`);
+      check(stepped.most <= 335 && di.kitPrograms <= 10 && di.programs <= 44, 'the duel frame: draw calls and shader programs stay bounded', `${stepped.mean} calls a frame on average (most ${stepped.most}), ${Math.round(di.frameTriangles).toLocaleString()} triangles, ${di.kitPrograms} kit programs of ${di.programs}, ${di.textures} textures`);
       await page.evaluate('window.viewer.setTime(41.9)');
       await grab(page, `${out}_duel.png`);
       // and with the clock running
@@ -718,19 +718,23 @@ try {
     const live = await open('ui=0&perf=1', 0, { width: 1200, height: 750 }, 2);
     const li = await live.evaluate('window.viewer.info()'), hud = await live.evaluate(`document.getElementById('perf').textContent`), ls = await live.evaluate('window.viewer.state()');
     check(li.dpr === 2 && li.buffer[0] === 2400 && li.buffer[1] === 1500, 'live window on a 2x display renders at its native 2 device pixels per CSS pixel', `dpr ${li.dpr}, ${li.buffer.join('x')}`);
-    check(li.fpsCap === 0 && li.msaa === 2, 'live window runs at the display\'s refresh rate (no cap), 2x MSAA', `cap ${li.fpsCap}, msaa ${li.msaa}x`);
-    check(Math.max(...li.bloom) <= 960 && Math.max(...li.bloom) >= 900, 'bloom chain starts at no more than 960 px', li.bloom.join('x'));
+    check(li.fpsCap === 0 && li.msaa === 0 && li.aa === 'fxaa' && ls.fx.fxaa, 'live window on a 2x display: the display\'s refresh rate (no cap), no multisampling, FXAA in the composite', `cap ${li.fpsCap}, msaa ${li.msaa}x, aa ${li.aa}`);
+    check(li.bloom[0] === 600 && li.bloom[1] === 375 && li.bloomLevels >= 6 && !li.bloomFast, 'the bloom is a pyramid that starts at a quarter of the frame', `${li.bloom.join('x')}, ${li.bloomLevels} levels`);
     check(ls.cache.aoBuffer[0] === 1200 && ls.cache.aoBuffer[1] === 750, 'the cached GTAO buffer is one texel per CSS pixel on a 2x display', ls.cache.aoBuffer.join('x'));
-    check(/fps/.test(hud) && /display rate/.test(hud) && /dpr 2/.test(hud) && /gpu/.test(hud) && /cpu/.test(hud) && /steady/.test(hud) && /programs/.test(hud) && /marbles/.test(hud) && /during simulation/.test(hud) && /msaa/.test(hud) && /bloom/.test(hud),
-      '?perf=1 shows fps, gpu ms, cpu ms, steady draw calls and triangles, shader programs, marbles, shadow / GTAO rebuilds, target size, dpr and msaa');
+    check(/fps/.test(hud) && /display rate/.test(hud) && /dpr 2/.test(hud) && /gpu/.test(hud) && /cpu/.test(hud) && /steady/.test(hud) && /programs/.test(hud) && /marbles/.test(hud) && /during simulation/.test(hud) && /aa fxaa/.test(hud) && /pyramid/.test(hud) && /pool 64/.test(hud),
+      '?perf=1 shows fps, gpu ms, cpu ms, steady draw calls and triangles, shader programs, marbles and their pool, shadow / GTAO rebuilds, target size, dpr, the anti-aliasing and the bloom pyramid');
     console.log(hud);
     const ticks = await live.evaluate(`new Promise((res) => { const d0 = window.viewer.PERF.frames; let n = 0; const tick = () => { ++n < 40 ? requestAnimationFrame(tick) : res([n, window.viewer.PERF.frames - d0]); }; requestAnimationFrame(tick); })`);
     check(ticks[1] <= ticks[0], 'never more than one frame per display refresh', `${ticks[1]} frames in ${ticks[0]} refreshes`);
-    await live.goto(BASE + '?ui=0&dpr=1.5&fps=60&bloomMax=0&aoScale=1&msaa=4', { waitUntil: 'load' });
+    await live.goto(BASE + '?ui=0&aa=msaa&bloom=fast', { waitUntil: 'load' });
+    await live.waitForFunction('window.viewer && window.viewer.ready', null, { timeout: 120000 });
+    const la = await live.evaluate('window.viewer.info()'), las = await live.evaluate('window.viewer.state()');
+    check(la.aa === 'msaa' && la.msaa === 2 && !las.fx.fxaa && la.bloomFast && las.fx.bloom, '?aa=msaa brings back the multisampled target (2x on a 2x display), ?bloom=fast the 4-tap first pass', `aa ${la.aa}, msaa ${la.msaa}x, fxaa ${las.fx.fxaa}, fast ${la.bloomFast}`);
+    await live.goto(BASE + '?ui=0&dpr=1.5&fps=60&aoScale=1&msaa=4', { waitUntil: 'load' });
     await live.waitForFunction('window.viewer && window.viewer.ready', null, { timeout: 120000 });
     const lo = await live.evaluate('window.viewer.info()'), los = await live.evaluate('window.viewer.state()');
-    check(lo.dpr === 1.5 && lo.fpsCap === 60 && lo.bloom[0] === 900 && lo.msaa === 4 && los.cache.aoBuffer[0] === 1800, '?dpr=1.5&fps=60&bloomMax=0&aoScale=1&msaa=4 override the defaults',
-      `dpr ${lo.dpr}, cap ${lo.fpsCap}, bloom ${lo.bloom.join('x')}, msaa ${lo.msaa}x, GTAO ${los.cache.aoBuffer.join('x')}`);
+    check(lo.dpr === 1.5 && lo.fpsCap === 60 && lo.bloom[0] === 450 && lo.msaa === 4 && lo.aa === 'msaa' && !los.fx.fxaa && los.cache.aoBuffer[0] === 1800, '?dpr=1.5&fps=60&aoScale=1&msaa=4 override the defaults (?msaa= alone: no FXAA, as in v2)',
+      `dpr ${lo.dpr}, cap ${lo.fpsCap}, bloom ${lo.bloom.join('x')}, msaa ${lo.msaa}x, aa ${lo.aa}, GTAO ${los.cache.aoBuffer.join('x')}`);
     // the benchmark page: the duel in a live window with the HUD
     await live.goto(BASE + '?view=duel&perf=1', { waitUntil: 'load' });
     await live.waitForFunction('window.viewer && window.viewer.ready && window.viewer.PERF.frames >= 3', null, { timeout: 180000 });
@@ -738,6 +742,18 @@ try {
     check(bs.view === 'duel' && !bs.paused && bs.marbles.length >= 8 && bs.cache.unasked.shadow === 0 && bs.cache.unasked.ao === 0 && /0 during simulation/.test(bh),
       '?view=duel&perf=1 opens the running benchmark: 8+ marbles, no rebuild caused by the simulation', `${bs.placed} tiles, ${bs.marbles.length} marbles, ${bs.cache.drawn} frames`);
     console.log(bh);
+    // more marbles than v2 could shade: ?stress=24 puts extra ones on every circuit's rails
+    await live.goto(BASE + '?view=duel&perf=1&stress=24', { waitUntil: 'load' });
+    await live.waitForFunction('window.viewer && window.viewer.ready && window.viewer.PERF.frames >= 3', null, { timeout: 180000 });
+    const st = await live.evaluate(`(() => { const w = window.viewer, P = w.T.period, out = { min: 999, max: 0, orbsMin: 999 };
+      for (let t = 40; t < 40 + 2 * P; t += 0.3) { w.setTime(t); const s = w.state(); out.min = Math.min(out.min, s.marbles.length); out.max = Math.max(out.max, s.marbles.length); out.orbsMin = Math.min(out.orbsMin, s.orbs); }
+      const s = w.state(), i = w.info(); return { ...out, pool: s.pool, programs: i.programs, kitPrograms: i.kitPrograms, unasked: s.cache.unasked, calls: i.calls }; })()`);
+    check(st.min >= 24 && st.max <= st.pool && st.pool === 64 && st.orbsMin >= 24 && st.unasked.shadow === 0 && st.unasked.ao === 0,
+      '?stress=24: 24 or more marbles at every instant, each with its decals and in the gleam grid, no cap, no rebuild', `${st.min} to ${st.max} marbles (pool ${st.pool}), ${st.orbsMin}+ with decals, ${st.calls} calls, ${st.kitPrograms} kit programs of ${st.programs}`);
+    await live.goto(BASE + '?view=duel&perf=1&stress=24&orbs=0', { waitUntil: 'load' });
+    await live.waitForFunction('window.viewer && window.viewer.ready && window.viewer.PERF.frames >= 3', null, { timeout: 180000 });
+    const so = await live.evaluate('window.viewer.state()');
+    check(so.orbs === 0 && so.marbles.length >= 24, '?orbs=0 switches the marbles\' decals and mirror images off (A/B)', `${so.orbs} with decals, ${so.marbles.length} marbles`);
   } else if (mode === 'info') {                          // draw calls / triangles per view
     const t = Number(a1) || 32.11, VIEWS = ['board', 'pulse_core', 'booster_coil', 'rail_cannon', 'straight_pipe', 'elbow_pipe', 'pipes', 'empty_ceramic', 'heavy_core', 'aegis_clamp', 'splitter', 'alternator_gate', 'momentum_bend', 'resonator', 'shuttle_2x', 'duel'];
     const page = await open('size=1024&ui=0&t=0', 1024);

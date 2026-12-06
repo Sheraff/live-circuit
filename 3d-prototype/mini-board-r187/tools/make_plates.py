@@ -31,6 +31,10 @@
     duel_board_hero.png            1024^2, the duel: two 4x4 boards, 27 tiles of all 13 types, ten marbles rolling
     duel_board_closeup.png         1024^2, the same instant with the camera zoomed onto the engagement lane
                                    (plate name: duel)
+    perf_v3_before_after.png       Renderer v2 | v3: the duel frame and its close-up side by side (the v2 halves
+                                   are the kept renders/duel_v2_hero.png and duel_v2_closeup.png), crops of the
+                                   marble's gleam in the rails and of the emitters, the edges at native pixels
+                                   without AA / with FXAA / with 4x MSAA, and ?stress=24 (plate name: perf)
 
 The capture script talks to port 8786 unless PORT is set (PORT=8787 python3 tools/make_plates.py heavy aegis splitter gate bend resonator shuttle).
 
@@ -269,6 +273,53 @@ def consolidation():
     print("wrote consolidation_check.png", out.size)
 
 
+def perf_v3():
+    """Renderer v2 against v3 on the duel: whole frame, close-up, and what the pass was asked to keep."""
+    duel()
+    pairs = [(Image.open(R("renders", f"duel_v2_{k}.png")).convert("RGB"), Image.open(R("renders", f"duel_board_{k}.png")).convert("RGB")) for k in ("hero", "closeup")]
+    edges = {m: shot(f"duel_aa_{m}", f"view=duel&t={T_DUEL}&size=2048&ss=1&zoom={ZOOM_DUEL}&aa={m}") for m in ("none", "fxaa", "msaa")}
+    stress = shot("duel_stress", f"view=duel&t={T_DUEL}&ss=2&stress=24")
+    size, pad, head, small, sh = 1024, 12, 86, 506, 338
+    W = 2 * (size + pad) + pad
+    out = Image.new("RGB", (W, 2 * (head + size + pad) + 2 * (head + sh + pad)), BG)
+    d = ImageDraw.Draw(out)
+
+    def label(x, y, title, sub, big=True):
+        d.text((x + 6, y + 10), title, fill=INK, font=font(30 if big else 22))
+        d.text((x + 6, y + (50 if big else 42)), sub, fill=DIM, font=font(20 if big else 15))
+
+    notes = [("the duel, 27 tiles, t = %.2f s" % T_DUEL, "the engagement lane, camera zoom %.1f" % ZOOM_DUEL)]
+    for j, (old, new) in enumerate(pairs):
+        y = j * (head + size + pad)
+        label(pad, y, "Renderer v2", notes[0][j] + "  ·  16-marble loop in every shader, 5-gaussian bloom")
+        label(pad + size + pad, y, "Renderer v3", notes[0][j] + "  ·  marble decals + gleam grid, pyramid bloom")
+        out.paste(old, (pad, y + head)); out.paste(new, (pad + size + pad, y + head))
+    # crops of the close-up pair: (box in the 1024 frame, title)
+    y = 2 * (head + size + pad)
+    crop = lambda im, box: im.crop(box).resize((small, sh), Image.LANCZOS)                       # noqa: E731
+    cells = [(pairs[1][0], (380, 110, 620, 270), "v2: gleam in the rails", "the marble mirrored in the copper, its pool on the slate"),
+             (pairs[1][1], (380, 110, 620, 270), "v3: the same gleam", "two nearest marbles from a grid texture, metals only"),
+             (pairs[1][0], (760, 480, 1010, 647), "v2: emitters", "high-pass at half size + 5 gaussians"),
+             (pairs[1][1], (760, 480, 1010, 647), "v3: emitters", "16 exact taps to quarter size + 8-level pyramid")]
+    for i, (im, box, title, sub) in enumerate(cells):
+        x = pad + i * (small + pad)
+        label(x, y, title, sub, False); out.paste(crop(im, box), (x, y + head))
+    # the edges at native pixels (a 2048 px frame, not downsampled), magnified 3x; and the stress view
+    y += head + sh + pad
+    box = (600, 1290, 600 + 169, 1290 + 113)
+    cells = [(edges["none"], "no anti-aliasing", "?aa=none"), (edges["fxaa"], "v3 on a 2x display: FXAA", "?aa=fxaa, in the composite, 0 samples"),
+             (edges["msaa"], "4x MSAA (1x displays, captures)", "?aa=msaa; v2 used 2x on a 2x display")]
+    for i, (im, title, sub) in enumerate(cells):
+        x = pad + i * (small + pad)
+        label(x, y, title, sub + "  ·  native pixels x3", False)
+        out.paste(im.crop(box).resize((small, sh), Image.NEAREST), (x, y + head))
+    x = pad + 3 * (small + pad)
+    label(x, y, "?stress=24", "24+ marbles at once: no cap, no loop", False)
+    out.paste(stress.crop((262, 300, 262 + 506, 300 + 338)), (x, y + head))
+    out.save(R("renders", "perf_v3_before_after.png"), optimize=True)
+    print("wrote perf_v3_before_after.png", out.size)
+
+
 PLATES = {
     "hero": hero, "empty": empty, "board": before_after_board,
     "booster": lambda: three_way("booster_coil", "booster-coil.jpg", "Booster Coil"),
@@ -281,9 +332,9 @@ PLATES = {
     "gate": gate, "bend": bend,
     "shuttle": lambda: two_way("shuttle_2x", "shuttle-2x.jpg", "carriage over track B doubling its orb, the other orb at ring A"),
     "resonator": lambda: two_way("resonator", "resonator.jpg", "wing orbs under the arches, couplers and ring lit, induced orb seated"),
-    "consolidation": consolidation, "duel": duel,
+    "consolidation": consolidation, "duel": duel, "perf": perf_v3,
 }
 
 if __name__ == "__main__":
-    for name in (sys.argv[1:] or PLATES):
+    for name in (sys.argv[1:] or [n for n in PLATES if n != "perf"]):       # (perf needs the kept v2 references)
         PLATES[name]()

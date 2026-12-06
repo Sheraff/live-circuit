@@ -25,7 +25,9 @@ tiles into one 28-entry palette, shared bowls and hardware, one static mesh per 
 shared contact-shadow decals. Sections after it describe each tile as it was first built and still
 use the material names of the time; that section has the table that maps them.
 
-The latest pass is the renderer: [Renderer v2 and the duel](#renderer-v2-and-the-duel). One
+The latest pass is [Renderer v3](#renderer-v3-half-the-frame): the four parts an M3 profile showed
+the frame time going to (bloom, multisampling, the marble loop, the moving parts' map) are replaced,
+and the limit of 16 marbles is gone. Before it came the renderer itself: [Renderer v2 and the duel](#renderer-v2-and-the-duel). One
 composite pass instead of a composer chain, one kit shader instead of one per feature set, moving
 parts that no longer force a shadow or GTAO rebuild, sixteen marbles, and a 27-tile scene on two
 facing 4×4 boards to measure it with. Where an older section describes the composer, the 60 fps
@@ -59,12 +61,200 @@ is what runs.
 The r170 halves are read from `../mini-board-fable/renders/`; nothing in that folder is written.
 Concept references: `concept-art/isometric-3d/{pulse-core,booster-coil,rail-cannon,board-mockup-4x4}.jpg`.
 
+## Renderer v3: half the frame
+
+Renderer v2 was profiled on an Apple M3 MacBook Pro (3600×2190 buffer, 2× Retina, 120 Hz) with
+`?view=duel&perf=1`: **9.38 ms of GPU a frame**, 90 to 95 % GPU residency at 120 fps. Switching one
+part off at a time gave its share:
+
+| Switch | GPU ms | What it removed | Share |
+|---|---|---|---|
+| (none) | 9.38 | | |
+| `bloom=0` | 6.0 | the bloom chain | 3.4 ms |
+| `msaa=0` | 6.75 | 2× multisampling of the scene target | 2.6 ms |
+| `orbs=0` | 8.0 | the 16-marble loop in every kit pixel | 1.4 ms |
+| `movers=0` | 8.5 | the moving parts' 1536² map | 0.9 ms |
+
+Those four are 8.3 of the 9.4 ms. This pass replaces each of them, and it lifts the limit of 16
+marbles. The picture is meant to be the same: lights as bright, edges as clean.
+
+![Renderer v2 against v3](renders/perf_v3_before_after.png)
+
+Top to bottom: the duel and its close-up, v2 on the left (kept as `renders/duel_v2_hero.png` and
+`renders/duel_v2_closeup.png`) and v3 on the right, same instant; crops of the close-up pair, the
+marble's gleam in the copper rails and the emitters; then the edges at native pixels (a 2048 px
+frame, magnified ×3) without anti-aliasing, with FXAA and with 4× MSAA, and `?stress=24`.
+`python3 tools/make_plates.py perf` rebuilds it.
+
+**None of this was timed on a GPU.** Everything here ran in headless Chromium on SwiftShader, which
+measures nothing about an M3. What follows counts the work (draw calls, programs, texture reads);
+the milliseconds have to come from the same page on the same machine:
+`python3 tools/serve.py 8788`, then `http://127.0.0.1:8788/?view=duel&perf=1`.
+
+### v2 against v3
+
+Fresh page per view, frozen at `t=32.11`, 1024² (`node tools/capture.mjs info`).
+
+| | Renderer v2 | Renderer v3 |
+|---|---|---|
+| Marbles shaded at once | 16 (`MAX_ORBS`, a loop in every kit pixel) | **64** (the pool; nothing loops over them) |
+| Marble work per pixel | up to 16 loop iterations, everywhere | **none** on ceramic, board, slate and ground; 2 to 4 `texelFetch` on metals; 2 reads under a marble's decal |
+| Micro-surface reads per pixel | 6 `textureGrad` (tri-planar) | **1** `texture2D` with the hardware's mips |
+| Far ground, per pixel | the kit material: environment, key light, the marble loop | **a constant** (no texture, no light) |
+| Bloom reads a frame, 3600×2190 | 19.7 M (8 per pixel of the high-pass, 14 to 46 per pixel of five gaussians, 5 to add them) | **13.5 M** (16 exact + 5 a level down + 4 or 5 a level up, 8 at the top); 7.6 M with `?bloom=fast` |
+| Bloom's largest target | 960×584 (capped), 12 draws | 900×548 (a quarter of the frame), 15 draws |
+| Moving parts' map, duel | 1536², two blur passes: 23.6 M reads on every frame a part moved | **512²**, 4× multisampled, one 5-tap pass: 1.3 M reads |
+| Scene target on a 2× display | 2× MSAA: 15.8 M samples, then a resolve | **no multisampling**: 7.9 M; FXAA in the composite |
+| Composite reads per pixel | 3 | 7 on a flat pixel, 11 on an edge (FXAA: 4 more, then 4 more) |
+| Kit programs: board / duel | 4 / 7 | 5 / 9 |
+| All programs: board / duel | 23 / 30 | 29 / 37 |
+| Steady draw calls: board / duel | 102 / 258 | 107 / 263 |
+| Duel stepped through two periods | 306 calls on average, most 320 | 310, most 324 |
+| Duel, a frame that rebuilds shadow map + GTAO | 599 calls | 604 calls |
+| Triangles, duel | 226,587 | 226,622 |
+| Textures: board / duel | 46 / 54 | 50 / 58 |
+| Materials in the scene: board / duel | 98 / 269 | 194 / 365 (the pool: 64 marbles and their halos) |
+
+Draw calls and programs went **up**, not down: five more calls a frame (three more bloom levels, two
+decal draws) and six more programs on the board (the two decals, the flat ground, the movers' blur, one
+more bloom program, one more kit tier). What went down is the work per pixel, which is what the M3
+profile showed the time going to. The bloom figure is the least certain of them: reads fell by a
+third (by three fifths with `?bloom=fast`), most of what is left are single-texel fetches or reads
+of textures a quarter the frame's size, but whether that lands under the 0.6 ms asked for has to be
+measured.
+
+### Marbles: decals, and a grid for the metals
+
+v2 had every kit material loop over up to 16 marbles on every pixel of the frame: shadow, contact
+shade, light, mirror image. v3 has no such loop (`MAX_ORBS` is gone) and splits the work in two.
+
+**Decals** (`createMarbleDecals` in `web/kit.js`). Two instanced, camera-facing quads per marble,
+drawn after everything static and before the marbles: all marbles in two draw calls.
+
+- `MarbleShade` multiplies what is already in the target: the soft key shadow whose penumbra opens
+  with distance, the contact occlusion under and beside the ball, the seat shade of a ball in a dish,
+  and (a multiplier above 1) the ball's own warm light and the golden pool it focuses.
+- `MarblePool` adds the gleam of that pool, which the dark slate carries too.
+
+A flat quad on the slate would float 5 cm under a marble that rides the rails, so each fragment looks
+up the static surface behind it in the depth and normal buffer the GTAO bake already keeps, and
+evaluates the old formulas on that surface. It writes that surface's depth, so a jaw, a carriage or
+the marble itself in front is left alone. While that buffer is stale (camera moving, a tile turning)
+or absent (`gtao=0`) the surface is taken to be the slate plane.
+
+**The gleam grid.** A decal can shade a rail but cannot put the marble's mirror image in it: that
+needs the surface's own roughness and reflection vector. So metals read marbles again, without a
+loop. Every frame the CPU fills a 32×32 grid over the board (cells of 0.3 units or more; a 128×32
+float texture) with, per cell, the **two nearest marbles**: position, radius, light, grounding. A
+metal pixel finds its cell with one `texelFetch` per marble (two more for the light of those in
+reach) and adds the v2 mirror term for those two. The decal is about to multiply that pixel, so the
+mirror image is divided by the same factor first and comes out as bright as v2 drew it.
+
+This code exists only in the **detail tier** of the kit shader, which is what metals compile.
+Ceramic, board, slate and both grounds do not contain it.
+
+`?orbs=0` switches decals and grid off. `?stress=24` adds marbles: at least that many at once, the
+extra ones riding every circuit's rails between the regular ones (they are not launched, caught or
+fired). The smoke test runs it: 30 to 40 marbles through two periods, each with its decals, 0
+rebuilds, 0 console messages.
+
+### Two tiers, one read
+
+- **Tiers.** `KIT_DETAIL` is a compile-time define: metals (the mirror image above) and whatever is
+  wound or lathe-brushed (`groove`, `wind`, `brush`: ten reads with explicit gradients). Everything
+  else is the base tier and has none of that code. Within a tier every feature is still a uniform,
+  as in v2. Kit programs: 5 on the 3×3 board, 4 in most solo views, 9 in the duel (four of the five
+  also exist in an instanced form).
+- **Micro-surface.** v2 read the micro texture six times per pixel with explicit gradients and blended
+  three projections. v3 reads it once, projected along the axis the face looks down most, with the
+  hardware's mip chain (bias −0.5; the 8× anisotropic filter is off). The slow albedo clouds that hid the
+  tile repeat were a second, larger read of the same texture: now two warped sines.
+- **Far ground.** A flat plane with no grain, no shadow and nothing moving over it, under a distant
+  key, an environment and an orthographic camera, is one colour. The far ground now writes that
+  colour and computes nothing. It is measured, not derived: a small quad of the kit's own ground
+  material is drawn far from the board into a 1×1 target when the view changes or the camera turns,
+  and the far ground reads that texel in its vertex shader. The smoke test compares it with
+  `?ground=full` on the board: 3 of 589,824 pixels differ by more than 4 / 255. On the duel at the
+  instant of both muzzle flashes the largest difference anywhere is 4 / 255.
+
+### Bloom: a quarter-size pyramid
+
+v2: a high-pass at half the frame (capped at 960 px), four taps of the scene and four of the AO per
+pixel, then five separable gaussians of 7 to 23 taps in two passes each.
+
+v3:
+
+1. **Prefilter** straight to a quarter of the frame. Each of the 16 scene texels under a bloom texel
+   is fetched exactly once and thresholded on its own (same threshold and soft knee). A two-pixel LED
+   strip gives all of its light wherever it lies. v2 averaged before it thresholded, which cost a thin
+   emitter part of its light, and a cap below half the frame (`bloomMax=480`) skipped texels
+   outright: that is the dimming seen on the M3. There is no cap any more and no AO read.
+2. **Down**: 5 bilinear taps a level (centre and four diagonals, a `[1 3 3 1]` filter), halving to a
+   few texels. 8 levels at every size tried.
+3. **Up**: 4 bilinear taps a level, each level adding its own share; the finest goes through a 3×3
+   tent first so it does not show blocks when magnified.
+4. The composite reads the result, a quarter-size texture, with one tap.
+
+The shares are fitted to v2, not tuned by eye. v2 summed five gaussians of known width and weight;
+`BLOOM.fit` splits each over the two pyramid levels that bracket it so that energy and variance are
+kept (the widths of the levels come from a 1D simulation of this chain). Measured on the close-up
+pair, the five emitter crops are 1 to 4 / 255 brighter than v2 on average, none dimmer: the exact
+prefilter passes a little more of a thin strip, and the AO no longer darkens what the bloom sees.
+
+`?bloom=fast` swaps the prefilter for 4 bilinear taps (each the mean of 2×2 texels, thresholded per
+tap): every texel still counts, a quarter of the reads. On the same close-up it is within 0.3 / 255
+of the exact one on average and still brighter than v2 around the Aegis pane. A thin emitter that
+moves can lose or gain a little as it crosses the 2×2 groups; that was not judged in motion. It is
+there to be compared on the M3.
+
+### Moving parts' map and edges
+
+- **Map.** At most 512² (256² for one tile, 512² for the board and the duel; it was 512 / 1024 /
+  1536). The target is 4× multisampled, so a silhouette still crosses a texel smoothly, and the blur
+  is one pass of five bilinear taps. It is redrawn only when a part's world matrix changed by more
+  than `1e-4` since it was last drawn. `?moversMap=1536` brings the old size back for an A/B.
+- **Edges.** `?aa=fxaa|msaa|none`. On a display of 1.5 device pixels per CSS pixel or more the
+  default is now `fxaa` with **no multisampling**: the composite runs FXAA 3.11's console kernel
+  (four corner taps find an edge, a flat pixel leaves at once, an edge pixel takes four more along
+  the edge) on a range-compressed copy of the HDR scene, before AO and bloom, in the draw it makes
+  anyway. On a 1× display and in `?size=` captures the default stays 4× MSAA without FXAA, so the
+  plates and the tests compare what they always did. `?msaa=N` alone means exactly N samples and no
+  FXAA, as in v2.
+
+### Honest notes
+
+- **No GPU time was measured here.** The 9.38 ms → under 4 ms target is a prediction from the work
+  removed, not a result. The four parts profiled at 8.3 ms are replaced by cheaper ones, but FXAA adds
+  4 reads to every pixel of the composite and the bloom still reads the whole scene once.
+- **Draw calls and programs rose** (table above). The kit is 5 to 9 programs, not the 6 to 8 asked for
+  in every view: the duel has 9.
+- **Metals mirror the two nearest marbles**, not all of them. Where three or more crowd within a
+  marble's reach of one grid cell, the third has no mirror image there (its shadow, contact shade
+  and light are decals and are always drawn).
+- **Decals shade the finished pixel**, so a marble's shadow dims key and ambient light in a fixed
+  proportion (55 % key) instead of dimming the key alone, and its light is tinted by the lit colour
+  under it, not the albedo. Against the v2 close-up the mean difference is 1.1 / 255 and 0.07 % of
+  pixels differ by more than 24.
+- **Non-metals lost the marble's mirror image.** The honed slate under the rails carried a faint one
+  in v2; it keeps the pool and the warm light.
+- **Decals on a 2× display read a half-size depth buffer** (the GTAO's). Along a silhouette inside a
+  marble's decal the shade can be a device pixel off. Captures use a full-size buffer, so the plates
+  do not show what that looks like on the M3.
+- **FXAA is not MSAA.** It softens edges it finds by contrast; a thin bright line can lose a little
+  contrast, and sub-pixel geometry is not recovered. Judged only on captures at native pixels, never
+  on a Retina panel. `?aa=msaa` is the v2 behaviour.
+- **Moving parts' shadows are softer in the duel**: a texel is 21 mm there (it was 7 mm), so their
+  penumbra is about half again as wide.
+- **`bloomMax` and `bloomRes` are gone.** The pyramid always starts at a quarter of the frame.
+
 ## Renderer v2 and the duel
 
 The 3×3 board is eight tiles and a marble or two. A match is two boards, two dozen tiles, a marble on
 every circuit and every mechanism at work at once, on a 2× display at 120 Hz. This pass rebuilds
 the frame for that load and adds the scene that measures it: `?view=duel` (key `D`), two facing 4×4
-boards with all 13 tile types.
+boards with all 13 tile types. [Renderer v3](#renderer-v3-half-the-frame) has since replaced four
+of its parts (the marble loop, the bloom chain, the moving parts' map and the multisampling on a 2×
+display); where this section describes those, it describes v2. The two plates below are v3.
 
 ![The duel, 27 tiles on two 4×4 boards](renders/duel_board_hero.png)
 
@@ -296,12 +486,12 @@ gpu/cpu  GPU ms from a timer query where the browser has one (Chrome on macOS do
 draw     calls and triangles of the last frame
 steady   the same for an ordinary animated frame
 shaders  programs (kit + pipeline), textures, geometries
-scene    tiles, types, marbles alive (pool 16), instanced batches
+scene    tiles, types, marbles alive (pool 64), instanced batches
 shadow   cached | REBUILT, builds so far, "N during simulation"
 gtao     the same, and the size of the AO buffer
 movers   moving parts, size of their map, redrawn | kept
-target   drawing buffer, megapixels, dpr, msaa
-bloom    size of the chain, "post: 1 full-screen pass"
+target   drawing buffer, megapixels, dpr, aa (fxaa | msaa Nx | none)
+bloom    size and levels of the pyramid, "post: 1 full-screen pass"
 frames   drawn / skipped
 ```
 
@@ -593,21 +783,22 @@ other. The durations are rough, read off this machine.
 | Query | Effect |
 |---|---|
 | `view=board\|pulse_core\|booster_coil\|rail_cannon\|straight_pipe\|elbow_pipe\|pipes\|empty_ceramic\|heavy_core\|aegis_clamp\|splitter\|alternator_gate\|momentum_bend\|resonator\|shuttle_2x\|duel` | start in that view |
-| `bloom=0\|1`, `gtao=0\|1`, `vig=0\|1` | start with that pass off / on (default on) |
-| `orbs=0` | switch off the analytic marble shading (shadow, light pool, reflection in metals) |
-| `msaa=0\|2\|4\|8` | samples of the half-float scene target (default 4; 2 in a live window at 1.5 device pixels per CSS pixel or more) |
+| `bloom=0\|1\|fast`, `gtao=0\|1`, `vig=0\|1` | start with that pass off / on (default on); `bloom=fast`: the bloom's first pass with 4 bilinear taps instead of 16 exact ones |
+| `orbs=0` | switch off what marbles do to their surroundings: the decals (shadow, contact, light pool) and their mirror image in metals |
+| `stress=24` | at least that many marbles at once: extra ones ride every circuit's rails (the pool holds 64) |
+| `aa=fxaa\|msaa\|none` | edges: FXAA in the composite without multisampling (default at 1.5 device pixels per CSS pixel or more), a multisampled scene target (default otherwise, and for `size=` captures: 4×), or neither |
+| `msaa=0\|2\|4\|8` | samples of the half-float scene target; alone it also switches FXAA off (the v2 path) |
 | `fps=60` | cap a live window at that many frames a second (default 0: every display refresh) |
 | `dpr=1.5` | exact device pixel ratio of a live window (default: the display's, at most 2) |
-| `bloomMax=0` | lift the 960 px cap on the bloom chain of a live window |
 | `aoScale=1` | size of the cached GTAO buffer as a fraction of the frame (default 0.5 at 1.5 device pixels per CSS pixel or more, else 1) |
 | `movers=0` | moving parts cast no shadow (default: they are grounded by a small map of their own) |
+| `moversMap=1536` | size of that map (default: 12 mm a texel, at most 512 px) |
 | `instancing=0\|1` | never / always draw repeated static meshes as `InstancedMesh` (default: only where the layout asks, which is the duel) |
-| `ground=full\|debug` | one full-material ground plane as before / tint the cheap far ground |
+| `ground=full\|debug` | one full-material ground plane as before / tint the flat far ground |
 | `shadowCache=0` | redraw the key's shadow map every frame, moving parts included, as before (default: built once per view, and again after a turn) |
 | `gtaoCache=0` | re-trace the full-frame GTAO every frame, as before (default: cached, suspended while a tile turns or the camera moves) |
-| `bloomRes=0.5` | run the bloom chain at half its stock size (default 1: mip 0 is already half the frame) |
 | `idle=0` | redraw every frame even when paused and still (default: render on demand) |
-| `perf=1` | benchmark HUD: fps, GPU and CPU ms, draw calls and triangles, shader programs, tiles and marbles, shadow / GTAO rebuilds (and how many the simulation caused: 0), the moving parts' map, target size, dpr, msaa, bloom size |
+| `perf=1` | benchmark HUD: fps, GPU and CPU ms, draw calls and triangles, shader programs, tiles and marbles, shadow / GTAO rebuilds (and how many the simulation caused: 0), the moving parts' map, target size, dpr, anti-aliasing, the bloom pyramid |
 | `debug=ao\|aoraw\|normal\|depth\|bright\|movers` | show one buffer: denoised AO, raw AO, GTAO normals, depth, bloom input ×4, the moving parts' map |
 | `tm=neutral\|agx\|aces\|linear` | tone mapping (default `neutral`) |
 | `exp=1.0` | exposure |
@@ -1493,11 +1684,11 @@ blender/momentum_bend.py    banked elbow + rubber accelerator tube, 4 copper cla
 blender/resonator.py        1x3 piece: two pickup arches, two spring couplers over the seams, ringed coil core  NEW
 blender/shuttle_2x.py       1x2 piece: two tracks with ring pads, stanchions + guide rods, sliding tear-drop carriage  NEW
 blender/studio.py, render_cycles.py    Round 3 Cycles rig, unchanged
-web/main.js                 viewer: scene -> compact bloom -> one composite pass; static bake (shadow map + GTAO),
-                            the moving parts' own map, HDR environment, 16-marble pool, multi-circuit
-                            timeline (duel), instanced statics, controls, ?perf=1 HUD
-web/kit.js                  shared material kit: ONE uber-shader (features are uniforms), micro textures,
-                            AO model, analytic shading of up to 16 marbles, the moving parts' shadow
+web/main.js                 viewer: scene -> pyramid bloom -> one composite pass (with FXAA on a 2x display); static
+                            bake (shadow map + GTAO), the moving parts' own map, HDR environment, 64-marble
+                            pool, multi-circuit timeline (duel), instanced statics, controls, ?perf=1 HUD
+web/kit.js                  shared material kit: ONE uber-shader in two tiers (features are uniforms), micro
+                            textures, AO model, marble decals + the metals' gleam grid, the moving parts' shadow
 web/marble.js               the marble shader
 web/vendor/                 three r187: three.module.js, three.core.js,
                             addons/loaders/{GLTFLoader,DRACOLoader,HDRLoader}.js,
