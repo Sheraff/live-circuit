@@ -4,7 +4,7 @@
 //   node tools/capture.mjs shot   <out.png> [query]          e.g. shot renders/board.png "view=board&t=4.2&ss=2"
 //   node tools/capture.mjs series <prefix> <query> <t,t,..>   one page, one frozen frame per time
 //   node tools/capture.mjs test   [out-prefix]               loads all tiles, scans the circuit timeline, drives
-//                                                            0-9 / S / R / O / Space / B / G / V, checks the r187
+//                                                            0-9 / S / A / M / N / X / R / O / Space / B / G / V, checks the r187
 //                                                            HDR chain (bloom, GTAO, ?bloom=0&gtao=0), the
 //                                                            shadow / GTAO caches, their suspension while
 //                                                            a tile turns or the camera orbits, render-on-
@@ -118,9 +118,9 @@ try {
       return { max, over, pixels: A.length / 4 };
     }, [a, b]);
 
-    // --- load: all nine tiles, default view is the board, the circuit closes on every seam
+    // --- load: all thirteen tiles, default view is the board, the circuit closes on every seam
     let s = await state();
-    check([...TILES, 'empty_ceramic', 'heavy_core', 'aegis_clamp', 'splitter'].every((t) => s.loaded.includes(t)), 'all 9 tiles loaded', s.loaded.join(' '));
+    check([...TILES, 'empty_ceramic', 'heavy_core', 'aegis_clamp', 'splitter', 'alternator_gate', 'momentum_bend', 'resonator', 'shuttle_2x'].every((t) => s.loaded.includes(t)), 'all 13 tiles loaded', s.loaded.join(' '));
     check(s.view === 'board' && s.tiles.length === 7, 'default view is the 3x3 mini-board with 7 tiles on the circuit', s.tiles.join(' > '));
     check(s.decor.length === 1 && s.decor[0] === 'empty_ceramic', 'one empty_ceramic tile sits beside the circuit', s.decor.join(' '));
     check(s.seamGap < 1e-6 && s.seamKink < 1e-9 && s.problems.length === 0, 'track is continuous across all 6 seams', `gap ${s.seamGap.toExponential(1)} kink ${s.seamKink.toExponential(1)}`);
@@ -184,14 +184,15 @@ try {
     await page.keyboard.press('r'); await page.waitForTimeout(300); s = await state();
     check(s.spinDeg === 0 && s.lift === 0, 'R leaves the board alone');
 
-    // --- 8 / 9 / S: the Arc 1 mechanisms and the Splitter, each alone on its tile (timeline scanned without
-    //     rendering, then R and O)
+    // --- 8 / 9 / S / A / M / N / X: the mechanisms, each alone (timeline scanned without rendering, then R and O).
+    //     The Resonator and the Shuttle are pieces of several cells: not links of a circuit (`pieces`, not `tiles`)
     const scanView = () => page.evaluate(`(() => { const out = []; for (let i = 0; i <= 300; i++) out.push(window.viewer.sample(30 + ${P} * i / 300)); return out; })()`);
-    for (const [key, type] of [['8', 'heavy_core'], ['9', 'aegis_clamp'], ['s', 'splitter']]) {
+    for (const [key, type] of [['8', 'heavy_core'], ['9', 'aegis_clamp'], ['s', 'splitter'], ['a', 'alternator_gate'], ['m', 'momentum_bend'], ['n', 'resonator'], ['x', 'shuttle_2x']]) {
       const d0 = (await state()).cache.drawn;
       await page.keyboard.press(key);
       await until(`s.view === '${type}' && s.cache.drawn >= ${d0} + 2`, `the ${type} view has been drawn`); s = await state();
-      check(s.view === type && s.tiles.length === 1 && s.tiles[0] === type, `key ${key.toUpperCase()} -> ${type} solo`);
+      if (type === 'resonator' || type === 'shuttle_2x') check(s.view === type && s.tiles.length === 0 && s.pieces.length === 1 && s.pieces[0] === type, `key ${key.toUpperCase()} -> ${type} alone on the 3x3 board, as one piece`, `pieces ${s.pieces.join(' ')}`);
+      else check(s.view === type && s.tiles.length === 1 && s.tiles[0] === type, `key ${key.toUpperCase()} -> ${type} solo`);
       const sc = await scanView();
       if (type === 'heavy_core') {
         const on = [0, 1, 2].map((b) => sc.findIndex((f) => f.heavy.bars[b] > 0.9));
@@ -222,6 +223,225 @@ try {
         const exiting = sc.find((f) => halves(f).length === 2 && Math.abs(halves(f)[0].pos[2]) > 0.36);
         check(exiting && exiting.splitter.spark > 0.05 && exiting.splitter.spark < 0.4, 'a small ember still glints on the edge while the halves roll out', exiting ? `level ${exiting.splitter.spark}` : '');
         await page.evaluate(`window.viewer.setTime(${exiting ? exiting.t : 30.95})`);
+      } else if (type === 'alternator_gate') {
+        // two periods: one marble turned out of the side port, the next one straight on
+        const sc2 = await page.evaluate(`(() => { const out = []; for (let i = 0; i <= 720; i++) out.push(window.viewer.sample(30 + ${2 * P} * i / 720)); return out; })()`);
+        const A = await page.evaluate('window.viewer.lib.alternator_gate.meta.anchors'), SP = await page.evaluate('window.viewer.manifest.spec');
+        const of = (k) => sc2.flatMap((f) => f.marbles.filter((m) => m.k === k));
+        const far = (k, axis, sign) => Math.max(...of(k).map((m) => sign * m.pos[axis]));
+        // (three.js: x = tile x, z = -tile y. Side port = S = +z, straight port = E = +x)
+        check(of(10).length > 50 && of(11).length > 50 && of(10).every((m) => m.lane === 0) && of(11).every((m) => m.lane === 1) && far(10, 2, 1) > 0.5 && far(10, 0, 1) < 0.01 && far(11, 0, 1) > 0.5 && far(11, 2, 1) < 0.01,
+          'marbles alternate: one is turned 90 deg out of the side port, the next rolls straight through', `#1 reaches z ${far(10, 2, 1).toFixed(3)}, #2 reaches x ${far(11, 0, 1).toFixed(3)}`);
+        const near = (f) => f.marbles.some((m) => Math.hypot(m.pos[0] - A.pivot[0], -m.pos[2] - A.pivot[1]) < A.swingRadius + SP.marbleR);
+        const inside = sc2.filter(near);
+        check(inside.length > 40 && inside.every((f) => f.gate.state !== 'switching') && inside.some((f) => f.gate.state === 'turn') && inside.some((f) => f.gate.state === 'straight'),
+          'the cam is at rest whenever a marble is within its reach: Turn for the first, Straight for the second', `${inside.length} frames`);
+        const sw = sc2.map((f, i) => (f.gate.state === 'switching' ? i : -1)).filter((i) => i >= 0), first = sc2.findIndex((f) => f.gate.state === 'switching');
+        // (the gate itself waits for a boosted marble plus 10 mm to be out of the cam's circle)
+        const reach = A.swingRadius + SP.marbleR * SP.marbleBoost + 0.010, within = (f) => f.marbles.some((m) => Math.hypot(m.pos[0] - A.pivot[0], -m.pos[2] - A.pivot[1]) < reach);
+        const gone = sc2.findIndex((f, i) => i > 0 && within(sc2[i - 1]) && !within(f));
+        check(first > 0 && Math.abs(first - gone) <= 2 && sc2.some((f) => f.gate.f === 0) && sc2.some((f) => f.gate.f === 1) && sc2.some((f) => f.gate.f > 0.4 && f.gate.f < 0.6) && sc2.every((f, i) => i === 0 || f.gate.angleDeg <= sc2[i - 1].gate.angleDeg + 1e-9) && sc2.every((f) => f.gate.state === 'switching' || Math.abs(f.gate.angleDeg / 180 - Math.round(f.gate.angleDeg / 180)) < 1e-9)
+            && sc2.every((f) => f.gate.state === 'switching' || (((Math.round(-f.gate.angleDeg / 180) % 2) + 2) % 2 === 1) === (f.gate.state === 'straight')) && Math.abs(sc2[0].gate.angleDeg - sc2[sc2.length - 1].gate.angleDeg - 360) < 1e-6,
+          'as soon as a marble is clear the turntable turns over, always clockwise: 180 deg to Straight, another 180 deg on to Turn after the next one', `clear @${gone}, switch starts @${first}, ${sw.length} frames in motion; ${sc2[0].gate.angleDeg} to ${sc2[sc2.length - 1].gate.angleDeg} deg over two marbles`);
+        const T0 = A.gears.find((g) => g.name === 'Turntable').teeth, G = Object.fromEntries(A.gears.map((g) => [g.name, g]));
+        check(T0 === 56 && G.GearIdler.ratio === -T0 / G.GearIdler.teeth && G.GearDriven.ratio === T0 / G.GearDriven.teeth && G.GearPinion.ratio === -T0 / G.GearPinion.teeth && !G.CamDot && !(await page.evaluate('Object.keys(window.viewer.lib.alternator_gate.mats).some((n) => n === "CamGlow")')),
+          'gear ratios are the tooth counts: -N1/N2 at every mesh', A.gears.filter((g) => g.teeth).map((g) => `${g.name} ${g.teeth}T x${g.ratio.toFixed(3)}`).join(', '));
+        check(sc2.every((f) => A.gears.every((g) => Math.abs(f.gate.gears[g.name] - g.ratio * f.gate.angleDeg) < 1e-3 + 6e-4 * Math.abs(g.ratio))) && sw.some((i) => Math.abs(sc2[i].gate.gears.GearPinion) > 300),
+          'the whole gear train turns with the cam, in those ratios, in every frame');
+        const rest = (st) => sc2.find((f) => f.gate.state === st && f.gate.f === (st === 'turn' ? 0 : 1));
+        const lamp = (t) => page.evaluate(`(() => { window.viewer.sample(${t}); const m = window.viewer.lib.alternator_gate.mats; return ['LEDTurnGlow', 'LEDStraightGlow'].map((n) => [m[n].emissiveIntensity, Math.max(m[n].color.r, m[n].color.g, m[n].color.b)]); })()`);
+        const lt = await lamp(rest('turn').t), ls = await lamp(rest('straight').t);
+        check(lt[0][0] > 3 && lt[1][0] === 0 && lt[1][1] < 0.05 && ls[1][0] > 3 && ls[0][0] === 0 && ls[0][1] < 0.05 && rest('turn').gate.leds.join() === '1,0' && rest('straight').gate.leds.join() === '0,1',
+          'LEDTurn glows (HDR) in the Turn state, LEDStraight in the Straight state; the other one is dark charcoal', `turn ${lt.map((l) => l[0].toFixed(1))}, straight ${ls.map((l) => l[0].toFixed(1))}`);
+        // zero clipping: every marble against the cam (as built, turned by the gate angle), its pivot pin, the rails and the bed
+        const seg = (px, py, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], u = Math.min(1, Math.max(0, ((px - a[0]) * dx + (py - a[1]) * dy) / (dx * dx + dy * dy))); return Math.hypot(px - a[0] - dx * u, py - a[1] - dy * u); };
+        let camGap = Infinity, railGap = Infinity, bedGap = Infinity, guided = Infinity;
+        for (const f of sc2) for (const m of f.marbles) {
+          if (m.size < 0.999) continue;
+          const x = m.pos[0], y = -m.pos[2], z = m.pos[1], r = SP.marbleR * m.size, a = -f.gate.angleDeg * Math.PI / 180;
+          const dx = x - A.pivot[0], dy = y - A.pivot[1], cx = A.pivot[0] + dx * Math.cos(a) - dy * Math.sin(a), cy = A.pivot[1] + dx * Math.sin(a) + dy * Math.cos(a);
+          const O = A.cam.outline;
+          let d = Infinity, inPoly = false;
+          for (let i = 0, j = O.length - 1; i < O.length; j = i++) {
+            d = Math.min(d, seg(cx, cy, O[j], O[i]));
+            if ((O[i][1] > cy) !== (O[j][1] > cy) && cx < (O[j][0] - O[i][0]) * (cy - O[i][1]) / (O[j][1] - O[i][1]) + O[i][0]) inPoly = !inPoly;
+          }
+          camGap = Math.min(camGap, (inPoly ? -d : d) - r);
+          if (f.gate.state === 'turn' && m.lane === 0) guided = Math.min(guided, d - r);
+          for (const rail of A.rails) for (let i = 1; i < rail.length; i++) railGap = Math.min(railGap, Math.hypot(seg(x, y, rail[i - 1], rail[i]), z - A.railZ) - A.railR - r);
+          bedGap = Math.min(bedGap, z - r - A.bedZ);
+        }
+        check(camGap > 0.001 && railGap > -1e-4 && bedGap > -1e-4, 'zero clipping: no marble ever cuts into the cam, a rail or the bed',
+          `closest: cam ${(camGap * 1000).toFixed(1)} mm, rails ${(railGap * 1000).toFixed(2)} mm, bed ${(bedGap * 1000).toFixed(2)} mm`);
+        check(guided < 0.008, 'the turned marble runs along the cam\'s concave face', `${(guided * 1000).toFixed(1)} mm off it at the closest`);
+        // the shadow map follows the cam while it turns, and only then
+        const mid = sc2[sw[Math.floor(sw.length / 4)]].t, still = rest('turn').t;
+        const bakes = async (t) => { await page.evaluate(`window.viewer.setTime(${t})`); return (await state()).cache.lastShadow; };
+        const b1 = await bakes(still), b2 = await bakes(still), b3 = await bakes(mid), b4 = await bakes(mid);
+        check(!b2 && b3 && !b4, 'the shadow map is redrawn when the cam has moved, and cached while it stands still', `still ${b1}/${b2}, turned ${b3}/${b4}`);
+        await grab(page, `${out}_alternator_gate_switching.png`);
+        const turning = sc2.find((f) => f.gate.state === 'turn' && f.marbles.some((m) => m.lane === 0 && Math.abs(m.pos[0] + m.pos[2]) < 0.02 && m.pos[2] > 0.01));
+        await page.evaluate(`window.viewer.setTime(${turning ? turning.t : 30.7})`);
+      } else if (type === 'resonator') {
+        const M = await page.evaluate('(() => { const m = window.viewer.lib.resonator.meta; return { cells: m.cells, ports: m.ports, footprint: m.footprint, A: m.anchors }; })()');
+        const A = M.A, SP = await page.evaluate('window.viewer.manifest.spec'), R = await page.evaluate('window.viewer.RESON'), v0 = await page.evaluate('window.viewer.T.v0');
+        check(M.cells.length === 3 && M.cells.map((c) => c.join()).join(' ') === '0,-1 0,0 0,1' && M.ports.length === 5 && M.ports.filter((p) => p.role === 'out' && p.side === 'E').length === 3 && M.ports.filter((p) => p.role === 'in' && p.side === 'W').length === 2,
+          'the piece is three cells in a row round its centre cell, with five ports: a pipe through each wing, one exit from the core', M.ports.map((p) => `${p.side}@${p.cell.join()}`).join(' '));
+        // (three.js: x = piece x, z = -piece y. Lane 0 = left wing = cell (0, -1) = z +1; lane 1 = right wing; lane 2 = the induced orb)
+        const lane = (f, l) => f.marbles.find((m) => m.lane === l && m.k === 10);
+        const wing = sc.filter((f) => lane(f, 0) && lane(f, 1));
+        check(wing.length > 100 && wing.every((f) => Math.abs(lane(f, 0).pos[0] - lane(f, 1).pos[0]) < 1e-3 && Math.abs(lane(f, 0).pos[2] - 1) < 1e-3 && Math.abs(lane(f, 1).pos[2] + 1) < 1e-3),
+          'two marbles run through the two wings side by side, each on its own rails', `${wing.length} frames`);
+        const inside = wing.filter((f) => Math.abs(lane(f, 0).pos[0]) < 0.49), dx = inside.slice(1).map((f, i) => (lane(f, 0).pos[0] - lane(inside[i], 0).pos[0]) / (f.t - inside[i].t));
+        check(inside.length > 80 && dx.every((v) => Math.abs(v - v0) < 0.02) && inside.every((f) => [0, 1].every((l) => Math.abs(lane(f, l).size - 1) < 1e-3)) && Math.max(...wing.map((f) => lane(f, 0).pos[0])) > 0.5,
+          'the wing marbles roll straight through, port to port, untouched: same speed, same size', `${Math.min(...dx).toFixed(3)} .. ${Math.max(...dx).toFixed(3)} tiles/s`);
+        const under = wing.filter((f) => Math.abs(lane(f, 0).pos[0]) < A.archDepth / 2), gap = Math.min(...under.map((f) => A.wings[0].arch[2] + A.archInnerR - (lane(f, 0).pos[1] + SP.marbleR)));
+        check(under.length > 10 && gap > 0.10, 'they pass under the pickup arches with room to spare', `${gap.toFixed(3)} over the marble, ${under.length} frames under an arch`);
+        // the order of events: arches flare -> the pulse runs in along both couplers -> the ring lights -> the orb grows -> it is fired
+        const iArch = sc.findIndex((f) => f.reson.arch[0] > 0.3 && f.reson.arch[1] > 0.3), iRun = sc.findIndex((f) => f.reson.run >= 0), iCpl = sc.findIndex((f) => f.reson.coupler[0] > 0.5 && f.reson.coupler[1] > 0.5);
+        const iRing = sc.findIndex((f) => f.reson.ring > 0.25), iBorn = sc.findIndex((f) => lane(f, 2)), iFire = sc.findIndex((f) => lane(f, 2) && lane(f, 2).phase === 'launch');
+        check(iArch > 0 && iArch <= iRun && iRun < iCpl && iCpl < iRing && iRing <= iBorn && iBorn < iFire,
+          'both arches flare, the pulse runs in along both couplers, the core ring lights, a third orb grows in the dish, and it is fired', `frames ${iArch} <= ${iRun} < ${iCpl} < ${iRing} <= ${iBorn} < ${iFire}`);
+        const runs = sc.filter((f) => f.reson.run >= 0).map((f) => f.reson.run), peakA = Math.max(...sc.map((f) => Math.min(...f.reson.arch)));
+        check(runs.length >= 8 && runs.every((r, i) => !i || r > runs[i - 1]) && peakA > 0.97 && sc.some((f) => f.reson.arch.every((a) => a < 0.02) && f.reson.coupler.every((c) => c < 0.02) && f.reson.ring < 0.02 && f.reson.run < 0),
+          'the pulse travels inward once per pass; arches, couplers and ring are all dark again when the piece idles', `${runs.length} frames of ripple, arch peak ${peakA}`);
+        const lamp = (t) => page.evaluate(`(() => { window.viewer.sample(${t}); const m = window.viewer.lib.resonator.mats; return ['ArchLeftGlow', 'ArchRightGlow', 'CouplerLeftGlow', 'CouplerRightGlow', 'CoreRingGlow'].map((n) => m[n].emissiveIntensity); })()`);
+        const iPeakA = sc.reduce((b, f, i) => (f.reson.arch[0] > sc[b].reson.arch[0] ? i : b), 0), iPeakR = sc.reduce((b, f, i) => (f.reson.ring > sc[b].reson.ring ? i : b), 0);
+        const hotA = await lamp(sc[iPeakA].t), hotC = await lamp(sc[iCpl + 3].t), hotR = await lamp(sc[iPeakR].t), idle = await lamp(sc[295].t);
+        check(hotA[0] > 5 && hotA[1] > 5 && hotC[2] > 4 && hotC[3] > 4 && hotR[4] > 4 && idle.every((v) => v < 1.1),
+          'arch arcs, coupler bars and the core ring flare far over the bloom threshold, and idle as dull amber', `arch ${hotA[0].toFixed(2)}, coupler ${hotC[2].toFixed(2)}, ring ${hotR[4].toFixed(2)}, idle ${idle[0].toFixed(2)}`);
+        const three = sc.filter((f) => [0, 1, 2].every((l) => lane(f, l) && lane(f, l).size > 0.9));
+        check(three.length > 40, 'all three marbles are in play together', `${three.length} frames (${(three.length * P / 300).toFixed(2)} s) with three full-size marbles`);
+        const seated = sc.filter((f) => lane(f, 2) && lane(f, 2).phase === 'seated'), launch = sc.filter((f) => lane(f, 2) && lane(f, 2).phase === 'launch').map((f) => lane(f, 2));
+        check(seated.length > 30 && seated.every((f) => Math.hypot(lane(f, 2).pos[0], lane(f, 2).pos[2]) < 1e-4 && Math.abs(lane(f, 2).pos[1] - A.core.marbleRest[2]) < 0.002) && Math.abs(seated[seated.length - 1].reson.seat - 1) < 0.02
+          && sc.some((f) => f.reson.seat === 0), 'the induced orb grows seated in the golden dish, the dish glows under it and goes dark when it has left', `${seated.length} frames seated`);
+        check(launch.length > 30 && launch.every((m) => Math.abs(m.size - A.core.grow) < 1e-3) && Math.abs(A.core.grow - 1.12) < 1e-9, 'the induced orb is 12 % larger than the two that made it', `size ${launch[0].size}`);
+        // (its way out, in the plane of the exit: over the coil, down onto the rails outside the bezel's gap)
+        const r = SP.marbleR * A.core.grow, seg = [[A.core.coilInnerR, A.core.coilZ[0]], [A.core.coilR, A.core.coilZ[1]]];
+        const dist = (m) => { const [a, b] = seg, t = Math.max(0, Math.min(1, ((m.pos[0] - a[0]) * (b[0] - a[0]) + (m.pos[1] - a[1]) * (b[1] - a[1])) / ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2)));
+          return Math.hypot(m.pos[0] - a[0] - t * (b[0] - a[0]), m.pos[1] - a[1] - t * (b[1] - a[1])) - r; };
+        const clear = Math.min(...launch.map(dist)), far = Math.max(...launch.map((m) => m.pos[0])), wide = Math.max(...launch.map((m) => Math.abs(m.pos[2])));
+        const C = A.core, lipX = Math.sqrt(C.coilR ** 2 - (C.railGauge / 2 - C.railR) ** 2);
+        check(C.lipZ === C.bedZ && C.coilZ[0] < C.lipZ && C.railStart > lipX && C.socketRimZ < C.coilZ[0],
+          'the lip of the copper bowl is flush with the slate bed of the exit (no step), and the exit rails start outside it: nothing cuts the copper',
+          `lip and bed at z ${C.lipZ}, bowl ${((C.lipZ - C.coilZ[0]) * 1000).toFixed(0)} mm deep, rails from x ${C.railStart} (the lip is at ${lipX.toFixed(4)} there)`);
+        const railGap = Math.min(...launch.map((m) => Math.hypot(Math.max(C.railStart - m.pos[0], 0), Math.hypot(C.railGauge / 2, m.pos[1] - C.railZ)) - C.railR - r));
+        const dishGap = Math.min(...launch.map((m) => Math.min(Math.hypot(C.cup[0] - m.pos[0], m.pos[1] - C.cup[1]), Math.hypot(C.socketR - m.pos[0], m.pos[1] - C.socketRimZ)) - r));
+        check(dishGap > 0.001 && railGap > -2e-4, 'the orb leaves the bowl without touching the dish, and comes down on the rails only once it is over them',
+          `${(dishGap * 1000).toFixed(1)} mm clear of the dish, ${(railGap * 1000).toFixed(2)} mm off the rails at the closest`);
+        check(clear > 0 && far > 0.49 && wide < 1e-4 && A.core.exitGap > r + 0.03, 'it is lifted out of the copper bowl, out through the gap in the bezel and down the +X exit rails to the port', `${clear.toFixed(4)} clear of the coil, reaches x ${far.toFixed(3)}, gap ${(2 * A.core.exitGap).toFixed(3)} for a ${(2 * r).toFixed(3)} orb`);
+        const after = sc.filter((f) => lane(f, 2) && lane(f, 2).phase === 'track');
+        check(after.length > 5 && after.every((f) => lane(f, 2).pos[0] > 0.49), 'it rolls on out of the core port, like the other two out of theirs');
+        const both = three[Math.floor(three.length * 0.12)];
+        await page.evaluate(`window.viewer.setTime(${both.t})`); s = await state();
+        check(s.orbs === 3 && s.marbles.length === 3, 'all three marbles light the piece: three analytic orbs (shadow, light pool, reflections)', `${s.orbs} orbs`);
+      } else if (type === 'shuttle_2x') {
+        // two periods: the carriage over track A for one pair of marbles, over track B for the next
+        const sc2 = await page.evaluate(`(() => { const out = []; for (let i = 0; i <= 600; i++) out.push(window.viewer.sample(30 + ${2 * P} * i / 600)); return out; })()`);
+        const M = await page.evaluate('(() => { const m = window.viewer.lib.shuttle_2x.meta; return { cells: m.cells, ports: m.ports, posed: m.posed, movers: m.movers, A: m.anchors }; })()');
+        const A = M.A, SP = await page.evaluate('window.viewer.manifest.spec'), v0 = await page.evaluate('window.viewer.T.v0');
+        check(M.cells.map((c) => c.join()).join(' ') === '0,0 0,1' && M.ports.length === 4 && M.ports.filter((p) => p.role === 'in' && p.side === 'W').length === 2 && M.ports.filter((p) => p.role === 'out' && p.side === 'E').length === 2,
+          'the piece is two cells side by side with four ports: a straight track through each', M.ports.map((p) => `${p.side}@${p.cell.join()}`).join(' '));
+        check(['ShuttleHead', 'ShuttleLED'].every((n) => M.movers.includes(n) && M.posed.includes(n)), 'the carriage and its strips are the two moving parts', M.movers.join(' '));
+        // (three.js: x = piece x, z = -piece y; the piece's origin cell, track A, stands at z = +1, track B at z = 0. k = 10, 11: the two pairs)
+        const zOf = [1, 0], pair = (f, k) => f.marbles.filter((m) => m.k === k), dbl = (f, k) => pair(f, k).find((m) => m.lane === k % 2), plain = (f, k) => pair(f, k).find((m) => m.lane !== k % 2);
+        // (docked: from the moment the pair appears until the orb under the carriage has rolled clear of it)
+        const docked = (k) => sc2.filter((f) => dbl(f, k) && dbl(f, k).pos[0] < A.head.hx + SP.marbleR * A.grow);
+        check([10, 11].every((k) => docked(k).length > 80 && docked(k).every((f) => !f.shuttle.moving && Math.abs(f.shuttle.f - k % 2) < 1e-9 && f.shuttle.lane === k % 2)),
+          'the carriage is docked over track A while the first orb passes under it, over track B for the second', `f ${docked(10)[0].shuttle.f} / ${docked(11)[0].shuttle.f}, ${docked(10).length} / ${docked(11).length} frames`);
+        const both = (k) => sc2.filter((f) => dbl(f, k) && plain(f, k));
+        check([10, 11].every((k) => both(k).length > 100 && both(k).every((f) => Math.abs(dbl(f, k).pos[2] - zOf[k % 2]) < 1e-3 && Math.abs(plain(f, k).pos[2] - zOf[1 - k % 2]) < 1e-3)),
+          'each pair runs the two tracks together: one under the carriage, one on the open track', `${both(10).length} / ${both(11).length} frames with both`);
+        const grown = (k) => { const run = sc2.filter((f) => dbl(f, k)).map((f) => dbl(f, k)); const a = run.filter((m) => m.pos[0] < -0.2 && m.pos[0] > -0.49), b = run.filter((m) => m.pos[0] > 0.2 && m.pos[0] < 0.49);
+          return { before: a[a.length - 1], after: b[0], mono: run.filter((m) => Math.abs(m.pos[0]) < 0.49).every((m, i, r) => !i || m.size >= r[i - 1].size - 1e-9), n: run.length }; };
+        const gA = grown(10), gB = grown(11);
+        check([gA, gB].every((g) => g.before && g.after && Math.abs(g.before.size - 1) < 1e-3 && Math.abs(g.after.size - A.grow) < 1e-3 && g.mono) && Math.abs(A.grow - 1.18) < 1e-9,
+          'both doubled orbs go in at full size and come out 18 % larger: on track A, then on track B', `A ${gA.before.size} -> ${gA.after.size}, B ${gB.before.size} -> ${gB.after.size}`);
+        check([gA, gB].every((g) => g.after.glow > g.before.glow + 0.3 && g.after.pos[1] > g.before.pos[1] + 0.01), 'a doubled orb glows brighter and rides higher on the same rails', `glow ${gA.before.glow} -> ${gA.after.glow}, ride ${gA.before.pos[1]} -> ${gA.after.pos[1]}`);
+        const plains = [10, 11].flatMap((k) => sc2.filter((f) => plain(f, k) && Math.abs(plain(f, k).pos[0]) < 0.49).map((f) => plain(f, k)));
+        check(plains.length > 200 && plains.every((m) => Math.abs(m.size - 1) < 1e-3 && Math.abs(m.pos[1] - SP.marbleRideZ) < 1e-4), 'the orb on the open track rolls past its ring as it came', `${plains.length} frames`);
+        // clearances: the orb under the carriage, and the carriage over everything it crosses
+        const inTunnel = [10, 11].flatMap((k) => sc2.filter((f) => dbl(f, k) && Math.abs(dbl(f, k).pos[0]) < A.head.hx).map((f) => dbl(f, k)));
+        const roof = Math.min(...inTunnel.map((m) => A.head.tunnelTop - (m.pos[1] + SP.marbleR * m.size))), side = A.head.tunnelHw - SP.marbleR * A.grow;
+        check(inTunnel.length > 40 && roof > 0.03 && side > 0.03 && A.clearanceOverRims > 0.01 && A.rodZ - A.bearingR - A.grownTopZ > 0.05,
+          'the orb passes through the tunnel with room to spare; the carriage clears both rims and both pairs of rails; the rods pass over a grown orb', `roof ${roof.toFixed(3)}, side ${side.toFixed(3)}, rims ${A.clearanceOverRims}, rods ${(A.rodZ - A.bearingR - A.grownTopZ).toFixed(3)}`);
+        // the carriage as built: measured off the ShuttleHead mesh in the library (docked over track A; three.js z = -y)
+        const box = await page.evaluate(`(() => { const o = window.viewer.lib.shuttle_2x.scene.getObjectByName('ShuttleHead'), lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+          o.traverse((m) => { if (!m.isMesh) return; const p = m.geometry.attributes.position; for (let i = 0; i < p.count; i++) [p.getX(i), p.getY(i), p.getZ(i)].forEach((v, a) => { lo[a] = Math.min(lo[a], v); hi[a] = Math.max(hi[a], v); }); });
+          return { lo, hi, mats: Object.keys(window.viewer.lib.shuttle_2x.mats) }; })()`);
+        const Hd = A.head, noseEnd = box.hi[2], tailEnd = -box.lo[2], wide = box.hi[0] - box.lo[0];
+        check(Math.abs(noseEnd - Hd.dockNose) < 2e-3 && Math.abs(tailEnd - Hd.dockTail) < 2e-3 && Math.abs(wide - 2 * Hd.hx) < 2e-3 && Hd.nose > Hd.tail + 0.08 && (Hd.nose + Hd.tail) / wide > 1.6,
+          'the carriage is oblong along the rods and not symmetric: a long pointy nose toward track A\'s stanchion, a blunt tail toward track B\'s',
+          `housing ${(Hd.nose + Hd.tail).toFixed(3)} long x ${wide.toFixed(3)} wide; nose ${Hd.nose} / tail ${Hd.tail} from the tunnel; with bushes and tubes ${noseEnd.toFixed(3)} / ${tailEnd.toFixed(3)}`);
+        check(Hd.tubeUnderBevel[0] > 0.01 && Hd.tubeUnderBevel[1] < 0.04 && Hd.topHx > Hd.noseHx + 0.005 && Hd.topHx < 0.7 * Hd.hx && Hd.topHxTail < 0.6 * Hd.topHx && Hd.bayHx < Hd.topHxTail && Hd.crownZ > Hd.tunnelTop + 0.03 && Hd.bayHx < Hd.topHx && A.rodX < 0.0505 && A.rodR >= 0.015,
+          'the flat top is wider than the nose face at the nose and narrows toward the tail; the two bronze tubes the carriage rides on lie under the facets that narrow it and show in the openings cut in them',
+          `rods r ${A.rodR} at +-${A.rodX}, tubes r ${A.bearingR}, ${(Hd.tubeUnderBevel[0] * 1000).toFixed(0)} to ${(Hd.tubeUnderBevel[1] * 1000).toFixed(0)} mm under each facet; top ${(2 * Hd.topHx).toFixed(3)} wide at the nose, ${(2 * Hd.topHxTail).toFixed(3)} at the tail, of ${(2 * Hd.hx).toFixed(3)} (nose face ${(2 * Hd.noseHx).toFixed(3)}), opening in it ${(2 * Hd.bayHx).toFixed(3)}`);
+        const posts = await page.evaluate(`(() => { const o = window.viewer.lib.shuttle_2x.scene.getObjectByName('Stanchions'), names = [], lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
+          o.traverse((m) => { if (!m.isMesh) return; names.push(m.material.name); const p = m.geometry.attributes.position; for (let i = 0; i < p.count; i++) { const k = p.getZ(i) > -0.5 ? 0 : 1, v = Math.abs(p.getZ(i) + (k ? 1 : 0)); lo[k] = Math.min(lo[k], v); hi[k] = Math.max(hi[k], v); } });
+          return { names, lo, hi }; })()`);
+        check(!posts.names.some((n) => /Brass/.test(n)) && Math.abs(posts.lo[0] - posts.lo[1]) < 1e-4 && Math.abs(posts.hi[0] - posts.hi[1]) < 1e-4,
+          'the two stanchions are the same and carry no brass: the bronze is all on the carriage', `materials ${[...new Set(posts.names)].join(' ')}; both reach from ${posts.lo[0].toFixed(3)} to ${posts.hi[0].toFixed(3)} from their track`);
+        // the slide: smooth, one way then back, and never over a marble
+        const slides = [10, 11].map((k) => sc2.filter((f) => f.shuttle.moving && f.shuttle.k === k).map((f) => f.shuttle.f));
+        const smoothRun = (r, up) => r.length > 60 && r.every((v, i) => !i || (up ? v >= r[i - 1] : v <= r[i - 1]) && Math.abs(v - r[i - 1]) < 0.04) && Math.abs(r[r.length - 1] - r[0]) > 0.99;
+        check(smoothRun(slides[0], true) && smoothRun(slides[1], false), 'between pairs the carriage slides along the rods from track A to track B, and back after the next pair, in small steps', `${slides[0].length} + ${slides[1].length} frames, largest step ${Math.max(...slides[0].map((v, i, r) => (i ? v - r[i - 1] : 0))).toFixed(4)}`);
+        const reach = SP.marbleR * A.grow, swept = sc2.filter((f) => f.shuttle.moving && f.marbles.some((m) => Math.abs(m.pos[0]) < A.head.hx + SP.marbleR * m.size && (1 - m.pos[2]) - f.shuttle.f > -A.head.nose - reach && (1 - m.pos[2]) - f.shuttle.f < A.head.tail + reach));
+        check(swept.length === 0 && sc2.some((f) => f.shuttle.moving && f.marbles.length > 0), 'it sets off while the marbles are still rolling out, and never sweeps over one', `${swept.length} frames in the way`);
+        const headZ = (t) => page.evaluate(`(() => { window.viewer.sample(${t}); const o = window.viewer.scene.getObjectByName('ShuttleHead'), l = window.viewer.scene.getObjectByName('ShuttleLED'); return [o.position.z, l.position.z]; })()`);
+        const hz0 = await headZ(sc2.find((f) => pair(f, 10).length).t), hz1 = await headZ(sc2.find((f) => pair(f, 11).length).t), hzm = await headZ(sc2.find((f) => f.shuttle.moving && Math.abs(f.shuttle.f - 0.5) < 0.05).t);
+        check(Math.abs(hz0[0]) < 1e-9 && Math.abs(hz1[0] + 1) < 1e-9 && hzm[0] < -0.4 && hzm[0] > -0.6 && [hz0, hz1, hzm].every((h) => h[0] === h[1]),
+          'the ShuttleHead part itself (and ShuttleLED with it) is one tile further along the rods over track B', `z ${hz0[0]} -> ${hzm[0].toFixed(3)} -> ${hz1[0]}`);
+        // lights: the strips flare with the orb under them; the ring under the carriage is the bright one
+        const lamp = (t) => page.evaluate(`(() => { window.viewer.sample(${t}); const m = window.viewer.lib.shuttle_2x.mats; return ['ShuttleGlow', 'PadLeftGlow', 'PadRightGlow'].map((n) => m[n].emissiveIntensity); })()`);
+        const peak = (k) => sc2.reduce((b, f, i) => (f.shuttle.k === k && f.shuttle.flare > sc2[b].shuttle.flare ? i : b), sc2.findIndex((f) => f.shuttle.k === k));
+        const hotA = await lamp(sc2[peak(10)].t), hotB = await lamp(sc2[peak(11)].t), idle = await lamp(sc2[295].t);
+        check(sc2[peak(10)].shuttle.flare > 0.97 && sc2[peak(11)].shuttle.flare > 0.97 && hotA[0] > 5 && hotB[0] > 5 && idle[0] < 1 && Math.abs(dbl(sc2[peak(10)], 10).pos[0]) < 0.03,
+          'the emerald strips flare far over the bloom threshold as each doubled orb passes under the carriage, and idle dull', `flare ${hotA[0].toFixed(2)} / ${hotB[0].toFixed(2)}, idle ${idle[0].toFixed(2)}`);
+        check(hotA[1] > 4 && hotA[1] > 2.5 * hotA[2] && hotB[2] > 4 && hotB[2] > 2.5 * hotB[1] && hotA[2] > 1 && hotB[1] > 1,
+          'the ring under the docked carriage is the bright one, the other a dim glow: they swap with the carriage', `A docked ${hotA[1].toFixed(2)} / ${hotA[2].toFixed(2)}, B docked ${hotB[1].toFixed(2)} / ${hotB[2].toFixed(2)}`);
+        // the frame of the concept: carriage over B, its orb just out of the tunnel, the other one at the ring of track A
+        const shotAt = sc2.find((f) => dbl(f, 11) && dbl(f, 11).pos[0] > 0.18 && plain(f, 11));
+        await page.evaluate(`window.viewer.setTime(${shotAt.t})`); s = await state();
+        check(s.orbs === 2 && s.shuttle.f === 1 && Math.abs(plain(s, 11).pos[0]) < 0.12, 'both marbles of a pair light the piece (two analytic orbs) while the carriage doubles the one on track B', `${s.orbs} orbs, open-track orb at x ${plain(s, 11).pos[0]}`);
+      } else if (type === 'momentum_bend') {
+        const A = await page.evaluate('window.viewer.lib.momentum_bend.meta.anchors');
+        const peaks = [0, 1, 2, 3].map((j) => sc.reduce((b, f, i) => (f.bend.pulse[j] > b[0] ? [f.bend.pulse[j], i] : b), [0, 0]));
+        check(peaks.every((p) => p[0] > 0.97) && peaks[0][1] < peaks[1][1] && peaks[1][1] < peaks[2][1] && peaks[2][1] < peaks[3][1],
+          'the four coil LEDs flare one after the other as the marble passes each band', `frames ${peaks.map((p) => p[1]).join(' < ')}`);
+        const lamp = (t) => page.evaluate(`(() => { window.viewer.sample(${t}); const m = window.viewer.lib.momentum_bend.mats; return [1, 2, 3, 4].map((n) => m['CoilGlow' + n].emissiveIntensity); })()`);
+        const hot = await lamp(sc[peaks[1][1]].t), idle = await lamp(sc[280].t);
+        check(hot[1] > 5 && hot[1] > 5 * idle[1] && idle.every((v) => v < 1), 'a flaring band is far over the bloom threshold; idle bands are a dull amber slit', `flare ${hot[1].toFixed(2)}, idle ${idle[1].toFixed(2)}`);
+        const one = sc.map((f) => f.marbles.find((m) => m.k === 10)), v = (i) => (one[i] && one[i - 1] ? Math.hypot(one[i].pos[0] - one[i - 1].pos[0], one[i].pos[2] - one[i - 1].pos[2]) / (sc[i].t - sc[i - 1].t) : 0);
+        const iIn = one.findIndex((m) => m && m.s > 0.14), iOut = one.findIndex((m) => m && m.s > A.bendEnd + 0.14);
+        const vin = v(iIn + 1), vout = v(iOut + 1);
+        check(iIn > 0 && iOut > iIn && Math.abs(vout / vin - A.gain) < 0.25 && one.slice(iIn, iOut).every((m, i, a) => !i || m.rush >= a[i - 1].rush),
+          'the marble accelerates all the way round the bend: it leaves faster than it came in', `${vin.toFixed(2)} -> ${vout.toFixed(2)} tiles/s (x${(vout / vin).toFixed(2)}, gain ${A.gain})`);
+        const inBend = one.filter((m) => m && m.s > 0.12 + A.bendStart + 0.01 && m.s < 0.12 + A.bendEnd - 0.01);
+        // the track is banked: the cross-section turns about the inner lip of the trough (u = away from the bend centre)
+        const SPB = await page.evaluate('window.viewer.manifest.spec'), sm = (x) => { x = Math.min(Math.max(x, 0), 1); return x * x * (3 - 2 * x); };
+        const tip = (u, z, th) => [A.bank.pivot[0] + (u - A.bank.pivot[0]) * Math.cos(th) - (z - A.bank.pivot[1]) * Math.sin(th), A.bank.pivot[1] + (u - A.bank.pivot[0]) * Math.sin(th) + (z - A.bank.pivot[1]) * Math.cos(th)];
+        const bankOf = (m) => { const phi = (m.s - 0.12 - A.bendStart) / (A.bendEnd - A.bendStart); return phi <= 0 || phi >= 1 ? 0 : A.bank.deg * Math.PI / 180 * sm(phi / A.bank.ramp) * sm((1 - phi) / A.bank.ramp); };
+        let off = 0, seat = 0, top = 0;
+        for (const m of inBend) {
+          const th = bankOf(m), u = Math.hypot(m.pos[0] - A.bendCentre[0], -m.pos[2] - A.bendCentre[1]) - A.bendRadius, want = tip(0, SPB.marbleRideZ, th);
+          off = Math.max(off, Math.abs(u - want[0]), Math.abs(m.pos[1] - want[1])); top = Math.max(top, th);
+          for (const sgn of [-1, 1]) { const r = tip(sgn * A.railGauge / 2, A.railZ, th); seat = Math.max(seat, Math.abs(Math.hypot(u - r[0], m.pos[1] - r[1]) - Math.hypot(A.railGauge / 2, SPB.marbleRideZ - A.railZ))); }
+        }
+        const lift = Math.max(...inBend.map((m) => m.pos[1])) - SPB.marbleRideZ, flat = one.filter((m) => m && m.phase === 'track' && (m.s < 0.12 + A.bendStart || m.s > 0.12 + A.bendEnd));
+        check(inBend.length > 20 && off < 1e-3 && seat < 1e-3 && inBend.every((m) => Math.abs(m.size - 1) < 1e-3),
+          'it stays on both rails round the banked bend, the same size all the way', `${inBend.length} frames, ${(off * 1000).toFixed(2)} mm off the banked centre line, ${(seat * 1000).toFixed(2)} mm off the rails`);
+        check(Math.abs(top * 180 / Math.PI - A.bank.deg) < 0.2 && lift > 0.012 && flat.length > 10 && flat.every((m) => Math.abs(m.pos[1] - SPB.marbleRideZ) < 1e-4),
+          'the track is banked into the turn and dead flat at both ports', `${(top * 180 / Math.PI).toFixed(1)} deg over the middle (marble ${(lift * 1000).toFixed(1)} mm up), ${flat.length} flat frames outside the bend`);
+        const partsB = await page.evaluate('(() => { const names = []; window.viewer.lib.momentum_bend.scene.traverse((o) => names.push(o.name)); return names; })()');
+        check(!partsB.some((n) => /ExitClamps|Kerb|Trim/.test(n)) && ['Spine', 'Coil1', 'Coil4', 'ClampScrews', 'Stator'].every((n) => partsB.includes(n))
+          && (A.spine.radius - A.spine.tubeR) * Math.sin(A.spine.endDeg * Math.PI / 180) > 0.03 && A.bendCentre[0] + A.clampFootR < 0.5 - 0.07 - 0.03,
+          'plain kit track ends (no brackets, no kerb, no trim); the rubber tube and its clamps stay on the floor, clear of the rim',
+          `tube ends ${((A.spine.radius - A.spine.tubeR) * Math.sin(A.spine.endDeg * Math.PI / 180) * 1000).toFixed(0)} mm short of the wall`);
+        check(one[iOut].glow > one[iIn].glow + 0.4, 'the boosted marble glows brighter', `glow ${one[iIn].glow} -> ${one[iOut].glow}`);
+        const trail = sc.findIndex((f) => f.bend.trail > 0.9), streak = sc.findIndex((f) => f.bend.streak > 0.5);
+        check(trail > iIn && sc[iIn].bend.trail === 0 && streak > trail && sc.some((f) => f.bend.streak === 0 && f.bend.trail === 0),
+          'a boost trail builds up behind the marble; a streak shoots out of the exit as it leaves, and both are gone when the tile idles', `trail @${trail}, streak @${streak}`);
+        await page.evaluate(`window.viewer.setTime(${sc[Math.max(streak - 4, trail)].t})`);
       } else {
         check(sc.some((f) => f.marbles.some((m) => m.phase === 'cup')), 'marble arrives in the aegis cup');
         const grip = sc.findIndex((f) => f.aegis.grip > 0.95), up = sc.findIndex((f) => f.aegis.rise > 0.95);
@@ -242,6 +462,30 @@ try {
       await page.keyboard.press('r');
       await until('s.spinDeg === -90 && s.lift === 0', `${type} settled at -90`); s = await state();
       check(s.spinDeg === -90 && s.lift === 0, `R rotates the ${type} tile 90 deg and settles`);
+      if (type === 'shuttle_2x') {                         // the piece turns about the middle of the board (its track B cell), rods and carriage with it
+        const at = await page.evaluate(`['Stanchions', 'ShuttleHead'].map((n) => { const o = window.viewer.scene.getObjectByName(n), c = new o.position.constructor(), lo = c.clone().setScalar(Infinity), hi = c.clone().setScalar(-Infinity), p = c.clone();
+          o.updateWorldMatrix(true, true); o.traverse((m) => { if (!m.isMesh) return; m.geometry.computeBoundingBox(); const b = m.geometry.boundingBox;
+            for (let k = 0; k < 8; k++) { p.set(k & 1 ? b.max.x : b.min.x, k & 2 ? b.max.y : b.min.y, k & 4 ? b.max.z : b.min.z).applyMatrix4(m.matrixWorld); lo.min(p); hi.max(p); } });
+          return [hi.x - lo.x, hi.z - lo.z, (lo.x + hi.x) / 2, (lo.z + hi.z) / 2]; })`);
+        check(at[0][0] > 1.6 && at[0][1] < 0.5 && Math.abs(Math.abs(at[0][2]) - 0.5) < 0.02 && Math.abs(at[0][3]) < 0.02,
+          'R turns the whole 1x2 piece: the gantry now runs along X, from the middle cell of the board to its neighbour', `gantry ${at[0][0].toFixed(2)} x ${at[0][1].toFixed(2)}, centred at ${at[0][2].toFixed(2)}, ${at[0][3].toFixed(2)}`);
+        await until('!s.cache.aoStale && s.cache.aoFade === 1 && !s.shuttle.moving', 'GTAO back after the turn, carriage docked');
+        await until('s.shuttle.moving', 'the carriage slides on the turned piece'); s = await state();
+        const c0 = s.cache;
+        await until(`s.cache.drawn >= ${c0.drawn} + 3 && s.shuttle.moving`, 'three frames of the slide'); s = await state();
+        check(s.cache.shadowBakes - c0.shadowBakes >= 3 && s.cache.aoBakes - c0.aoBakes >= 3 && s.cache.aoFade === 1,
+          'while the carriage slides, the shadow map and the GTAO follow it frame by frame (no stale occlusion, nothing fades)', `${s.cache.drawn - c0.drawn} frames: shadow +${s.cache.shadowBakes - c0.shadowBakes}, GTAO +${s.cache.aoBakes - c0.aoBakes}`);
+        await until('!s.shuttle.moving', 'the carriage has docked'); const c1 = (await state()).cache;
+        await until(`s.cache.drawn >= ${c1.drawn} + 4 && !s.shuttle.moving`, 'four frames docked'); s = await state();
+        check(s.cache.shadowBakes - c1.shadowBakes <= 1 && s.cache.aoBakes - c1.aoBakes <= 1, 'docked, both are cached again while the marbles roll', `${s.cache.drawn - c1.drawn} frames: shadow +${s.cache.shadowBakes - c1.shadowBakes}, GTAO +${s.cache.aoBakes - c1.aoBakes}`);
+      }
+      if (type === 'resonator') {                          // the whole bar turns about its centre cell
+        const at = await page.evaluate(`['ArchLeft', 'ArchRight', 'Socket'].map((n) => { const o = window.viewer.scene.getObjectByName(n), c = new o.position.constructor(), p = c.clone(); let k = 0;
+          o.updateWorldMatrix(true, true); o.traverse((m) => { if (m.isMesh) { m.geometry.computeBoundingBox(); c.add(m.geometry.boundingBox.getCenter(p).applyMatrix4(m.matrixWorld)); k++; } });
+          return [c.x / k, c.z / k]; })`);
+        check(Math.abs(Math.abs(at[0][0] - at[1][0]) - 2) < 0.05 && Math.abs(at[0][1] - at[1][1]) < 0.05 && Math.hypot(at[2][0], at[2][1]) < 0.02,
+          'R turns the whole 3-cell bar about its centre cell: the wings now lie along X, the core has not moved', `arches at x ${at[0][0].toFixed(2)} / ${at[1][0].toFixed(2)}, core at ${at[2].map((v) => v.toFixed(3)).join(', ')}`);
+      }
       await until('!s.cache.aoStale && s.cache.aoFade === 1', 'GTAO back after the turn');
       const iso = (await state()).cam;
       await page.keyboard.press('o');
@@ -394,7 +638,7 @@ try {
     const lo = await live.evaluate('window.viewer.info()');
     check(lo.dpr === 2 && lo.fpsCap === 0 && lo.bloom[0] === 1200, '?dpr=2&fps=0&bloomMax=0 lift the three caps', `dpr ${lo.dpr}, cap ${lo.fpsCap}, bloom ${lo.bloom.join('x')}`);
   } else if (mode === 'info') {                          // draw calls / triangles per view
-    const t = Number(a1) || 32.11, VIEWS = ['board', 'pulse_core', 'booster_coil', 'rail_cannon', 'straight_pipe', 'elbow_pipe', 'pipes', 'empty_ceramic', 'heavy_core', 'aegis_clamp', 'splitter'];
+    const t = Number(a1) || 32.11, VIEWS = ['board', 'pulse_core', 'booster_coil', 'rail_cannon', 'straight_pipe', 'elbow_pipe', 'pipes', 'empty_ceramic', 'heavy_core', 'aegis_clamp', 'splitter', 'alternator_gate', 'momentum_bend', 'resonator', 'shuttle_2x'];
     const page = await open('size=1024&ui=0&t=0', 1024);
     console.log('view            steady frame (calls / triangles)   rebuild frame = steady + bake (calls / triangles)   frame of a turn (R)        live AO patches');
     for (const v of VIEWS) {

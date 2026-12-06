@@ -1,0 +1,627 @@
+{
+ "tile": "resonator",
+ "title": "Resonator",
+ "root": "Resonator",
+ "ports": [
+  {
+   "key": "W@0,-1",
+   "side": "W",
+   "cell": [
+    0,
+    -1
+   ],
+   "role": "in"
+  },
+  {
+   "key": "E@0,-1",
+   "side": "E",
+   "cell": [
+    0,
+    -1
+   ],
+   "role": "out"
+  },
+  {
+   "key": "E@0,0",
+   "side": "E",
+   "cell": [
+    0,
+    0
+   ],
+   "role": "out"
+  },
+  {
+   "key": "W@0,1",
+   "side": "W",
+   "cell": [
+    0,
+    1
+   ],
+   "role": "in"
+  },
+  {
+   "key": "E@0,1",
+   "side": "E",
+   "cell": [
+    0,
+    1
+   ],
+   "role": "out"
+  }
+ ],
+ "kind": "resonator",
+ "spec": {
+  "tileSize": 1.0,
+  "portPlane": 0.5,
+  "traySize": 0.992,
+  "trayH": 0.135,
+  "floorZ": 0.1,
+  "portW": 0.262,
+  "slateTopZ": 0.084,
+  "railGauge": 0.162,
+  "railR": 0.024,
+  "railZ": 0.11400000000000002,
+  "marbleR": 0.072,
+  "marbleRideZ": 0.16552669211195303,
+  "marbleBoost": 1.15
+ },
+ "cells": [
+  [
+   0,
+   -1
+  ],
+  [
+   0,
+   0
+  ],
+  [
+   0,
+   1
+  ]
+ ],
+ "footprint": [
+  -0.5,
+  0.5,
+  -1.5,
+  1.5
+ ],
+ "path": [
+  {
+   "type": "line",
+   "a": [
+    0.0,
+    0.0
+   ],
+   "b": [
+    0.5,
+    0.0
+   ]
+  }
+ ],
+ "anchors": {
+  "wings": [
+   {
+    "name": "left",
+    "cell": [
+     0,
+     -1
+    ],
+    "path": [
+     {
+      "type": "line",
+      "a": [
+       -0.5,
+       -1.0
+      ],
+      "b": [
+       0.5,
+       -1.0
+      ]
+     }
+    ],
+    "arch": [
+     0.0,
+     -1.0,
+     0.15
+    ],
+    "archS": 0.5,
+    "archLed": [
+     0.092,
+     -1.0,
+     0.3765
+    ],
+    "couplerLed": [
+     0.0,
+     -0.5,
+     0.226
+    ],
+    "coupler": [
+     [
+      0.0,
+      -0.698,
+      0.174
+     ],
+     [
+      0.0,
+      -0.32555183919001296,
+      0.174
+     ]
+    ]
+   },
+   {
+    "name": "right",
+    "cell": [
+     0,
+     1
+    ],
+    "path": [
+     {
+      "type": "line",
+      "a": [
+       -0.5,
+       1.0
+      ],
+      "b": [
+       0.5,
+       1.0
+      ]
+     }
+    ],
+    "arch": [
+     0.0,
+     1.0,
+     0.15
+    ],
+    "archS": 0.5,
+    "archLed": [
+     0.092,
+     1.0,
+     0.3765
+    ],
+    "couplerLed": [
+     0.0,
+     0.5,
+     0.226
+    ],
+    "coupler": [
+     [
+      0.0,
+      0.698,
+      0.174
+     ],
+     [
+      0.0,
+      0.32555183919001296,
+      0.174
+     ]
+    ]
+   }
+  ],
+  "core": {
+   "cell": [
+    0,
+    0
+   ],
+   "path": [
+    {
+     "type": "line",
+     "a": [
+      0.0,
+      0.0
+     ],
+     "b": [
+      0.5,
+      0.0
+     ]
+    }
+   ],
+   "marbleRest": [
+    0.0,
+    0.0,
+    0.09214
+   ],
+   "grow": 1.12,
+   "railStart": 0.24,
+   "hopZ": 0.18624597799112036,
+   "hopRise": 0.078,
+   "hopDown": [
+    0.2,
+    0.262
+   ],
+   "coilR": 0.246,
+   "coilZ": [
+    0.066,
+    0.084
+   ],
+   "coilInnerR": 0.1285,
+   "socketR": 0.127,
+   "socketRimZ": 0.06,
+   "cup": [
+    0.078,
+    0.0475
+   ],
+   "lipZ": 0.084,
+   "bedZ": 0.084,
+   "railGauge": 0.162,
+   "railR": 0.024,
+   "railZ": 0.11400000000000002,
+   "ring": [
+    0.0,
+    0.0,
+    0.192
+   ],
+   "ringR": 0.2575,
+   "bezelR": 0.33,
+   "bezelTop": 0.2,
+   "exitGap": 0.11900000000000001,
+   "lugs": [
+    [
+     0.2213244225113894,
+     0.22132442251138937,
+     0.224
+    ],
+    [
+     -0.22132442251138937,
+     0.2213244225113894,
+     0.224
+    ],
+    [
+     -0.22132442251138942,
+     -0.22132442251138937,
+     0.224
+    ],
+    [
+     0.2213244225113893,
+     -0.22132442251138942,
+     0.224
+    ]
+   ]
+  },
+  "archInnerR": 0.2345,
+  "archOuterR": 0.274,
+  "archDepth": 0.184,
+  "clearanceOverBoostedMarble": 0.1181
+ },
+ "casters": [
+  "Tray",
+  "Rails",
+  "TroughLiner",
+  "ArchLeft",
+  "ArchRight",
+  "ArchLeftCoil",
+  "ArchRightCoil",
+  "CouplerLeft",
+  "CouplerRight",
+  "Bezel",
+  "Lugs",
+  "CoreCoil"
+ ],
+ "movers": [],
+ "emissive": [
+  "ArchLeftLED",
+  "ArchRightLED",
+  "CoreRingLED",
+  "CouplerLeftLED",
+  "CouplerRightLED"
+ ],
+ "portCheck": {
+  "W@0,-1": {
+   "railEnd": 0.5,
+   "railCentreY": [
+    -0.08100000023841852,
+    0.08100003004074102
+   ],
+   "railCentreZ": [
+    0.11400000005960464,
+    0.11400000005960464
+   ],
+   "railRadius": [
+    0.023999996483325958,
+    0.023999996483325958
+   ],
+   "slateEnd": 0.5,
+   "slateTopZ": 0.08399999886751175,
+   "slateHalfWidth": 0.13100004196166998,
+   "linerEnd": 0.5,
+   "linerHalfWidth": 0.1480000019073487,
+   "trayEdge": 0.49599999189376837,
+   "maxError": 4.196166997205708e-08
+  },
+  "E@0,-1": {
+   "railEnd": 0.5,
+   "railCentreY": [
+    -0.08100003004074097,
+    0.08100000023841858
+   ],
+   "railCentreZ": [
+    0.11400000005960464,
+    0.11400000005960464
+   ],
+   "railRadius": [
+    0.023999996483325958,
+    0.023999996483325958
+   ],
+   "slateEnd": 0.5,
+   "slateTopZ": 0.08399999886751175,
+   "slateHalfWidth": 0.13100004196166992,
+   "linerEnd": 0.5,
+   "linerHalfWidth": 0.14800000190734863,
+   "trayEdge": 0.4959999918937683,
+   "maxError": 4.196166991654593e-08
+  },
+  "E@0,0": {
+   "railEnd": 0.5,
+   "railCentreY": [
+    -0.08099999837577343,
+    0.08099999837577343
+   ],
+   "railCentreZ": [
+    0.11400000005960464,
+    0.11400000005960464
+   ],
+   "railRadius": [
+    0.023999996483325958,
+    0.023999996483325958
+   ],
+   "slateEnd": 0.5,
+   "slateTopZ": 0.08399999886751175,
+   "slateHalfWidth": 0.13099999725818634,
+   "linerEnd": 0.5,
+   "linerHalfWidth": 0.14800000190734863,
+   "trayEdge": 0.4959999918937683,
+   "maxError": 3.5166740422476472e-09
+  },
+  "W@0,1": {
+   "railEnd": 0.5,
+   "railCentreY": [
+    -0.08100003004074091,
+    0.08100000023841863
+   ],
+   "railCentreZ": [
+    0.11400000005960464,
+    0.11400000005960464
+   ],
+   "railRadius": [
+    0.023999996483325958,
+    0.023999996483325958
+   ],
+   "slateEnd": 0.5,
+   "slateTopZ": 0.08399999886751175,
+   "slateHalfWidth": 0.13100004196166987,
+   "linerEnd": 0.5,
+   "linerHalfWidth": 0.1480000019073487,
+   "trayEdge": 0.49599999189376837,
+   "maxError": 4.196166986103478e-08
+  },
+  "E@0,1": {
+   "railEnd": 0.5,
+   "railCentreY": [
+    -0.08100000023841858,
+    0.08100003004074097
+   ],
+   "railCentreZ": [
+    0.11400000005960464,
+    0.11400000005960464
+   ],
+   "railRadius": [
+    0.023999996483325958,
+    0.023999996483325958
+   ],
+   "slateEnd": 0.5,
+   "slateTopZ": 0.08399999886751175,
+   "slateHalfWidth": 0.13100004196166992,
+   "linerEnd": 0.5,
+   "linerHalfWidth": 0.14800000190734863,
+   "trayEdge": 0.4959999918937683,
+   "maxError": 4.196166991654593e-08
+  }
+ },
+ "triangles": {
+  "Tray": 3675,
+  "TroughLiner": 724,
+  "TroughSlate": 97,
+  "Rails": 2624,
+  "ArchLeft": 2025,
+  "ArchLeftCoil": 456,
+  "ArchLeftLED": 514,
+  "CouplerLeft": 3552,
+  "CouplerLeftLED": 76,
+  "ArchRight": 2026,
+  "ArchRightCoil": 454,
+  "ArchRightLED": 514,
+  "CouplerRight": 3552,
+  "CouplerRightLED": 76,
+  "Bezel": 1862,
+  "Lugs": 264,
+  "CoreRingLED": 800,
+  "CoreCoil": 1754,
+  "Socket": 2624,
+  "ContactShadow": 2
+ },
+ "trianglesTotal": 27671,
+ "trianglesBeforeCull": 31628,
+ "atlas": {
+  "size": 2048,
+  "fill": 0.386
+ },
+ "bytes": {
+  "glb": 1111660,
+  "aoWebp": 835612,
+  "contactPng": 98346
+ },
+ "glb": {
+  "nodes": [
+   "ArchLeft",
+   "ArchLeftCoil",
+   "ArchLeftLED",
+   "ArchRight",
+   "ArchRightCoil",
+   "ArchRightLED",
+   "Bezel",
+   "ContactShadow",
+   "CoreCoil",
+   "CoreRingLED",
+   "CouplerLeft",
+   "CouplerLeftLED",
+   "CouplerRight",
+   "CouplerRightLED",
+   "Lugs",
+   "Rails",
+   "Socket",
+   "Tray",
+   "TroughLiner",
+   "TroughSlate",
+   "Resonator"
+  ],
+  "materials": [
+   [
+    "ResonSteel",
+    "OPAQUE",
+    true
+   ],
+   [
+    "WallSteel",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Bore",
+    "OPAQUE",
+    true
+   ],
+   [
+    "ArchLeftWind",
+    "OPAQUE",
+    true
+   ],
+   [
+    "ArchLeftGlow",
+    "OPAQUE",
+    false
+   ],
+   [
+    "ArchRightWind",
+    "OPAQUE",
+    true
+   ],
+   [
+    "ArchRightGlow",
+    "OPAQUE",
+    false
+   ],
+   [
+    "Gunmetal",
+    "OPAQUE",
+    true
+   ],
+   [
+    "ResonRim",
+    "OPAQUE",
+    true
+   ],
+   [
+    "ContactShadow",
+    "BLEND",
+    false
+   ],
+   [
+    "CoreCoilWind",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Steel",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CoreRingGlow",
+    "OPAQUE",
+    false
+   ],
+   [
+    "ResonBrass",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CouplerLeftWind",
+    "OPAQUE",
+    true
+   ],
+   [
+    "AccelGunmetal",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CouplerLeftGlow",
+    "OPAQUE",
+    false
+   ],
+   [
+    "CouplerRightWind",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CouplerRightGlow",
+    "OPAQUE",
+    false
+   ],
+   [
+    "CopperRail",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Gold",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Champagne",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Ceramic",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CeramicFloorCream",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CeramicFloorIvory",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Slate",
+    "OPAQUE",
+    true
+   ]
+  ],
+  "images": [
+   [
+    "resonator_ao",
+    "image/webp",
+    835612
+   ],
+   [
+    "resonator_contact",
+    "image/png",
+    98346
+   ]
+  ],
+  "extensions": [
+   "KHR_draco_mesh_compression",
+   "KHR_materials_emissive_strength",
+   "KHR_materials_specular",
+   "EXT_texture_webp"
+  ]
+ }
+}

@@ -4,7 +4,8 @@
     blender -b --factory-startup --python blender/export_glb.py -- --tile booster_coil [--samples 128]
 
     --tile NAME|all   pulse_core, straight_pipe, elbow_pipe, booster_coil, rail_cannon, empty_ceramic,
-                      heavy_core, aegis_clamp, splitter (default: all)
+                      heavy_core, aegis_clamp, splitter, alternator_gate, momentum_bend, resonator
+                      (default: all)
     --samples N       Cycles AO samples (default 128)
     --ao-size N       override the tile's AO atlas size
     --no-boards       skip the board slabs (they are re-exported by default)
@@ -31,6 +32,12 @@ Per tile -> assets/<tile>.glb + assets/<tile>.json (+ the two source textures in
   8. metadata JSON: ports, track path (the segments the rails were swept on), animation anchors,
      shadow casters, triangle counts, byte sizes, the port check
 
+Multi-cell pieces (polyominoes) run through the same eight steps. TILE["cells"] lists the cells the
+piece covers, as (i, j) offsets from its origin cell (spec.cell_origin); its ports are dicts
+(cell, side, role) instead of bare sides. Every cell has its own tray, the track parts of all cells are
+joined per kind (Tray, TroughLiner, TroughSlate, Rails), and each port is measured in its own cell's
+frame, off the vertices that lie in that cell. The contact-shadow decal covers the whole footprint.
+
 A tile module provides TILE (name, root, ports, bake settings, part roles), build(mats, procedural),
 metadata() and optionally decorate(root, mats) for extra glTF extras. TILE["bake_hidden"] (optional)
 names parts that never occlude the others in the bake: arms that swing away at runtime, a pane of
@@ -44,6 +51,7 @@ import os
 import struct
 import sys
 
+import bmesh
 import bpy
 import numpy as np
 from mathutils import Vector
@@ -60,7 +68,7 @@ import spec as S       # noqa: E402
 
 # registry: tile name -> module in blender/ (order = the order "all" builds them in)
 TILES = ["pulse_core", "straight_pipe", "elbow_pipe", "booster_coil", "rail_cannon", "empty_ceramic",
-         "heavy_core", "aegis_clamp", "splitter"]
+         "heavy_core", "aegis_clamp", "splitter", "alternator_gate", "momentum_bend", "resonator", "shuttle_2x"]
 # board slabs: file -> (cells, cell size, origin)
 BOARDS = {
     "board_showcase": ((S.SHOWCASE_CELLS, S.SHOWCASE_CELLS), S.SHOWCASE_CELL, S.SHOWCASE_BOARD_OFFSET),   # solo plinth
@@ -76,15 +84,31 @@ PORT_TOL = 2e-6                     # port check tolerance (Blender float32 mesh
 
 
 # ----------------------------------------------------------------- port check
-def verify_ports(objs, ports):
-    """Measure every port off the built meshes; raise if anything misses the shared port spec."""
-    out = {}
+def port_list(ports):
+    """TILE["ports"] as (key, side, cell, role): bare sides for a plain tile, dicts for a multi-cell piece."""
+    out = []
     for p in ports:
-        ang = -S.PORT_ANGLE[p]
+        if isinstance(p, str):
+            out.append((p, p, None, None))
+        else:
+            out.append((S.port_key(p["side"], p["cell"]), p["side"], tuple(p["cell"]), p.get("role")))
+    return out
+
+
+def verify_ports(objs, ports):
+    """Measure every port off the built meshes; raise if anything misses the shared port spec.
+    A port of a multi-cell piece is measured in its own cell's frame, off the vertices inside that cell."""
+    out = {}
+    for p, side, cell, _ in port_list(ports):
+        ang = -S.PORT_ANGLE[side]
         ca, sa = math.cos(ang), math.sin(ang)
 
         def local(ob):
             v = np.array([ob.matrix_world @ v.co for v in ob.data.vertices], dtype=np.float64)
+            if cell is not None:
+                ox, oy = S.cell_origin(cell)
+                v = v - np.array([ox, oy, 0.0])
+                v = v[(np.abs(v[:, 0]) <= S.TILE_SIZE / 2 + 1e-5) & (np.abs(v[:, 1]) <= S.TILE_SIZE / 2 + 1e-5)]
             return np.stack([v[:, 0] * ca - v[:, 1] * sa, v[:, 0] * sa + v[:, 1] * ca, v[:, 2]], axis=1)
 
         r = local(objs["Rails"])
@@ -291,6 +315,52 @@ def bake_margin(size, supersample=2):
     return max(1, int(atlas_gap(size) * size * supersample / 2))
 
 
+def _own_islands(o):
+    """Faces flagged in the FACE attribute `uv_own` leave the smart projection: every flat patch of them is
+    projected along its own normal and becomes an island of its own.
+
+    Smart UV Project throws all faces within its angle limit onto one plane. The floor and the walls of a
+    pocket then land ON the face the pocket is cut into, and the bake paints the pocket's occlusion over that
+    face: a hard dark panel beside the opening (the Shuttle's bevel windows). No tile without the attribute
+    is touched.
+    """
+    att = o.data.attributes.get("uv_own")
+    if att is None:
+        return 0
+    flags = np.zeros(len(o.data.polygons), dtype=np.int32)
+    att.data.foreach_get("value", flags)
+    o.data.attributes.remove(att)
+    if not flags.any():
+        return 0
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    bm.faces.ensure_lookup_table()
+    uvl = bm.loops.layers.uv.active
+    seen, patches = set(), 0
+    for f in bm.faces:
+        if not flags[f.index] or f.index in seen:
+            continue
+        patch, stack = [f], [f]
+        seen.add(f.index)
+        while stack:                                          # flood over flagged neighbours in the same plane
+            for e in stack.pop().edges:
+                for h in e.link_faces:
+                    if h.index not in seen and flags[h.index] and h.normal.dot(f.normal) > 0.9995:
+                        seen.add(h.index)
+                        patch.append(h)
+                        stack.append(h)
+        a = f.normal.orthogonal().normalized()
+        b = f.normal.cross(a)
+        for g in patch:                                       # (anywhere clear of the rest: the pack places it)
+            for l in g.loops:
+                l[uvl].uv = (4.0 + 2.0 * patches + l.vert.co.dot(a), 4.0 + l.vert.co.dot(b))
+        patches += 1
+    bm.to_mesh(o.data)
+    bm.free()
+    print(f"UV {o.name}: {int(flags.sum())} pocket faces in {patches} islands of their own")
+    return patches
+
+
 def unwrap_shared_atlas(objs, size, lathe_uv=(), density=None):
     for o in objs:
         o.data.uv_layers.new(name="UVMap")
@@ -301,6 +371,8 @@ def unwrap_shared_atlas(objs, size, lathe_uv=(), density=None):
     bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.004,
                              area_weight=0.0, correct_aspect=True, scale_to_bounds=False)
     bpy.ops.object.mode_set(mode="OBJECT")
+    for o in smart:
+        _own_islands(o)
     for o in objs:
         if o.name in lathe_uv:
             _lathe_uv(o)
@@ -344,10 +416,11 @@ def setup_bake(scene, samples):
     scene.render.bake.use_selected_to_active = False
 
 
-def new_image(name, size, value=1.0):
-    img = bpy.data.images.new(name, size, size, alpha=False, float_buffer=True)
+def new_image(name, size, value=1.0, height=None):
+    height = height or size
+    img = bpy.data.images.new(name, size, height, alpha=False, float_buffer=True)
     img.colorspace_settings.name = "Non-Color"
-    px = np.full(size * size * 4, value, dtype=np.float32)
+    px = np.full(size * height * 4, value, dtype=np.float32)
     px[3::4] = 1.0
     img.pixels.foreach_set(px)
     return img
@@ -437,13 +510,16 @@ def save_image(arr, name, path, fmt, quality=85, alpha=False):
 
 
 # ------------------------------------------------------------ contact shadow
-def build_contact_shadow(scene, root, tile, size=256, samples=256):
-    """Soft grounding shadow baked from the tile's own AO footprint (reusable on any board)."""
+def build_contact_shadow(scene, root, tile, size=256, samples=256, cells=((0, 0),)):
+    """Soft grounding shadow baked from the tile's own AO footprint (reusable on any board).
+    One quad over the whole footprint of a multi-cell piece, at the same texel density (`size` px per cell)."""
     import bmesh
-    half = S.TILE_SIZE / 2 + 0.16
+    x0, x1, y0, y1 = S.footprint(cells)
+    x0, x1, y0, y1 = x0 - 0.16, x1 + 0.16, y0 - 0.16, y1 + 0.16
+    per_unit = size / (S.TILE_SIZE + 0.32)
+    w, h = (int(round((x1 - x0) * per_unit / 4)) * 4, int(round((y1 - y0) * per_unit / 4)) * 4)
     bm = bmesh.new()
-    vs = [bm.verts.new(p) for p in ((-half, -half, 0.0012), (half, -half, 0.0012),
-                                    (half, half, 0.0012), (-half, half, 0.0012))]
+    vs = [bm.verts.new(p) for p in ((x0, y0, 0.0012), (x1, y0, 0.0012), (x1, y1, 0.0012), (x0, y1, 0.0012))]
     f = bm.faces.new(vs)
     uv = bm.loops.layers.uv.new("UVMap")
     for loop, co in zip(f.loops, ((0, 0), (1, 0), (1, 1), (0, 1))):
@@ -456,7 +532,7 @@ def build_contact_shadow(scene, root, tile, size=256, samples=256):
     world_d = scene.world.light_settings.distance
     layers = []
     for dist in (0.30, 0.07):                     # broad halo + tight seated line
-        img = new_image("_contact_bake", size * 2)
+        img = new_image("_contact_bake", w * 2, height=h * 2)
         M.attach_bake_image(mat, img)
         scene.world.light_settings.distance = dist
         _select([plane])
@@ -466,10 +542,10 @@ def build_contact_shadow(scene, root, tile, size=256, samples=256):
     scene.world.light_settings.distance = world_d
     halo, tight = 1.0 - layers[0], 1.0 - layers[1]
     # fade to nothing at the quad border so the decal never shows an edge
-    yy, xx = np.mgrid[0:size, 0:size]
-    edge = np.minimum.reduce([xx, yy, size - 1 - xx, size - 1 - yy]) / (size * 0.08)
+    yy, xx = np.mgrid[0:h, 0:w]
+    edge = np.minimum.reduce([xx, yy, w - 1 - xx, h - 1 - yy]) / (size * 0.08)
     alpha = np.clip(0.62 * np.clip(halo * 1.1, 0, 1) ** 1.35 + 0.55 * np.clip(tight * 1.2, 0, 1) ** 1.2, 0, 1) * np.clip(edge, 0, 1)
-    rgba = np.empty((size, size, 4), dtype=np.float32)
+    rgba = np.empty((h, w, 4), dtype=np.float32)
     rgba[..., 0], rgba[..., 1], rgba[..., 2] = 0.30, 0.225, 0.16      # warm-neutral umber (sRGB), never grey mud
     rgba[..., 3] = alpha
     out = save_image(rgba, f"{tile}_contact", os.path.join(ASSETS, "textures", f"{tile}_contact.png"),
@@ -603,8 +679,12 @@ def export_tile(name, a):
     for m in {m for o in static for m in o.data.materials}:
         M.attach_bake_image(m, ao_img, as_occlusion=True)
 
-    # 6. contact shadow decal (tile only, no ground in the way)
-    shadow = build_contact_shadow(scene, root, name)
+    # 6. contact shadow decal (tile only, no ground in the way; nor a part that will not stay where it was built)
+    for h in hidden:
+        h.hide_render = True
+    shadow = build_contact_shadow(scene, root, name, cells=T.get("cells", ((0, 0),)))
+    for h in hidden:
+        h.hide_render = False
     if marble:
         marble.hide_render = False
 
@@ -615,8 +695,12 @@ def export_tile(name, a):
 
     # 8. metadata
     tris = {o.name: P.tri_count(o) for o in meshes + [shadow]}
-    meta = dict(tile=name, title=T.get("title", name), root=T["root"], ports=list(T["ports"]),
+    plist = port_list(T["ports"])
+    meta = dict(tile=name, title=T.get("title", name), root=T["root"],
+                ports=[key if cell is None else dict(key=key, side=side, cell=list(cell), role=role) for key, side, cell, role in plist],
                 kind=T.get("kind", "through" if len(T["ports"]) == 2 else "end"), spec=kit_spec())
+    if "cells" in T:                                 # a multi-cell piece: its cells and the port planes that bound it
+        meta.update(cells=[list(c) for c in T["cells"]], footprint=list(S.footprint(T["cells"])))
     meta.update(mod.metadata())
     meta.update(
         casters=list(T["casters"]), movers=sorted(T["movers"]), emissive=sorted(T["no_ao"] - {"Marble"}),
@@ -646,6 +730,8 @@ def write_manifest(boards=None):
             m = json.load(open(p))
             tiles[name] = dict(title=m["title"], glb=name + ".glb", meta=name + ".json", bytes=m["bytes"]["glb"],
                                triangles=m["trianglesTotal"], ports=m["ports"], kind=m["kind"])
+            if "cells" in m:
+                tiles[name]["cells"] = m["cells"]
     man = dict(spec=kit_spec(), tiles=tiles, boards=boards or old.get("boards", {}))
     man["totalBytes"] = sum(t["bytes"] for t in tiles.values()) + sum(b["bytes"] for b in man["boards"].values())
     with open(path, "w") as f:
@@ -659,6 +745,10 @@ def geometry_extras(tile):
     if tile == "booster_coil":
         mod = importlib.import_module(tile)
         return {f"Arch{i}Wind": {"wind": list(mod.wind_groove(x0))} for i, x0 in enumerate(S.BC_ARCH_X, start=1)}
+    if tile == "resonator":
+        return {"CoreCoilWind": {"groove": list(importlib.import_module(tile).coil_groove())}}
+    if tile == "shuttle_2x":
+        return {"ShuttleWind": {"wind": list(importlib.import_module(tile).wind_groove()), "windAxis": [0.0, 0.0, -1.0]}}
     if tile in ("pulse_core", "heavy_core"):
         return {"CopperCoil": {"groove": list(importlib.import_module("pulse_core").coil_groove())}}
     return {}

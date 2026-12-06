@@ -15,8 +15,17 @@
     heavy_core_comparison.png      concept heavy-core.jpg   | r187 solo   (+ heavy_core_threejs.png, 1024^2)
     aegis_clamp_comparison.png     concept aegis-clamp.jpg  | r187 solo   (+ aegis_clamp_threejs.png, 1024^2)
     splitter_comparison.png        concept splitter.jpg     | r187 solo   (+ splitter_threejs.png, 1024^2)
+    alternator_gate_comparison.png 2 x 2: concept alternator-gate.jpg | r187 Turn state, concept
+                                   alternator-gate-straight.jpg | r187 Straight state
+                                   (+ alternator_gate_threejs.png, alternator_gate_straight_threejs.png)
+    momentum_bend_comparison.png   concept momentum-bend.jpg | r187 mid-curve | r187 launch streak
+                                   (+ momentum_bend_threejs.png, momentum_bend_launch_threejs.png)
+    resonator_comparison.png       concept resonator.jpg | r187 solo on the 3x3 board, all three orbs in play
+                                   (+ resonator_threejs.png, 1024^2)
+    shuttle_2x_comparison.png      concept shuttle-2x.jpg | r187 solo on the 3x3 board, carriage over track B
+                                   (+ shuttle_2x_threejs.png, 1024^2)
 
-The capture script talks to port 8786 unless PORT is set (PORT=8787 python3 tools/make_plates.py heavy aegis splitter).
+The capture script talks to port 8786 unless PORT is set (PORT=8787 python3 tools/make_plates.py heavy aegis splitter gate bend resonator shuttle).
 
 The r170 halves are read from ../mini-board-fable/renders/ (never written). Every r187 frame is a
 frozen timeline (`?t=`), rendered at 2x and downsampled (`?ss=2`), so the plates are reproducible (up to the
@@ -39,8 +48,13 @@ BG, INK, DIM = (244, 240, 232), (70, 62, 52), (128, 118, 104)
 T_HERO = 32.11
 SOLO = {"booster_coil": 1.02, "rail_cannon": 1.10, "pulse_core": 1.3, "straight_pipe": 0.60, "elbow_pipe": 0.72, "empty_ceramic": 0.0,
         "heavy_core": 1.3, "aegis_clamp": 1.6,        # three bars lit, cocked | marble clamped, barrier on
-        "splitter": 0.97}                              # both halves at the ports, the ember still on the prow
+        "splitter": 0.97,                              # both halves at the ports, the ember still on the prow
+        "resonator": 0.78,                             # both wing orbs under their arches, the induced one grown in the dish
+        "shuttle_2x": 3.95}                            # second pair: carriage over track B, its orb just out, the other at ring A
 T_PIPES = 1.62
+# Alternator Gate: marble k takes lane k mod 2, so the two states are one period apart
+T_GATE = {"turn": 0.86, "straight": 3.90}              # rounding the cam, LEDTurn lit | past the parked cam, LEDStraight lit
+T_BEND = {"curve": 0.56, "launch": 0.80}               # between clamps 2 and 3, trail building | out of the port, streak away
 STRIP = [  # (label, t, crop centre in the 1024 board frame, crop half size)
     ("1  Pulse Core kicks", 31.86, (215, 480), 150),
     ("2  Light pool rounds the elbow", 30.90, (510, 305), 150),
@@ -103,6 +117,49 @@ def two_way(tile, concept_file, beat):
     row(f"{tile}_comparison.png", [
         (concept, "Concept art", concept_file),
         (now, "Three.js r187, live solo view", f"{beat}, t = {SOLO[tile]} s, {kb(tile):.0f} KB .glb"),
+    ])
+
+
+def grid(name, rows, size=1024):
+    """rows: [[(image, title, subtitle), ...], ...] -> labelled rows, one under the other."""
+    pad, head = 12, 86
+    out = Image.new("RGB", (len(rows[0]) * (size + pad) + pad, len(rows) * (head + size + pad)), BG)
+    d = ImageDraw.Draw(out)
+    for j, panels in enumerate(rows):
+        y = j * (head + size + pad)
+        for i, (im, title, sub) in enumerate(panels):
+            x = pad + i * (size + pad)
+            d.text((x + 6, y + 10), title, fill=INK, font=font(30))
+            d.text((x + 6, y + 50), sub, fill=DIM, font=font(20))
+            out.paste(im.resize((size, size), Image.LANCZOS) if im.size != (size, size) else im, (x, y + head))
+    out.save(R("renders", name), optimize=True)
+    print("wrote", name, out.size)
+
+
+def gate():
+    """Both states of the Alternator Gate against their own concept image."""
+    tile, rows = "alternator_gate", []
+    for state, concept_file, out, beat in (("turn", "alternator-gate.jpg", "alternator_gate_threejs.png", "Turn state: marble #1 rounds the cam, out of the side port; LEDTurn lit"),
+                                           ("straight", "alternator-gate-straight.jpg", "alternator_gate_straight_threejs.png", "Straight state: marble #2 rolls past the parked cam; LEDStraight lit")):
+        now = shot(f"{tile}_{state}", f"view={tile}&t={T_GATE[state]}&ss=2")
+        now.save(R("renders", out), optimize=True)
+        concept = Image.open(os.path.join(CONCEPT, concept_file)).convert("RGB")
+        rows.append([(concept, f"Concept art: {state.capitalize()} state", concept_file),
+                     (now, "Three.js r187, live solo view", f"{beat}, t = {T_GATE[state]} s")])
+    grid(f"{tile}_comparison.png", rows)
+
+
+def bend():
+    tile = "momentum_bend"
+    curve = shot(f"{tile}_curve", f"view={tile}&t={T_BEND['curve']}&ss=2")
+    launch = shot(f"{tile}_launch", f"view={tile}&t={T_BEND['launch']}&ss=2")
+    curve.save(R("renders", f"{tile}_threejs.png"), optimize=True)
+    launch.save(R("renders", f"{tile}_launch_threejs.png"), optimize=True)
+    concept = Image.open(os.path.join(CONCEPT, "momentum-bend.jpg")).convert("RGB")
+    row(f"{tile}_comparison.png", [
+        (concept, "Concept art", "momentum-bend.jpg"),
+        (curve, "Three.js r187, live solo view: mid-curve", f"banked track, clamps 2 and 3 flaring, boost trail building, t = {T_BEND['curve']} s, {kb(tile):.0f} KB .glb"),
+        (launch, "Three.js r187: launch", f"out of the flat exit at {2.1:.1f}x the speed, boost trail and streak, t = {T_BEND['launch']} s"),
     ])
 
 
@@ -175,6 +232,9 @@ PLATES = {
     "heavy": lambda: two_way("heavy_core", "heavy-core.jpg", "three charge bars lit, plunger cocked"),
     "aegis": lambda: two_way("aegis_clamp", "aegis-clamp.jpg", "marble clamped, plasma barrier on"),
     "splitter": lambda: two_way("splitter", "splitter.jpg", "both halves leaving, ember on the point"),
+    "gate": gate, "bend": bend,
+    "shuttle": lambda: two_way("shuttle_2x", "shuttle-2x.jpg", "carriage over track B doubling its orb, the other orb at ring A"),
+    "resonator": lambda: two_way("resonator", "resonator.jpg", "wing orbs under the arches, couplers and ring lit, induced orb seated"),
 }
 
 if __name__ == "__main__":

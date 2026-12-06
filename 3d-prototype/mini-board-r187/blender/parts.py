@@ -277,6 +277,34 @@ def join(objs, name):
     return ob
 
 
+def join_finished(objs, name):
+    """Merge mesh objects that are already finished (custom normals and all) into the first one.
+    join() goes through bmesh and is for raw parts; this one keeps weighted / flattened normals."""
+    for o in bpy.context.scene.objects:
+        o.select_set(False)
+    for o in objs:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = objs[0]
+    if len(objs) > 1:
+        bpy.ops.object.join()
+    objs[0].name = name
+    objs[0].data.name = name
+    return objs[0]
+
+
+def to_cell(obj, cell=(0, 0), mirror_y=False):
+    """Move a part built in one cell's own frame to that cell of a multi-cell piece (spec.cell_origin).
+    mirror_y: built for the cell on the other side of the piece (only before finish(): the winding is
+    flipped back, custom normals would not be)."""
+    if mirror_y:
+        obj.data.transform(Matrix.Scale(-1.0, 4, (0.0, 1.0, 0.0)))
+        obj.data.flip_normals()
+    ox, oy = S.cell_origin(cell)
+    if ox or oy:
+        obj.data.transform(Matrix.Translation((ox, oy, 0.0)))
+    return obj
+
+
 def tri_count(obj):
     return sum(len(p.vertices) - 2 for p in obj.data.polygons)
 
@@ -293,6 +321,9 @@ def add_solid(bm, build):
     bm.from_mesh(me)
     bpy.data.meshes.remove(me)
 
+
+# maps a lathe authored around +Z onto +Y
+LATHE_ALONG_Y = Matrix(((1, 0, 0, 0), (0, 0, 1, 0), (0, -1, 0, 0), (0, 0, 0, 1)))
 
 # maps a prism authored as (u, v, w) to world (x=u, y=w, z=v): an (x, z) section extruded along Y
 PRISM_ALONG_Y = Matrix(((1, 0, 0, 0), (0, 0, 1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
@@ -490,9 +521,10 @@ class Path:
         return out
 
 
-def through_path():
-    """W port -> E port, straight."""
-    return Path([Path.line((-S.PORT_PLANE, 0.0), (S.PORT_PLANE, 0.0))])
+def through_path(cell=(0, 0)):
+    """W port -> E port, straight (of that cell of a multi-cell piece)."""
+    ox, oy = S.cell_origin(cell)
+    return Path([Path.line((ox - S.PORT_PLANE, oy), (ox + S.PORT_PLANE, oy))])
 
 
 def port_path(start, end=S.PORT_PLANE):

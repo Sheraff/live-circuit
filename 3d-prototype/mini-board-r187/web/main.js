@@ -70,9 +70,10 @@ if (params.get('ui') === '0') document.body.classList.add('clean');
 // ?look=file.json -> look-dev overrides merged over the glTF material extras (iteration without a re-export)
 const LOOK = params.get('look') ? await (await fetch('./' + params.get('look'))).json() : {};
 
-const TILE_TYPES = ['pulse_core', 'booster_coil', 'rail_cannon', 'straight_pipe', 'elbow_pipe', 'empty_ceramic', 'heavy_core', 'aegis_clamp', 'splitter'];
-const VIEW_KEYS = ['board', ...TILE_TYPES.slice(0, 5), 'pipes', 'empty_ceramic', 'heavy_core', 'aegis_clamp', 'splitter'];   // keys 0..9, then S
-const VIEW0 = VIEW_KEYS.includes(params.get('view')) ? params.get('view') : 'board';
+const TILE_TYPES = ['pulse_core', 'booster_coil', 'rail_cannon', 'straight_pipe', 'elbow_pipe', 'empty_ceramic', 'heavy_core', 'aegis_clamp', 'splitter', 'alternator_gate', 'momentum_bend', 'resonator', 'shuttle_2x'];
+const VIEW_KEYS = ['board', ...TILE_TYPES.slice(0, 5), 'pipes', 'empty_ceramic', 'heavy_core', 'aegis_clamp', 'splitter'];   // keys 0..9, then S (and A, M, N, X: see the key handler)
+const LETTER_VIEWS = { s: 'splitter', a: 'alternator_gate', m: 'momentum_bend', n: 'resonator', x: 'shuttle_2x' };
+const VIEW0 = [...VIEW_KEYS, ...Object.values(LETTER_VIEWS)].includes(params.get('view')) ? params.get('view') : 'board';
 
 // ---- studio rig: the same file drives blender/render_cycles.py --------------------------------
 const rig = await (await fetch('./assets/studio_rig.json')).json();
@@ -500,7 +501,8 @@ function applyLook(m) {
   return o;
 }
 // materials that carry the "something is seated here" shader decals (caustic + contact occlusion)
-const DISH_MATERIALS = { pulse_core: ['Gold', 'Champagne'], rail_cannon: ['Brass', 'Champagne'], heavy_core: ['Gold', 'Champagne'], aegis_clamp: ['Brass', 'Champagne'] };
+const DISH_MATERIALS = { pulse_core: ['Gold', 'Champagne'], rail_cannon: ['Brass', 'Champagne'], heavy_core: ['Gold', 'Champagne'], aegis_clamp: ['Brass', 'Champagne'],
+  resonator: ['Gold', 'Champagne'] };
 
 // One library entry per tile type. Placements are clones: geometry, materials and textures are shared,
 // so a board costs one draw per part per tile and zero extra bytes.
@@ -596,6 +598,19 @@ const LEAD = 0.12;                                          // fade-in / fade-ou
 // Splitter: the marble is gone `swap` seconds after it meets the prow, its two halves are there by then;
 // the spark is a flash (time constant `flash`) over a small ember that lingers on the edge (`glint`)
 const SPLIT = { swap: 0.05, flash: 0.15, glint: 0.80 };
+// Momentum Bend: a coil band flares as the marble comes level with it (`near`, track units) and cools behind
+// it (`cool`); the boost trail shows from `trail` of the way up to full speed; the streak that shoots out of
+// the exit lasts `streak` seconds
+const BEND = { near: 0.07, cool: 0.30, trail: [0.12, 0.62], streak: 0.55, fire: 0.07 };   // fire: tiles before the port, between the clamps
+// Resonator, in seconds from the moment the two wing orbs are under the middle of their arches: the pickup pulse
+// sets off as they come in under the flanges (`lead` earlier) and runs in along the couplers (over `ripple`), the
+// ring charges, the induced orb grows in the dish (`born`, over `grow`) and is launched (`fire`). An arch flares
+// as its orb comes under it (`near`, track units) and cools behind it (`cool`)
+const RESON = { lead: 0.13, ripple: 0.10, born: -0.05, grow: 0.26, fire: 0.52, near: 0.12, cool: 0.24 };
+// Shuttle 2x, in seconds of a period: a pair of marbles runs the two tracks, the one on the plain track `lag`
+// behind the one under the carriage; when both have left, the carriage slides to the other track (`slide`: from,
+// to). Its strips flare as the orb comes under it (`near`, track units) and cool behind it (`cool`)
+const SHUT = { lag: 0.16, slide: [1.25, 2.15], near: 0.15, cool: 0.30 };
 
 // ---- circuits -----------------------------------------------------------------------------------
 // layout: tiles in travel order as [type, column, row, quarter turns CCW]
@@ -609,8 +624,21 @@ const LAYOUTS = {
     tiles: [['straight_pipe', 0, 0, 0], ['elbow_pipe', 1, 0, 2]] },
 };
 // (a tile with no track, kind "blank", is decor: it is placed and lit like any other but owns no circuit)
-for (const [t, , meta] of tileAssets) LAYOUTS[t] = { board: 'board_showcase', cells: [1, 1], ortho: RIG.orthoScale, target: rig.camera.target, shadow: [1.6, 2048],
-  tiles: meta.kind === 'blank' ? [] : [[t, 0, 0, 0]], decor: meta.kind === 'blank' ? [[t, 0, 0, 0]] : [], solo: true };
+// (a multi-cell piece, `meta.cells`, is not a link of a circuit either: it is shown on the 3x3 board, as near
+//  the middle as the grid allows (an odd span sits on the middle cell, an even one on it and the cell nearer the
+//  camera), framed on its own centre like its concept; it runs its own tracks, see `pieces` in buildView.
+//  R turns it about the middle of the board, so an even span needs a wider shadow frustum)
+const PIECE_ORTHO = { shuttle_2x: 3.70 };
+const pieceLayout = (t, meta) => {
+  const mid = (a) => { const v = meta.cells.map((c) => c[a]); return (Math.min(...v) + Math.max(...v)) / 2; };
+  const ci = mid(0), cj = mid(1), c0 = Math.floor(1 - ci + 1e-9), r0 = Math.floor(1 - cj + 1e-9), off = Math.max(Math.abs(c0 - 1 + ci), Math.abs(r0 - 1 + cj));
+  return { board: 'board_3x3', cells: [3, 3], ortho: PIECE_ORTHO[t] || 3.55, target: [c0 - 1 + ci, r0 - 1 + cj, 0.09], shadow: [3.2 + 2 * off, 4096],
+    tiles: [], decor: [], pieces: [[t, c0, r0, 0]], solo: true };
+};
+for (const [t, , meta] of tileAssets) LAYOUTS[t] = meta.cells
+  ? pieceLayout(t, meta)
+  : { board: 'board_showcase', cells: [1, 1], ortho: RIG.orthoScale, target: rig.camera.target, shadow: [1.6, 2048],
+    tiles: meta.kind === 'blank' ? [] : [[t, 0, 0, 0]], decor: meta.kind === 'blank' ? [[t, 0, 0, 0]] : [], solo: true };
 
 function sampleSegments(segs, reverse, ds = 0.004) {
   const pts = [];
@@ -630,7 +658,8 @@ function sampleSegments(segs, reverse, ds = 0.004) {
   return pts;
 }
 
-function buildTrack(placed) {
+// alt: the lane every other marble takes through an Alternator Gate (straight on instead of turned)
+function buildTrack(placed, alt = false) {
   if (!placed.length) return { pts: [], length: 0, source: false, sink: false, split: false, sOn: 0, sOff: 0, seamGap: 0, seamKink: 0, problems: [] };   // decor only
   const P = [];
   let seamGap = 0, seamKink = 0;
@@ -646,7 +675,7 @@ function buildTrack(placed) {
       else if (inLocal !== meta.ports[0]) problems.push(`${pl.type}@${pl.c},${pl.r}: no port faces the previous tile`);
     }
     pl.reverse = reverse;
-    const local = sampleSegments(meta.path, reverse);
+    const local = sampleSegments(alt && meta.kind === 'gate' ? meta.anchors.straight : meta.path, reverse);
     pl.i0 = P.length;
     local.forEach((p, j) => {
       const [x, y] = rot2(p.x, p.y, pl.q), [tx, ty] = rot2(p.tx, p.ty, pl.q);
@@ -691,6 +720,27 @@ function locate(arr, key, v) {                              // largest i with ar
   while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (arr[mid][key] <= v) lo = mid; else hi = mid - 1; }
   return lo;
 }
+function tauAtS(track, s) {                                  // when (seconds after it starts) a marble is at arc length s
+  const P = track.pts, i = Math.min(locate(P, 's', s), P.length - 2), a = P[i], b = P[i + 1];
+  return lerp(a.tau, b.tau, clamp01((s - a.s) / Math.max(b.s - a.s, 1e-9)));
+}
+// A track of its own inside a multi-cell piece: its segments (piece space) placed with `pl`, with the usual
+// fade run outside an open end. r: the orb that rolls on it; every point is timed at the kit speed.
+function pieceTrack(pl, segs, { head = true, tail = true, r = SPEC.marbleR } = {}) {
+  const inner = sampleSegments(segs, false).map((p) => { const [x, y] = rot2(p.x, p.y, pl.q), [tx, ty] = rot2(p.tx, p.ty, pl.q); return { x: x + pl.cx, y: y + pl.cy, tx, ty }; });
+  const run = (p, sign, n = 30) => Array.from({ length: n }, (_, i) => {
+    const d = sign * LEAD * (sign < 0 ? (n - i) / n : (i + 1) / n);
+    return { x: p.x + p.tx * d, y: p.y + p.ty * d, tx: p.tx, ty: p.ty };
+  });
+  const a = head ? run(inner[0], -1) : [], b = tail ? run(inner[inner.length - 1], 1) : [], pts = [...a, ...inner, ...b];
+  const roll = rideZ(r) - SPEC.railZ, q = new THREE.Quaternion(), dq = new THREE.Quaternion(), axis = new THREE.Vector3();
+  let s = 0;
+  pts.forEach((p, i) => {
+    if (i) { const o = pts[i - 1], d = Math.hypot(p.x - o.x, p.y - o.y); s += d; axis.set(-p.ty, 0, -p.tx).normalize(); q.premultiply(dq.setFromAxisAngle(axis, d / roll)); }
+    p.s = s; p.q = q.clone(); p.tau = s / T.v0;
+  });
+  return { pts, length: s, sOn: a.length ? pts[a.length].s : 0, sOff: pts[pts.length - 1 - b.length].s };
+}
 const _qa = new THREE.Quaternion();
 function trackAt(track, key, v, out) {
   const P = track.pts, i = Math.min(locate(P, key, v), P.length - 2), a = P[i], b = P[i + 1];
@@ -727,7 +777,8 @@ const marbles = Array.from({ length: POOL }, () => {
   mesh.layers.enable(LIVE_LAYER);                              // cached AO: a marble is traced apart, see traceLiveAO()
   return { mesh, mat, halo, st: null };
 });
-const fxLight = new THREE.PointLight(new THREE.Color(1.0, 0.72, 0.34), 0, 1.6, 2);    // muzzle flash
+const FX_WARM = new THREE.Color(1.0, 0.72, 0.34);
+const fxLight = new THREE.PointLight(FX_WARM.clone(), 0, 1.6, 2);                    // muzzle flash
 
 // soft streak for the energy bolt (bright core, long tail)
 function createStreakTexture(w = 256, h = 64) {
@@ -972,6 +1023,199 @@ const CONTROLLERS = {
       },
     };
   },
+  // Momentum Bend: four coil bands, each with its own LED material, that flare one after the other as the
+  // marble sweeps past; a boost trail that follows the curve behind the marble; a streak out of the exit
+  momentum_bend(inst, L) {
+    const A = L.meta.anchors;
+    const coils = A.coils.map((c, j) => {
+      const led = L.mats[`CoilGlow${j + 1}`], base = led.emissiveIntensity;
+      const halo = sprite([1.0, 0.60, 0.20]);
+      halo.position.copy(b2t(...c.at)); halo.position.y += 0.012; inst.root.add(halo);
+      return { led, base, halo };
+    });
+    // the trail: two ribbons (warm halo + hot HDR core) laid along the track behind the marble, turned to the camera
+    const N = 14;
+    const mkRibbon = (color, opacity, width) => {
+      const geo = new THREE.BufferGeometry(), pos = new Float32Array((N + 1) * 6), uv = new Float32Array((N + 1) * 4), idx = [];
+      for (let i = 0; i <= N; i++) { uv.set([1 - i / N, 0, 1 - i / N, 1], i * 4); if (i < N) idx.push(2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2); }
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); geo.setIndex(idx);
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: streakTex, color: new THREE.Color(...color), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0, side: THREE.DoubleSide, userData: { opacity, width } }));
+      m.frustumCulled = false; m.visible = false; m.castShadow = m.receiveShadow = false; m.userData.noAO = true;
+      return m;
+    };
+    const ribbons = [mkRibbon([1.9, 0.92, 0.22], 1.0, 0.150), mkRibbon([7.0, 4.8, 1.8], 1.0, 0.044)];
+    // the streak: a warm halo, a hot core and two thinner lines beside it. [width, offset across, length, lag]
+    const mkBolt = (color, opacity, shape) => new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: streakTex, color: new THREE.Color(...color), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0, side: THREE.DoubleSide, userData: { opacity, shape } }));
+    const bolts = [mkBolt([1.8, 0.90, 0.22], 1.0, [0.210, 0, 1, 0]), mkBolt([7.0, 5.0, 2.0], 1.0, [0.052, 0, 1, 0]),
+      mkBolt([4.4, 2.9, 1.0], 0.95, [0.024, 0.040, 0.74, 0.05]), mkBolt([4.4, 2.9, 1.0], 0.95, [0.024, -0.036, 0.62, 0.09])];
+    [...ribbons, ...bolts].forEach((b, i) => { b.renderOrder = 6 + (i & 1); b.visible = false; b.castShadow = b.receiveShadow = false; b.userData.noAO = true; });
+    const flash = sprite([3.0, 2.1, 0.9], 6);                          // let go: a glint on the rails at the exit
+    inst.root.add(...ribbons, ...bolts, flash);
+    const st = { pulse: [0, 0, 0, 0], rush: 0, trail: 0, streak: 0 };
+    const inv = new THREE.Matrix4(), inv3 = new THREE.Matrix3(), V = new THREE.Vector3(), X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), side = new THREE.Vector3();
+    const pts = Array.from({ length: N + 1 }, () => new THREE.Vector3()), q = { x: 0, y: 0, tx: 0, ty: 0, s: 0, q: new THREE.Quaternion() };
+    const head = new THREE.Vector3(), basis = new THREE.Matrix4();
+    return {
+      st,
+      // pulse: level per band; lead: the marble that drags the trail (or null); since: seconds since a marble
+      // passed out of the tile (negative: none yet); exit: the track at the port; from: where the trail may start
+      update({ pulse, lead, since, exit, from, bank }) {
+        coils.forEach((c, j) => {
+          const p = pulse[j];
+          c.led.emissiveIntensity = c.base * (0.50 + 3.6 * p);          // idles as a dull amber slit, flares far over the bloom threshold
+          c.halo.material.opacity = 0.26 * p; c.halo.scale.setScalar(0.20 + 0.16 * p);
+          st.pulse[j] = p;
+        });
+        inv.copy(inst.root.matrix).invert();                             // the marbles' space (the view's spin group) -> this tile
+        inv3.setFromMatrix4(inst.root.matrixWorld).invert();
+        V.copy(viewDirNow).applyMatrix3(inv3).normalize();
+        const level = lead ? smooth((lead.rush - BEND.trail[0]) / (BEND.trail[1] - BEND.trail[0])) * clamp01(lead.scale) : 0;
+        st.rush = lead ? lead.rush : 0; st.trail = level;
+        if (level > 0.004) {
+          const len = Math.min(0.18 + 0.44 * level, lead.s + 0.035 - from), z = rideZ(SPEC.marbleR * lead.grow);   // the tail stays on this tile
+          for (let i = 0; i <= N; i++) { trackAt(lead.track, 's', lead.s + 0.035 - len * i / N, q); pts[i].set(q.x, z, -q.y); bank(q, z, pts[i]); pts[i].applyMatrix4(inv); }
+          ribbons.forEach((rb) => {
+            const pos = rb.geometry.attributes.position, hw = 0.5 * rb.material.userData.width * (0.75 + 0.25 * level);
+            for (let i = 0; i <= N; i++) {
+              X.subVectors(pts[Math.max(i - 1, 0)], pts[Math.min(i + 1, N)]);
+              side.crossVectors(X, V).normalize().multiplyScalar(hw);
+              pos.setXYZ(2 * i, pts[i].x - side.x, pts[i].y - side.y, pts[i].z - side.z);
+              pos.setXYZ(2 * i + 1, pts[i].x + side.x, pts[i].y + side.y, pts[i].z + side.z);
+            }
+            pos.needsUpdate = true; rb.visible = true; rb.material.opacity = rb.material.userData.opacity * level;
+          });
+        } else ribbons.forEach((rb) => { rb.visible = false; });
+        // the streak: it leaves with the marble and outruns the fade-out run, over the board
+        const u = since / BEND.streak, on = since >= 0 && u < 1;
+        st.streak = on ? 1 - u : 0;
+        X.set(exit.tx, 0, -exit.ty).transformDirection(inv);
+        head.set(exit.x, rideZ(SPEC.marbleR), -exit.y).applyMatrix4(inv);
+        flash.position.copy(head);
+        flash.material.opacity = since >= 0 ? 0.85 * Math.exp(-since / 0.11) : 0; flash.scale.setScalar(0.20 + 0.30 * clamp01(u));
+        if (on) {
+          Z.copy(V).addScaledVector(X, -V.dot(X)).normalize(); Y.crossVectors(Z, X);
+          basis.makeBasis(X, Y, Z);
+          bolts.forEach((b) => {
+            const [w, off, part, lag] = b.material.userData.shape, v = clamp01((u - lag) / (1 - lag));
+            const reach = 0.10 + 0.95 * part * easeOutCubic(v), len = Math.min((0.34 + 0.50 * v) * part, reach + 0.16);
+            b.visible = u >= lag;
+            b.position.copy(head).addScaledVector(X, reach - 0.5 * len).addScaledVector(Y, off); b.quaternion.setFromRotationMatrix(basis);
+            b.scale.set(len, w * (1 - 0.35 * v), 1);
+            b.material.opacity = b.material.userData.opacity * (1 - smooth((v - 0.30) / 0.70));
+          });
+        } else bolts.forEach((b) => { b.visible = false; });
+      },
+    };
+  },
+  // Resonator: every tell-tale and every copper winding has its own material. The two arches, the two couplers
+  // and the core ring are lit from plain levels; a small glow runs in along each coupler with the pulse
+  resonator(inst, L) {
+    const A = L.meta.anchors, heat = new THREE.Color(1.0, 0.34, 0.07), cap = (n) => n[0].toUpperCase() + n.slice(1);
+    const lamp = (glow, wind, at, size) => {
+      const led = L.mats[glow], cu = wind ? L.mats[wind] : null, halo = sprite([1.0, 0.62, 0.22]);
+      if (cu) { cu.emissive = heat.clone(); cu.emissiveIntensity = 0; }
+      halo.position.copy(at); inst.root.add(halo);
+      return { led, base: led.emissiveIntensity, cu, halo, size };
+    };
+    const arches = A.wings.map((w) => lamp(`Arch${cap(w.name)}Glow`, `Arch${cap(w.name)}Wind`, b2t(w.arch[0], w.arch[1], w.arch[2] + 0.85 * A.archOuterR), 0.44));
+    const couplers = A.wings.map((w) => {
+      const c = lamp(`Coupler${cap(w.name)}Glow`, `Coupler${cap(w.name)}Wind`, b2t(w.couplerLed[0], w.couplerLed[1], w.couplerLed[2] + 0.012), 0.26);
+      c.from = b2t(...w.coupler[0]); c.to = b2t(...w.coupler[1]); c.from.y += 0.034; c.to.y += 0.034;
+      c.spark = sprite([2.6, 1.7, 0.7], 6); inst.root.add(c.spark);
+      return c;
+    });
+    const ring = lamp('CoreRingGlow', 'CoreCoilWind', b2t(A.core.ring[0], A.core.ring[1], A.core.ring[2] + 0.02), 0.80);
+    const dish = dishDecals(L.mats, DISH_MATERIALS.resonator, b2t(...A.core.marbleRest));
+    const set = (o, p, gain, heatGain, glow) => {
+      o.led.emissiveIntensity = o.base * (0.55 + gain * p);          // idles as dull amber, flares far over the bloom threshold
+      if (o.cu) o.cu.emissiveIntensity = heatGain * p;               // the copper under it warms for a moment
+      o.halo.material.opacity = glow * p; o.halo.scale.setScalar(o.size * (0.75 + 0.25 * p));
+    };
+    const st = { arch: [0, 0], coupler: [0, 0], run: -1, ring: 0, charge: 0, seat: 0 };
+    return {
+      st,
+      update(lv) {
+        arches.forEach((a, i) => { set(a, lv.arch[i], 3.4, 0.30, 0.20); st.arch[i] = lv.arch[i]; });
+        couplers.forEach((c, i) => {
+          set(c, lv.coupler[i], 3.2, 0.30, 0.20); st.coupler[i] = lv.coupler[i];
+          const on = lv.run >= 0;
+          c.spark.material.opacity = on ? 0.85 * Math.sin(Math.PI * lv.run) : 0;
+          if (on) { c.spark.position.lerpVectors(c.from, c.to, lv.run); c.spark.scale.setScalar(0.13 + 0.05 * Math.sin(Math.PI * lv.run)); }
+        });
+        set(ring, lv.ring, 2.6, 0.10, 0.10);
+        dish.glow.w = (dish.D.glow + 1.4 * lv.charge) * lv.seat;       // the caustic pooled on the dish, and the contact shade,
+        dish.occ.w = dish.D.occ * lv.seat;                             // go the moment the orb leaves its seat
+        Object.assign(st, { run: lv.run, ring: lv.ring, charge: lv.charge, seat: lv.seat });
+      },
+    };
+  },
+  // Shuttle 2x: the carriage and its strips are two parts with one origin, slid together along the rods. The
+  // strips have a material of their own, and so has the ring in each track
+  shuttle_2x(inst, L) {
+    const A = L.meta.anchors, parts = [inst.part.ShuttleHead, inst.part.ShuttleLED].filter(Boolean), home = parts.map((o) => o.position.clone());
+    const travel = b2t(...A.travel), glow = L.mats.ShuttleGlow, g0 = glow.emissiveIntensity, tint = new THREE.Color(0.20, 1.0, 0.50);
+    const pads = A.lanes.map((l) => {
+      const mat = L.mats[l.padGlow], halo = sprite([0.18, 1.0, 0.48]);
+      halo.position.copy(b2t(l.pad[0], l.pad[1], l.pad[2] + 0.010)); inst.root.add(halo);
+      return { mat, base: mat.emissiveIntensity, halo };
+    });
+    const mouths = [-1, 1].map((sx) => { const h = sprite([0.18, 1.0, 0.48]); h.position.copy(b2t(sx * (A.head.hx + 0.01), 0, A.head.z0 + 0.045)); parts[0].add(h); return h; });
+    const rest = b2t(0, 0, A.head.z0 + 0.03), lamp = rest.clone();
+    const st = { f: 0, u: 1, lane: 0, k: 0, moving: false, flare: 0, glow: 0, pads: [1, 0] };
+    return {
+      st, tint, lamp, liveAO: true,
+      // the one number that moves shadow casters (see poseStatic): exactly 0 or 1 when docked
+      poseAt: (ph, t) => shuttlePose(t).f,
+      update({ f, u, k, lane, moving, flare }) {
+        parts.forEach((o, i) => o.position.copy(home[i]).addScaledVector(travel, f));
+        lamp.copy(rest).addScaledVector(travel, f);
+        const drive = moving ? Math.sin(Math.PI * u) : 0;                 // a low glow while it travels
+        const level = 0.55 + 3.5 * flare + 0.75 * drive;                 // idles as dull emerald, flares far over the bloom threshold
+        glow.emissiveIntensity = g0 * level;
+        for (const h of mouths) { h.material.opacity = 0.05 + 0.34 * flare + 0.08 * drive; h.scale.setScalar(0.34 + 0.10 * flare); }
+        // the ring under the carriage is the bright one; they cross over as it slides
+        const lv = [1 - smooth(f / 0.35), smooth((f - 0.65) / 0.35)];
+        pads.forEach((p, i) => {
+          p.mat.emissiveIntensity = p.base * (0.90 + 2.3 * lv[i]);
+          p.halo.material.opacity = 0.10 + 0.20 * lv[i]; p.halo.scale.setScalar(0.20 + 0.04 * lv[i]);
+        });
+        Object.assign(st, { f, u, k, lane, moving, flare, glow: g0 * level, pads: lv });
+      },
+    };
+  },
+  // Alternator Gate: the turntable (cam and all) and the three gears that mesh with it, all posed from one
+  // angle in their tooth ratios; the two tell-tales in the bed
+  alternator_gate(inst, L) {
+    const A = L.meta.anchors;
+    const train = A.gears.map((g) => ({ obj: inst.part[g.name], ratio: g.ratio, name: g.name })).filter((g) => g.obj);
+    const OFF = new THREE.Color(0.030, 0.029, 0.031);                  // unlit: dark matte charcoal
+    const leds = [['LEDTurnGlow', A.leds.turn], ['LEDStraightGlow', A.leds.straight]].map(([name, at]) => {
+      const mat = L.mats[name], halo = sprite([1.0, 0.60, 0.20]);
+      halo.position.copy(b2t(...at)); halo.position.y += 0.008; inst.root.add(halo);
+      return { mat, base: mat.emissiveIntensity, lit: mat.color.clone(), halo };
+    });
+    const st = { f: 0, angleDeg: 0, state: 'turn', k: 0, leds: [1, 0], gears: {} };
+    return {
+      st,
+      // the one number that moves shadow casters (see poseStatic): a whole number of half turns at rest
+      poseAt: (ph, t, view) => (view.gate && view.gate.pl.inst === inst ? gatePose(view, t).turns : 0),
+      // f: 0 = Turn .. 1 = Straight; u: progress of the switch under way (1 = at rest); turns: half turns made
+      // so far. The cam only ever turns CLOCKWISE (seen from above: -Y in three.js), half a turn per marble:
+      // the two states are the same as if it swung back, the gears run on instead of reversing
+      update({ f, k, u, moving, turns = f }) {
+        const a = -turns * A.switchAngle;
+        for (const g of train) { g.obj.rotation.y = g.ratio * a; st.gears[g.name] = +THREE.MathUtils.radToDeg(g.ratio * a).toFixed(3); }
+        // the tell-tale of the way the NEXT marble will go: they swap as the cam starts to turn
+        const lv = [1 - smooth(f / 0.3), smooth((f - 0.7) / 0.3)];
+        leds.forEach((l, i) => {
+          l.mat.color.copy(OFF).lerp(l.lit, lv[i]);
+          l.mat.emissiveIntensity = l.base * 2.7 * lv[i];                  // lit: far over the bloom threshold
+          l.halo.material.opacity = 0.34 * lv[i]; l.halo.scale.setScalar(0.19);
+        });
+        Object.assign(st, { f, angleDeg: +THREE.MathUtils.radToDeg(a).toFixed(3), state: moving ? 'switching' : f > 0.5 ? 'straight' : 'turn', k, leds: lv.map((x) => +x.toFixed(3)) });
+      },
+    };
+  },
   // Splitter: the glint at the prow. A flat star turned to the camera + a soft halo: a crisp flash as the
   // marble parts, then a small ember that lingers on the edge while the two halves roll out
   splitter(inst, L) {
@@ -1045,6 +1289,9 @@ function buildView(name) {
   };
   const placed = L.tiles.map(place);                              // the circuit, in travel order
   const decor = (L.decor || []).map(place);                       // tiles beside it (blank trays)
+  const pieces = (L.pieces || []).map(place);                     // multi-cell pieces: their own tracks, their own marbles
+  const gatePl = placed.find((pl) => lib[pl.type].meta.kind === 'gate');
+  const straight = gatePl ? buildTrack(placed, true) : null;      // (built first: `placed` keeps the main track's numbers)
   const track = buildTrack(placed);
   track.problems.forEach((p) => console.error('circuit: ' + p));
   if (track.seamGap > 1e-6 || track.seamKink > 1e-9) console.error(`circuit: tiles do not meet (gap ${track.seamGap}, kink ${track.seamKink})`);
@@ -1058,13 +1305,39 @@ function buildView(name) {
   arches.sort((a, b) => a.s - b.s);
   const boost = (s) => arches.length ? arches.reduce((acc, a) => acc + smooth((s - a.s + 0.04) / 0.14), 0) / arches.length : 0;
 
-  // travel time along the track: v0 until the first arch, v1 once boosted
-  const sCruise = track.source ? placed[0].s1 : 0;
-  let tau = 0;
-  track.pts.forEach((p, i) => {
-    if (i && p.s > sCruise) { const a = track.pts[i - 1]; tau += (p.s - Math.max(a.s, sCruise)) / lerp(T.v0, T.v1, boost(0.5 * (a.s + p.s))); }
-    p.tau = tau;
+  // momentum bends on the way: the marble leaves each of them `gain` times faster than it came in
+  const bends = [];
+  placed.forEach((pl) => {
+    if (pl.type !== 'momentum_bend') return;
+    const A = lib[pl.type].meta.anchors, len = pl.s1 - pl.s0, at = (s) => pl.s0 + (pl.reverse ? len - s : s);
+    const coils = A.coils.map((c, j) => ({ s: at(c.s), j })).sort((a, b) => a.s - b.s);
+    bends.push({ pl, gain: A.gain, bank: A.bank, reverse: !!pl.reverse, s0: Math.min(at(A.bendStart), at(A.bendEnd)), s1: Math.max(at(A.bendStart), at(A.bendEnd)), coils });
   });
+  const rush = (s) => bends.reduce((acc, b) => Math.max(acc, smooth((s - b.s0) / (b.s1 - b.s0))), 0);
+  const speed = (s) => bends.reduce((v, b) => v * lerp(1, b.gain, smooth((s - b.s0) / (b.s1 - b.s0))), lerp(T.v0, T.v1, boost(s)));
+
+  // travel time along a track: v0 until the first arch, v1 once boosted, faster still out of a momentum bend
+  const sCruise = track.source ? placed[0].s1 : 0;
+  const clock = (trk) => {
+    let tau = 0;
+    trk.pts.forEach((p, i) => {
+      if (i && p.s > sCruise) { const a = trk.pts[i - 1]; tau += (p.s - Math.max(a.s, sCruise)) / speed(0.5 * (a.s + p.s)); }
+      p.tau = tau;
+    });
+    return tau;
+  };
+  let tau = clock(track);
+  // an alternator gate: two lanes, the same up to the gate. Marble k takes lane k mod 2 (0 = turned out of the
+  // side port, 1 = straight on). enter / clear: when (seconds after it starts) a marble comes into and is out of
+  // the circle the cam swings through
+  let gate = null;
+  if (gatePl) {
+    const A = lib[gatePl.type].meta.anchors;
+    const lanes = [{ track, tauEnd: tau, swing: A.swing.turn }, { track: straight, tauEnd: clock(straight), swing: A.swing.straight }];
+    lanes.forEach((ln) => { ln.enter = tauAtS(ln.track, gatePl.s0 + ln.swing[0]); ln.clear = tauAtS(ln.track, gatePl.s0 + ln.swing[1]); });
+    gate = { pl: gatePl, A, lanes };
+    tau = Math.max(lanes[0].tauEnd, lanes[1].tauEnd);
+  }
   // a splitter ends the track: its two halves leave on their own short tracks, the tile's two bends from
   // where the halves are born to the port, plus the usual fade-out run outside it
   let split = null;
@@ -1086,8 +1359,28 @@ function buildView(name) {
     const v = lerp(T.v0, T.v1, hot);
     split = { pl, A, r, hot, branches, v, dur: branches[0].length / v };
   }
-  const view = { name, L, group, spin, bounds, placed, decor, movers, track, arches, boost, sCruise, split, tauEnd: tau, spinTo: 0, spinFrom: 0, spinT: 1,
-    tris: [...placed, ...decor].reduce((n, pl) => n + lib[pl.type].tris, 0),
+  // a resonator: two wing tracks (port to port, under an arch each) and the core's exit track. Both wing orbs
+  // start together, so both are under their arches at `tArch`; everything else is counted from there
+  let reson = null;
+  const rpl = pieces.find((pl) => pl.type === 'resonator');
+  if (rpl) {
+    const A = lib[rpl.type].meta.anchors, grown = SPEC.marbleR * A.core.grow;
+    const wings = A.wings.map((w) => { const trk = pieceTrack(rpl, w.path); return { ...w, track: trk, sArch: trk.sOn + w.archS, tauEnd: trk.length / T.v0 }; });
+    const core = { pl: rpl, A: A.core, track: pieceTrack(rpl, A.core.path, { head: false, r: grown }), ride: rideZ(grown), r: grown };
+    reson = { pl: rpl, A, wings, core, tArch: wings[0].sArch / T.v0 };
+    reson.life = reson.tArch + RESON.fire + T.launchDur + LEAD / T.v0;
+  }
+  // a shuttle: one track per lane, port to port. A pair of marbles runs both; the carriage doubles the one under it
+  let shuttle = null;
+  const spl = pieces.find((pl) => pl.type === 'shuttle_2x');
+  if (spl) {
+    const A = lib[spl.type].meta.anchors;
+    const lanes = A.lanes.map((l) => { const trk = pieceTrack(spl, l.path); return { ...l, track: trk, sDock: trk.sOn + l.dockS, tauEnd: trk.length / T.v0 }; });
+    shuttle = { pl: spl, A, lanes, life: SHUT.lag + lanes[0].tauEnd };
+  }
+  const posers = [...placed, ...pieces].filter((pl) => pl.ctl && pl.ctl.poseAt);      // see poseStatic
+  const view = { name, L, group, spin, bounds, placed, decor, pieces, posers, movers, track, arches, boost, bends, rush, speed, gate, sCruise, split, reson, shuttle, tauEnd: tau, spinTo: 0, spinFrom: 0, spinT: 1,
+    tris: [...placed, ...decor, ...pieces].reduce((n, pl) => n + lib[pl.type].tris, 0),
     source: track.source ? placed[0] : null, sink: track.sink ? placed[placed.length - 1] : null };
   view.life = (track.source ? T.period - T.respawn + T.fire + T.launchDur : 0) + view.tauEnd + (track.sink ? SINKS[view.sink.type].fire : 0) + (split ? split.dur : 0);
   if (ROT0 && L.solo) { view.spinTo = -ROT0 * Math.PI / 2; spin.rotation.y = view.spinTo; }
@@ -1098,9 +1391,10 @@ function buildView(name) {
 // ---- one marble at time t (pure) ------------------------------------------------------------------
 const _p = { x: 0, y: 0, tx: 0, ty: 0, s: 0, q: new THREE.Quaternion() };
 function marbleState(view, k, t, st) {
-  const { track, source, sink } = view, R0 = SPEC.marbleR;
+  const { source, sink } = view, R0 = SPEC.marbleR;
+  const lane = view.gate ? ((k % 2) + 2) % 2 : 0, { track, tauEnd } = view.gate ? view.gate.lanes[lane] : view;
   let F = k * T.period, pos = st.pos, tSince;
-  Object.assign(st, { k, scale: 1, grow: 1, glow: 0.12, seat: 0, cup: 0, below: 2, light: 0.012, s: 0, hot: 0, phase: 'track' });
+  Object.assign(st, { k, scale: 1, grow: 1, glow: 0.12, seat: 0, cup: 0, below: 2, light: 0.012, s: 0, hot: 0, rush: 0, lane, track, phase: 'track' });
   if (source) {
     F += T.fire;
     const born = F - T.period + T.respawn, A = lib[source.type].meta.anchors;
@@ -1130,21 +1424,23 @@ function marbleState(view, k, t, st) {
     tSince = t - F;
   }
   const grown = (s) => 1 + (SPEC.marbleBoost - 1) * view.boost(s);
-  if (tSince < view.tauEnd) {                                // riding the rails
+  if (tSince < tauEnd) {                                     // riding the rails
     trackAt(track, 'tau', tSince, _p);
-    const b = view.boost(_p.s);
+    const b = view.boost(_p.s), ru = view.rush(_p.s);
     st.grow = grown(_p.s);
-    pos.set(_p.x, rideZ(R0 * st.grow), -_p.y); st.q.copy(_p.q); st.s = _p.s; st.hot = b;
+    pos.set(_p.x, rideZ(R0 * st.grow), -_p.y); st.q.copy(_p.q); st.s = _p.s; st.hot = Math.max(b, ru); st.rush = ru;
+    st.bank = bendBank(view, _p, pos.y, pos);
     if (view.split && _p.s >= view.split.pl.s0) pos.y = splitRideZ(view.split, _p, R0 * st.grow);
-    // boosted orbs are bigger, brighter and a shade more golden
-    st.glow = lerp(source ? lerp(0.28, 0.13, smooth(tSince / 0.6)) : 0.13, 0.46, b);
-    st.light = lerp(0.016, 0.048, b);
+    if (view.gate && _p.s >= view.gate.pl.s0) pos.y = gateRideZ(view.gate, _p, R0 * st.grow);
+    // boosted orbs are bigger, brighter and a shade more golden; out of a momentum bend they are the same size, and brighter still
+    st.glow = lerp(lerp(source ? lerp(0.28, 0.13, smooth(tSince / 0.6)) : 0.13, 0.46, b), 0.70, ru);
+    st.light = lerp(lerp(0.016, 0.048, b), 0.066, ru);
     if (!source) st.scale = easeOutCubic(_p.s / LEAD);
     if (!sink) st.scale *= 1 - smooth((_p.s - track.sOff) / (LEAD * 0.9));
     return st.scale > 0.002;
   }
   if (view.split) {                                          // met the prow: gone in a blink, the two halves take over (splitState)
-    const ph = tSince - view.tauEnd;
+    const ph = tSince - tauEnd;
     if (ph >= SPLIT.swap) return false;
     const end = track.pts[track.pts.length - 1];
     st.grow = grown(end.s); st.hot = view.boost(end.s);
@@ -1153,7 +1449,7 @@ function marbleState(view, k, t, st) {
     return st.scale > 0.002;
   }
   if (!sink) return false;
-  const ph = tSince - view.tauEnd;                           // off the rail noses, into the cup, into the capacitor (or the shield)
+  const ph = tSince - tauEnd;                                // off the rail noses, into the cup, into the capacitor (or the shield)
   const K = SINKS[sink.type];
   if (ph >= K.fire) return false;
   const end = track.pts[track.pts.length - 1], A = lib[sink.type].meta.anchors;
@@ -1175,11 +1471,54 @@ function marbleState(view, k, t, st) {
 
 // Inside a splitter the two inner rails spread apart (each follows its bend): the marble sinks between
 // them and rolls on the slate. Its centre height for the half gap at this point of the track.
+// Momentum Bend: the track is banked through the bend and dead flat at both ends. The very rotation of the
+// cross-section that blender/momentum_bend.py sweeps its trough and rails with: about the inner lip of the
+// trough (pivot: [u = away from the bend centre, z]), by deg * smooth(phi / ramp) * smooth((1 - phi) / ramp)
+function bankAt(b, s) {
+  const phi = (s - b.s0) / (b.s1 - b.s0);
+  return phi <= 0 || phi >= 1 ? 0 : THREE.MathUtils.degToRad(b.bank.deg) * smooth(phi / b.bank.ramp) * smooth((1 - phi) / b.bank.ramp);
+}
+// p: a trackAt() sample; z: the height on a flat track; pos: the three.js point to tip with the track
+function bendBank(view, p, z, pos) {
+  for (const b of view.bends) {
+    const th = bankAt(b, p.s);
+    if (!th) continue;
+    const [up, zp] = b.bank.pivot, du = -up, dz = z - zp, u = up + du * Math.cos(th) - dz * Math.sin(th), side = b.reverse ? -u : u;
+    pos.set(p.x - p.ty * side, zp + du * Math.sin(th) + dz * Math.cos(th), -(p.y + p.tx * side));
+    return th;
+  }
+  return 0;
+}
 function splitRideZ(sp, p, r) {
   const { pl, A } = sp, [lx] = rot2(p.x - pl.cx, p.y - pl.cy, -pl.q), dx = lx - A.bendCentreX;
   const gap = dx <= 0 ? SPEC.railGauge / 2 : A.bendCentreY - Math.sqrt(Math.max(A.innerRailR ** 2 - dx * dx, 0));
   const onRails = gap < r + SPEC.railR ? SPEC.railZ + Math.sqrt((r + SPEC.railR) ** 2 - gap * gap) : 0;
   return Math.max(SPEC.slateTopZ + r, onRails);
+}
+// Inside an Alternator Gate the rails part company with the marble: the two far rails stop either side of
+// the turntable, the two near ones turn away. It rests on whatever is highest under it: the bed (and the deck,
+// which is flush with it), or a rail it still touches. Nothing is ever cut into.
+function gateRideZ(g, p, r) {
+  const { pl, A } = g, h = SPEC.portPlane, reach = r + A.railR;
+  let [lx, ly] = rot2(p.x - pl.cx, p.y - pl.cy, -pl.q);
+  lx = Math.min(h, Math.max(-h, lx)); ly = Math.min(h, Math.max(-h, ly));     // (outside a port: as on the port plane)
+  let z = A.bedZ + r;
+  for (const rail of A.rails) for (let i = 1; i < rail.length; i++) {
+    const a = rail[i - 1], b = rail[i], dx = b[0] - a[0], dy = b[1] - a[1];
+    const u = clamp01(((lx - a[0]) * dx + (ly - a[1]) * dy) / (dx * dx + dy * dy)), d = Math.hypot(lx - a[0] - dx * u, ly - a[1] - dy * u);
+    if (d < reach) z = Math.max(z, A.railZ + Math.sqrt(reach * reach - d * d));
+  }
+  return z;
+}
+// The Alternator Gate at time t (pure). Every marble flips it, once it is out of the cam's way: f = 0 is the
+// Turn state, 1 the Straight state; k is the marble that set it going, u the progress of that switch.
+function gatePose(view, t) {
+  const g = view.gate, P = T.period, a0 = view.source ? T.fire + T.launchDur : 0;
+  const par = (k) => ((k % 2) + 2) % 2, done = (k) => k * P + a0 + g.lanes[par(k)].clear;
+  let k = Math.floor((t - a0) / P) + 1;
+  while (done(k) > t) k--;
+  const u = clamp01((t - done(k)) / g.A.switchSeconds), e = u < 0.5 ? 4 * u ** 3 : 1 - Math.pow(-2 * u + 2, 3) / 2;
+  return { f: par(k) ? 1 - e : e, k, u, moving: u < 1, turns: Math.max(0, k + e) };
 }
 // seconds since the most recent marble met the prow of the view's splitter (-1: none yet)
 function splitPhase(view, t) {
@@ -1201,6 +1540,110 @@ function splitState(view, k, i, t, st) {
   return st.scale > 0.002;
 }
 
+// One orb of a Resonator at time t (pure). i = 0 / 1: the orb that runs through the left / right wing, under its
+// arch; i = 2: the one their passing induces in the core. It grows in the dish (a little bigger: the sum of the
+// two), is lifted over the coil and let down onto the exit rails, and leaves the same way the other two do.
+function resonState(view, i, k, t, st) {
+  const R = view.reson, tl = t - k * T.period;
+  Object.assign(st, { k, scale: 1, grow: 1, glow: 0.13, seat: 0, cup: 0, below: 2, light: 0.016, s: 0, hot: 0, rush: 0, lane: i, phase: 'track' });
+  if (i < 2) {
+    const w = R.wings[i];
+    if (tl < 0 || tl >= w.tauEnd) return false;
+    trackAt(w.track, 'tau', tl, _p);
+    st.pos.set(_p.x, SPEC.marbleRideZ, -_p.y); st.q.copy(_p.q); st.s = _p.s; st.track = w.track;
+    const under = Math.exp(-(((_p.s - w.sArch) / 0.11) ** 2));          // the pickup draws on it: it lights up for a moment
+    st.glow = 0.13 + 0.17 * under; st.light = 0.016 + 0.014 * under;
+    st.scale = easeOutCubic(_p.s / LEAD) * (1 - smooth((_p.s - w.track.sOff) / (LEAD * 0.9)));
+    return st.scale > 0.002;
+  }
+  const c = R.core, A = c.A, born = R.tArch + RESON.born, fire = R.tArch + RESON.fire;
+  if (tl < born) return false;
+  st.grow = A.grow; st.hot = 0.5; st.track = c.track;
+  const toWorld = (lx, lz) => { const [x, y] = rot2(lx, 0, c.pl.q); st.pos.set(x + c.pl.cx, lz, -(y + c.pl.cy)); };
+  if (tl < fire) {                                             // seated: it grows out of nothing, then takes the charge
+    const g = (tl - born) / RESON.grow, charge = smooth((tl - born) / (fire - born));
+    toWorld(0, A.marbleRest[2] + 0.0012 * charge * Math.sin(t * 61.0));
+    st.scale = easeOutBack(g); st.seat = smooth(g); st.below = 0;
+    st.glow = 0.20 + 0.50 * (1 - smooth(g)) + 0.30 * charge; st.light = 0.008 + 0.020 * charge; st.phase = 'seated';
+    st.q.identity();
+    return true;
+  }
+  if (tl < fire + T.launchDur) {                               // out of the cup, over the coil, down onto the rails
+    const u = (tl - fire) / T.launchDur, x = SPEC.portPlane * (0.9 * Math.pow(u, 1.25) + 0.1 * u);
+    const up = lerp(A.marbleRest[2], A.hopZ, smooth(x / A.hopRise)), settle = smooth((x - A.hopDown[0]) / (A.hopDown[1] - A.hopDown[0]));
+    toWorld(x, lerp(up, c.ride, settle) + 0.004 * Math.sin(Math.PI * clamp01((x - A.hopDown[1]) / 0.07)));
+    trackAt(c.track, 's', x, _p); st.q.copy(_p.q);
+    st.seat = 1 - smooth(x / 0.09); st.below = 2 * smooth((x - 0.03) / 0.22);
+    st.glow = 0.50 - 0.20 * u; st.light = 0.036; st.s = x; st.phase = 'launch';
+    return true;
+  }
+  const s = SPEC.portPlane + (tl - fire - T.launchDur) * T.v0;
+  if (s >= c.track.length) return false;
+  trackAt(c.track, 's', s, _p);
+  st.pos.set(_p.x, c.ride, -_p.y); st.q.copy(_p.q); st.s = s; st.glow = 0.30; st.light = 0.034;
+  st.scale = 1 - smooth((s - c.track.sOff) / (LEAD * 0.9));
+  return st.scale > 0.002;
+}
+// Where a Shuttle's carriage is at time t (pure): f = 0 over track A .. 1 over track B. It is docked over lane
+// k mod 2 while the k-th pair of marbles passes, then slides to the other one (u: how far along, 1 = docked there)
+const _sp = { f: 0, u: 1, k: 0, lane: 0, moving: false, flare: 0 };
+function shuttlePose(t) {
+  const P = T.period, k = Math.floor(t / P), tl = t - k * P, lane = ((k % 2) + 2) % 2;
+  const u = clamp01((tl - SHUT.slide[0]) / (SHUT.slide[1] - SHUT.slide[0])), e = u < 0.5 ? 4 * u ** 3 : 1 - Math.pow(-2 * u + 2, 3) / 2;
+  _sp.f = lane ? 1 - e : e; _sp.u = u; _sp.k = k; _sp.lane = lane; _sp.moving = u > 0 && u < 1;
+  return _sp;
+}
+// One marble of the k-th pair on a Shuttle (pure). i = 0: the one on the carriage's track, which leaves it
+// `grow` times larger, brighter and a shade more golden; i = 1: the one on the other track, which rolls past
+// its ring as it came.
+function shuttleState(view, i, k, t, st) {
+  const S2 = view.shuttle, A = S2.A, d = ((k % 2) + 2) % 2, lane = i ? 1 - d : d, L = S2.lanes[lane], tl = t - k * T.period - (i ? SHUT.lag : 0);
+  Object.assign(st, { k, scale: 1, grow: 1, glow: 0.13, seat: 0, cup: 0, below: 2, light: 0.016, s: 0, hot: 0, rush: 0, lane, track: L.track, phase: 'track' });
+  if (tl < 0 || tl >= L.tauEnd) return false;
+  trackAt(L.track, 'tau', tl, _p);
+  const x = _p.s - L.sDock, g = i ? 0 : smooth((x - A.growSpan[0]) / (A.growSpan[1] - A.growSpan[0]));
+  const under = i ? 0 : Math.exp(-((x / 0.13) ** 2));                   // taking the charge: it lights up under the carriage
+  st.grow = 1 + (A.grow - 1) * g;
+  st.pos.set(_p.x, rideZ(SPEC.marbleR * st.grow), -_p.y); st.q.copy(_p.q); st.s = _p.s; st.hot = 0.9 * g;
+  st.glow = 0.13 + 0.35 * g + 0.20 * under; st.light = 0.016 + 0.034 * g;
+  st.scale = easeOutCubic(_p.s / LEAD) * (1 - smooth((_p.s - L.track.sOff) / (LEAD * 0.9)));
+  return st.scale > 0.002;
+}
+// + how hard the carriage's strips flare: with the orb that runs under it (given the orbs alive)
+function shuttleLevels(view, t) {
+  const S2 = view.shuttle, p = shuttlePose(t);
+  p.flare = 0;
+  for (const st of alive) {
+    if (st.lane !== p.lane || st.k !== p.k || p.moving) continue;
+    const d = st.s - S2.lanes[st.lane].sDock;
+    p.flare = Math.max(p.flare, (d < 0 ? Math.exp(-((d / SHUT.near) ** 2)) : Math.exp(-d / SHUT.cool)) * clamp01(st.scale));
+  }
+  return p;
+}
+
+// What a Resonator shows at time t (pure, given the orbs alive): each arch flares with the orb under it; the pulse
+// runs in along both couplers; the ring charges while the induced orb sits in it, flashes as it leaves, and cools.
+const _lv = { arch: [0, 0], coupler: [0, 0], run: -1, ring: 0, charge: 0, seat: 0 };
+function resonLevels(view, t) {
+  const R = view.reson, P = T.period, tt = ((t % P) + P) % P, tau = tt - R.tArch, fire = RESON.fire, rip = RESON.ripple, tp = tau + RESON.lead;
+  _lv.arch[0] = _lv.arch[1] = 0; _lv.seat = 0;
+  for (const st of alive) {
+    if (st.lane === 2) { if (st.phase !== 'track') _lv.seat = Math.max(_lv.seat, st.seat * clamp01(st.scale)); continue; }
+    const d = st.s - R.wings[st.lane].sArch;
+    _lv.arch[st.lane] = Math.max(_lv.arch[st.lane], (d < 0 ? Math.exp(-((d / RESON.near) ** 2)) : Math.exp(-d / RESON.cool)) * clamp01(st.scale));
+  }
+  // couplers: a quick rise as the pulse sets off, a glow that holds while the ring charges, gone soon after the launch
+  const hold = tau < fire ? 1 : Math.exp(-(tau - fire) / 0.30);
+  const cpl = tp < 0 ? 0 : smooth(tp / 0.07) * (0.50 + 0.50 * Math.exp(-Math.max(tp - rip, 0) / 0.22)) * hold;
+  _lv.coupler[0] = _lv.coupler[1] = cpl;
+  _lv.run = tp >= 0 && tp < rip ? tp / rip : -1;                                   // how far in the pulse has run (0 .. 1)
+  _lv.charge = tau < RESON.born ? 0 : tau < fire ? smooth((tau - RESON.born) / (fire - RESON.born)) : 0;
+  _lv.ring = tp < 0 ? 0 : tau < fire
+    ? smooth((tp - 0.4 * rip) / (0.6 * rip)) * (0.50 + 0.38 * _lv.charge + 0.05 * Math.sin(tt * 19.0))
+    : 0.88 * Math.exp(-(tau - fire) / 0.42) + 0.32 * Math.exp(-(tau - fire) / 0.07);
+  return _lv;
+}
+
 // ---- frame -------------------------------------------------------------------------------------
 let current = null, simTime = FREEZE_T ?? 0, paused = FREEZE_T !== null, returning = false;
 const viewDirNow = new THREE.Vector3(), tmpColor = new THREE.Color();
@@ -1216,6 +1659,14 @@ function applyTimeline(view, t) {
     const st = states[alive.length];
     if (marbleState(view, k, t, st)) alive.push(st);
     for (let i = 0; view.split && i < 2 && alive.length < POOL; i++) { const half = states[alive.length]; if (splitState(view, k, i, t, half)) alive.push(half); }
+  }
+  // a shuttle runs a pair at a time, one on each track
+  for (let k = kHi; view.shuttle && k >= Math.floor((t - view.shuttle.life) / P) - 1; k--) {
+    for (let i = 0; i < 2 && alive.length < POOL; i++) { const st = states[alive.length]; if (shuttleState(view, i, k, t, st)) alive.push(st); }
+  }
+  // a resonator runs three at once: one through each wing, one out of the core
+  for (let k = kHi; view.reson && k >= Math.floor((t - view.reson.life) / P) - 1; k--) {
+    for (let i = 0; i < 3 && alive.length < POOL; i++) { const st = states[alive.length]; if (resonState(view, i, k, t, st)) alive.push(st); }
   }
   marbles.forEach((m, i) => {
     const st = alive[i];
@@ -1281,10 +1732,37 @@ function applyTimeline(view, t) {
     } else if (pl.type === 'aegis_clamp') {
       const held = alive.find((st) => st.phase === 'cup');
       pl.ctl.update({ phase: sinkPhase(view, pl, t), seat: held ? held.cup * clamp01(held.scale) : 0, size: held ? held.grow : 1, t });
+    } else if (pl.type === 'momentum_bend') {
+      // a band flares as an orb comes level with it and cools as the orb runs on; the orb furthest along the
+      // bend drags the boost trail; a streak shoots out of the exit as an orb passes between the clamps
+      const b = view.bends.find((x) => x.pl === pl), pulse = [0, 0, 0, 0];
+      let lead = null;
+      for (const st of alive) {
+        if (st.phase !== 'track') continue;
+        for (const c of b.coils) {
+          const d = st.s - c.s;
+          pulse[c.j] = Math.max(pulse[c.j], (d < 0 ? Math.exp(-((d / BEND.near) ** 2)) : Math.exp(-d / BEND.cool)) * clamp01(st.scale));
+        }
+        if (st.s > b.s0 && (!lead || st.rush * st.scale > lead.rush * lead.scale)) lead = st;
+      }
+      const a0 = (view.source ? T.fire + T.launchDur : 0) + tauAtS(view.track, pl.s1 - BEND.fire);
+      pl.ctl.update({ pulse, lead, since: t < a0 ? -1 : (t - a0) % P, exit: trackAt(view.track, 's', pl.s1, _p), from: pl.s0 + 0.03, bank: (q, z, v) => bendBank(view, q, z, v) });
+    } else if (pl.type === 'alternator_gate') {
+      pl.ctl.update(view.gate && view.gate.pl === pl ? gatePose(view, t) : { f: 0, k: 0, u: 1, moving: false, turns: 0 });
     }
   }
+  for (const pl of view.pieces) if (pl.type === 'resonator' && view.reson && view.reson.pl === pl) pl.ctl.update(resonLevels(view, t));
+  fxLight.color.copy(FX_WARM);
   fxLight.intensity = 0.55 * flash;
   if (flashAt) fxLight.position.copy(flashAt.ctl.muzzle).addScaledVector(flashAt.ctl.dir, 0.06).applyMatrix4(flashAt.inst.root.matrix);
+  for (const pl of view.pieces) {
+    if (pl.type !== 'shuttle_2x' || !view.shuttle || view.shuttle.pl !== pl) continue;
+    const lv = shuttleLevels(view, t);
+    pl.ctl.update(lv);
+    // the strips light the track and the orb under the carriage: one small emerald point light in the tunnel
+    fxLight.color.copy(pl.ctl.tint); fxLight.intensity = 0.10 + 0.50 * lv.flare;
+    fxLight.position.copy(pl.ctl.lamp).applyMatrix4(pl.inst.root.matrix);
+  }
 }
 
 // seconds since the most recent marble left the entry rails of sink `pl` (-1: not a sink here, or none yet)
@@ -1298,11 +1776,12 @@ function sinkPhase(view, pl, t) {
 // the bake takes them as they stand, and this marks it dirty when they have moved. The shadow map follows
 // them frame by frame while they swing (a quarter of a second, twice per marble); the GTAO buffer is
 // re-traced once, when they have come to rest. A forced frame (captures) is always complete.
+// A part that travels (the Shuttle's carriage: a whole tile's width, in most of a second) cannot leave its
+// occlusion behind for that long: its controller asks for the GTAO on every frame it moves too (`liveAO`).
 function poseStatic(view, t, force) {
-  for (const pl of view.placed) {
-    if (!pl.ctl || !pl.ctl.poseAt) continue;
-    const g = pl.ctl.poseAt(sinkPhase(view, pl, t));
-    if (g !== pl.poseShadow) { pl.poseShadow = g; pl.poseStill = 0; STATIC.shadow = true; } else pl.poseStill++;
+  for (const pl of view.posers) {
+    const g = pl.ctl.poseAt(sinkPhase(view, pl, t), t, view);
+    if (g !== pl.poseShadow) { pl.poseShadow = g; pl.poseStill = 0; STATIC.shadow = true; if (pl.ctl.liveAO) { pl.poseAO = g; STATIC.ao = true; } } else pl.poseStill++;
     if (g !== pl.poseAO && (force || pl.poseStill >= 2)) { pl.poseAO = g; STATIC.ao = true; }
   }
 }
@@ -1516,7 +1995,7 @@ function setView(name) {
   document.getElementById('btn-rotate').disabled = !L.solo;
   const title = name === 'board' ? '3×3 mini-board' : name === 'pipes' ? 'Straight + Elbow' : lib[name].meta.title;
   document.getElementById('title').textContent = title;
-  const count = current.placed.length + current.decor.length;
+  const count = current.placed.length + current.decor.length + current.pieces.length;
   document.getElementById('stats').textContent =
     `${count} tile${count > 1 ? 's' : ''} · ${Math.round(current.tris).toLocaleString()} triangles · three r${THREE.REVISION} · HDR studio · ${TONE} tone mapping`;
 }
@@ -1550,7 +2029,7 @@ document.getElementById('btn-pause').onclick = togglePause;
 document.getElementById('btn-pause').classList.toggle('on', paused);
 window.addEventListener('keydown', (e) => {
   if (e.key >= '0' && e.key <= '9') setView(VIEW_KEYS[Number(e.key)]);
-  else if (e.key === 's' || e.key === 'S') setView('splitter');
+  else if (LETTER_VIEWS[e.key.toLowerCase()]) setView(LETTER_VIEWS[e.key.toLowerCase()]);
   else if (e.key === 'r' || e.key === 'R') rotateTile();
   else if (e.key === 'o' || e.key === 'O') toggleOrbit();
   else if (e.key === 'b' || e.key === 'B') setFx('bloom', !FX.bloom);
@@ -1575,7 +2054,7 @@ renderer.setAnimationLoop((now) => {
 // ---- automation hooks (captures + smoke test) -----------------------------------------------------------
 const r3 = (v) => +v.toFixed(3);
 window.viewer = {
-  ready: true, T, SINK, AEGIS, HEAVY, SPLIT, rig, kit, lib, views, scene, camera, renderer, marbles, manifest, composer, gtao, bloom, finish, POST, FX, setFx, key, ENV,
+  ready: true, T, SINK, AEGIS, HEAVY, SPLIT, BEND, RESON, SHUT, rig, kit, lib, views, scene, camera, renderer, marbles, manifest, composer, gtao, bloom, finish, POST, FX, setFx, key, ENV,
   CACHE, STATIC, MOTION, PERF, sceneRT, frame,
   setTime(t) { paused = true; simTime = t; frame(true); },
   // timeline state at t without drawing a frame (the smoke test scans a whole period with this)
@@ -1592,6 +2071,7 @@ window.viewer = {
   state: () => {
     const v = current, ctl = (type) => { const pl = v.placed.find((p) => p.type === type); return pl && pl.ctl ? pl.ctl.st : null; };
     const pc = ctl('pulse_core'), bc = ctl('booster_coil'), rc = ctl('rail_cannon'), hc = ctl('heavy_core'), ac = ctl('aegis_clamp'), sc = ctl('splitter');
+    const mb = ctl('momentum_bend'), ag = ctl('alternator_gate'), rs = v.reson ? v.reson.pl.ctl.st : null, sh = v.shuttle ? v.shuttle.pl.ctl.st : null;
     return {
       view: v.name, t: r3(simTime), paused, orbit: controls.enabled, returning, revision: THREE.REVISION,
       fx: { bloom: bloom.enabled, gtao: FX.gtao, vignette: finish.uniforms.uVig.value.z > 0, msaa: sceneRT.samples, hdr: sceneRT.texture.type === THREE.HalfFloatType },
@@ -1601,15 +2081,19 @@ window.viewer = {
       orbs: kit.orbs.uKitOrb.value.filter((o) => o.w > 0).length,
       spinDeg: +THREE.MathUtils.radToDeg(v.spin.rotation.y).toFixed(1), lift: +v.spin.position.y.toFixed(4),
       cam: camera.position.toArray().map(r3),
-      tiles: v.placed.map((p) => p.type), decor: v.decor.map((p) => p.type), loaded: Object.keys(lib),
+      tiles: v.placed.map((p) => p.type), decor: v.decor.map((p) => p.type), pieces: v.pieces.map((p) => p.type), loaded: Object.keys(lib),
       seamGap: v.track.seamGap, seamKink: v.track.seamKink, trackLength: r3(v.track.length), problems: v.track.problems,
-      marbles: alive.map((st) => ({ k: st.k, phase: st.phase, s: r3(st.s), pos: st.pos.toArray().map(r3), size: r3(st.scale * st.grow), glow: r3(st.glow) })),
+      marbles: alive.map((st) => ({ k: st.k, phase: st.phase, lane: st.lane || 0, s: r3(st.s), pos: st.pos.toArray().map((v) => +v.toFixed(4)), size: r3(st.scale * st.grow), glow: r3(st.glow), rush: r3(st.rush || 0) })),
       pulse: pc && { plungerX: +pc.plungerX.toFixed(4), charge: r3(pc.charge) },
       arches: bc && bc.pulse.map(r3),
       cannon: rc && { phase: r3(rc.phase), charge: r3(rc.charge), recoil: +rc.recoil.toFixed(4), bolt: r3(rc.bolt) },
       heavy: hc && { plungerX: +hc.plungerX.toFixed(4), charge: r3(hc.charge), bars: hc.bars.map(r3) },
       aegis: ac && { phase: r3(ac.phase), grip: r3(ac.grip), shield: r3(ac.shield), rise: r3(ac.rise), swing: r3(ac.swing), lift: r3(ac.lift), paneScaleY: ac.paneScaleY, paneVisible: ac.paneVisible },
       splitter: sc && { ph: r3(sc.ph), spark: r3(sc.spark), flash: r3(sc.flash) },
+      bend: mb && { pulse: mb.pulse.map(r3), rush: r3(mb.rush), trail: r3(mb.trail), streak: r3(mb.streak) },
+      gate: ag && { f: +ag.f.toFixed(4), angleDeg: ag.angleDeg, state: ag.state, k: ag.k, leds: ag.leds, gears: { ...ag.gears } },
+      shuttle: sh && { f: +sh.f.toFixed(4), lane: sh.lane, k: sh.k, moving: sh.moving, flare: r3(sh.flare), glow: r3(sh.glow), pads: sh.pads.map(r3) },
+      reson: rs && { arch: rs.arch.map(r3), coupler: rs.coupler.map(r3), run: r3(rs.run), ring: r3(rs.ring), charge: r3(rs.charge), seat: r3(rs.seat), tArch: r3(v.reson.tArch) },
     };
   },
   gl: () => { const g = renderer.getContext(), e = g.getExtension('WEBGL_debug_renderer_info'); return e ? g.getParameter(e.UNMASKED_RENDERER_WEBGL) : 'unknown'; },

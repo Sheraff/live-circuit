@@ -169,6 +169,52 @@ PALETTE = {
                         kit=dict(area=0.40, grain=0.05, grainRough=0.16, ao=0.7)),
     "SparkWarm":   dict(color="#FFF1D6", metallic=0.0, roughness=0.50,
                         emission="#FFD9A0", emission_strength=4.0, kit=dict(orbs=False)),
+    # ---- momentum bend (momentum-bend.jpg). The spine and its fittings are bent / turned about horizontal
+    # axes: plain satin metals, no `spin`
+    "AccelGunmetal": dict(color="#5A5753", metallic=0.90, roughness=0.42,
+                          kit=dict(area=0.55, grain=0.05, grainRough=0.18, keySpec=0.5, ao=0.7)),
+    "AccelBrass":  dict(color="#B7A47E", metallic=1.0, roughness=0.32,
+                        kit=dict(area=0.45, grain=0.05, grainRough=0.16, ao=0.7)),
+    "AccelCopper": dict(color="#B56E45", metallic=1.0, roughness=0.34,
+                        kit=dict(area=0.45, grain=0.06, grainRough=0.18, ao=0.7)),
+    "StatorCopper": dict(color="#A87552", metallic=1.0, roughness=0.36,
+                         kit=dict(area=0.40, ao=0.8)),
+    "CoilAmber":   dict(color="#FFD58A", metallic=0.0, roughness=0.40,
+                        emission="#FFAE38", emission_strength=1.6),
+    # ---- alternator gate (alternator-gate.jpg): bronze-brass (not gold), a dark brushed deck, amber tell-tales
+    "GearBrass":   dict(color="#96744E", metallic=1.0, roughness=0.34,
+                        kit=dict(area=0.40, grain=0.04, grainRough=0.14, ao=0.75)),
+    "CamBrass":    dict(color="#A07C56", metallic=1.0, roughness=0.32,
+                        kit=dict(area=0.50, grain=0.05, grainRough=0.14, ao=0.7)),
+    "GateDeck":    dict(color="#4B4844", metallic=0.80, roughness=0.44,
+                        kit=dict(grain=0.08, grainRough=0.22, keySpec=0.5, ao=0.8)),
+    "GateAmber":   dict(color="#FFE2A8", metallic=0.0, roughness=0.40,
+                        emission="#FFB040", emission_strength=1.6),
+    # ---- resonator (resonator.jpg): a cream basin under the core, blue-grey steel flanges, bright copper
+    # turns and springs on yellow brass rods, amber tell-tales
+    "CeramicFloorIvory": dict(color="#E7E1D6", metallic=0.0, roughness=0.62,
+                              kit=dict(micro="ceramic", grain=0.34, grainRough=0.24, mottle=0.035, speck=0.08)),
+    "CeramicFloorCream": dict(color="#ECE1C0", metallic=0.0, roughness=0.62,
+                              kit=dict(micro="ceramic", grain=0.34, grainRough=0.24, mottle=0.035, speck=0.08)),
+    "ResonSteel":  dict(color="#878C94", metallic=1.0, roughness=0.30,
+                        kit=dict(area=0.55, grain=0.05, grainRough=0.16, keySpec=0.5, ao=0.7)),
+    # ---- shuttle 2x stanchions: a dark blue-grey gunmetal steel (darker than ResonSteel, a steel and not a brown-black)
+    "GunSteel":    dict(color="#5C6067", metallic=1.0, roughness=0.34,
+                        kit=dict(area=0.55, grain=0.05, grainRough=0.16, keySpec=0.5, ao=0.7)),
+    "ResonRim":    dict(color="#B8B5AE", metallic=1.0, roughness=0.32,
+                        kit=dict(spin=0.55, keySpec=0.7)),
+    "ResonCopper": dict(color="#B9683C", metallic=1.0, roughness=0.30,
+                        kit=dict(area=0.45, grain=0.04, grainRough=0.14, ao=0.75)),
+    "ResonBrass":  dict(color="#C8A44E", metallic=1.0, roughness=0.26,
+                        kit=dict(area=0.45, ao=0.7)),
+    "ResonAmber":  dict(color="#FFE0A0", metallic=0.0, roughness=0.40,
+                        emission="#FFB040", emission_strength=1.6),
+    # Shuttle 2x: the fourth anodising of the kit (the lacquer of AnodTeal / AnodRed / AnodBlue, dyed emerald)
+    # and its emerald-mint tell-tale; everything else on the piece is the shared palette
+    "AnodGreen":   dict(color="#137A4C", metallic=0.85, roughness=0.34,
+                        kit=dict(grain=0.05, grainRough=0.18, keySpec=0.25, ao=0.75, coat=0.54, coatRough=0.14)),
+    "LEDEmerald":  dict(color="#C6FFDC", metallic=0.0, roughness=0.40,
+                        emission="#38F58E", emission_strength=1.6),
     "MarbleGlass": dict(color="#F29A1C", metallic=0.0, roughness=0.20,
                         transmission=1.0, ior=1.50),
 }

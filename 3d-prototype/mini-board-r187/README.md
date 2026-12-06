@@ -15,7 +15,10 @@ Two later additions are described first, under [GPU budget](#gpu-budget) and
 and its GTAO buffer every frame, and the kit has a sixth tile, the blank tray. Two Arc 1 mechanisms
 came after that, the Heavy Core and the Aegis Clamp: see
 [Heavy Core and Aegis Clamp](#heavy-core-and-aegis-clamp). Then a three-port tile, the
-[Splitter](#splitter).
+[Splitter](#splitter), and two more track tiles with a mechanism of their own:
+[Alternator Gate and Momentum Bend](#alternator-gate-and-momentum-bend). The latest is the first
+piece that covers more than one cell, the 1×3 [Resonator](#resonator-the-first-multi-cell-piece),
+and after it a 1×2 piece with a part that travels, the [Shuttle 2×](#shuttle-2).
 
 | Plate | File |
 |---|---|
@@ -29,6 +32,10 @@ came after that, the Heavy Core and the Aegis Clamp: see
 | Heavy Core: concept, r187 solo (and the 1024² solo alone) | `renders/heavy_core_comparison.png`, `renders/heavy_core_threejs.png` |
 | Aegis Clamp: concept, r187 solo (and the 1024² solo alone) | `renders/aegis_clamp_comparison.png`, `renders/aegis_clamp_threejs.png` |
 | Splitter: concept, r187 solo (and the 1024² solo alone) | `renders/splitter_comparison.png`, `renders/splitter_threejs.png` |
+| Alternator Gate, 2×2: each concept (Turn, Straight) beside the r187 solo in that state | `renders/alternator_gate_comparison.png`, `renders/alternator_gate_threejs.png`, `renders/alternator_gate_straight_threejs.png` |
+| Momentum Bend: concept, r187 mid-curve, r187 launch | `renders/momentum_bend_comparison.png`, `renders/momentum_bend_threejs.png`, `renders/momentum_bend_launch_threejs.png` |
+| Resonator (1×3): concept, r187 solo on the 3×3 board with all three orbs in play | `renders/resonator_comparison.png`, `renders/resonator_threejs.png` |
+| Shuttle 2× (1×2): concept, r187 solo on the 3×3 board, carriage over track B | `renders/shuttle_2x_comparison.png`, `renders/shuttle_2x_threejs.png` |
 | Six beats of the loop | `renders/mini_board_strip.png` |
 | The same frame with bloom, GTAO, then everything switched off | `renders/ab_post.png` |
 | Straight + Elbow snapped together | `renders/pipes_preview.png` |
@@ -72,7 +79,7 @@ node tools/capture.mjs test
 node tools/capture.mjs info
 
 # 6. all proof plates -> renders/   (or name some: hero empty board booster cannon pulse strip pipes ab
-#    heavy aegis splitter). Both tools talk to port 8786 unless PORT is set: PORT=8787 node tools/capture.mjs test
+#    heavy aegis splitter gate bend). Both tools talk to port 8786 unless PORT is set: PORT=8787 node tools/capture.mjs test
 python3 tools/make_plates.py
 
 # single stills
@@ -82,7 +89,7 @@ node tools/capture.mjs shot /tmp/ao.png                 "view=board&t=32.11&debu
 ```
 
 `--tile` takes `pulse_core`, `straight_pipe`, `elbow_pipe`, `booster_coil`, `rail_cannon`,
-`empty_ceramic`, `heavy_core`, `aegis_clamp`, `splitter`, `all` or `none` (boards and manifest only). The export stops with an error if any port is more than 2e-6 off
+`empty_ceramic`, `heavy_core`, `aegis_clamp`, `splitter`, `alternator_gate`, `momentum_bend`, `resonator`, `shuttle_2x`, `all` or `none` (boards and manifest only). The export stops with an error if any port is more than 2e-6 off
 the shared spec. `capture.mjs` needs `playwright-core` and a Chromium binary (it probes
 `~/.npm/_npx` and `~/.cache/ms-playwright`; override with `PLAYWRIGHT_CORE=` / `CHROMIUM=`). The
 Python tools need Pillow. Run one capture at a time: two software-GL contexts at once stall each
@@ -99,6 +106,10 @@ other. The durations are rough, read off this machine.
 | `8` | solo `heavy_core` |
 | `9` | solo `aegis_clamp` |
 | `S` | solo `splitter` |
+| `A` | solo `alternator_gate` |
+| `M` | solo `momentum_bend` |
+| `N` | `resonator`, the 1×3 piece alone on the 3×3 board |
+| `X` | `shuttle_2x`, the 1×2 piece alone on the 3×3 board |
 | `R` | rotate the solo tile 90° (ignored on the board) |
 | `O` | orbit camera on / back to the locked isometric view |
 | `Space` | pause / resume |
@@ -108,7 +119,7 @@ other. The durations are rough, read off this machine.
 
 | Query | Effect |
 |---|---|
-| `view=board\|pulse_core\|booster_coil\|rail_cannon\|straight_pipe\|elbow_pipe\|pipes\|empty_ceramic\|heavy_core\|aegis_clamp\|splitter` | start in that view |
+| `view=board\|pulse_core\|booster_coil\|rail_cannon\|straight_pipe\|elbow_pipe\|pipes\|empty_ceramic\|heavy_core\|aegis_clamp\|splitter\|alternator_gate\|momentum_bend\|resonator\|shuttle_2x` | start in that view |
 | `bloom=0\|1`, `gtao=0\|1`, `vig=0\|1` | start with that pass off / on (default on) |
 | `orbs=0` | switch off the analytic marble shading (shadow, light pool, reflection in metals) |
 | `msaa=0\|2\|4\|8` | samples of the half-float scene target (default 4; 2 in a live window at 1.5 device pixels per CSS pixel or more) |
@@ -231,6 +242,14 @@ three's shadow pass now uses a camera that sees nothing.
 | `heavy_core` | 109 / 50,611 | 51 / 17,289 | 77 / 33,347 | 107 / 49,599 |
 | `aegis_clamp` | 109 / 52,100 | 51 / 17,752 | 78 / 34,403 | 107 / 51,088 |
 | `splitter` | 75 / 23,576 | 39 / 7,906 | 56 / 15,711 | 74 / 23,524 |
+| `alternator_gate` | 91 / 51,577 | 45 / 17,297 | 66 / 34,307 | 90 / 51,525 |
+| `momentum_bend` | 89 / 35,402 | 47 / 11,960 | 65 / 23,475 | 88 / 35,350 |
+| `resonator` (on `board_3x3`) | 144 / 82,768 | 67 / 28,294 | 102 / 54,511 | 143 / 82,716 |
+| `shuttle_2x` (on `board_3x3`) | 92 / 30,971 | 47 / 10,763 | 67 / 20,239 | 91 / 30,919 |
+
+The steady frame of `alternator_gate` is the one with the cam at rest; the 0.42 s it swings cost
+the frame of a turn (the casters into the shadow map). The steady frame of `momentum_bend` does not
+include its trail and streak: up to seven small blended quads and ribbons, for under a second of each loop.
 
 A frame of a turn used to be the rebuild frame (93 calls / 31,553 triangles on `booster_coil`,
 with a 2048² shadow map blurred twice and a full-size GTAO trace). It is now the steady frame plus
@@ -407,6 +426,259 @@ which gives the view two short branch tracks and two extra marble states per mar
 (`splitState()`), all still pure functions of `t`. The marble pool is unchanged (four; a solo
 Splitter shows at most two at once).
 
+## Alternator Gate and Momentum Bend
+
+Two track tiles, each in its own solo view; neither is on the 3×3 circuit, and no other tile was
+rebuilt or re-baked. Both were iterated with `--samples 32` exports (hero view and the view from
+behind) before the final `--samples 128` bake.
+
+### Alternator Gate
+
+`blender/alternator_gate.py`, from `alternator-gate.jpg` (Turn) and `alternator-gate-straight.jpg`
+(Straight), key `A`, `?view=alternator_gate`. Three ports on the shared port planes: in at `W`,
+straight on out of `E`, turned 90° out of `S`; `N` is closed and holds the gear train.
+`kind: "gate"`. All three ports measure 3.5e-09 off the spec.
+
+- **Track.** One slate slab and one steel liner cover the T; its two inner ceramic corners are
+  chamfered; three pale ice-blue basins (`CeramicFloorBlue`). Four single copper rails: the elbow
+  between input and side exit, the elbow between side exit and straight exit (both a tight 45 mm
+  bend), and the two far rails, which stop 178 mm either side of the centre under dark caps
+  (`RailCaps`). Inside the junction the marble is on the bed and on the turntable deck, which is
+  flush with it. Two capsule tell-tales are sunk in the bed, `LEDTurn` in the side arm and
+  `LEDStraight` in the straight arm, each with its own material.
+- **Turntable and cam.** `Turntable` is one moving part with its origin on its axis: a dark gunmetal
+  deck rimmed with 56 brass teeth and the cam, a plain slab (no pivot pin and no dot on it, after
+  review). The cam is the two schematics
+  (`divert-orb`, `let-orb-through`), with "the channel" read as the lane a marble needs, 170 mm
+  wide (`AG_WALL` = 85 mm either side of the track). The pivot is on the far side of that lane,
+  opposite the middle of the side branch. The cam has a straight edge along the far side, through
+  the pivot; a concave guide face that is a circle about the inner corner of the junction with the
+  lane width for radius, so it is tangent to the far side upstream and leads the marble 82.5° round;
+  and a convex back that is a circle about the pivot through the tip, which comes out at the lane
+  width too (169.8 mm). Turned 180° it lies wholly outside the lane with its straight edge along
+  it. The feather where face and edge meet is cut off at 4 mm of metal. The plate is 80 mm thick
+  (it was 104 mm: the cam now stands 81 % as high over the bed) and stands 26 mm clear of the bed
+  on a foot that stays on the deck, because outside the deck it swings over the liner, the bay
+  floor and the idler. Cam and gears are a bronze-brass, no longer a yellow gold (`CamBrass`
+  #A07C56, `GearBrass` #96744E).
+- **Gear train.** One module (5 mm) and one level for all four gears, so they really mesh:
+  turntable 56 teeth → `GearIdler` 24 → `GearDriven` 32 (spoked) → `GearPinion` 12. Each gear has
+  its origin on its own axis and is built at the phase that meshes with the gear driving it. Their
+  wells are sunk in the bay to the depth of the turntable pocket, glazed like the basin; the pointed
+  ceramic horns between two wells are cut back to a flat. `Bridge` is a brushed-steel strap over the
+  driven gear and the pinion on two posts, with the axle pins and dark fasteners; the idler turns on
+  a capped stud of its own. Tooth counts, ratios and axes are in the metadata
+  (`anchors.gears`: `ratio` is `-N1/N2` chained from the turntable: −56/24, +56/32, −56/12).
+- **Animation.** Marble *k* takes lane *k* mod 2. The first rolls in, leaves the rails, runs round
+  the cam's concave face (4 mm off it at the closest) and out of the side port, `LEDTurn` lit. The
+  moment it is out of the circle the cam swings through, the turntable turns over 180° in 0.42 s,
+  clockwise seen from above; every gear turns with it in its tooth ratio (the pinion more
+  than two full turns), and the tell-tales swap. The next marble rolls straight past the parked
+  cam, and the turntable turns another 180° the same way: it never swings back, so the two
+  states are what they were and the train runs on instead of reversing. The marble's height is the highest
+  thing under it at every point (bed, deck, or a rail it still touches), so it settles 9.5 mm as
+  the rails leave it and climbs back onto them at the exit. The smoke test rolls both marbles past
+  the cam outline as built, the four rails and the bed: nothing is cut into.
+- **Cost.** The gate angle is exactly 0 or π at rest, so the shadow map and the GTAO stay cached;
+  the shadow map is redrawn on the frames the cam moves (0.42 s out of every 3 s) and the GTAO once
+  it has stopped, the same rule as the Aegis Clamp's jaws.
+
+### Momentum Bend
+
+`blender/momentum_bend.py`, from `momentum-bend.jpg`, key `M`, `?view=momentum_bend`. The Elbow
+Pipe's bend (same lead through the wall, same 430 mm centre line), in at `W`, out at `S`;
+`kind: "through"`. Both ports measure 3.5e-09 off the spec. Reworked after review: what the
+painting added to the track (copper brackets on the exit, a gold kerb, a dark trim, a basin in the
+inner corner) is gone, and the track is banked instead.
+
+- **Tray and track ends.** The Elbow Pipe's tray: the inner corner is solid ceramic. Both ends
+  are the plain kit ends: steel liner, slate bed, two copper rails with their machined caps on the
+  port plane.
+- **Banking.** Through the bend the whole cross-section of the track (liner, bed, rails, slats)
+  tips into the turn about the inner lip of the trough: 0° at either end of the arc, on the
+  straights through the walls and at both ports, 8° over the middle (`MB_BANK`: a smoothstep ramp
+  over the first and last 28 % of the bend). At full bank the outer rail is 23 mm higher than the
+  inner one and the outer lip of the liner stands 41 mm above its flat height. It is one function,
+  `bank(phi)`, in `momentum_bend.py` (the trough and rails are the kit's own sections swept on a
+  `BankedPath`) and in `main.js` (`bankAt` / `bendBank`), so the marble sits on both rails all the
+  way: the smoke test finds it within 0.12 mm of them.
+- **Track dressing.** `Stator`: 30 radial copper slats inlaid in the bed all round the bend, under
+  the rails, banked with it.
+- **Accelerator.** `Spine` is a fat charcoal rubber tube (`RubberCharcoal`, 168 mm across) lying on
+  the floor against the outer lip of the trough, concentric with the bend. It stops 5° short of
+  either wall, so both ends are on the floor, 50 mm clear of the rim, each in a machined champagne
+  ferrule. `Coil1` … `Coil4` are no longer rings but copper clamps over the tube, 18° apart,
+  numbered in travel order: a strap over the crest with a raised lip at either end and a groove
+  across the middle; on the inside of the turn its leg comes down onto the steel lip of the track
+  (following the bank), on the outside it comes down to a flanged foot on the ceramic, held by two
+  socket screws (`ClampScrews`). `CoilLED1` … `CoilLED4` are the amber slits in those grooves over
+  the crest, one material each.
+- **Animation.** The marble comes in at the kit's 0.85 tiles/s and leaves at 2.1 times that
+  (`MB_GAIN`), the speed rising all the way round the bend; it leans into the turn with the track
+  and rides 20 mm higher over the middle. Each clamp's slit idles as dull amber (0.8, under the
+  bloom threshold) and flares to about 6.5 as the marble comes level with it, then cools behind it,
+  so the four light one after the other. The marble does not grow; it glows brighter and a shade
+  more golden. From about a fifth of the way up a boost trail follows the banked track behind it
+  (two camera-facing ribbons, a warm halo and a hot core; its tail never leaves the tile), and
+  70 mm before the port a streak of four lines shoots out over the board ahead of it and fades in
+  about half a second. In a solo view the marble itself fades out within 110 mm of the port, like
+  on every last tile.
+
+What the two added to the shared code: in `main.js` a view may have momentum bends (`view.speed(s)`
+multiplies the kit speed, `view.rush(s)` drives glow and trail) and one gate (`view.gate`: a second
+track built from `anchors.straight`, one lane per marble parity, `gatePose()` and `gateRideZ()`),
+all still pure functions of `t`; `poseStatic()` passes the time to a controller's `poseAt`.
+`export_glb.py` only gained the two registry entries.
+
+## Resonator: the first multi-cell piece
+
+`blender/resonator.py`, from `resonator.jpg`, key `N`, `?view=resonator`. A bar of three cells:
+two wing cells that are straight pipes under a pickup arch, and a core cell between them that
+induces a third orb whenever two pass at once. No other tile was rebuilt or re-baked (their `.glb`
+files are byte-identical). It was iterated with `--samples 32` exports (hero view, a close-up and
+the view from behind), then baked once at `--samples 128`.
+
+![Resonator](renders/resonator_comparison.png)
+
+### Multi-cell pieces in the kit
+
+- **Declaration.** A tile module lists its cells as `(i, j)` offsets from its origin cell
+  (`TILE["cells"]`, x = i, y = j; the Resonator's are `(0, -1)`, `(0, 0)`, `(0, 1)`) and its ports
+  as `dict(cell, side, role)`. Single-cell tiles are untouched: no `cells` means `((0, 0),)`, and
+  their port lists stay plain side letters.
+- **Building.** Each cell gets its own `parts.build_base_tray` / trough / rails in its own frame,
+  moved with `parts.to_cell(obj, cell, mirror_y)` and merged with `parts.join_finished` (which keeps
+  custom normals). The trays are not fused: neighbours keep the kit's 4 mm hairline (2 mm clearance
+  each), and only the mechanism bridges it. New helpers in `spec.py`: `cell_origin`, `footprint`,
+  `port_key` (`"E@0,-1"`).
+- **Port check.** `export_glb.verify_ports` measures every port in the frame of its own cell, from
+  the vertices inside that cell, against the same shared spec and the same 2e-6 limit. All five of
+  the Resonator's pass: `W@0,-1`, `E@0,-1`, `W@0,1`, `E@0,1` at 4.2e-08, `E@0,0` at 3.5e-09.
+- **Export.** The contact-shadow decal covers the footprint at 256 px per cell plus the margin
+  (256 × 644 for 1×3). The metadata JSON and the manifest carry `cells`, `footprint` and the
+  structured `ports`. One 2048² AO atlas for the whole piece (37 % filled).
+- **Viewer.** A tile with `meta.cells` gets a layout of its own: the piece on `board_3x3`, its
+  origin cell on the middle cell, framed like its concept (`ortho: 3.55`). It is placed through
+  `pieces` (not `tiles`: it is not a link of the circuit), and `pieceTrack()` builds one track per
+  path of the piece. `R` turns the whole piece about its origin cell, `O` orbits.
+
+### The piece
+
+- **Wings** (`ArchLeft` / `ArchRight` and their `…Coil`, `…LED`). The Straight Pipe's trough and
+  rails, port to port, in an ivory basin. Over each stands a pickup arch: two brushed-steel flanges
+  (a true half circle, 60 mm of steel radially), 21 round copper bars between them, an amber arc
+  inset in each outward face, on two steel feet. A boosted marble clears the bars by 118 mm.
+- **Couplers** (`CouplerLeft` / `CouplerRight`, `…LED`). Two brass rods run from a terminal on the
+  arch's inner foot over both tray walls into the bezel, each carrying an open copper spring in two
+  sections. A steel saddle with a gunmetal cap stands on both rims, over the seam, with an amber
+  bar in a pocket on top.
+- **Core** (`Bezel`, `Lugs`, `CoreRingLED`, `CoreCoil`, `Socket`). A cream basin; a gunmetal ring
+  with a broad dark land and a narrow amber rim inside it; four L-shaped steel lugs with an amber
+  slot each; a copper-lined bowl (`CoreCoil`, its turns drawn analytically by `kit.js` like the
+  Pulse Core's) with the Pulse Core's golden dish at its bottom. Reworked after review: the lip of
+  the bowl is flush with the slate bed of the exit (both at z = 84 mm, no step), the bed ends on
+  the lip along its arc, and the bowl falls 18 mm from there to the dish. Nothing crosses the
+  copper: the exit rails start 240 mm out, just outside the lip, and leave through a 238 mm gap in
+  the bezel, whose walls now stand in the bed. The dish is 30 mm lower than the Pulse Core's, so
+  the well under the core is cut deeper than the kit's.
+- **Animation** (`RESON` in `main.js`, a pure function of `t` like everything else). Two marbles
+  enter the wings together and roll straight through at the kit's 0.85 tiles/s, untouched. As they
+  come in under the flanges the arch arcs flare (0.9 idle, 6.3 at the peak, the copper under them
+  warming); 0.13 s before they are under the middle a pulse sets off along both couplers (a small
+  glow runs inward over 0.1 s, the coupler bars flare to 6.0); the core ring lights; a third orb
+  grows in the dish, 12 % larger than the others (`RS_GROW`), and takes the charge for half a
+  second while the dish glows under it; then it is lifted out of the bowl to just over its riding
+  height, let down onto the rails as it crosses the lip and rolls out of the core's `+X` port while
+  the other two leave theirs. All
+  three are full size together for 0.6 s of each 3 s loop, and each is one of the kit's analytic
+  orbs (shadow, light pool, reflections; the pool holds four).
+
+## Shuttle 2×
+
+`blender/shuttle_2x.py`, from `shuttle-2x.jpg` (not `shuttle_2x_alt.jpg`), key `X`,
+`?view=shuttle_2x`. A 1×2 piece: two parallel straight tracks and a carriage that slides on two
+guide rods from over the one to over the other, making the orb under it 18 % larger. No other tile
+was rebuilt or re-baked (their `.glb` files are byte-identical). Iterated with `--samples 32`
+exports, then baked once at `--samples 128`.
+
+![Shuttle 2x](renders/shuttle_2x_comparison.png)
+
+- **Footprint.** Cells `(0, 0)` (track A, the origin) and `(0, 1)` (track B), the multi-cell
+  conventions of the Resonator unchanged: one standard tray per cell with the kit's seam between
+  them, mint basins (`CeramicFloorMint`), the Straight Pipe's trough and rails in each. Four ports,
+  each measured in its own cell: `W@0,0` and `E@0,0` at 3.5e-09, `W@0,1` and `E@0,1` at 4.2e-08.
+- **Palette.** Three new entries: `AnodGreen` (the lacquer of `AnodTeal` / `AnodRed` /
+  `AnodBlue`, dyed emerald), `LEDEmerald`, and after review `GunSteel` for the posts (#5C6067, a
+  dark blue-grey gunmetal steel; they were the lighter `ResonSteel`). Everything else is shared:
+  `Gunmetal`, `Brass`, `Steel`, `Bore`, and `CopperWind` (the Booster Coil's analytic winding,
+  here stacked along the rods through `windAxis`).
+- **Static parts.** `PadLeftLED` / `PadRightLED`: an emerald ring flush in the slate of each track,
+  between the rails. `Stanchions`: a chamfered dark-steel post on a bolted foot on the outer floor
+  of each cell, 240 mm wide (it was 316 mm: no more room beside the rods than it needs), with a
+  gunmetal seat round either rod end. The two posts are the same and carry no
+  brass: the bronze is all on the carriage. `GuideRods`: two brushed steel rods from post to
+  post, 32 mm thick (they were 25 mm), 100 mm apart (they were 200 mm); the tubes round them pass
+  55 mm clear over a grown orb.
+- **Carriage** (`ShuttleHead`, with `ShuttleLED` on the same origin). Rebuilt from the user's
+  schematic and seven rounds of notes: an all-bevel block of anodised emerald, 526 mm long and
+  320 mm wide, riding on two bronze bearing tubes (70 mm across, 100 mm apart). It is not
+  symmetric. The tunnel is where the track is, and from it the pointy nose reaches 316 mm toward
+  track A's stanchion (the lower-left end from the fixed camera) and the blunt tail 210 mm the
+  other way. The housing is the intersection of 21 planes (`shuttle_2x.hull_planes`, solved in
+  `_polytope`), so every face is flat and every edge a crease, then broken with a 3.4 mm bevel. The facets from the top down to the nose meet at 24° or more, the shallowest crease anywhere
+  (crown against taper) is 12°, and every edge over 9° is shaded as a hard crease (the first
+  builds smoothed anything under 30°, which made the top of the nose read as rounded):
+  - nose: an upright face 175 mm wide and 98 mm tall that the two rods enter through bronze
+    bushes (37 mm of face beside each rod), long tapering cheeks, a chin at about 40° down to the
+    base, and over it a forehead at 48°, a brow at 24° up to the top, and a facet across either
+    top corner;
+  - tail: an upright face, short steep cheeks, a heel, and a deck the two bearing tubes leave by:
+    two stubs round the two rods, 14 mm beyond the tail;
+  - crown: the flanks are upright only up to z = 345 mm; from there one long bevel (113 mm on the
+    slope, 57° from the horizontal) runs up to a flat top 196 mm wide, wider than the nose face;
+  - taper: the top is that wide only at the nose. From 61 mm behind its front edge a second,
+    oblique facet on each side (47° from the horizontal, turned 9° toward the tail) narrows it
+    to 108 mm at the tail, and comes further down the flank the further back it goes, clear of
+    the tunnel mouth and its LED. The tubes lie 22 to 37 mm under those facets;
+  - an opening in each taper facet over the tunnel mouth, a 46 mm deep pocket: the bearing tube
+    stands 9 to 24 mm proud of its floor and fills most of it;
+  - air vents: two slots in each crown bevel ahead of that opening, three in each nose cheek (the
+    side);
+  - an arched tunnel for the orb (34 mm over a grown one, 33 mm either side);
+  - a narrow stepped hexagonal bay in the top (80 mm wide), pointing at the nose, with a copper
+    coil in the saddle between the two tubes.
+  `ShuttleLED` is a strip round each tunnel mouth and one continuous line round the front: up the
+  chin edge of one cheek, across the foot of the nose face, down the chin edge of the other. It
+  hangs from the rods and touches nothing else: 12 mm over both rims and both pairs of rails on
+  its way across.
+- **Export.** Both movers are `bake_hidden` (and `no_cull`): the carriage is in nobody else's
+  baked AO, and it is now hidden for the contact-shadow decal too (`export_glb.py`; the decal of
+  a tile with moving parts no longer depends on where they were built). The pockets of the
+  carriage (vents, bevel openings, top bay) are flagged in a face attribute `uv_own`, and
+  `export_glb._own_islands` gives each of their flat faces a UV island of its own. Smart UV
+  Project had laid the floor and walls of a bevel opening over the facet it is cut into, so the
+  bake painted the pocket's occlusion onto that facet: a hard dark panel beside the opening, on
+  one side only. A tile without the attribute unwraps exactly as before.
+- **Animation** (`SHUT`, `shuttlePose()`, `shuttleState()` in `main.js`; pure functions of `t`).
+  Each 3 s period a pair of marbles runs the two tracks, the one on the open track 0.16 s behind.
+  The carriage is docked over track `k mod 2` for the `k`-th pair: the orb under it grows to
+  118 % inside the tunnel, glows brighter and a shade more golden, and rides 21 mm higher on the
+  same rails; the strips flare from 0.8 to 5.9 as it passes and a small emerald point light in the
+  tunnel lights track and orb. The other orb rolls past its ring as it came. 1.25 s into the
+  period, when its orb is clear, the carriage slides to the other track in 0.9 s (ease in, ease
+  out) and the two rings cross over: the one under the carriage is the bright one (4.7), the other
+  a dim glow (1.3).
+- **Shadow and GTAO while it slides.** A part that travels a whole tile cannot use the rule of the
+  Aegis Clamp's jaws (shadow map every frame, GTAO once at rest): its occlusion would stay behind
+  for most of a second and snap on arrival. A controller can now ask for both on every frame its
+  pose changes (`liveAO`, see `poseStatic`), and `poseStatic` looks at pieces as well as tiles. So
+  for 0.9 s of every 3 s this view pays the rebuild frame; docked, both are cached as everywhere
+  else (the smoke test checks both halves).
+- **Viewer.** `pieceLayout()` replaces the Resonator's fixed layout: a piece sits as near the
+  middle of the 3×3 board as the grid allows (an even span on the middle cell and the one nearer
+  the camera), the camera frames the piece's own centre, and the shadow frustum grows by the
+  offset so that it still holds the piece after `R` (which turns it about the middle of the board).
+
 ## What changed against r170
 
 **1. Three.js r170 → r187.** `web/vendor/` holds `three@0.187.0`: `three.module.js` +
@@ -484,9 +756,13 @@ From `assets/manifest.json`, file sizes and `renderer.info` (`node tools/capture
 | `heavy_core` | n/a | 882,440 | 16,678 | 2048² WebP | 109 |
 | `aegis_clamp` | n/a | 889,888 | 16,181 | 2048² WebP | 109 |
 | `splitter` | n/a | 763,748 | 7,295 | 2048² WebP | 75 |
+| `alternator_gate` | n/a | 884,100 | 16,684 | 2048² WebP | 91 |
+| `momentum_bend` | n/a | 900,584 | 11,341 | 2048² WebP | 89 |
+| `resonator` (3 cells) | n/a | 1,111,660 | 27,671 | 2048² WebP (835,612 B) | 144 (with `board_3x3`) |
+| `shuttle_2x` (2 cells) | n/a | 848,456 | 10,146 | 2048² WebP (704,036 B) | 92 (with `board_3x3`) |
 
 The draw-call column is the per-frame path; see [GPU budget](#measured) for what a frame costs
-now. Every tile is under the 1–2 MB budget; the heaviest is 0.85 MB. Geometry of the r170 tiles is
+now. Every tile is under the 1–2 MB budget; the heaviest single-cell tile is 0.90 MB, the 3-cell Resonator 1.11 MB. Geometry of the r170 tiles is
 unchanged, so their growth is the AO atlas alone. Each `.glb` embeds its atlas and its contact-shadow decal; the copies
 in `assets/textures/<tile>_ao.webp` and `<tile>_contact.png` are for inspection and are not
 downloaded.
@@ -582,7 +858,7 @@ first two panels).
 - Verified only in headless Chromium on SwiftShader. Not opened in a desktop browser or on a real
   GPU: no frame rate, and no check of half-float MSAA targets, `textureGrad` or GTAO on real
   drivers.
-- The smoke test (58 checks, 0 console errors or warnings) reads viewer state and checks that the
+- The smoke test (174 checks, 0 console errors or warnings) reads viewer state and checks that the
   `B` / `G` / `V` toggles change and restore the picture, that animated frames rebuild neither the
   shadow map nor the GTAO buffer, that a forced rebuild reproduces the cached frame bit for bit,
   and that the cached frame matches the per-frame path. It does not compare against reference
@@ -643,6 +919,70 @@ first two panels).
   concept's. The head is shorter than painted: its point has to be where the marble is when it
   splits and its hinge is on the straight rail, which leaves 175 mm in front of the hinge for block and blade together.
   From the fixed camera the blade's far face is seen at a grazing angle and reads darker than the near one.
+- Alternator Gate, where it departs from the brief and the paintings. In the Straight state the cam
+  does not stand in the side port: it parks outside the lane, as in both the concept and the
+  schematic, and the side exit is simply not taken. Lane and guide face are sized for the
+  standard marble (4.3 mm off the cam); a marble grown 15 % by a Booster Coil
+  would graze it, and no view sends one. Through the junction the marble rolls on the bed and the
+  turntable deck, for about 70 mm either side with one rail only. The gears are not where they are
+  painted (their centres follow from the tooth counts and one module), the bridge is a simpler strap,
+  and the white ceramic half-ring round the turntable is not built. The three small gears stand
+  22 mm proud of their wells while the turntable's teeth are flush with the bed. With the pivot
+  pin gone nothing marks the turntable's axis; the cam is thinner and browner than painted, as asked.
+- The Alternator Gate redraws the shadow map on every frame the cam swings (0.42 s of each 3 s) and
+  the GTAO once it stops, so the ambient occlusion under the cam is stale for that long. Not
+  profiled. The gate only exists as the last tile of its solo view: nothing downstream of either
+  exit was built.
+- Momentum Bend: only the top of the track is banked. The trough tips inside its flat channel, so
+  under the raised outer side there is a hidden void, and the liner's outer wall leans out of the
+  floor (the tube hides most of it). The clamps' inner legs are sunk 3 mm into the steel lip rather
+  than bolted to it, and from the fixed camera they are mostly behind the tube. The tube is plain:
+  no ribbing, and it lies 10 mm into the floor. The streak is a handful of additive quads, thinner
+  and shorter than the painted burst. It shoots out ahead of the marble,
+  which is not how a trail behaves; it was put there so that it shows at all in a solo view, where
+  the marble is gone 110 mm past the port. The bend was only run `W` to `S`; the reversed direction
+  the Elbow Pipe supports was not tried, and the tile is not on a board.
+- Resonator, against the painting: the four lugs stand on the diagonals of the cell (where they are
+  painted; on the axes they would sit in the exit and on the couplers), and the bezel is cut open
+  over the exit, where the painting shows a closed ring with the rails running under it: a marble
+  riding the rails is taller than the bezel. The arch's "turns" are 21 separate bars, not a wound
+  coil; the core coil is a smooth dished surface with concentric analytic grooves, not a spiral.
+  The clamp has no bright end plates, the springs are a shade thinner than painted, and the piece
+  stands on the 3×3 board while the painting shows a larger one.
+- The induced orb does not roll out of the bowl: it is lifted (88 mm, from its seat to riding
+  height) and let down onto the rails, clearing the dish by 2.1 mm at the closest point. With the
+  lip at bed level the bowl is 116 mm below the top of the bezel: it reads as a deeper pot than the
+  painted one, and the seated orb sits wholly inside it. It appears out of
+  nothing in the dish; there is no arc or beam from the couplers to it.
+- The Resonator is the heaviest asset by far (27,671 triangles, 1.11 MB; the two couplers alone are
+  7,104 triangles of spring). Its view draws 67 calls a steady frame on a 3×3 shadow frustum with a
+  4096² shadow map. Not profiled on a GPU.
+- Multi-cell support was exercised with this one 1×3 bar only: no L-shape, no 2×1, no piece on a
+  circuit with other tiles (nothing feeds the wings or takes the three exits), and `R` was checked
+  for one quarter turn in the solo view.
+- Shuttle 2×, the loop: the brief's loop sends one marble at a time (A, then B). The painting shows
+  a marble on the open track while the carriage doubles the other, which that loop cannot produce,
+  so every period sends a pair, one per track, and the carriage alternates. The orb on the open
+  track is not doubled.
+- Shuttle 2×, against the schematic: its proportions were not followed exactly (length : width
+  1.6 where the sketch has 1.3; 290 mm tall, nearly as tall as it is wide, because the tunnel
+  has to clear a grown orb and the rods run above the tunnel). The nose face is 175 mm wide (both
+  rods enter it), so the point is made by the chin, the forehead and the taper of the cheeks, not
+  by a narrow tip. "Narrower on the axis of the rails" was read as a narrower top opening, still
+  long along the rods. The three-slot vents are in the nose cheeks, the vertical side faces of the
+  nose; the flank proper has no room for them beside the tunnel mouth. The coil is from the
+  painting, not from the schematic. Docked over track B, 100 mm of bare rod shows between the tail
+  and its post. The
+  rings are 110 mm across
+  (they must fit between the rails) and the marble mostly hides the one on the open track in the
+  plate; the board is 3×3, not the painted 3×4, so the piece is off the middle of it.
+- Shuttle 2×, cost: while the carriage slides (0.9 s of every 3 s) every frame redraws the 4096²
+  shadow map and re-traces the GTAO, 91 calls / 30,919 triangles against 47 / 10,763 docked. Not
+  profiled on a GPU. The carriage's baked AO was taken where it was built, over track A, with the
+  stanchion beside it; it is not re-baked for track B. The emerald point light casts no shadow and
+  spills a little past the carriage onto the floor.
+- Shuttle 2×: `R` was checked for one quarter turn; nothing feeds the two tracks or takes the two
+  exits, and the piece is not on a circuit.
 - With a splitter last on a longer circuit the pool of four marbles could run out (one marble
   becomes two); the solo view never needs more than two.
 - Neither Arc 1 tile is on a board with other tiles yet. The source / sink logic is shared with the
@@ -662,6 +1002,10 @@ blender/empty_ceramic.py    the blank tray: build_base_tray(ports=()), nothing e
 blender/heavy_core.py       Arc 1 source: Pulse Core interior in a steel + bronze body, 3 charge bars  NEW
 blender/aegis_clamp.py      Arc 1 sink: receiver cup, two arms with hammer heads, wall + plasma barrier  NEW
 blender/splitter.py         T-junction: two elbow bends + one straight rail, hinge, head, tongue, spark  NEW
+blender/alternator_gate.py  T-junction with a turntable cam, a meshing 4-gear train, bridge, two tell-tales  NEW
+blender/momentum_bend.py    banked elbow + rubber accelerator tube, 4 copper clamps with LED slits, stator  NEW
+blender/resonator.py        1x3 piece: two pickup arches, two spring couplers over the seams, ringed coil core  NEW
+blender/shuttle_2x.py       1x2 piece: two tracks with ring pads, stanchions + guide rods, sliding tear-drop carriage  NEW
 blender/studio.py, render_cycles.py    Round 3 Cycles rig, unchanged
 web/main.js                 viewer: composer chain, static bake (shadow map + GTAO), live AO patches,
                             HDR environment, marbles, timeline, controls, ?perf=1 HUD

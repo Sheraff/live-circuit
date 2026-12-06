@@ -116,6 +116,156 @@
     "S"
    ],
    "kind": "splitter"
+  },
+  "alternator_gate": {
+   "title": "Alternator Gate",
+   "glb": "alternator_gate.glb",
+   "meta": "alternator_gate.json",
+   "bytes": 884100,
+   "triangles": 16684,
+   "ports": [
+    "W",
+    "E",
+    "S"
+   ],
+   "kind": "gate"
+  },
+  "momentum_bend": {
+   "title": "Momentum Bend",
+   "glb": "momentum_bend.glb",
+   "meta": "momentum_bend.json",
+   "bytes": 900584,
+   "triangles": 11341,
+   "ports": [
+    "W",
+    "S"
+   ],
+   "kind": "through"
+  },
+  "resonator": {
+   "title": "Resonator",
+   "glb": "resonator.glb",
+   "meta": "resonator.json",
+   "bytes": 1111660,
+   "triangles": 27671,
+   "ports": [
+    {
+     "key": "W@0,-1",
+     "side": "W",
+     "cell": [
+      0,
+      -1
+     ],
+     "role": "in"
+    },
+    {
+     "key": "E@0,-1",
+     "side": "E",
+     "cell": [
+      0,
+      -1
+     ],
+     "role": "out"
+    },
+    {
+     "key": "E@0,0",
+     "side": "E",
+     "cell": [
+      0,
+      0
+     ],
+     "role": "out"
+    },
+    {
+     "key": "W@0,1",
+     "side": "W",
+     "cell": [
+      0,
+      1
+     ],
+     "role": "in"
+    },
+    {
+     "key": "E@0,1",
+     "side": "E",
+     "cell": [
+      0,
+      1
+     ],
+     "role": "out"
+    }
+   ],
+   "kind": "resonator",
+   "cells": [
+    [
+     0,
+     -1
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     1
+    ]
+   ]
+  },
+  "shuttle_2x": {
+   "title": "Shuttle 2x",
+   "glb": "shuttle_2x.glb",
+   "meta": "shuttle_2x.json",
+   "bytes": 848456,
+   "triangles": 10146,
+   "ports": [
+    {
+     "key": "W@0,0",
+     "side": "W",
+     "cell": [
+      0,
+      0
+     ],
+     "role": "in"
+    },
+    {
+     "key": "E@0,0",
+     "side": "E",
+     "cell": [
+      0,
+      0
+     ],
+     "role": "out"
+    },
+    {
+     "key": "W@0,1",
+     "side": "W",
+     "cell": [
+      0,
+      1
+     ],
+     "role": "in"
+    },
+    {
+     "key": "E@0,1",
+     "side": "E",
+     "cell": [
+      0,
+      1
+     ],
+     "role": "out"
+    }
+   ],
+   "kind": "shuttle",
+   "cells": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     1
+    ]
+   ]
   }
  },
  "boards": {
@@ -159,5 +309,5 @@
    ]
   }
  },
- "totalBytes": 5254064
+ "totalBytes": 8998864
 }
