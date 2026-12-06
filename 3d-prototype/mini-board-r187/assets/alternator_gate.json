@@ -557,15 +557,16 @@
   }
  },
  "casters": [
-  "Tray",
-  "Rails",
-  "TroughLiner",
+  "S_Ceramic",
+  "S_CeramicFloorBlue",
+  "S_CopperRail",
+  "S_Gunmetal",
+  "S_Heatsink",
+  "S_Steel",
   "Turntable",
   "GearIdler",
   "GearDriven",
-  "GearPinion",
-  "Bridge",
-  "RailCaps"
+  "GearPinion"
  ],
  "movers": [
   "GearDriven",
@@ -574,9 +575,19 @@
   "Turntable"
  ],
  "emissive": [
-  "LEDStraight",
-  "LEDTurn"
+  "S_LEDStraightGlow_Lit",
+  "S_LEDTurnGlow_Lit"
  ],
+ "contact": {
+  "key": "1x1",
+  "quad": [
+   -0.66,
+   0.66,
+   -0.66,
+   0.66
+  ],
+  "z": 0.0012
+ },
  "portCheck": {
   "W": {
    "railEnd": 0.5,
@@ -652,89 +663,165 @@
   "TurntableBed": 96,
   "Rails": 2622,
   "RailCaps": 608,
-  "Turntable": 3368,
-  "GearIdler": 968,
-  "GearDriven": 1236,
-  "GearPinion": 328,
+  "Turntable": 3816,
+  "GearIdler": 1352,
+  "GearDriven": 1748,
+  "GearPinion": 424,
   "Bridge": 2078,
   "LEDTurn": 100,
   "LEDStraight": 100,
-  "LEDBezels": 200,
-  "ContactShadow": 2
+  "LEDBezels": 200
  },
- "trianglesTotal": 16684,
+ "trianglesTotal": 18122,
  "trianglesBeforeCull": 12644,
+ "batches": {
+  "S_Bore_NoShadow": {
+   "material": "Bore",
+   "triangles": 441,
+   "parts": [
+    "TurntableBed",
+    "Bridge",
+    "LEDBezels"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Ceramic": {
+   "material": "Ceramic",
+   "triangles": 3618,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CeramicFloorBlue": {
+   "material": "CeramicFloorBlue",
+   "triangles": 553,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CopperRail": {
+   "material": "CopperRail",
+   "triangles": 2622,
+   "parts": [
+    "Rails"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Gunmetal": {
+   "material": "Gunmetal",
+   "triangles": 445,
+   "parts": [
+    "Bridge"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Heatsink": {
+   "material": "Heatsink",
+   "triangles": 608,
+   "parts": [
+    "RailCaps"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_LEDStraightGlow_Lit": {
+   "material": "LEDStraightGlow",
+   "triangles": 100,
+   "parts": [
+    "LEDStraight"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_LEDTurnGlow_Lit": {
+   "material": "LEDTurnGlow",
+   "triangles": 100,
+   "parts": [
+    "LEDTurn"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_Slate_NoShadow": {
+   "material": "Slate",
+   "triangles": 171,
+   "parts": [
+    "TroughSlate"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Steel": {
+   "material": "Steel",
+   "triangles": 2124,
+   "parts": [
+    "TroughLiner",
+    "Bridge"
+   ],
+   "caster": true,
+   "emissive": false
+  }
+ },
+ "materials": [
+  "Bore",
+  "Brass",
+  "Ceramic",
+  "CeramicFloorBlue",
+  "CopperRail",
+  "Gunmetal",
+  "Heatsink",
+  "LEDStraightGlow",
+  "LEDTurnGlow",
+  "Slate",
+  "Steel"
+ ],
+ "clones": {
+  "LEDStraightGlow": "LEDAmber",
+  "LEDTurnGlow": "LEDAmber"
+ },
+ "drawCalls": 15,
  "atlas": {
   "size": 2048,
-  "fill": 0.454
+  "fill": 0.446
  },
  "bytes": {
-  "glb": 884100,
-  "aoWebp": 725404,
-  "contactPng": 42720
+  "glb": 853244,
+  "aoWebp": 727488
  },
  "glb": {
   "nodes": [
-   "Bridge",
-   "ContactShadow",
    "GearDriven",
    "GearIdler",
    "GearPinion",
-   "LEDBezels",
-   "LEDStraight",
-   "LEDTurn",
-   "RailCaps",
-   "Rails",
-   "Tray",
-   "TroughLiner",
-   "TroughSlate",
+   "S_Bore_NoShadow",
+   "S_Ceramic",
+   "S_CeramicFloorBlue",
+   "S_CopperRail",
+   "S_Gunmetal",
+   "S_Heatsink",
+   "S_LEDStraightGlow_Lit",
+   "S_LEDTurnGlow_Lit",
+   "S_Slate_NoShadow",
+   "S_Steel",
    "Turntable",
-   "TurntableBed",
    "AlternatorGate"
   ],
+  "primitives": 15,
   "materials": [
    [
-    "Steel",
-    "OPAQUE",
-    true
-   ],
-   [
-    "Gunmetal",
+    "Brass",
     "OPAQUE",
     true
    ],
    [
     "Bore",
-    "OPAQUE",
-    true
-   ],
-   [
-    "ContactShadow",
-    "BLEND",
-    false
-   ],
-   [
-    "GearBrass",
-    "OPAQUE",
-    true
-   ],
-   [
-    "LEDStraightGlow",
-    "OPAQUE",
-    false
-   ],
-   [
-    "LEDTurnGlow",
-    "OPAQUE",
-    false
-   ],
-   [
-    "RubberCharcoal",
-    "OPAQUE",
-    true
-   ],
-   [
-    "CopperRail",
     "OPAQUE",
     true
    ],
@@ -749,17 +836,37 @@
     true
    ],
    [
+    "CopperRail",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Gunmetal",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Heatsink",
+    "OPAQUE",
+    true
+   ],
+   [
+    "LEDStraightGlow",
+    "OPAQUE",
+    false
+   ],
+   [
+    "LEDTurnGlow",
+    "OPAQUE",
+    false
+   ],
+   [
     "Slate",
     "OPAQUE",
     true
    ],
    [
-    "GateDeck",
-    "OPAQUE",
-    true
-   ],
-   [
-    "CamBrass",
+    "Steel",
     "OPAQUE",
     true
    ]
@@ -768,18 +875,12 @@
    [
     "alternator_gate_ao",
     "image/webp",
-    725404
-   ],
-   [
-    "alternator_gate_contact",
-    "image/png",
-    42720
+    727488
    ]
   ],
   "extensions": [
    "KHR_draco_mesh_compression",
    "KHR_materials_emissive_strength",
-   "KHR_materials_specular",
    "EXT_texture_webp"
   ]
  }

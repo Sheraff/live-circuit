@@ -81,7 +81,9 @@ def build_scene(procedural=True, tile="pulse_core"):
     mats = M.make_materials(procedural)
     board, lines = P.build_board(mats, origin=S.SHOWCASE_BOARD_OFFSET)
     P.build_ground(mats)
-    objs = importlib.import_module(tile).build(mats, procedural)
+    mod = importlib.import_module(tile)
+    objs = mod.build(mats, procedural)
+    M.apply_tile_kit(mats, mod.TILE)             # this tile's own extras on the palette materials (lathe-turned or not)
     return scene, mats, objs
 
 

@@ -20,8 +20,23 @@ came after that, the Heavy Core and the Aegis Clamp: see
 piece that covers more than one cell, the 1×3 [Resonator](#resonator-the-first-multi-cell-piece),
 and after it a 1×2 piece with a part that travels, the [Shuttle 2×](#shuttle-2).
 
+The pass before last built nothing new: [Kit v2 consolidation](#kit-v2-consolidation) folds the 13
+tiles into one 28-entry palette, shared bowls and hardware, one static mesh per material and three
+shared contact-shadow decals. Sections after it describe each tile as it was first built and still
+use the material names of the time; that section has the table that maps them.
+
+The latest pass is the renderer: [Renderer v2 and the duel](#renderer-v2-and-the-duel). One
+composite pass instead of a composer chain, one kit shader instead of one per feature set, moving
+parts that no longer force a shadow or GTAO rebuild, sixteen marbles, and a 27-tile scene on two
+facing 4×4 boards to measure it with. Where an older section describes the composer, the 60 fps
+cap, the 1.5 pixel-ratio cap or `liveGtao`, that section is the record of its time and Renderer v2
+is what runs.
+
 | Plate | File |
 |---|---|
+| The duel: 27 tiles of all 13 types on two facing 4×4 boards, live, 1024² | `renders/duel_board_hero.png` |
+| The same instant up close: the engagement lane, bolts leaving both sides, both shields up | `renders/duel_board_closeup.png` |
+| Kit v2 contact sheet: six consolidated tiles with their draw calls and material counts | `renders/consolidation_check.png` |
 | Live r187 3×3 circuit, 1024² (with one `empty_ceramic` tile) | `renders/mini_board_hero.png` |
 | `empty_ceramic` alone on the showcase plinth | `renders/empty_ceramic_threejs.png` |
 | Old per-frame path vs cached path, same frames, difference ×16 | `renders/gpu_cache_before_after.png` |
@@ -44,6 +59,461 @@ and after it a 1×2 piece with a part that travels, the [Shuttle 2×](#shuttle-2
 The r170 halves are read from `../mini-board-fable/renders/`; nothing in that folder is written.
 Concept references: `concept-art/isometric-3d/{pulse-core,booster-coil,rail-cannon,board-mockup-4x4}.jpg`.
 
+## Renderer v2 and the duel
+
+The 3×3 board is eight tiles and a marble or two. A match is two boards, two dozen tiles, a marble on
+every circuit and every mechanism at work at once, on a 2× display at 120 Hz. This pass rebuilds
+the frame for that load and adds the scene that measures it: `?view=duel` (key `D`), two facing 4×4
+boards with all 13 tile types.
+
+![The duel, 27 tiles on two 4×4 boards](renders/duel_board_hero.png)
+
+![The engagement lane up close](renders/duel_board_closeup.png)
+
+Both plates are the live viewer at `t = 41.60`, 1024², `ss=2`; the second is the same instant with
+`zoom=2.3`. On the M3: `python3 tools/serve.py 8788`, then
+`http://127.0.0.1:8788/?view=duel&perf=1`.
+
+### Before and after
+
+Fresh page per view, frozen at `t=32.11`, 1024², headless Chromium on SwiftShader
+(`node tools/capture.mjs info`). "Before" is the viewer as [Kit v2 consolidation](#kit-v2-consolidation)
+left it.
+
+| View | Steady frame: draw calls | Triangles | Shader programs (kit + the rest) | Textures | Materials |
+|---|---|---|---|---|---|
+| `board` (8 tiles) | 106 → **102** | 46,835 → 46,829 | 40 (16 + 24) → **23 (4 + 19)** | 44 → 46 | 73 → 98 |
+| `resonator` | 52 → **42** | 28,294 → 28,276 | 34 (12 + 22) → **19 (3 + 16)** | 37 → 40 | 41 → 65 |
+| `shuttle_2x` | 44 → **38** | 10,763 → 10,753 | 33 (11 + 22) → **20 (3 + 17)** | 37 → 40 | 30 → 57 |
+| `aegis_clamp` | 48 → **43** | 17,752 → 17,744 | 37 (13 + 24) → **23 (4 + 19)** | 38 → 40 | 28 → 55 |
+| `duel` (27 tiles), new | **258** | 226,587 | **30 (7 + 23)** | 54 | 269 |
+| `duel` with `?instancing=0` | 368 | 226,587 | 24 (4 + 20) | 54 | 269 |
+
+| | Before | After |
+|---|---|---|
+| Full-size passes after the scene | 3: AO blend and bloom blend into half-float buffers, finish to the canvas | **1**, to the canvas |
+| Kit programs, every non-duel view shown in one session | 17 | **4** |
+| All programs, the same session | 43 | **25** |
+| Shadow-map / GTAO rebuilds while the simulation runs | one shadow redraw per frame of a moving jaw, cam or carriage; a GTAO trace when it stops | **0 / 0** |
+| Marbles the kit can shade at once | 4 | **16** |
+| Board, a frame that rebuilds shadow map + GTAO | 236 calls, 135,231 triangles | 229 calls, 133,709 triangles |
+| Board on the per-frame path (`?gtaoCache=0&shadowCache=0`) | 239 calls, 137,203 triangles | 235 calls, 137,197 triangles |
+| Duel, a frame that rebuilds both | | 599 calls, 634,039 triangles |
+| Duel on the per-frame path | | 649 calls, 664,337 triangles |
+| Live window, 1200×750 CSS px on a 2× display | 1800×1125 target (dpr 1.5), 60 fps cap, AO 1800×1125 RGBA16F | **2400×1500 target (dpr 2), no cap, AO 1200×750 R8**, bloom 960×600 |
+| Whole download: `.glb`, metadata, HDR, micro textures, decals | 13,583,812 B | 13,591,220 B (`board_duel.glb`, 6,928 B, and its manifest entry) |
+| Tiles + boards + decals (`manifest.totalBytes`) | 8,571,229 B | 8,578,221 B |
+
+The duel row is one frozen instant on a fresh page, with 8 marbles and the moving parts' map already drawn; its
+programs reach 33 (7 + 26) once every effect has fired. Stepped through two
+periods it averages 306 calls (most 320): more marbles, their halos, effects, and the moving parts'
+map, which is 38 draws and two blurs on a frame in which something moved. Triangles barely move
+anywhere because no geometry changed; the few that went are sprites that are now hidden when dark.
+Textures count render targets, and the moving parts' map is three of them. Materials are counted
+over the whole scene; `info` prints the view's own, two fewer (the ground).
+
+What the brief asked for and what was reached:
+
+| Asked | Reached |
+|---|---|
+| One final composite pass instead of three full-size half-float composer passes | Yes. After the scene, the only full-size draw is the one to the canvas |
+| Bloom chain at most 960 px, read from the scene target | Yes: 960×600 for a 2400×1500 frame |
+| Native defaults: dpr up to 2, no fps cap | Yes; `?dpr=`, `?fps=`, `?msaa=`, `?bloom=`, `?gtao=` still override |
+| Kit shader permutations collapsed to about 6 to 8 | **4** on the 3×3 board and in every solo view (was 16, 17 across all views); **7** in the duel, where three of the four also exist in an instanced form |
+| At most 16 programs in total | **No: 23 on the board, 30 to 33 in the duel** (was 40). 19 to 26 of them are not the kit's and cannot be merged with it: see [the count](#one-kit-shader) |
+| No shadow-map or GTAO rebuild while the simulation runs | Yes: 0 and 0 over two stepped periods of the duel, with 38 parts in motion |
+| No snap when an animation ends | Yes. There is no rest pose any more and nothing is rebuilt when a part stops |
+| 16 marbles, repeated static tiles batched | Yes: a pool of 16, and 145 meshes of the duel drawn as 35 `InstancedMesh` |
+| Duel: 24 to 28 tiles, all 13 types, 8 to 12 marbles | 27 tiles (14 + 13), 13 types, 8 to 12 marbles (10.1 on average) |
+
+### One composite pass
+
+Before, the frame went through `EffectComposer`: the scene into a multisampled half-float target,
+a full-size pass that multiplied the cached AO onto it, `UnrealBloomPass` (whose last step blends
+the glow back over the full-size buffer), then a full-size pass for tone mapping, vignette and
+dither. At 2700×1688 a half-float buffer is 36 MB; the chain wrote two of them and read them
+back, every frame, after the scene itself.
+
+Now (`web/main.js`, no composer):
+
+1. The scene, once, into `sceneRT` (half-float, MSAA).
+2. Bloom, read straight from `sceneRT`. A soft-knee high-pass writes a target at most 960 px on
+   its longer side, with four taps per pixel so nothing between them is skipped; five mips of
+   separable gaussian follow, then one small draw sums them into `bloomTex`. Twelve draws, the
+   largest 960×600. One blur program serves all five mips and the moving parts' map: the kernel is
+   a uniform.
+3. One full-screen draw to the canvas: `scene × AO + bloom → Neutral tone mapping → sRGB → warm
+   vignette → triangular dither`.
+
+The cached GTAO buffer is what step 3 multiplies in. It used to be a full-size RGBA half-float
+texture; the denoise now writes one 8-bit channel, and on a 2× display the trace runs at half the
+frame (one AO texel per CSS pixel): 1200×750 bytes instead of 2400×1500 × 8. `aoScale=1` puts it
+back to full size.
+
+A live window now draws at the display's pixel ratio up to 2 (it was capped at 1.5 and 4.5 M
+pixels) and at every refresh (it was capped at 60 fps). MSAA is still 2× at a pixel ratio of 1.5
+or more, 4× below. A 1200×750 window on a 2× display: 2400×1500 target, 2× MSAA, bloom 960×600,
+AO 1200×750. None of this applies to a fixed-size capture (`?size=`), which keeps 4× MSAA,
+half-frame bloom and full-size AO, so the plates did not change for that reason.
+
+The picture is the old one. Every plate was rendered again and compared with its predecessor.
+Tiles with no moving part (Booster Coil, Splitter, Momentum Bend, Resonator, the pipes, the blank
+tray) differ by at most 4 / 255 in any channel of any pixel. The board hero differs on 0.05 % of
+its pixels by more than 8 / 255, the Pulse Core, Heavy Core and Rail Cannon on 0.13 to 0.23 %, the
+Aegis Clamp, Alternator Gate and Shuttle on 0.9 to 1.3 %: in each case the moving part and the
+shadow it casts ([below](#moving-parts)).
+
+### One kit shader
+
+`web/kit.js` used to switch each feature with a `#define` (`KIT_SPECK`, `KIT_UNDER`,
+`KIT_VIGNETTE`, `KIT_FADE`, grooves, windings, lathe brush, micro texture ...), so every
+combination a material happened to use compiled its own program: 16 on the board, 17 after every
+view had been shown. Every feature is now a uniform of one shader body, and
+`customProgramCacheKey` is the same for all of them. What still splits it is three.js itself:
+
+| Kit program | Used by |
+|---|---|
+| standard + AO atlas | tile parts |
+| standard, no atlas | boards, ground |
+| physical + anisotropy | lathe-turned metal |
+| physical + clearcoat | anodised parts |
+
+The duel adds an instanced form of the first, third and fourth: 7.
+
+The count that the brief capped at 16 is all programs, and that was not reached. The board
+compiles 23 (was 40) and the duel 30 to 33. The ones that are not the kit:
+
+| Program | Count |
+|---|---|
+| PMREM at start-up: equirect → cube, GGX convolution, GGX integration | 3 |
+| Background | 1 |
+| Key shadow map: VSM depth, two blur directions | 3 |
+| GTAO bake: normals, trace, denoise | 3 |
+| Moving parts' map: height | 1 |
+| Blur (five bloom mips and the moving parts' map) | 1 |
+| Marble | 1 |
+| Contact decal | 1 |
+| Halo sprite; additive effects (bolt, flash) | 2 |
+| Bloom high-pass, bloom sum | 2 |
+| Final composite | 1 |
+| **Board** | **19** |
+
+The duel has the instanced forms of the shadow depth, the GTAO normals and the decal, plus the
+Aegis shield and the Splitter spark: 23 on its first frame, 26 once every effect has fired (three more forms of the additive effects), which makes 33 with the kit's 7.
+
+Each is a different job with a different vertex layout or output. Folding them into fewer
+programs would mean branches in full-screen shaders that run on millions of pixels, which is the
+cost this pass set out to remove. The three PMREM programs are used once, at start-up.
+
+Material objects went up, not down: 73 → 98 on the board. The marble pool grew from 4 to 16
+(one `ShaderMaterial` each, one program between them), and every material on a moving part has a
+twin that reads no cached AO. Objects are cheap; programs and draw calls are what the table counts.
+
+### Moving parts
+
+Before, the Aegis Clamp's jaws, the Alternator Gate's cam and gears and the Shuttle's carriage
+were in the cached shadow map and the cached GTAO buffer as they stood. Every frame in which one
+of them moved redrew the whole 4096² shadow map. The GTAO was traced again once the part came to
+rest, which showed as a step in its grounding, and on every frame of its travel for the carriage.
+The plunger and the barrel were baked at rest and their shadows never moved at all.
+
+Now nothing that a controller moves is in either cache (`ClampLeft/Right`, `HeadLeft/Right`,
+`Turntable`, `Gear*`, `ShuttleHead`, `Plunger`, `Barrel` and the nodes under them; marbles never
+were). The caches hold the static scene only and are built once per view. In their place:
+
+- **Their own map.** The moving solids are on a layer of their own and are drawn from the key
+  light into a small `RG16F` target: coverage and height. Two blur passes soften it. Every kit
+  material reads it: a point under a part along the light is in its shadow, and a point just
+  under it also loses ambient light, which is the contact shade the GTAO used to give. 512 px in
+  a solo view, 1024 on the 3×3 board, 1536 in the duel.
+- **Redrawn only when something moved.** The parts' world matrices are summed each frame; the map
+  is redrawn when the sum changes. In the duel that is 38 small draws and two blurs on most
+  frames, none when everything rests.
+- **No AO at their pixels.** A moving part writes alpha 0 into the scene target and the composite
+  skips the cached AO there, since that AO belongs to whatever is behind the part.
+
+`?movers=0` switches the map off for an A/B; `?debug=movers` shows it. `?shadowCache=0` still
+draws everything into the key's own map every frame, as a reference.
+
+### Sixteen marbles, instanced tiles
+
+`MAX_ORBS` is 16 (was 4): the kit shades the shadow, contact and light of up to 16 marbles in one
+loop bounded by a uniform, so a view with one marble pays for one. The viewer keeps a pool of 16
+marbles; a dark halo sprite is hidden instead of drawn at opacity 0.
+
+A layout may set `instanced: true` (the duel does; `?instancing=0|1` forces it either way). Every
+static mesh that occurs more than once with the same geometry and material becomes one
+`InstancedMesh`: 145 meshes of the duel in 35 batches, 368 → 258 draw calls on the frozen frame. That counts three times, because the same
+meshes are drawn into the shadow map and the GTAO buffer when those are built. Anything a
+controller animates keeps a material of its own per placement, and moving nodes stay nodes.
+
+### The duel
+
+`assets/board_duel.glb` (6,928 B, `blender/export_glb.py`) is two engraved 4×4 slabs, `BoardPlayer`
+and `BoardRival`, 0.94 apart centre to edge, which leaves a 0.80 channel between their rims. The
+camera is the locked orthographic one, framed to keep both boards whole in any window shape.
+
+```
+            RIVAL (faces the lane)                 row
+   .            heavy_core   feed ─┐   feed ─┐      3     . = empty_ceramic
+   elbow ◄───── momentum     [  shuttle_2x  ]       2     · = bare board
+   booster      ·            straight  straight     1
+   splitter     ·            CANNON    CLAMP        0
+   ═══════════════ engagement lane ═══════════════
+   CANNON       CANNON       CLAMP     gate         3
+   booster      straight     booster   straight     2
+   straight     [       resonator          ]        1
+   pulse_core   feed         .         feed         0
+            PLAYER
+```
+
+27 tiles: 14 on the player's board, 13 on the rival's, every one of the 13 types at least once.
+Nine circuits, each on its own clock inside a 3.6 s loop:
+
+- Player: `pulse_core → straight → booster_coil → rail_cannon`, and the 1×3 Resonator, fed by
+  two pipes, whose three orbs leave into three lanes: `straight → rail_cannon`,
+  `booster_coil → aegis_clamp`, `straight → alternator_gate`.
+- Rival: `heavy_core → momentum_bend → elbow → booster_coil → splitter`, and the 1×2 Shuttle, fed
+  by two pipes, whose two tracks continue as `straight → rail_cannon` and `straight → aegis_clamp`.
+
+A multi-cell piece hands its marble to the circuit behind it: the fed circuit starts where the
+piece's track ends, at the same speed, size and glow, with no fade. Positions are continuous
+across every handoff and every tile seam (largest gap and kink over two periods: 0). The rival's
+shuttle clock is set so that both sides fire across the lane within the same half second, into
+raised shields.
+
+The Rail Cannon's bolt changed with this view: its outer layer is now laid over the picture in
+amber instead of added to it. Light added to the pale floor between two boards is white on cream
+and could not be seen.
+
+### Benchmark HUD
+
+`?perf=1` (any view):
+
+```
+fps      frames per second, ms a frame, the cap if one is set
+gpu/cpu  GPU ms from a timer query where the browser has one (Chrome on macOS does), CPU ms
+draw     calls and triangles of the last frame
+steady   the same for an ordinary animated frame
+shaders  programs (kit + pipeline), textures, geometries
+scene    tiles, types, marbles alive (pool 16), instanced batches
+shadow   cached | REBUILT, builds so far, "N during simulation"
+gtao     the same, and the size of the AO buffer
+movers   moving parts, size of their map, redrawn | kept
+target   drawing buffer, megapixels, dpr, msaa
+bloom    size of the chain, "post: 1 full-screen pass"
+frames   drawn / skipped
+```
+
+"N during simulation" counts rebuilds nobody asked for: not a view switch, a resize, a turn or a
+camera move. It has to read 0, and the smoke test fails if it does not.
+
+### Checks
+
+`node tools/capture.mjs test`: 192 checks, console clean. New or changed for this pass: the frame is
+one composite pass and the kit at most 8 programs; the plunger, barrel, jaws, cam, gears and
+carriage are grounded by their own map with no static rebuild; `?movers=0` changes those pixels
+and no others; a live 2× window gets dpr 2, no fps cap, bloom at most 960 px and a half-size AO
+buffer, and the overrides still work. For the duel: key `D` and the button, 13 types, 20 to 28
+tiles, no seam gap or kink, 8 or more marbles at every instant of two periods with no jump, every
+mechanism seen at work, two stepped periods with 0 shadow and 0 GTAO rebuilds, instanced batches
+present, draw calls and programs bounded, `?view=duel&perf=1` showing the HUD.
+
+### Not measured, not reached
+
+- **Nothing here was timed on a GPU.** Every number is a count from headless Chromium on a
+  software rasteriser. Frame time on the M3 has to be read off `?perf=1`.
+- **Total programs are 23 on the board and up to 33 in the duel, not 16.** See above.
+- **Mover shadows are an approximation**: blurred coverage and a locally averaged height, not a
+  depth comparison. A part shadows the static scene and its own flanks; two moving parts do not
+  shadow each other correctly where they overlap along the light, and a moving part gets no
+  screen-space AO. That is the whole difference between the old plates and the new ones.
+- **Half-size AO on a 2× display** was not judged on a real display. `aoScale=1` is the
+  comparison.
+- **The duel is a showcase, not a simulation.** Circuits are authored loops on fixed clocks; a
+  bolt does not hit anything, and a shield rises for its own marble, not for the shot.
+- Instancing is on in the duel only. The other views have no repeated tile worth batching, and
+  the 3×3 board's numbers are easier to compare with it off.
+
+## Kit v2 consolidation
+
+The 13 tiles were built one at a time, and each brought its own materials, its own copy of the
+bowl it shares with a neighbour, its own screws and its own contact shadow. This pass folds them
+into one kit, before the renderer work that follows it. No silhouette or proportion changed: a
+fingerprint of every part (vertices, triangles, area, bounding box, faces per material) is
+identical before and after for all 13 tiles, except the four Alternator Gate gear parts, which
+gained a 1.4 mm chamfer on their top edges inside an unchanged bounding box.
+
+![Kit v2 contact sheet](renders/consolidation_check.png)
+
+### Before and after
+
+| | Before | After |
+|---|---|---|
+| Palette entries a tile may use (`blender/materials.py`) | 62 | **28**: 22 surfaces + 6 emissive presets |
+| Runtime clones (a part the viewer drives on its own) | 30 | 31: 22 lit parts, 8 analytic windings, 1 dish ring |
+| Primitives (draw calls) in the 13 `.glb` | 231 | **170** (−26 %) |
+| Steady board frame, draw calls | 113 | **106** |
+| Board frame on the per-frame path (`?gtaoCache=0&shadowCache=0`) | 260 | **239** |
+| Contact-shadow decals | 13, one embedded per `.glb` (622,339 B) | **3 shared files** (245,777 B) |
+| Preview marble meshes shipped | 2 (`pulse_core`, `heavy_core`) | 0 |
+| The 13 tile `.glb` | 8,987,608 B | **8,314,196 B** (−7 %) |
+| Tiles + boards + decals (`manifest.totalBytes`) | 8,998,864 B | **8,571,229 B** (−5 %) |
+| Whole download: `.glb`, metadata, HDR, micro textures, decals | 13,980,774 B | **13,583,812 B** (−3 %) |
+| `assets/` on disk (with the inspection copies of the atlases) | 21,924,299 B | 20,905,312 B |
+| Ports checked against the shared spec, worst error | 27, < 2e-6 | 27, 4.7e-8 |
+
+| Tile | Primitives (draw calls) | Materials | `.glb` bytes | Steady solo frame, calls | Per-frame path, calls |
+|---|---|---|---|---|---|
+| `pulse_core` | 18 → **13** | 17 → 13 | 774,164 → **721,960** (−7 %) | 43 → 40 | 85 → 76 |
+| `heavy_core` | 27 → **19** | 22 → 17 | 882,440 → **827,592** (−6 %) | 51 → 45 | 109 → 91 |
+| `resonator` | 37 → **21** | 26 → 21 | 1,111,660 → **994,944** (−10 %) | 67 → 52 | 144 → 99 |
+| `rail_cannon` | 18 → **16** | 16 → 15 | 690,080 → **649,852** (−6 %) | 43 → 42 | 85 → 82 |
+| `aegis_clamp` | 26 → **22** | 15 → 14 | 889,888 → **844,556** (−5 %) | 51 → 48 | 109 → 100 |
+| `booster_coil` | 16 → **12** | 13 → 12 | 819,720 → **775,812** (−5 %) | 41 → 38 | 79 → 70 |
+| `splitter` | 15 → **9** | 13 → 9 | 763,748 → **718,712** (−6 %) | 39 → 34 | 75 → 60 |
+| `alternator_gate` | 20 → **15** | 14 → 11 | 884,100 → **853,244** (−3 %) | 45 → 41 | 91 → 79 |
+| `momentum_bend` | 19 → **15** | 16 → 14 | 900,584 → **850,752** (−6 %) | 47 → 44 | 89 → 80 |
+| `shuttle_2x` | 20 → **16** | 15 → 13 | 848,456 → **780,360** (−8 %) | 47 → 44 | 92 → 83 |
+| `straight_pipe` | 6 → **5** | 6 → 5 | 139,152 → **99,648** (−28 %) | 29 → 29 | 49 → 49 |
+| `elbow_pipe` | 6 → **5** | 6 → 5 | 202,200 → **160,192** (−21 %) | 29 → 29 | 49 → 49 |
+| `empty_ceramic` | 3 → **2** | 3 → 2 | 81,416 → **36,572** (−55 %) | 26 → 26 | 40 → 40 |
+| **All 13** | 231 → **170** | | 8,987,608 → **8,314,196** | | |
+
+A solo frame also draws the showcase board, the ground, one marble and the post chain, which is
+why its count moves less than the tile's own primitives; the pipes and the blank tray trade their
+embedded decal for the shared one, so their frame is unchanged. The download barely moves because
+88 % of the tile bytes are the baked AO atlases (7,321,154 B of WebP in the 13 `.glb`), which this
+pass did not touch.
+
+### One palette
+
+`PALETTE` in `blender/materials.py` is now the whole list of things a tile can be made of:
+
+| Family | Materials |
+|---|---|
+| Ceramic (6) | `Ceramic`, `CeramicFloor`, `CeramicFloorMint`, `CeramicFloorBlush`, `CeramicFloorBlue`, `CeramicFloorCream` |
+| Core track (4) | `Slate`, `CopperRail`, `Steel`, `Bore` |
+| Brasses and golds (3) | `Gold`, `Brass`, `Champagne` |
+| Coppers and bronzes (2) | `CopperCoil`, `ArmorBronze` |
+| Steels and gunmetals (3) | `SteelFunnel`, `Gunmetal`, `Heatsink` |
+| Anodised accents (4) | `AnodTeal`, `AnodRed`, `AnodBlue`, `AnodGreen` (one recipe, four dyes) |
+| Emissive presets (6) | `LEDAmber`, `LEDCyan`, `LEDEmerald`, `EnergyGold`, `SparkWarm`, `ShieldGlass` |
+
+Every bare metal is now a real metal: metallic 0.88 to 0.96, roughness 0.20 to 0.36. The old
+palette had several at metallic 0.65 to 0.80 or roughness 0.44 to 0.52, which is what made them
+read as paint.
+
+| Material | Colour | Metallic | Roughness |
+|---|---|---|---|
+| `CopperRail` | #B28672 | 0.96 | 0.20 |
+| `Gold` | #C9A04C | 0.96 | 0.22 |
+| `Brass` | #BFA262 | 0.96 | 0.26 |
+| `Steel` | #C2BDB4 | 0.96 | 0.30 |
+| `Champagne` | #A88A5C | 0.96 | 0.32 |
+| `CopperCoil` | #B06E4A | 0.96 | 0.32 |
+| `ArmorBronze` | #9C7C5E | 0.94 | 0.34 |
+| `SteelFunnel` | #8A847E | 0.96 | 0.36 |
+| `Gunmetal` | #56534F | 0.90 | 0.36 |
+| `Heatsink` | #3B3A37 | 0.88 | 0.36 |
+| `AnodTeal` / `AnodRed` / `AnodBlue` / `AnodGreen` | #0D6763 / #B2553E / #5875A9 / #137A4C | 0.88 | 0.32 |
+
+**The Alternator Gate gears.** They were `GearBrass` #96744E and `CamBrass` #A07C56 at roughness
+0.34: a dark bronze with square-cut edges, so nothing on them could catch a softbox. They are now
+`Brass` (#BFA262, roughness 0.26, a stronger key highlight), the top edge of every gear outline and
+bore has a 1.4 mm chamfer that rolls a highlight line, and the tile asks for the lathe-turned finish
+(`kit={"Brass": dict(spin=0.55)}`), which draws the highlight as an arc around each axle.
+
+Three mechanisms keep the palette small without losing what the tiles needed their own entries for:
+
+- `M.variant(mats, base, name, **own)` makes a runtime clone of a palette entry. A clone exists only
+  where the viewer drives a part on its own (22 lit parts: `ChargeBar1`, `LEDTurnGlow`, …) or where a
+  winding is analytic and needs its own numbers (8: `CoreCoilWind`, `Arch1Wind`, `ShuttleWind`, …),
+  plus `ReceiverRing`, the sink dish ring the marble lights. Each carries `base` in its glTF extras.
+- `TILE["kit"] = {material: {extra: value}}` lets a tile adjust a kit extra of a shared material
+  without a new entry: the lathe finish of `Gunmetal` on the two cores, of `Brass` on the gate, the
+  lathe axis of the two sinks (`spinAxis`, now that the bowl is merged into a batch whose origin is
+  the tile's).
+- `assets/manifest.json` lists the palette (`palette.surfaces`, `palette.emissive`,
+  `palette.clones`, `palette.unused`); the smoke test fails if a tile uses a material outside it or
+  if an entry is unused.
+
+Old names, for reading the sections below (they describe each tile as it was first built):
+
+| Now | Was |
+|---|---|
+| `Steel` | `Steel`, `HeatsinkRib`, `WallSteel`, `BladeSteel`, `BladeSatin`, `CollarSteel`, `ResonSteel`, `ResonRim` |
+| `SteelFunnel` | `SteelFunnel`, `Pewter` |
+| `Gunmetal` | `Gunmetal`, `RingBore`, `ArmorSteel`, `AccelGunmetal`, `GateDeck`, `GunSteel` |
+| `Heatsink` | `Heatsink`, `RubberCharcoal` |
+| `Brass` | `Brass`, `BrassClamp`, `AccelBrass`, `GearBrass`, `CamBrass`, `ResonBrass` |
+| `Gold` | `Gold`, `HingeGold` |
+| `CopperCoil` | `CopperCoil`, `CopperWind`, `AccelCopper`, `StatorCopper`, `ResonCopper` |
+| `ArmorBronze` | `ArmorBronze`, `BronzeTarnish`, `CopperPlate` |
+| `CeramicFloor` | `CeramicFloor`, `CeramicFloorPale`, `CeramicFloorIvory` |
+| `LEDAmber` | `LED`, `JewelAmber`, `ChargeAmber`, `CoilAmber`, `GateAmber`, `ResonAmber` |
+| `LEDCyan` | `LEDCyan`, `ShieldCyan` |
+
+What that changes on screen, beyond brighter metal: the Heavy Core's four corner bumpers went from
+a mottled mid-grey cast steel to the darker `Gunmetal`; the Splitter's floor from near-white to the
+shared cream; the Shuttle's posts lost their blue cast; the ribs of the two heatsinks are brighter.
+
+### Shared bowls and hardware (`blender/parts.py`)
+
+| Builder | Used by | What it replaces |
+|---|---|---|
+| `build_core_bowl` (coil cone + steel skirt) and `build_socket` (gold dish + champagne cup) | `pulse_core`, `heavy_core`, `resonator` | the Pulse Core's own builders, imported by the other two; the Resonator passes its deeper cone as a profile |
+| `build_sink_bowl` (brushed funnel), `build_receiver_cup` (ring + dish), `trim_sink_trough` | `rail_cannon`, `aegis_clamp` | the Rail Cannon's own builders, imported by the Aegis Clamp |
+| `build_screw` (hex socket screw, any head profile) | every screw: `build_socket_screws` loops over it; the Booster Coil's arch bosses | per-tile screw code |
+| `build_led` + `capsule` (pill LED: lens clone of an emissive preset) | `alternator_gate`, `resonator` | two private copies |
+
+The emitters now share one bowl by construction and the sinks one receiver, so a change to either
+lands on every tile that has it. `pulse_core.glb` and `heavy_core.glb` no longer ship a marble: the
+viewer always drew its own pooled orb (`web/marble.js`) and now builds that sphere itself.
+
+### Static batches
+
+`export_glb.py` gained a last step, `merge_static`. After the cull and the bake (which still work
+part by part, so the atlas and the AO are unchanged), every mesh that never moves is split by
+material and joined into one mesh per material:
+
+| Node | Holds |
+|---|---|
+| `S_<Material>` | everything static in that material that casts a shadow |
+| `S_<Material>_NoShadow` | the same for parts that never cast (trough floors, bores) |
+| `S_<Material>_Lit` | an emissive part (no baked AO), one per runtime clone |
+| a named node (`Plunger`, `GearDriven`, `ShuttleHead`, …) | a mover from `TILE["movers"]`, and its children |
+
+The viewer already animated lights and glows through materials (`L.mats.<name>`), so only movers
+are still looked up as nodes (`inst.part.<name>`). The metadata JSON records what went into each
+batch (`batches`: material, source parts, triangles, caster, emissive), the per-part triangle
+counts from before the merge, and `drawCalls`. Anything a shader measured in a part's own space
+(the lathe axis of a sink bowl, the centre of a dish decal) is now given in tile space.
+
+### Shared contact shadows
+
+A contact shadow depends on the tray's footprint and on nothing else, and there are three
+footprints. The export bakes one decal per footprint, from the tray alone, and the manifest points
+every tile at it:
+
+| File | Baked from | Bytes | Tiles |
+|---|---|---|---|
+| `assets/textures/contact_1x1.png` | `empty_ceramic` | 43,782 | the 11 single-cell tiles |
+| `assets/textures/contact_1x2.png` | `shuttle_2x` | 80,899 | `shuttle_2x` |
+| `assets/textures/contact_1x3.png` | `resonator` | 121,096 | `resonator` |
+
+`manifest.contact` gives each file its cell count, pad and height; a tile names its key
+(`"contact": "1x1"`) and its metadata the quad. `web/main.js` loads the three textures once and
+gives every tile a quad on one shared `ContactShadow` material per footprint.
+
+### Checks
+
+`node tools/capture.mjs test` (177 checks at the time, console clean) gained three: the palette holds at most 24
+surfaces and 6 emissive presets, all in use, nothing outside it; every mesh that is not a mover is
+an `S_` batch and no tile ships a marble; the three decals exist and every tile of a footprint
+draws the same material and texture. The stanchion, glow and rotation checks now find their parts
+through `batches`.
+
 ## Rebuild and launch
 
 Run from this folder (`3d-prototype/mini-board-r187/`). Blender is the 5.3.0 build at
@@ -60,8 +530,9 @@ textures or the tiles; the checked-out `assets/` already hold their output.
 #    (numpy only; Blender is just the interpreter that ships it)
 /home/flo/.local/bin/blender -b --factory-startup --python tools/make_textures.py -- --size 512
 
-# 3. every tile: build -> hidden-face cull -> two-scale AO + warm-bounce bake -> contact decal
-#    -> Draco .glb + metadata JSON, then the three boards and assets/manifest.json  (about 8 min)
+# 3. every tile: build -> hidden-face cull -> two-scale AO + warm-bounce bake -> shared contact decal
+#    (one per footprint) -> static batches (one mesh per material) -> Draco .glb + metadata JSON,
+#    then the four boards and assets/manifest.json  (about 20 min for the 13 tiles)
 /home/flo/.local/bin/blender -b --factory-startup --python blender/export_glb.py -- --tile all --samples 128
 
 #    one tile while iterating (--no-boards skips boards + manifest)
@@ -79,13 +550,14 @@ node tools/capture.mjs test
 node tools/capture.mjs info
 
 # 6. all proof plates -> renders/   (or name some: hero empty board booster cannon pulse strip pipes ab
-#    heavy aegis splitter gate bend). Both tools talk to port 8786 unless PORT is set: PORT=8787 node tools/capture.mjs test
+#    heavy aegis splitter gate bend resonator shuttle consolidation duel). Both tools talk to port 8786 unless PORT is set: PORT=8787 node tools/capture.mjs test
 python3 tools/make_plates.py
 
 # single stills
 node tools/capture.mjs shot renders/mini_board_hero.png "view=board&t=32.11&ss=2"
 node tools/capture.mjs shot /tmp/cannon.png             "view=rail_cannon&t=1.10&ss=2&zoom=2.2"
 node tools/capture.mjs shot /tmp/ao.png                 "view=board&t=32.11&debug=ao"
+node tools/capture.mjs shot /tmp/duel.png               "view=duel&t=41.60&ss=2"
 ```
 
 `--tile` takes `pulse_core`, `straight_pipe`, `elbow_pipe`, `booster_coil`, `rail_cannon`,
@@ -110,6 +582,7 @@ other. The durations are rough, read off this machine.
 | `M` | solo `momentum_bend` |
 | `N` | `resonator`, the 1×3 piece alone on the 3×3 board |
 | `X` | `shuttle_2x`, the 1×2 piece alone on the 3×3 board |
+| `D` | the duel: two facing 4×4 boards, 27 tiles, all 13 types |
 | `R` | rotate the solo tile 90° (ignored on the board) |
 | `O` | orbit camera on / back to the locked isometric view |
 | `Space` | pause / resume |
@@ -119,24 +592,26 @@ other. The durations are rough, read off this machine.
 
 | Query | Effect |
 |---|---|
-| `view=board\|pulse_core\|booster_coil\|rail_cannon\|straight_pipe\|elbow_pipe\|pipes\|empty_ceramic\|heavy_core\|aegis_clamp\|splitter\|alternator_gate\|momentum_bend\|resonator\|shuttle_2x` | start in that view |
+| `view=board\|pulse_core\|booster_coil\|rail_cannon\|straight_pipe\|elbow_pipe\|pipes\|empty_ceramic\|heavy_core\|aegis_clamp\|splitter\|alternator_gate\|momentum_bend\|resonator\|shuttle_2x\|duel` | start in that view |
 | `bloom=0\|1`, `gtao=0\|1`, `vig=0\|1` | start with that pass off / on (default on) |
 | `orbs=0` | switch off the analytic marble shading (shadow, light pool, reflection in metals) |
 | `msaa=0\|2\|4\|8` | samples of the half-float scene target (default 4; 2 in a live window at 1.5 device pixels per CSS pixel or more) |
-| `fps=0` | lift the 60 fps cap of a live window (`fps=30` etc. sets another) |
-| `dpr=2` | exact device pixel ratio of a live window (default: the display's, at most 1.5 and at most 4.5 M pixels) |
+| `fps=60` | cap a live window at that many frames a second (default 0: every display refresh) |
+| `dpr=1.5` | exact device pixel ratio of a live window (default: the display's, at most 2) |
 | `bloomMax=0` | lift the 960 px cap on the bloom chain of a live window |
-| `liveGtao=1` | re-trace the AO around marbles and moving parts every frame (the previous default) |
+| `aoScale=1` | size of the cached GTAO buffer as a fraction of the frame (default 0.5 at 1.5 device pixels per CSS pixel or more, else 1) |
+| `movers=0` | moving parts cast no shadow (default: they are grounded by a small map of their own) |
+| `instancing=0\|1` | never / always draw repeated static meshes as `InstancedMesh` (default: only where the layout asks, which is the duel) |
 | `ground=full\|debug` | one full-material ground plane as before / tint the cheap far ground |
-| `shadowCache=0` | redraw the key's shadow map every frame, as before (default: only when a caster moved) |
-| `gtaoCache=0` | re-trace the full-frame GTAO every frame, as before (default: cached, suspended while something moves) |
+| `shadowCache=0` | redraw the key's shadow map every frame, moving parts included, as before (default: built once per view, and again after a turn) |
+| `gtaoCache=0` | re-trace the full-frame GTAO every frame, as before (default: cached, suspended while a tile turns or the camera moves) |
 | `bloomRes=0.5` | run the bloom chain at half its stock size (default 1: mip 0 is already half the frame) |
 | `idle=0` | redraw every frame even when paused and still (default: render on demand) |
-| `perf=1` | HUD: frame time and fps cap, GPU time where the browser exposes it, draw calls, rebuild counts, target size, dpr, bloom size |
-| `debug=ao\|aoraw\|normal\|depth\|bright` | show one buffer: denoised AO, raw AO, GTAO normals, depth, bloom input ×4 |
+| `perf=1` | benchmark HUD: fps, GPU and CPU ms, draw calls and triangles, shader programs, tiles and marbles, shadow / GTAO rebuilds (and how many the simulation caused: 0), the moving parts' map, target size, dpr, msaa, bloom size |
+| `debug=ao\|aoraw\|normal\|depth\|bright\|movers` | show one buffer: denoised AO, raw AO, GTAO normals, depth, bloom input ×4, the moving parts' map |
 | `tm=neutral\|agx\|aces\|linear` | tone mapping (default `neutral`) |
 | `exp=1.0` | exposure |
-| `t=<seconds>` | freeze the timeline (the loop repeats every 3 s) |
+| `t=<seconds>` | freeze the timeline (the loop repeats every 3 s; 3.6 s in the duel) |
 | `ui=0` | hide the HUD |
 | `size=1024` | exact square canvas |
 | `ss=2` | render at 2× and downsample; used for all plates |
@@ -145,6 +620,11 @@ other. The durations are rough, read off this machine.
 | `look=file.json` | JSON in `web/` merged over the glTF material extras and the rig (`env`, `post`, `orb`), to try a look without a re-export |
 
 ## GPU budget
+
+This section is the first two budget passes as they were written. [Renderer v2](#renderer-v2-and-the-duel)
+replaced the composer chain they describe, lifted the 60 fps and 1.5 pixel-ratio caps they
+introduced and removed `liveGtao`; the static bake of the shadow map and the GTAO buffer, the
+analytic marble shading and render-on-demand are still how the viewer works.
 
 On an M3 MacBook (120 Hz, 2× display) the viewer ran smoothly but kept the GPU at its limit. The
 cause was work repeated every frame for things that do not change between frames. The camera is
@@ -745,27 +1225,28 @@ which is the opposite of the concept palette.
 
 From `assets/manifest.json`, file sizes and `renderer.info` (`node tools/capture.mjs info`).
 
-| Tile | `.glb` bytes, r170 | `.glb` bytes, r187 | Triangles | AO atlas | Draw calls solo |
-|---|---|---|---|---|---|
-| `pulse_core` | 219,172 | 774,164 | 11,024 | 2048² WebP | 85 |
-| `straight_pipe` | 63,900 | 139,152 | 2,484 | 1024² WebP | 49 |
-| `elbow_pipe` | 84,236 | 202,200 | 4,879 | 1024² WebP | 49 |
-| `booster_coil` | 220,168 | 819,720 | 7,540 | 2048² WebP | 79 |
-| `rail_cannon` | 224,200 | 690,080 | 11,132 | 2048² WebP | 85 |
-| `empty_ceramic` | n/a | 81,416 | 824 | 1024² WebP | 38 |
-| `heavy_core` | n/a | 882,440 | 16,678 | 2048² WebP | 109 |
-| `aegis_clamp` | n/a | 889,888 | 16,181 | 2048² WebP | 109 |
-| `splitter` | n/a | 763,748 | 7,295 | 2048² WebP | 75 |
-| `alternator_gate` | n/a | 884,100 | 16,684 | 2048² WebP | 91 |
-| `momentum_bend` | n/a | 900,584 | 11,341 | 2048² WebP | 89 |
-| `resonator` (3 cells) | n/a | 1,111,660 | 27,671 | 2048² WebP (835,612 B) | 144 (with `board_3x3`) |
-| `shuttle_2x` (2 cells) | n/a | 848,456 | 10,146 | 2048² WebP (704,036 B) | 92 (with `board_3x3`) |
+| Tile | `.glb` bytes, r170 | `.glb` bytes, r187 | Triangles | AO atlas | Primitives | Draw calls solo |
+|---|---|---|---|---|---|---|
+| `pulse_core` | 219,172 | 721,960 | 10,062 | 2048² WebP | 13 | 76 |
+| `straight_pipe` | 63,900 | 99,648 | 2,482 | 1024² WebP | 5 | 49 |
+| `elbow_pipe` | 84,236 | 160,192 | 4,877 | 1024² WebP | 5 | 49 |
+| `booster_coil` | 220,168 | 775,812 | 7,538 | 2048² WebP | 12 | 70 |
+| `rail_cannon` | 224,200 | 649,852 | 11,130 | 2048² WebP | 16 | 82 |
+| `empty_ceramic` | n/a | 36,572 | 822 | 1024² WebP | 2 | 40 |
+| `heavy_core` | n/a | 827,592 | 15,716 | 2048² WebP | 19 | 91 |
+| `aegis_clamp` | n/a | 844,556 | 16,179 | 2048² WebP | 22 | 100 |
+| `splitter` | n/a | 718,712 | 7,293 | 2048² WebP | 9 | 60 |
+| `alternator_gate` | n/a | 853,244 | 18,122 | 2048² WebP | 15 | 79 |
+| `momentum_bend` | n/a | 850,752 | 11,339 | 2048² WebP | 15 | 80 |
+| `resonator` (3 cells) | n/a | 994,944 | 27,669 | 2048² WebP (833,890 B) | 21 | 99 (with `board_3x3`) |
+| `shuttle_2x` (2 cells) | n/a | 780,360 | 10,144 | 2048² WebP (703,840 B) | 16 | 83 (with `board_3x3`) |
 
-The draw-call column is the per-frame path; see [GPU budget](#measured) for what a frame costs
-now. Every tile is under the 1–2 MB budget; the heaviest single-cell tile is 0.90 MB, the 3-cell Resonator 1.11 MB. Geometry of the r170 tiles is
-unchanged, so their growth is the AO atlas alone. Each `.glb` embeds its atlas and its contact-shadow decal; the copies
-in `assets/textures/<tile>_ao.webp` and `<tile>_contact.png` are for inspection and are not
-downloaded.
+These are the numbers after [Kit v2 consolidation](#kit-v2-consolidation), which has the table of
+what each was before. The draw-call column is the per-frame path; see [GPU budget](#measured) for what a frame costs
+now (the tables there were measured before the consolidation). Every tile is under the 1–2 MB budget; the heaviest single-cell tile is 0.85 MB, the 3-cell Resonator 0.99 MB. Geometry of the r170 tiles is
+unchanged, so their growth is the AO atlas alone. Each `.glb` embeds its atlas; the copy
+in `assets/textures/<tile>_ao.webp` is for inspection and is not downloaded. The contact-shadow
+decals are three shared files, `assets/textures/contact_{1x1,1x2,1x3}.png` (245,777 bytes), loaded once.
 
 Shared look-dev assets (budget 2–5 MB):
 
@@ -810,16 +1291,19 @@ pass, which both builds have. Like for like, the new cost is the GTAO and bloom 
 and one more pass over the geometry. The GTAO pass does not redraw the shadow map (stock, it
 would: 320 calls); `web/main.js` suspends shadow auto-update around it.
 
-Solo draw calls include the showcase board, one marble and the same chain. The `pulse_core`
-triangle count in the manifest includes its own marble mesh, which the viewer replaces with the
-pooled marble (10,064 triangles on screen). Every placement of a tile type is a clone that shares
-geometry, materials and textures. There is still no instancing or mesh merging.
+Solo draw calls include the showcase board, one marble and the same chain. No tile ships a marble
+any more: the viewer draws its own pooled one. Every placement of a tile type is a clone that shares
+geometry, materials and textures. Static geometry is merged into one mesh per material inside each
+tile. Across tiles, a layout may ask for instancing (the duel does: 145 static meshes in 35
+`InstancedMesh`, see [Renderer v2](#sixteen-marbles-instanced-tiles)); the other views draw each
+placement on its own.
 
 **Frame rate on a real GPU was not measured.** Every capture and the smoke test ran in headless
 Chromium on SwiftShader (about 0.5 fps on the board at 768 px with the full per-frame chain, about
 3 fps since the GPU budget change), which says nothing about hardware. `?gtao=0`, `?bloom=0`,
-`?msaa=0`, `?gtaoCache=0` and `?shadowCache=0` exist to measure each part, and `?perf=1` shows the
-numbers in the page.
+`?msaa=0`, `?gtaoCache=0`, `?shadowCache=0`, `?movers=0`, `?aoScale=1` and `?instancing=0` exist
+to measure each part, and `?perf=1` shows the numbers in the page:
+`http://127.0.0.1:8788/?view=duel&perf=1` is the heaviest scene the kit has.
 
 ## Honest notes
 
@@ -994,10 +1478,12 @@ first two panels).
 
 ```
 blender/bake_studio_hdr.py  the softbox studio -> assets/studio_env.hdr (+ .json, preview)        NEW
-blender/materials.py        palette + kit extras (micro family, coat / coatRough)
-blender/export_glb.py       tile registry -> cull -> AO bake -> decal -> Draco glb + JSON + manifest;
-                            2048² WebP atlas, --materials-only
-blender/spec.py, parts.py, <tile>.py   unchanged geometry (only the per-tile ao_size)
+blender/materials.py        the 28-entry palette + kit extras; variant() runtime clones, per-tile kit overrides
+blender/export_glb.py       tile registry -> cull -> AO bake -> shared contact decals -> static batches
+                            -> Draco glb + JSON + manifest (palette, contact); 2048² WebP atlas, --materials-only
+blender/spec.py             shared dimensions and ports
+blender/parts.py            shared builders: tray, rails, trough, producer bowl (build_core_bowl, build_socket),
+                            sink receiver (build_sink_bowl, build_receiver_cup), build_screw, build_led
 blender/empty_ceramic.py    the blank tray: build_base_tray(ports=()), nothing else              NEW
 blender/heavy_core.py       Arc 1 source: Pulse Core interior in a steel + bronze body, 3 charge bars  NEW
 blender/aegis_clamp.py      Arc 1 sink: receiver cup, two arms with hammer heads, wall + plasma barrier  NEW
@@ -1007,24 +1493,28 @@ blender/momentum_bend.py    banked elbow + rubber accelerator tube, 4 copper cla
 blender/resonator.py        1x3 piece: two pickup arches, two spring couplers over the seams, ringed coil core  NEW
 blender/shuttle_2x.py       1x2 piece: two tracks with ring pads, stanchions + guide rods, sliding tear-drop carriage  NEW
 blender/studio.py, render_cycles.py    Round 3 Cycles rig, unchanged
-web/main.js                 viewer: composer chain, static bake (shadow map + GTAO), live AO patches,
-                            HDR environment, marbles, timeline, controls, ?perf=1 HUD
-web/kit.js                  shared material kit: micro textures, AO model, analytic marble shading
+web/main.js                 viewer: scene -> compact bloom -> one composite pass; static bake (shadow map + GTAO),
+                            the moving parts' own map, HDR environment, 16-marble pool, multi-circuit
+                            timeline (duel), instanced statics, controls, ?perf=1 HUD
+web/kit.js                  shared material kit: ONE uber-shader (features are uniforms), micro textures,
+                            AO model, analytic shading of up to 16 marbles, the moving parts' shadow
 web/marble.js               the marble shader
 web/vendor/                 three r187: three.module.js, three.core.js,
                             addons/loaders/{GLTFLoader,DRACOLoader,HDRLoader}.js,
                             addons/controls/OrbitControls.js,
-                            addons/postprocessing/{EffectComposer,RenderPass,ShaderPass,MaskPass,Pass,
-                              OutputPass,UnrealBloomPass,GTAOPass}.js,
-                            addons/shaders/{Copy,LuminosityHighPass,Output,GTAO,PoissonDenoise}Shader.js,
+                            addons/postprocessing/{Pass,GTAOPass}.js,
+                            addons/shaders/{Copy,GTAO,PoissonDenoise}Shader.js,
+                            (EffectComposer, RenderPass, ShaderPass, MaskPass, OutputPass, UnrealBloomPass and
+                             the LuminosityHighPass / Output shaders are still in the folder, no longer loaded)
                             addons/math/SimplexNoise.js, addons/utils/{BufferGeometryUtils,SkeletonUtils}.js,
                             draco/ (glTF decoder)
 tools/make_textures.py      the four micro-surface textures                                        NEW
 tools/capture.mjs           shot / series / eval / test / info (headless Chromium), default port 8786
 tools/make_plates.py        the proof plates
 tools/serve.py              static server, default port 8786
-assets/                     <tile>.glb + <tile>.json, three boards, manifest.json,
-                            studio_rig.json (studio, env, key, post), studio_env.hdr, textures/
+assets/                     <tile>.glb + <tile>.json, four boards (board_duel.glb: the two 4x4 slabs), manifest.json,
+                            studio_rig.json (studio, env, key, post), studio_env.hdr,
+                            textures/ (micro_*.png, contact_{1x1,1x2,1x3}.png, <tile>_ao.webp inspection copies)
 renders/                    plates (make_plates.py keeps its raw captures in renders/.frames/, safe to delete;
                             the smoke test writes renders/test_*.png)
 ```

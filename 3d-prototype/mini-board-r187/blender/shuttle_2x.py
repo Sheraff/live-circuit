@@ -114,7 +114,7 @@ def _stanchion(mats):
                         S.FLOOR_Z - 0.003, zf, 0.004)
     P.add_tapered_prism(bm, lambda i: P.chamfered_rect(-ST["hx"] + i, ST["hx"] - i, ST["y0"] + i, ST["y1"] - i, 0.012),
                         zf - 0.002, ST["z1"], ST["chamfer"])
-    post = P.obj_from_bmesh("_post", bm, mats["GunSteel"])
+    post = P.obj_from_bmesh("_post", bm, mats["Gunmetal"])
     P.bevel(post, 0.0032, 1)
     y_seat = ST["y0"] - BU["base"]
     bm = bmesh.new()
@@ -326,9 +326,8 @@ def build_head(mats, root):
     (ca, cb), cz = CO["y"], CO["z"]
     bm = bmesh.new()
     _along_y(bm, [(0.0, ca), (CO["r"], ca), (CO["r"], cb), (0.0, cb)], 0.0, cz, 32)
-    wind = M.variant(mats, "CopperWind", "ShuttleWind")
-    wind["wind"] = wind_groove()
-    wind["windAxis"] = [0.0, 0.0, -1.0]                        # glTF -Z = the piece's +Y: the turns stack along the rods
+    # (windAxis: glTF -Z = the piece's +Y: the turns stack along the rods)
+    wind = M.variant(mats, "CopperCoil", "ShuttleWind", wind=wind_groove(), windAxis=[0.0, 0.0, -1.0])
     parts.append(P.obj_from_bmesh("_coil", bm, wind))
     bm = bmesh.new()
     for ya, yb in ((ca - CO["flange_t"], ca), (cb, cb + CO["flange_t"])):

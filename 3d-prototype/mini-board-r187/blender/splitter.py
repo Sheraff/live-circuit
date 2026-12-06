@@ -40,6 +40,7 @@ TILE = dict(
     warm_parts={"Rails", "Collar", "Tang"},
     uv_density={"Tray": 0.80, "TroughSlate": 1.1, "TroughLiner": 1.2, "Rails": 1.5, "Collar": 1.7, "Blade": 1.8, "Tang": 1.6},
     casters=["Tray", "Rails", "TroughLiner", "Collar", "Blade", "Tang"],
+    kit={"Gold": dict(spin=0)},             # the hinge barrel is turned about a HORIZONTAL axis: no radial sheen about the vertical
 )
 
 C = S.EL_R                  # bend centres at (-C, +-C); the bends leave the W port after the elbow's lead
@@ -163,9 +164,9 @@ def build_collar(mats, parent):
         P.bevel(ob, 0.0016, 1, 30.0)
         return ob
 
-    parts = [block(-hl, -third / 2 - gap, True, False, "CollarSteel"),
-             block(-third / 2 + gap, third / 2 - gap, False, False, "HingeGold"),
-             block(third / 2 + gap, hl, False, True, "CollarSteel")]
+    parts = [block(-hl, -third / 2 - gap, True, False, "Steel"),
+             block(-third / 2 + gap, third / 2 - gap, False, False, "Gold"),
+             block(third / 2 + gap, hl, False, True, "Steel")]
     out = P.join(parts, "Collar")
     out.parent = parent
     P.finish(out, 32.0)
@@ -203,8 +204,8 @@ def build_blade(mats, parent):
         rings.append([(x, -w, zm), (x, -l, zm - r), (x, l, zm - r), (x, w, zm), (x, l, zm + r), (x, -l, zm + r)])
     bm = bmesh.new()
     P.add_solid(bm, lambda tmp: P.add_loft(tmp, rings, cap_start=True, cap_end=True))
-    blade = P.obj_from_bmesh("_blade", bm, mats["BladeSteel"])
-    blade.data.materials.append(mats["BladeSatin"])
+    blade = P.obj_from_bmesh("_blade", bm, mats["Steel"])
+    blade.data.materials.append(mats["Steel"])
     for poly in blade.data.polygons:
         if abs(poly.normal.z) > 0.985 and abs(abs(poly.center.z - zm) - h) < 1e-4:
             poly.material_index = 1                                  # the land in front of the block: satin, like it
@@ -212,7 +213,7 @@ def build_blade(mats, parent):
     q, top = BLADE_SCREW, zm + h
     bm = bmesh.new()
     P.add_box(bm, xb, xe, -B["hw"], B["hw"], zm - h, top)
-    block = P.obj_from_bmesh("_block", bm, mats["BladeSatin"])
+    block = P.obj_from_bmesh("_block", bm, mats["Steel"])
     P.bevel(block, 0.0030, 1, 30.0)                                  # a slight bezel, no chamfer
     bm = bmesh.new()                                                 # seats: the screws sit flush in the block
     for x, y in BLADE_SCREWS:
@@ -224,7 +225,7 @@ def build_blade(mats, parent):
         if poly.center.z < top - 1e-4 and any(math.hypot(poly.center.x - x, poly.center.y - y) < q["pocket_r"] + 1e-4 for x, y in BLADE_SCREWS):
             poly.material_index = bore
     seats = [Matrix.Translation((x, y, top - q["head_h"])) for x, y in BLADE_SCREWS]
-    screws = P.build_socket_screws(mats, seats, q["head_r"], q["head_h"], name="_bscrews", material="CollarSteel", segments=14)
+    screws = P.build_socket_screws(mats, seats, q["head_r"], q["head_h"], name="_bscrews", material="Steel", segments=14)
     out = P.join([blade, block, screws], "Blade")
     out.parent = parent
     P.finish(out, 24.0, weighted=False)
@@ -245,11 +246,11 @@ def build_tang(mats, parent):
     bm = bmesh.new()
     P.add_prism(bm, _stadium(TG["x0"], TG["x1"], TG["hw"], 14), z0, z1)
     P.add_prism(bm, P.rect(TG["x0"], TG["split"] - 0.0008, -TG["top_hw"], TG["top_hw"]), z1 - 0.001, z2)
-    copper = P.obj_from_bmesh("_copper", bm, mats["CopperPlate"])
+    copper = P.obj_from_bmesh("_copper", bm, mats["ArmorBronze"])
     P.bevel(copper, 0.0022, 1, 30.0)
     bm = bmesh.new()
     P.add_prism(bm, _stadium(TG["split"] + 0.0008, TG["top_x1"], TG["top_hw"], 12), z1 - 0.001, z2)
-    ti = P.obj_from_bmesh("_ti", bm, mats["CollarSteel"])
+    ti = P.obj_from_bmesh("_ti", bm, mats["Steel"])
     P.bevel(ti, 0.0022, 1, 30.0)
     out = P.join([copper, ti], "Tang")
     out.parent = parent
@@ -280,7 +281,7 @@ def build(mats=None, procedural=True, with_marble=False):
     root = P.new_empty(TILE["root"])
     o = {TILE["root"]: root}
     o["Tray"] = P.build_base_tray(mats, ports=(), cuts=[(t_outline(S.PORT_CUT_W / 2, S.PORT_PLANE + 0.1), S.NOTCH_Z)],
-                                  floor_material="CeramicFloorPale", parent=root)
+                                  floor_material="CeramicFloor", parent=root)
     o["TroughLiner"], o["TroughSlate"] = build_trough(mats, root)
     o["Rails"] = build_rails(mats, root)
     o["Collar"] = build_collar(mats, root)

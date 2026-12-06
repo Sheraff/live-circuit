@@ -25,10 +25,16 @@ def srgb(hex_or_rgb):
 
 # name -> flat PBR description (colours are sRGB hex, converted on build).
 #
-# Round 3 palette rule: metals mirror a white-card tent whose walls sit at radiance ~1, so a
-# metal's base colour is (almost) the colour it shows on a flat top. The values below were
-# closed against regions sampled from pulse-core.jpg (tools/sample_regions.py), not picked from
-# "physical" copper / gold tables, which read as cheap orange and canary yellow under a tent.
+# Kit v2: ONE factory palette for every tile. 22 surface materials + 6 emissive presets (the board /
+# ground / marble at the end are scene utilities, not tile materials). A tile never adds a material of
+# its own: a part that the runtime animates on its own gets a named clone of a preset (`variant`), and
+# what differs between two uses of the same metal (a lathe axis, the pitch of a winding) rides in the
+# clone's own extras or in TILE["kit"] (see export_glb.apply_tile_kit), never in a new palette entry.
+#
+# Palette rule (unchanged since round 3): metals mirror a white-card tent whose walls sit at radiance
+# ~1, so a metal's base colour is (almost) the colour it shows on a flat top. Kit v2 adds the metal
+# rule: every bare metal is metallic 0.88..0.96 with a crisp roughness of 0.20..0.36, so a bevel, a
+# gear tooth or a clamp edge rolls a bright softbox line instead of sitting there as flat brown paint.
 #
 # `kit` holds the look-dev parameters glTF core cannot carry.  They are exported as
 # material `extras` and applied by web/kit.js, so every future tile gets the same
@@ -42,182 +48,104 @@ def srgb(hex_or_rgb):
 #   speck       strength of the flecks baked into the texture (iron specks, fibres, mica glints)
 #   coat        clearcoat: the sealed, glossy skin of a dyed anodising over the satin metal below
 #   coatRough   its roughness
-#   spin        radial anisotropy strength: lathe-turned / spun metal around the tile axis
+#   spin        radial anisotropy strength: lathe-turned / spun metal around `spinAxis` (three.js
+#               coordinates, default: the origin of the node the material is drawn on)
 #   under       what the part rests on (hex): tints the downward half of its reflections
 #   ao          baked-AO strength;  aoOpen: upward reflections of a convex part stay unoccluded
 #   env         environment (tent) gain for this material
 #   area        key softbox size seen by this material (1 = full softbox, <1 = crisper streak)
 #   keySpec     key-light specular gain (metals already mirror the key softbox in the tent)
-# Anodised parts (Gunmetal, Heatsink) are a dyed oxide skin over metal, hence metallic 0.65: the
-# diffuse share is what keeps their shadow side a lifted, velvety charcoal instead of a black
-# mirror of the floor.
+_FLOOR = dict(micro="ceramic", grain=0.34, grainRough=0.24, mottle=0.035, speck=0.08)
+# the one anodising recipe of the kit: satin metal (the bead blast shows in the highlight) sealed under a
+# thin glossy skin (`coat`). The skin is what rolls a crisp softbox line along every bevel; the metal
+# below keeps the shadow side a deep jewel tone instead of a flat matte plastic. Only the dye differs.
+_ANOD = dict(grain=0.05, grainRough=0.18, keySpec=0.30, ao=0.75, coat=0.58, coatRough=0.13)
 PALETTE = {
+    # ---- ceramic (6)
     "Ceramic":     dict(color="#E9E3DB", metallic=0.0, roughness=0.56,
                         kit=dict(micro="ceramic", grain=0.30, grainRough=0.24, mottle=0.035, speck=0.10)),
     "CeramicFloor": dict(color="#E2D9CA", metallic=0.0, roughness=0.62,
                          kit=dict(micro="ceramic", grain=0.34, grainRough=0.24, mottle=0.04, speck=0.10)),
-    "Board":       dict(color="#D4C6B1", metallic=0.0, roughness=0.80,
-                        kit=dict(micro="board", grain=0.34, grainRough=0.16, mottle=0.018, speck=0.05)),
-    "BoardLine":   dict(color="#B3A18B", metallic=0.0, roughness=0.85),
-    "Ground":      dict(color="#ECE8DC", metallic=0.0, roughness=0.90,
-                        kit=dict(micro="board", grain=0.16, grainRough=0.08, mottle=0.012)),
+    "CeramicFloorMint":  dict(color="#D6E5DA", metallic=0.0, roughness=0.62, kit=dict(_FLOOR)),
+    "CeramicFloorBlush": dict(color="#E6D2CA", metallic=0.0, roughness=0.62, kit=dict(_FLOOR)),
+    "CeramicFloorBlue":  dict(color="#D5DEEB", metallic=0.0, roughness=0.62, kit=dict(_FLOOR)),
+    "CeramicFloorCream": dict(color="#ECE1C0", metallic=0.0, roughness=0.62, kit=dict(_FLOOR)),
+    # ---- core track (4)
     "Slate":       dict(color="#3F403B", metallic=0.0, roughness=0.62,
                         kit=dict(micro="slate", grain=0.45, grainRough=0.28, mottle=0.06, speck=0.14)),
-    "Steel":       dict(color="#BDB6AB", metallic=1.0, roughness=0.38,
-                        kit=dict(grain=0.05, grainRough=0.18)),
-    "Gunmetal":    dict(color="#3F3B36", metallic=0.65, roughness=0.44,
-                        kit=dict(spin=0.60, keySpec=0.55, under="#B0A594", ao=0.4)),
-    "Pewter":      dict(color="#6F665D", metallic=1.0, roughness=0.36,
-                        kit=dict(spin=0.60, keySpec=0.8)),
-    "RingBore":    dict(color="#554B43", metallic=1.0, roughness=0.36,
-                        kit=dict(spin=0.40, under="#7A4630")),
-    "HeatsinkRib": dict(color="#8A847B", metallic=1.0, roughness=0.42,
-                        kit=dict(area=0.40, ao=0.35)),
-    "Heatsink":    dict(color="#3A3935", metallic=0.65, roughness=0.50,
-                        kit=dict(grain=0.03, grainRough=0.12, ao=0.7)),
-    "CopperRail":  dict(color="#B28672", metallic=1.0, roughness=0.20,
+    "CopperRail":  dict(color="#B28672", metallic=0.96, roughness=0.20,
                         kit=dict(area=0.30, under="#5A4638", aoOpen=1.0)),
-    "CopperCoil":  dict(color="#9A5C40", metallic=1.0, roughness=0.38,
-                        kit=dict(spin=0.50, grooveTilt=0.9, grooveLine=0.9)),
-    "Gold":        dict(color="#C9A04C", metallic=1.0, roughness=0.22,
-                        kit=dict(spin=0.45)),
-    "Champagne":   dict(color="#A08258", metallic=1.0, roughness=0.36,
-                        kit=dict(spin=0.45)),
-    "Brass":       dict(color="#A88C58", metallic=1.0, roughness=0.34,
-                        kit=dict(area=0.35, under="#8A5A40", aoOpen=0.8)),
-    "LED":         dict(color="#FFDDA0", metallic=0.0, roughness=0.40,
-                        emission="#FFC878", emission_strength=3.0),
-    # ---- mini-board palette (booster coil, rail cannon). Same rule as above: sampled from the
-    # concept sheets, then closed in the viewer. The two colour anodisings follow Gunmetal: a dyed
-    # oxide skin over metal (metallic < 1), satin, a restrained key highlight. That is what keeps
-    # them from reading as glossy plastic or as a neon mirror.
-    "CeramicFloorMint":  dict(color="#D6E5DA", metallic=0.0, roughness=0.62,
-                              kit=dict(micro="ceramic", grain=0.34, grainRough=0.24, mottle=0.035, speck=0.08)),
-    "CeramicFloorBlush": dict(color="#E6D2CA", metallic=0.0, roughness=0.62,
-                              kit=dict(micro="ceramic", grain=0.34, grainRough=0.24, mottle=0.035, speck=0.08)),
-    # r187 look: under a real HDR softbox studio the two anodisings are what they are in the concepts,
-    # satin metal (the bead blast shows in the highlight) sealed under a thin glossy skin (`coat`).
-    # The skin is what rolls a crisp softbox line along every bevel; the metal below keeps the
-    # shadow side a deep jewel tone instead of a flat matte plastic.
-    "AnodTeal":    dict(color="#0D6763", metallic=0.86, roughness=0.34,
-                        kit=dict(grain=0.05, grainRough=0.18, keySpec=0.25, ao=0.75, coat=0.55, coatRough=0.14)),
-    "AnodRed":     dict(color="#B2553E", metallic=0.82, roughness=0.36,
-                        kit=dict(grain=0.05, grainRough=0.18, keySpec=0.25, ao=0.75, coat=0.50, coatRough=0.16)),
+    # brushed bright steel: liners, pins, bars, brackets, bridges, lugs, rods, blades, machined crests
+    "Steel":       dict(color="#C2BDB4", metallic=0.96, roughness=0.30,
+                        kit=dict(area=0.55, grain=0.05, grainRough=0.16, keySpec=0.55, ao=0.75, aoOpen=0.5)),
+    "Bore":        dict(color="#231C18", metallic=0.3, roughness=0.70),
+    # ---- brasses & golds (3)
+    # polished / satin gold: the producer dish's outer tier, a hinge barrel
+    "Gold":        dict(color="#C9A04C", metallic=0.96, roughness=0.22,
+                        kit=dict(spin=0.45, aoOpen=0.5)),
+    # machined satin brass: plungers, clamps, collars, pins, gears, cams. Bright enough to read as brass
+    # (not as brown bronze) on a flat top, crisp enough to roll a softbox line on every chamfer
+    "Brass":       dict(color="#BFA262", metallic=0.96, roughness=0.26,
+                        kit=dict(area=0.40, grain=0.04, grainRough=0.12, keySpec=0.60, under="#8A5A40", ao=0.7, aoOpen=0.85)),
+    # pale brushed trim: the dish and cup a marble sits in
+    "Champagne":   dict(color="#A88A5C", metallic=0.96, roughness=0.32,
+                        kit=dict(spin=0.45, aoOpen=0.4)),
+    # ---- coppers & bronzes (2 + the rail above)
+    # fine wound copper: coils, stators, springs. The windings themselves are analytic (`groove`: concentric
+    # around the lathe axis, `wind`: stacked along one axis); a clone of this material carries their numbers
+    "CopperCoil":  dict(color="#B06E4A", metallic=0.96, roughness=0.32,
+                        kit=dict(area=0.45, grain=0.04, grainRough=0.14, keySpec=0.50, ao=0.8, aoOpen=0.4,
+                                 grooveTilt=0.9, grooveLine=0.9, windTilt=0.9, windLine=0.6)),
+    # the darker machined warm bronze: armour plate, cased panes, tangs
+    "ArmorBronze": dict(color="#9C7C5E", metallic=0.94, roughness=0.34,
+                        kit=dict(area=0.50, grain=0.08, grainRough=0.22, mottle=0.05, speck=0.06, keySpec=0.55, ao=0.8, aoOpen=0.5)),
+    # ---- steels & gunmetals (3 + Steel above)
     # lathe-brushed, not buffed: `brush` = [scratch relief, tiles per unit across the scratches,
     # scratch tiles per turn, tone / roughness contrast]; see KIT_BRUSH in web/kit.js
-    "SteelFunnel": dict(color="#857F79", metallic=1.0, roughness=0.46,
-                        kit=dict(spin=0.60, keySpec=0.45, env=0.95, brush=[1.2, 6.0, 1.0, 0.16])),
-    "BrassClamp":  dict(color="#BDA96E", metallic=1.0, roughness=0.26,
-                        kit=dict(area=0.45, grain=0.04, grainRough=0.14, ao=0.6)),
-    # copper wound across an arch: the turns stack along the rail axis, so the shader draws them as
-    # a band-limited linear groove (`wind` = [pitch, crown]); see blender/booster_coil.py
-    "CopperWind":  dict(color="#B5826A", metallic=1.0, roughness=0.34,
-                        kit=dict(windTilt=0.9, windLine=0.6, area=0.5)),
-    "LEDCyan":     dict(color="#CFF6EC", metallic=0.0, roughness=0.40,
-                        emission="#7FE8D6", emission_strength=1.6),
+    "SteelFunnel": dict(color="#8A847E", metallic=0.96, roughness=0.36,
+                        kit=dict(spin=0.60, keySpec=0.50, env=0.95, brush=[1.2, 6.0, 1.0, 0.16])),
+    # anodised dark charcoal-pewter: rings, spines, stanchions, decks. A real dark metal now (it was a
+    # 65 % metal that read as dull paint): the softboxes run along its edges, its faces stay charcoal
+    "Gunmetal":    dict(color="#56534F", metallic=0.90, roughness=0.36,
+                        kit=dict(area=0.70, grain=0.05, grainRough=0.16, keySpec=0.70, env=1.08, ao=0.6, aoOpen=0.85)),
+    # dark machined fins, rubber-dark pads and sleeves
+    "Heatsink":    dict(color="#3B3A37", metallic=0.88, roughness=0.36,
+                        kit=dict(area=0.60, grain=0.04, grainRough=0.14, keySpec=0.50, ao=0.7, aoOpen=0.3)),
+    # ---- anodised accents (4): one recipe, four dyes
+    "AnodTeal":    dict(color="#0D6763", metallic=0.88, roughness=0.32, kit=dict(_ANOD)),
+    "AnodRed":     dict(color="#B2553E", metallic=0.88, roughness=0.32, kit=dict(_ANOD)),
+    "AnodBlue":    dict(color="#5875A9", metallic=0.88, roughness=0.32, kit=dict(_ANOD)),
+    "AnodGreen":   dict(color="#137A4C", metallic=0.88, roughness=0.32, kit=dict(_ANOD)),
+    # ---- emissive presets (6). A part the runtime lights on its own draws a clone (`variant`); the
+    # runtime sets the level, so one strength serves them all
+    "LEDAmber":    dict(color="#FFE0A0", metallic=0.0, roughness=0.40,
+                        emission="#FFB446", emission_strength=1.6),
+    "LEDCyan":     dict(color="#CFF6F0", metallic=0.0, roughness=0.40,
+                        emission="#70E8E0", emission_strength=1.6),
+    "LEDEmerald":  dict(color="#C6FFDC", metallic=0.0, roughness=0.40,
+                        emission="#38F58E", emission_strength=1.6),
     "EnergyGold":  dict(color="#FFE7B0", metallic=0.0, roughness=0.40,
                         emission="#FFC766", emission_strength=1.4),
-    "JewelAmber":  dict(color="#FFE9B8", metallic=0.0, roughness=0.25,
-                        emission="#FFD27A", emission_strength=1.8),
-    "Bore":        dict(color="#231C18", metallic=0.3, roughness=0.70),
-    # the cased LED pane that splits the cannon barrel: bronze gone dull and brown with heat
-    "BronzeTarnish": dict(color="#7C6244", metallic=1.0, roughness=0.50,
-                          kit=dict(grain=0.05, grainRough=0.16, area=0.35, ao=0.6)),
-    # ---- Arc 1 mechanisms (heavy core, aegis clamp). Same rule again: sampled from the concept sheets.
-    # Armour plate: a warm bronze / taupe, brushed around the core it wraps (the same lathe brush as the
-    # cannon's funnel, much quieter), satin, not buffed.
-    "ArmorBronze": dict(color="#A28B77", metallic=1.0, roughness=0.50,
-                        kit=dict(grain=0.11, grainRough=0.30, mottle=0.10, speck=0.10, keySpec=0.45, env=0.90, ao=0.85)),
-    "ArmorSteel": dict(color="#6E7072", metallic=0.92, roughness=0.52,
-                       kit=dict(grain=0.11, grainRough=0.30, mottle=0.11, speck=0.12, keySpec=0.45, env=0.90, ao=0.85)),
-    "ChargeAmber": dict(color="#FFD77A", metallic=0.0, roughness=0.40,
-                        emission="#FFB52E", emission_strength=1.6),
-    "CeramicFloorBlue": dict(color="#D5DEEB", metallic=0.0, roughness=0.62,
-                             kit=dict(micro="ceramic", grain=0.34, grainRough=0.24, mottle=0.035, speck=0.08)),
-    # the third anodising of the kit: the very lacquer of AnodTeal / AnodRed (satin metal under a thin
-    # glossy skin, same grain, same restrained key glint), dyed cobalt
-    "AnodBlue":    dict(color="#5875A9", metallic=0.84, roughness=0.35,
-                        kit=dict(grain=0.05, grainRough=0.18, keySpec=0.25, ao=0.75, coat=0.52, coatRough=0.15)),
-    # charcoal rubber (clamp faces, wall pads): a matt dielectric, a little dusty
-    "RubberCharcoal": dict(color="#47484B", metallic=0.0, roughness=0.82,
-                           kit=dict(micro="slate", grain=0.22, grainRough=0.18, mottle=0.03, ao=0.9)),
-    # the steel of the Aegis wall (pillar slabs, table): the kit's brushed Steel, a cooler silver next to the cobalt
-    "WallSteel":   dict(color="#B3B5B7", metallic=1.0, roughness=0.36,
-                        kit=dict(grain=0.06, grainRough=0.18, keySpec=0.5, ao=0.75)),
-    "ShieldCyan":  dict(color="#D4FBFF", metallic=0.0, roughness=0.40,
-                        emission="#5FE6F5", emission_strength=1.6),
+    "SparkWarm":   dict(color="#FFF1D6", metallic=0.0, roughness=0.50,
+                        emission="#FFD9A0", emission_strength=4.0, kit=dict(orbs=False)),
     # the energy pane: one alpha-blended layer. glTF carries the tint and the opacity; the Fresnel edge
     # and the glowing rims are drawn by the viewer (`shield` = [rim width, rim gain, fresnel gain])
     "ShieldGlass": dict(color="#8FE9F7", metallic=0.0, roughness=0.12, alpha=0.30,
                         emission="#4FDDF0", emission_strength=0.6,
                         kit=dict(shield=[0.014, 3.2, 1.4], orbs=False)),
-    # ---- splitter (splitter.jpg): a paler, slightly cool floor; a polished wedge; plain machined metals
-    # (the collar is turned about a horizontal axis: no `spin`, which is anisotropy about a vertical one)
-    "CeramicFloorPale": dict(color="#DEDFDC", metallic=0.0, roughness=0.62,
-                             kit=dict(micro="ceramic", grain=0.34, grainRough=0.24, mottle=0.035, speck=0.08)),
-    "BladeSteel":  dict(color="#DEDDDA", metallic=1.0, roughness=0.27,
-                        kit=dict(area=0.85, grain=0.03, grainRough=0.10, env=1.15, ao=0.6)),
-    "CollarSteel": dict(color="#85827E", metallic=0.95, roughness=0.40,
-                        kit=dict(area=0.50, grain=0.05, grainRough=0.18, keySpec=0.5, ao=0.65)),
-    "CopperPlate": dict(color="#B4805F", metallic=1.0, roughness=0.32,
-                        kit=dict(area=0.40, grain=0.05, grainRough=0.16, ao=0.7)),
-    # the flat land of the splitter's head: the same steel as its ground bevels (BladeSteel), left satin
-    "BladeSatin":  dict(color="#CBC7BE", metallic=1.0, roughness=0.30,
-                        kit=dict(area=0.55, grain=0.05, grainRough=0.16, ao=0.7)),
-    # the gold third of the splitter's hinge: satin, turned about a horizontal axis (so: no spin)
-    "HingeGold":   dict(color="#C6A565", metallic=1.0, roughness=0.30,
-                        kit=dict(area=0.40, grain=0.05, grainRough=0.16, ao=0.7)),
-    "SparkWarm":   dict(color="#FFF1D6", metallic=0.0, roughness=0.50,
-                        emission="#FFD9A0", emission_strength=4.0, kit=dict(orbs=False)),
-    # ---- momentum bend (momentum-bend.jpg). The spine and its fittings are bent / turned about horizontal
-    # axes: plain satin metals, no `spin`
-    "AccelGunmetal": dict(color="#5A5753", metallic=0.90, roughness=0.42,
-                          kit=dict(area=0.55, grain=0.05, grainRough=0.18, keySpec=0.5, ao=0.7)),
-    "AccelBrass":  dict(color="#B7A47E", metallic=1.0, roughness=0.32,
-                        kit=dict(area=0.45, grain=0.05, grainRough=0.16, ao=0.7)),
-    "AccelCopper": dict(color="#B56E45", metallic=1.0, roughness=0.34,
-                        kit=dict(area=0.45, grain=0.06, grainRough=0.18, ao=0.7)),
-    "StatorCopper": dict(color="#A87552", metallic=1.0, roughness=0.36,
-                         kit=dict(area=0.40, ao=0.8)),
-    "CoilAmber":   dict(color="#FFD58A", metallic=0.0, roughness=0.40,
-                        emission="#FFAE38", emission_strength=1.6),
-    # ---- alternator gate (alternator-gate.jpg): bronze-brass (not gold), a dark brushed deck, amber tell-tales
-    "GearBrass":   dict(color="#96744E", metallic=1.0, roughness=0.34,
-                        kit=dict(area=0.40, grain=0.04, grainRough=0.14, ao=0.75)),
-    "CamBrass":    dict(color="#A07C56", metallic=1.0, roughness=0.32,
-                        kit=dict(area=0.50, grain=0.05, grainRough=0.14, ao=0.7)),
-    "GateDeck":    dict(color="#4B4844", metallic=0.80, roughness=0.44,
-                        kit=dict(grain=0.08, grainRough=0.22, keySpec=0.5, ao=0.8)),
-    "GateAmber":   dict(color="#FFE2A8", metallic=0.0, roughness=0.40,
-                        emission="#FFB040", emission_strength=1.6),
-    # ---- resonator (resonator.jpg): a cream basin under the core, blue-grey steel flanges, bright copper
-    # turns and springs on yellow brass rods, amber tell-tales
-    "CeramicFloorIvory": dict(color="#E7E1D6", metallic=0.0, roughness=0.62,
-                              kit=dict(micro="ceramic", grain=0.34, grainRough=0.24, mottle=0.035, speck=0.08)),
-    "CeramicFloorCream": dict(color="#ECE1C0", metallic=0.0, roughness=0.62,
-                              kit=dict(micro="ceramic", grain=0.34, grainRough=0.24, mottle=0.035, speck=0.08)),
-    "ResonSteel":  dict(color="#878C94", metallic=1.0, roughness=0.30,
-                        kit=dict(area=0.55, grain=0.05, grainRough=0.16, keySpec=0.5, ao=0.7)),
-    # ---- shuttle 2x stanchions: a dark blue-grey gunmetal steel (darker than ResonSteel, a steel and not a brown-black)
-    "GunSteel":    dict(color="#5C6067", metallic=1.0, roughness=0.34,
-                        kit=dict(area=0.55, grain=0.05, grainRough=0.16, keySpec=0.5, ao=0.7)),
-    "ResonRim":    dict(color="#B8B5AE", metallic=1.0, roughness=0.32,
-                        kit=dict(spin=0.55, keySpec=0.7)),
-    "ResonCopper": dict(color="#B9683C", metallic=1.0, roughness=0.30,
-                        kit=dict(area=0.45, grain=0.04, grainRough=0.14, ao=0.75)),
-    "ResonBrass":  dict(color="#C8A44E", metallic=1.0, roughness=0.26,
-                        kit=dict(area=0.45, ao=0.7)),
-    "ResonAmber":  dict(color="#FFE0A0", metallic=0.0, roughness=0.40,
-                        emission="#FFB040", emission_strength=1.6),
-    # Shuttle 2x: the fourth anodising of the kit (the lacquer of AnodTeal / AnodRed / AnodBlue, dyed emerald)
-    # and its emerald-mint tell-tale; everything else on the piece is the shared palette
-    "AnodGreen":   dict(color="#137A4C", metallic=0.85, roughness=0.34,
-                        kit=dict(grain=0.05, grainRough=0.18, keySpec=0.25, ao=0.75, coat=0.54, coatRough=0.14)),
-    "LEDEmerald":  dict(color="#C6FFDC", metallic=0.0, roughness=0.40,
-                        emission="#38F58E", emission_strength=1.6),
+    # ---- scene utilities (not part of the tile palette): board slab, ground, the reference marble
+    "Board":       dict(color="#D4C6B1", metallic=0.0, roughness=0.80,
+                        kit=dict(micro="board", grain=0.34, grainRough=0.16, mottle=0.018, speck=0.05)),
+    "BoardLine":   dict(color="#B3A18B", metallic=0.0, roughness=0.85),
+    "Ground":      dict(color="#ECE8DC", metallic=0.0, roughness=0.90,
+                        kit=dict(micro="board", grain=0.16, grainRough=0.08, mottle=0.012)),
     "MarbleGlass": dict(color="#F29A1C", metallic=0.0, roughness=0.20,
                         transmission=1.0, ior=1.50),
 }
+UTILITY = ("Board", "BoardLine", "Ground", "MarbleGlass")
+EMISSIVE = tuple(n for n, p in PALETTE.items() if "emission" in p)
+# the factory palette proper: what a tile may be made of
+SURFACES = tuple(n for n in PALETTE if n not in UTILITY and n not in EMISSIVE)
 
 
 def _principled(mat):
@@ -321,8 +249,13 @@ def _add_procedural(name, mat, nt, bsdf, p):
         _spin(nt, bsdf, kit["spin"])
 
 
+_PROCEDURAL = False        # the last make_materials() built Cycles node trees (set_own keeps them in step)
+
+
 def make_materials(procedural=True):
     """Build (or rebuild) every palette material. Returns {name: Material}."""
+    global _PROCEDURAL
+    _PROCEDURAL = procedural
     mats = {}
     for name, p in PALETTE.items():
         old = bpy.data.materials.get(name)
@@ -355,9 +288,12 @@ def make_materials(procedural=True):
     return mats
 
 
-def variant(mats, base, name):
-    """A named copy of a palette material, for parts the runtime animates on their own
-    (e.g. the emissive strip of one particular arch)."""
+def variant(mats, base, name, **own):
+    """A named clone of a palette material, for a part the runtime animates on its own (the emissive
+    strip of one particular arch, a coil that heats). It is the SAME material: same numbers, same kit
+    extras. `own` are the few extras that belong to this part alone (the pitch of its windings, its
+    lathe axis): they are listed in the clone's `own` extra, so --materials-only keeps them when it
+    re-reads the palette. A value of None / 0 switches a palette extra off for this clone."""
     old = bpy.data.materials.get(name)
     if old:
         bpy.data.materials.remove(old)
@@ -365,7 +301,35 @@ def variant(mats, base, name):
     mat.name = name
     mat["base"] = base
     mats[name] = mat
+    set_own(mat, **own)
     return mat
+
+
+def set_own(mat, **own):
+    """Extras of one clone (or of one tile's use of a palette material) that the palette does not hold."""
+    keys = list(mat.get("own", []))
+    for k, v in own.items():
+        mat[k] = 0 if v is None else v
+        if k not in keys:
+            keys.append(k)
+    if keys:
+        mat["own"] = keys
+    if _PROCEDURAL and "spin" in own:              # the Cycles reference follows: lathe-turned, or not
+        nt, bsdf = _principled(mat)
+        if own["spin"]:
+            if not any(n.type == "TANGENT" for n in nt.nodes):
+                _spin(nt, bsdf, own["spin"])
+            bsdf.inputs["Anisotropic"].default_value = own["spin"]
+        else:
+            bsdf.inputs["Anisotropic"].default_value = 0.0
+
+
+def apply_tile_kit(mats, tile):
+    """TILE["kit"] = {material: {extra: value}}: what THIS tile's use of a palette material adds to the
+    palette recipe (the lathe axis of its receiver, a metal that is not lathe-turned here). The material
+    stays the palette's; only these extras are the tile's own."""
+    for name, own in tile.get("kit", {}).items():
+        set_own(mats[name], **own)
 
 
 # ----------------------------------------------------------- glTF AO plumbing

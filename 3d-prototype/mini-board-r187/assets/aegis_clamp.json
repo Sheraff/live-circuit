@@ -113,18 +113,20 @@
   }
  },
  "casters": [
-  "Tray",
-  "Rails",
-  "TroughLiner",
-  "Collar",
-  "Bowl",
-  "Cup",
+  "S_AnodBlue",
+  "S_Brass",
+  "S_Ceramic",
+  "S_CeramicFloorBlue",
+  "S_Champagne",
+  "S_CopperRail",
+  "S_Heatsink",
+  "S_ReceiverRing",
+  "S_Steel",
+  "S_SteelFunnel",
   "ClampLeft",
   "ClampRight",
   "HeadLeft",
-  "HeadRight",
-  "ClampPins",
-  "Bumper"
+  "HeadRight"
  ],
  "movers": [
   "ClampLeft",
@@ -134,9 +136,19 @@
   "ShieldPane"
  ],
  "emissive": [
-  "ShieldLED",
+  "S_ShieldLED_Lit",
   "ShieldPane"
  ],
+ "contact": {
+  "key": "1x1",
+  "quad": [
+   -0.66,
+   0.66,
+   -0.66,
+   0.66
+  ],
+  "z": 0.0012
+ },
  "portCheck": {
   "W": {
    "railEnd": 0.5,
@@ -176,68 +188,191 @@
   "HeadRight": 984,
   "Bumper": 2450,
   "ShieldLED": 26,
-  "ShieldPane": 30,
-  "ContactShadow": 2
+  "ShieldPane": 30
  },
- "trianglesTotal": 16181,
+ "trianglesTotal": 16179,
  "trianglesBeforeCull": 19127,
+ "batches": {
+  "S_AnodBlue": {
+   "material": "AnodBlue",
+   "triangles": 2537,
+   "parts": [
+    "Collar",
+    "Bumper"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Bore_NoShadow": {
+   "material": "Bore",
+   "triangles": 171,
+   "parts": [
+    "Bumper"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Brass": {
+   "material": "Brass",
+   "triangles": 1064,
+   "parts": [
+    "ClampPins"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Ceramic": {
+   "material": "Ceramic",
+   "triangles": 1032,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CeramicFloorBlue": {
+   "material": "CeramicFloorBlue",
+   "triangles": 65,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Champagne": {
+   "material": "Champagne",
+   "triangles": 1344,
+   "parts": [
+    "Cup"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CopperRail": {
+   "material": "CopperRail",
+   "triangles": 936,
+   "parts": [
+    "Rails"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Heatsink": {
+   "material": "Heatsink",
+   "triangles": 92,
+   "parts": [
+    "Bumper"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_ReceiverRing": {
+   "material": "ReceiverRing",
+   "triangles": 640,
+   "parts": [
+    "Cup"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_ShieldLED_Lit": {
+   "material": "ShieldLED",
+   "triangles": 26,
+   "parts": [
+    "ShieldLED"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_Slate_NoShadow": {
+   "material": "Slate",
+   "triangles": 119,
+   "parts": [
+    "TroughSlate"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Steel": {
+   "material": "Steel",
+   "triangles": 917,
+   "parts": [
+    "TroughLiner",
+    "Bumper"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_SteelFunnel": {
+   "material": "SteelFunnel",
+   "triangles": 3084,
+   "parts": [
+    "Bowl"
+   ],
+   "caster": true,
+   "emissive": false
+  }
+ },
+ "materials": [
+  "AnodBlue",
+  "Bore",
+  "Brass",
+  "Ceramic",
+  "CeramicFloorBlue",
+  "Champagne",
+  "CopperRail",
+  "Heatsink",
+  "ReceiverRing",
+  "ShieldGlass",
+  "ShieldLED",
+  "Slate",
+  "Steel",
+  "SteelFunnel"
+ ],
+ "clones": {
+  "ReceiverRing": "Brass",
+  "ShieldLED": "LEDCyan"
+ },
+ "drawCalls": 22,
  "atlas": {
   "size": 2048,
   "fill": 0.449
  },
  "bytes": {
-  "glb": 889888,
-  "aoWebp": 731544,
-  "contactPng": 42256
+  "glb": 844556,
+  "aoWebp": 731496
  },
  "glb": {
   "nodes": [
-   "Bowl",
-   "Bumper",
    "ClampLeft",
-   "ClampPins",
    "ClampRight",
-   "Collar",
-   "ContactShadow",
-   "Cup",
    "HeadLeft",
    "HeadRight",
-   "Rails",
-   "ShieldLED",
+   "S_AnodBlue",
+   "S_Bore_NoShadow",
+   "S_Brass",
+   "S_Ceramic",
+   "S_CeramicFloorBlue",
+   "S_Champagne",
+   "S_CopperRail",
+   "S_Heatsink",
+   "S_ReceiverRing",
+   "S_ShieldLED_Lit",
+   "S_Slate_NoShadow",
+   "S_Steel",
+   "S_SteelFunnel",
    "ShieldPane",
-   "Tray",
-   "TroughLiner",
-   "TroughSlate",
    "AegisClamp"
   ],
+  "primitives": 22,
   "materials": [
-   [
-    "SteelFunnel",
-    "OPAQUE",
-    true
-   ],
    [
     "AnodBlue",
     "OPAQUE",
     true
    ],
    [
-    "Bore",
-    "OPAQUE",
-    true
-   ],
-   [
-    "WallSteel",
-    "OPAQUE",
-    true
-   ],
-   [
-    "RubberCharcoal",
-    "OPAQUE",
-    true
-   ],
-   [
-    "Steel",
+    "Heatsink",
     "OPAQUE",
     true
    ],
@@ -247,29 +382,9 @@
     true
    ],
    [
-    "ContactShadow",
-    "BLEND",
-    false
-   ],
-   [
-    "Champagne",
+    "Bore",
     "OPAQUE",
     true
-   ],
-   [
-    "CopperRail",
-    "OPAQUE",
-    true
-   ],
-   [
-    "ShieldLED",
-    "OPAQUE",
-    false
-   ],
-   [
-    "ShieldGlass",
-    "BLEND",
-    false
    ],
    [
     "Ceramic",
@@ -282,27 +397,56 @@
     true
    ],
    [
+    "Champagne",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CopperRail",
+    "OPAQUE",
+    true
+   ],
+   [
+    "ReceiverRing",
+    "OPAQUE",
+    true
+   ],
+   [
+    "ShieldLED",
+    "OPAQUE",
+    false
+   ],
+   [
     "Slate",
     "OPAQUE",
     true
+   ],
+   [
+    "Steel",
+    "OPAQUE",
+    true
+   ],
+   [
+    "SteelFunnel",
+    "OPAQUE",
+    true
+   ],
+   [
+    "ShieldGlass",
+    "BLEND",
+    false
    ]
   ],
   "images": [
    [
     "aegis_clamp_ao",
     "image/webp",
-    731544
-   ],
-   [
-    "aegis_clamp_contact",
-    "image/png",
-    42256
+    731496
    ]
   ],
   "extensions": [
    "KHR_draco_mesh_compression",
    "KHR_materials_emissive_strength",
-   "KHR_materials_specular",
    "EXT_texture_webp"
   ]
  }

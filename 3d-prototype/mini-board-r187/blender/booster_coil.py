@@ -89,7 +89,7 @@ def build_arch(mats, parent, index, x0):
     bm = bmesh.new()
     prof = P.box_profile(S.BC_WIND_RI, S.BC_WIND_RO, wind[0] - 0.002, wind[1] + 0.002)
     P.add_loft(bm, P.arch_rings(prof, S.BC_ARCH_CZ, z1 + 0.002), cap_start=True, cap_end=True)
-    coil = P.obj_from_bmesh(name + "Coil", bm, M.variant(mats, "CopperWind", name + "Wind"), parent)
+    coil = P.obj_from_bmesh(name + "Coil", bm, M.variant(mats, "CopperCoil", name + "Wind"), parent)
     P.finish(coil, 50.0, weighted=False)
 
     # --- accent arcs: a thin emissive strip on each outward face, part way in from the crest
@@ -107,25 +107,16 @@ def build_arch(mats, parent, index, x0):
     for sy in (-1, 1):
         ya, yb = sorted((sy * (ri - bt), sy * (ro + bt)))
         P.add_prism(bm, P.chamfered_rect(fa[0] - bt, fb[1] + bt, ya, yb, 0.012), z0, z1)
-    belts = P.obj_from_bmesh("_belts", bm, mats["BrassClamp"])
+    belts = P.obj_from_bmesh("_belts", bm, mats["Brass"])
     P.bevel(belts, 0.0050, 1)
     bosses = []
     B = BOSS
     for sy in (-1, 1):
-        bm = bmesh.new()
+        # the kit's socket screw (parts.build_screw), its head standing on a belt lug
         prof = [(B["lug_r"], -0.004), (B["lug_r"], B["lug_l"]), (B["lug_r"] - 0.003, B["lug_l"] + 0.003),      # belt lug
                 (B["head_r"], B["lug_l"] + 0.003), (B["head_r"], B["l"] - 0.003), (B["head_r"] - 0.003, B["l"]),   # screw head
                 (0.0, B["l"])]
-        P.add_lathe(bm, prof, 24)
-        boss = P.obj_from_bmesh("_boss", bm, mats["BrassClamp"])
-        boss.data.materials.append(mats["Bore"])
-        bm = bmesh.new()
-        P.add_prism(bm, P.circle(B["hex_r"], 6), B["l"] - 0.0085, B["l"] + 0.01)       # hex socket
-        P.boolean(boss, P.cutter_from_bmesh(bm))
-        bore = list(boss.data.materials).index(mats["Bore"])
-        for poly in boss.data.polygons:
-            if math.hypot(poly.center.x, poly.center.y) < B["hex_r"] + 0.0001 and poly.center.z < B["l"] - 1e-4:
-                poly.material_index = bore
+        boss = P.build_screw(mats, hex_r=B["hex_r"], material="Brass", segments=24, profile=prof, hex_depth=0.0085)
         # lathe axis +Z -> outward (+-Y), seated on the belt's outer face
         rot = Matrix.Rotation(-sy * math.pi / 2, 4, "X")
         boss.data.transform(Matrix.Translation((x0 + B["dx"], sy * (ro + bt), BOSS_Z)) @ rot)
@@ -146,7 +137,7 @@ def build(mats=None, procedural=True, with_marble=False):
     o["Rails"] = P.build_rails(mats, path(), ("cap", "cap"), parent=root)
     for i, x0 in enumerate(S.BC_ARCH_X, start=1):
         o.update(build_arch(mats, root, i, x0))
-        mats[f"Arch{i}Wind"]["wind"] = wind_groove(x0)
+        M.set_own(mats[f"Arch{i}Wind"], wind=wind_groove(x0))
     return o
 
 

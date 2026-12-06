@@ -104,12 +104,12 @@
   "rollZ": 0.156
  },
  "casters": [
-  "Tray",
-  "Rails",
-  "TroughLiner",
-  "Collar",
-  "Blade",
-  "Tang"
+  "S_ArmorBronze",
+  "S_Ceramic",
+  "S_CeramicFloor",
+  "S_CopperRail",
+  "S_Gold",
+  "S_Steel"
  ],
  "movers": [
   "Spark"
@@ -117,6 +117,16 @@
  "emissive": [
   "Spark"
  ],
+ "contact": {
+  "key": "1x1",
+  "quad": [
+   -0.66,
+   0.66,
+   -0.66,
+   0.66
+  ],
+  "z": 0.0012
+ },
  "portCheck": {
   "W": {
    "railEnd": 0.5,
@@ -193,41 +203,125 @@
   "Collar": 462,
   "Blade": 586,
   "Tang": 432,
-  "Spark": 16,
-  "ContactShadow": 2
+  "Spark": 16
  },
- "trianglesTotal": 7295,
+ "trianglesTotal": 7293,
  "trianglesBeforeCull": 8892,
+ "batches": {
+  "S_ArmorBronze": {
+   "material": "ArmorBronze",
+   "triangles": 237,
+   "parts": [
+    "Tang"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Bore_NoShadow": {
+   "material": "Bore",
+   "triangles": 152,
+   "parts": [
+    "Blade"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Ceramic": {
+   "material": "Ceramic",
+   "triangles": 1794,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CeramicFloor": {
+   "material": "CeramicFloor",
+   "triangles": 66,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CopperRail": {
+   "material": "CopperRail",
+   "triangles": 2704,
+   "parts": [
+    "Rails"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Gold": {
+   "material": "Gold",
+   "triangles": 102,
+   "parts": [
+    "Collar"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Slate_NoShadow": {
+   "material": "Slate",
+   "triangles": 216,
+   "parts": [
+    "TroughSlate"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Steel": {
+   "material": "Steel",
+   "triangles": 2006,
+   "parts": [
+    "TroughLiner",
+    "Collar",
+    "Blade",
+    "Tang"
+   ],
+   "caster": true,
+   "emissive": false
+  }
+ },
+ "materials": [
+  "ArmorBronze",
+  "Bore",
+  "Ceramic",
+  "CeramicFloor",
+  "CopperRail",
+  "Gold",
+  "Slate",
+  "SparkWarm",
+  "Steel"
+ ],
+ "clones": {},
+ "drawCalls": 9,
  "atlas": {
   "size": 2048,
   "fill": 0.466
  },
  "bytes": {
-  "glb": 763748,
-  "aoWebp": 667200,
-  "contactPng": 38655
+  "glb": 718712,
+  "aoWebp": 667200
  },
  "glb": {
   "nodes": [
-   "Blade",
-   "Collar",
-   "ContactShadow",
-   "Rails",
+   "S_ArmorBronze",
+   "S_Bore_NoShadow",
+   "S_Ceramic",
+   "S_CeramicFloor",
+   "S_CopperRail",
+   "S_Gold",
+   "S_Slate_NoShadow",
+   "S_Steel",
    "Spark",
-   "Tang",
-   "Tray",
-   "TroughLiner",
-   "TroughSlate",
    "Splitter"
   ],
+  "primitives": 9,
   "materials": [
    [
-    "BladeSteel",
-    "OPAQUE",
-    true
-   ],
-   [
-    "BladeSatin",
+    "ArmorBronze",
     "OPAQUE",
     true
    ],
@@ -237,19 +331,14 @@
     true
    ],
    [
-    "CollarSteel",
+    "Ceramic",
     "OPAQUE",
     true
    ],
    [
-    "HingeGold",
+    "CeramicFloor",
     "OPAQUE",
     true
-   ],
-   [
-    "ContactShadow",
-    "BLEND",
-    false
    ],
    [
     "CopperRail",
@@ -257,22 +346,12 @@
     true
    ],
    [
-    "SparkWarm",
-    "OPAQUE",
-    false
-   ],
-   [
-    "CopperPlate",
+    "Gold",
     "OPAQUE",
     true
    ],
    [
-    "Ceramic",
-    "OPAQUE",
-    true
-   ],
-   [
-    "CeramicFloorPale",
+    "Slate",
     "OPAQUE",
     true
    ],
@@ -282,9 +361,9 @@
     true
    ],
    [
-    "Slate",
+    "SparkWarm",
     "OPAQUE",
-    true
+    false
    ]
   ],
   "images": [
@@ -292,17 +371,11 @@
     "splitter_ao",
     "image/webp",
     667200
-   ],
-   [
-    "splitter_contact",
-    "image/png",
-    38655
    ]
   ],
   "extensions": [
    "KHR_draco_mesh_compression",
    "KHR_materials_emissive_strength",
-   "KHR_materials_specular",
    "EXT_texture_webp"
   ]
  }

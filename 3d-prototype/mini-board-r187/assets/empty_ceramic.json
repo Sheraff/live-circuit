@@ -22,38 +22,69 @@
  "path": [],
  "anchors": {},
  "casters": [
-  "Tray"
+  "S_Ceramic",
+  "S_CeramicFloor"
  ],
  "movers": [],
  "emissive": [],
+ "contact": {
+  "key": "1x1",
+  "quad": [
+   -0.66,
+   0.66,
+   -0.66,
+   0.66
+  ],
+  "z": 0.0012
+ },
  "portCheck": {},
  "triangles": {
-  "Tray": 822,
-  "ContactShadow": 2
+  "Tray": 822
  },
- "trianglesTotal": 824,
+ "trianglesTotal": 822,
  "trianglesBeforeCull": 828,
+ "batches": {
+  "S_Ceramic": {
+   "material": "Ceramic",
+   "triangles": 816,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CeramicFloor": {
+   "material": "CeramicFloor",
+   "triangles": 6,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  }
+ },
+ "materials": [
+  "Ceramic",
+  "CeramicFloor"
+ ],
+ "clones": {},
+ "drawCalls": 2,
  "atlas": {
   "size": 1024,
   "fill": 0.375
  },
  "bytes": {
-  "glb": 81416,
-  "aoWebp": 27454,
-  "contactPng": 43782
+  "glb": 36572,
+  "aoWebp": 27454
  },
  "glb": {
   "nodes": [
-   "ContactShadow",
-   "Tray",
+   "S_Ceramic",
+   "S_CeramicFloor",
    "EmptyCeramic"
   ],
+  "primitives": 2,
   "materials": [
-   [
-    "ContactShadow",
-    "BLEND",
-    false
-   ],
    [
     "Ceramic",
     "OPAQUE",
@@ -67,11 +98,6 @@
   ],
   "images": [
    [
-    "empty_ceramic_contact",
-    "image/png",
-    43782
-   ],
-   [
     "empty_ceramic_ao",
     "image/webp",
     27454
@@ -79,7 +105,6 @@
   ],
   "extensions": [
    "KHR_draco_mesh_compression",
-   "KHR_materials_specular",
    "EXT_texture_webp"
   ]
  }

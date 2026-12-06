@@ -24,12 +24,18 @@
                                    (+ resonator_threejs.png, 1024^2)
     shuttle_2x_comparison.png      concept shuttle-2x.jpg | r187 solo on the 3x3 board, carriage over track B
                                    (+ shuttle_2x_threejs.png, 1024^2)
+    consolidation_check.png        kit v2 contact sheet: alternator_gate, heavy_core, resonator, rail_cannon,
+                                   aegis_clamp, shuttle_2x, each a fresh solo capture labelled with its draw
+                                   calls and material count (plate name: consolidation; it also refreshes the
+                                   six <tile>_threejs.png it is made of, and pulse_core_threejs.png)
+    duel_board_hero.png            1024^2, the duel: two 4x4 boards, 27 tiles of all 13 types, ten marbles rolling
+    duel_board_closeup.png         1024^2, the same instant with the camera zoomed onto the engagement lane
+                                   (plate name: duel)
 
 The capture script talks to port 8786 unless PORT is set (PORT=8787 python3 tools/make_plates.py heavy aegis splitter gate bend resonator shuttle).
 
 The r170 halves are read from ../mini-board-fable/renders/ (never written). Every r187 frame is a
-frozen timeline (`?t=`), rendered at 2x and downsampled (`?ss=2`), so the plates are reproducible (up to the
-random noise of the GTAO pass).
+frozen timeline (`?t=`), rendered at 2x and downsampled (`?ss=2`), so the plates are reproducible.
 """
 import os
 import subprocess
@@ -52,6 +58,8 @@ SOLO = {"booster_coil": 1.02, "rail_cannon": 1.10, "pulse_core": 1.3, "straight_
         "resonator": 0.78,                             # both wing orbs under their arches, the induced one grown in the dish
         "shuttle_2x": 3.95}                            # second pair: carriage over track B, its orb just out, the other at ring A
 T_PIPES = 1.62
+# the duel: a bolt from each side over the lane, both shields up, the shuttle's carriage and the gate's cam at work
+T_DUEL, ZOOM_DUEL = 41.60, 2.3
 # Alternator Gate: marble k takes lane k mod 2, so the two states are one period apart
 T_GATE = {"turn": 0.86, "straight": 3.90}              # rounding the cam, LEDTurn lit | past the parked cam, LEDStraight lit
 T_BEND = {"curve": 0.56, "launch": 0.80}               # between clamps 2 and 3, trail building | out of the port, streak away
@@ -170,6 +178,16 @@ def hero():
     return im
 
 
+def duel():
+    """The 27-tile duel: the whole frame, and the engagement lane up close (same instant, camera zoomed)."""
+    im = shot("duel", f"view=duel&t={T_DUEL}&ss=2")
+    im.save(R("renders", "duel_board_hero.png"), optimize=True)
+    print("wrote duel_board_hero.png", im.size)
+    close = shot("duel_closeup", f"view=duel&t={T_DUEL}&ss=2&zoom={ZOOM_DUEL}")
+    close.save(R("renders", "duel_board_closeup.png"), optimize=True)
+    print("wrote duel_board_closeup.png", close.size)
+
+
 def empty():
     im = shot("empty_ceramic", f"view=empty_ceramic&t={SOLO['empty_ceramic']}&ss=2")
     im.save(R("renders", "empty_ceramic_threejs.png"), optimize=True)
@@ -223,6 +241,34 @@ def ab_post():
     print("wrote ab_post.png", out.size)
 
 
+def consolidation():
+    """Kit v2 contact sheet: six consolidated tiles, 3 x 2, each a fresh solo capture."""
+    import json
+    cells = [("alternator_gate", f"view=alternator_gate&t={T_GATE['turn']}&ss=2", "machined brass gears + cam"),
+             ("heavy_core", f"view=heavy_core&t={SOLO['heavy_core']}&ss=2", "producer bowl (shared with pulse_core, resonator)"),
+             ("resonator", f"view=resonator&t={SOLO['resonator']}&ss=2", "the same producer bowl, on its deeper cone"),
+             ("rail_cannon", f"view=rail_cannon&t={SOLO['rail_cannon']}&ss=2", "sink receiver (shared with aegis_clamp)"),
+             ("aegis_clamp", f"view=aegis_clamp&t={SOLO['aegis_clamp']}&ss=2", "the same sink receiver, in its cobalt collar"),
+             ("shuttle_2x", f"view=shuttle_2x&t={SOLO['shuttle_2x']}&ss=2", "gunmetal stanchions, steel rods, emerald carriage")]
+    panels = []
+    for tile, query, note in cells:
+        im = shot(tile, query)
+        im.save(R("renders", f"{tile}_threejs.png"), optimize=True)
+        m = json.load(open(R("assets", tile + ".json")))
+        panels.append((im, m["title"], f"{m['drawCalls']} draw calls, {len(m['materials'])} materials, {kb(tile):.0f} KB  ·  {note}"))
+    shot("pulse_core", f"view=pulse_core&t={SOLO['pulse_core']}&ss=2").save(R("renders", "pulse_core_threejs.png"), optimize=True)
+    size, pad, head = 768, 12, 74
+    out = Image.new("RGB", (3 * (size + pad) + pad, 2 * (head + size + pad)), BG)
+    d = ImageDraw.Draw(out)
+    for i, (im, title, sub) in enumerate(panels):
+        x, y = pad + (i % 3) * (size + pad), (i // 3) * (head + size + pad)
+        d.text((x + 6, y + 8), title, fill=INK, font=font(28))
+        d.text((x + 6, y + 44), sub, fill=DIM, font=font(17))
+        out.paste(im.resize((size, size), Image.LANCZOS), (x, y + head))
+    out.save(R("renders", "consolidation_check.png"), optimize=True)
+    print("wrote consolidation_check.png", out.size)
+
+
 PLATES = {
     "hero": hero, "empty": empty, "board": before_after_board,
     "booster": lambda: three_way("booster_coil", "booster-coil.jpg", "Booster Coil"),
@@ -235,6 +281,7 @@ PLATES = {
     "gate": gate, "bend": bend,
     "shuttle": lambda: two_way("shuttle_2x", "shuttle-2x.jpg", "carriage over track B doubling its orb, the other orb at ring A"),
     "resonator": lambda: two_way("resonator", "resonator.jpg", "wing orbs under the arches, couplers and ring lit, induced orb seated"),
+    "consolidation": consolidation, "duel": duel,
 }
 
 if __name__ == "__main__":

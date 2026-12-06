@@ -13,7 +13,7 @@
                       files from materials.PALETTE (look-dev round trips in seconds). With --tile NAME
                       only that tile's .glb is touched
 
-Per tile -> assets/<tile>.glb + assets/<tile>.json (+ the two source textures in assets/textures/)
+Per tile -> assets/<tile>.glb + assets/<tile>.json (+ its AO atlas in assets/textures/, for inspection)
   1. build the tile with flat PBR materials (no procedural nodes) from its module (blender/<tile>.py)
   2. verify the ports: rails, liner and slate end exactly on the shared port plane with the shared
      gauge / rail radius / rail height (the numbers go into the JSON)
@@ -27,10 +27,18 @@ Per tile -> assets/<tile>.glb + assets/<tile>.json (+ the two source textures in
        R = G  broad studio AO (d 0.24) x tight crevice AO (d 0.05)  -> standard glTF occlusion
        B      the same minus 0.5 x "warm bounce" (how much nearby copper / brass a texel sees);
               it rides in chroma, costs a few KB, and web/kit.js decodes it as (R - B) * 2
-  6. baked two-scale contact-shadow decal (tiny RGBA PNG) so the tile grounds itself on any board
-  7. native bpy.ops.export_scene.gltf with Draco mesh compression
-  8. metadata JSON: ports, track path (the segments the rails were swept on), animation anchors,
-     shadow casters, triangle counts, byte sizes, the port check
+  6. static batching (kit v2): every part that never moves is merged, per material, into ONE mesh
+     ("S_<Material>"). What stays a node of its own is what the runtime moves (TILE["movers"]: a
+     plunger, a barrel, a gear, a clamp arm). A part the runtime only LIGHTS needs no node: it has a
+     material of its own (materials.variant), so it is a batch of its own anyway. A tile is then one
+     draw call per material instead of one per part per material
+  7. native bpy.ops.export_scene.gltf with Draco mesh compression. The reference Marble of the two
+     cores is not exported (the runtime pools its own orbs), nor is any contact-shadow decal:
+  8. the contact shadow is ONE shared two-scale decal per footprint, assets/textures/contact_1x1.png /
+     contact_1x2.png / contact_1x3.png (baked off the bare tray of CONTACT_SOURCE), listed in the
+     manifest and laid under every tile by the viewer
+  9. metadata JSON: ports, track path (the segments the rails were swept on), animation anchors,
+     shadow casters, triangle counts (per source part and per batch), byte sizes, the port check
 
 Multi-cell pieces (polyominoes) run through the same eight steps. TILE["cells"] lists the cells the
 piece covers, as (i, j) offsets from its origin cell (spec.cell_origin); its ports are dicts
@@ -39,7 +47,8 @@ joined per kind (Tray, TroughLiner, TroughSlate, Rails), and each port is measur
 frame, off the vertices that lie in that cell. The contact-shadow decal covers the whole footprint.
 
 A tile module provides TILE (name, root, ports, bake settings, part roles), build(mats, procedural),
-metadata() and optionally decorate(root, mats) for extra glTF extras. TILE["bake_hidden"] (optional)
+metadata() and optionally decorate(root, mats) for extra glTF extras. TILE["kit"] (optional) holds what
+this tile's use of a palette material adds to the palette recipe (materials.apply_tile_kit). TILE["bake_hidden"] (optional)
 names parts that never occlude the others in the bake: arms that swing away at runtime, a pane of
 light. They still get their own AO if they are baked at all.
 """
@@ -75,12 +84,28 @@ BOARDS = {
     "board_3x3": ((3, 3), S.BOARD_PITCH, (0.0, 0.0)),                                                       # mini-board
     "board_2x1": ((2, 1), S.BOARD_PITCH, (0.0, 0.0)),                                                       # pipes preview
 }
+# The duel: two 4x4 slabs in one file, facing each other across an engagement lane. DUEL_GAP is the distance
+# between the two grids (frame line to frame line); the open table between the slabs is that less two margins.
+DUEL_CELLS, DUEL_GAP = (4, 4), 0.94
+DUEL_OFFSET = DUEL_CELLS[1] * S.BOARD_PITCH / 2 + DUEL_GAP / 2      # board centre -> lane centre
+BOARD_SETS = {
+    "board_duel": [("BoardPlayer", DUEL_CELLS, S.BOARD_PITCH, (0.0, -DUEL_OFFSET)),
+                   ("BoardRival", DUEL_CELLS, S.BOARD_PITCH, (0.0, DUEL_OFFSET))],
+}
 
 AO_BROAD = 0.24                     # broad studio occlusion (tile == 1.0)
 AO_CREVICE = 0.05                   # tight seated-part occlusion: under rails, plunger on coil, bore seams
 AO_CREVICE_MIX = 0.85               # combined = broad * mix(1, crevice, AO_CREVICE_MIX)
 WARM_DISTANCE = 0.11                # reach of the copper / brass bounce mask
 PORT_TOL = 2e-6                     # port check tolerance (Blender float32 mesh data)
+STATIC_PREFIX = "S_"                # node name of a static batch: S_<Material>[_NoShadow | _Lit]
+# the shared contact-shadow decals: footprint key -> the tile whose bare tray it is baked from
+CONTACT_SOURCE = {"1x1": "empty_ceramic", "1x2": "shuttle_2x", "1x3": "resonator"}
+CONTACT_PAD, CONTACT_Z = 0.16, 0.0012   # the decal reaches this far beyond the port planes; its height over the board
+# materials that never cast a shadow, whatever part they are on: Bore is by definition the dark inside of
+# a socket or a pocket. (Otherwise the hex sockets of a casting bracket and the floor of a pocket, the same
+# material, would be two batches for the sake of a flag nobody can see.)
+NEVER_CASTS = {"Bore"}
 
 
 # ----------------------------------------------------------------- port check
@@ -510,26 +535,40 @@ def save_image(arr, name, path, fmt, quality=85, alpha=False):
 
 
 # ------------------------------------------------------------ contact shadow
-def build_contact_shadow(scene, root, tile, size=256, samples=256, cells=((0, 0),)):
-    """Soft grounding shadow baked from the tile's own AO footprint (reusable on any board).
-    One quad over the whole footprint of a multi-cell piece, at the same texel density (`size` px per cell)."""
-    import bmesh
+def contact_key(cells=((0, 0),)):
+    """Footprint key of a piece: "1x1", "1x2", "1x3" (the shorter side first)."""
+    nx = max(c[0] for c in cells) - min(c[0] for c in cells) + 1
+    ny = max(c[1] for c in cells) - min(c[1] for c in cells) + 1
+    return f"{min(nx, ny)}x{max(nx, ny)}"
+
+
+def contact_quad(cells=((0, 0),)):
     x0, x1, y0, y1 = S.footprint(cells)
-    x0, x1, y0, y1 = x0 - 0.16, x1 + 0.16, y0 - 0.16, y1 + 0.16
-    per_unit = size / (S.TILE_SIZE + 0.32)
+    return [x0 - CONTACT_PAD, x1 + CONTACT_PAD, y0 - CONTACT_PAD, y1 + CONTACT_PAD]
+
+
+def bake_contact_decal(scene, key, cells=((0, 0),), size=256, samples=256):
+    """Soft grounding shadow of a bare tray of this footprint -> assets/textures/contact_<key>.png.
+
+    Shared by every tile of that footprint (they all stand on the same tray): one small RGBA PNG on the
+    wire instead of a near-identical one embedded in every .glb. One quad over the whole footprint of a
+    multi-cell piece, at the same texel density (`size` px per cell). Whatever is render-visible in the
+    scene casts it: the caller leaves only the tray on."""
+    x0, x1, y0, y1 = contact_quad(cells)
+    per_unit = size / (S.TILE_SIZE + 2 * CONTACT_PAD)
     w, h = (int(round((x1 - x0) * per_unit / 4)) * 4, int(round((y1 - y0) * per_unit / 4)) * 4)
     bm = bmesh.new()
-    vs = [bm.verts.new(p) for p in ((x0, y0, 0.0012), (x1, y0, 0.0012), (x1, y1, 0.0012), (x0, y1, 0.0012))]
+    vs = [bm.verts.new(p) for p in ((x0, y0, CONTACT_Z), (x1, y0, CONTACT_Z), (x1, y1, CONTACT_Z), (x0, y1, CONTACT_Z))]
     f = bm.faces.new(vs)
     uv = bm.loops.layers.uv.new("UVMap")
     for loop, co in zip(f.loops, ((0, 0), (1, 0), (1, 1), (0, 1))):
         loop[uv].uv = co
-    mat = bpy.data.materials.new("ContactShadow")
+    mat = bpy.data.materials.new("_ContactBake")
     mat.use_nodes = True
-    plane = P.obj_from_bmesh("ContactShadow", bm, mat, root)
+    plane = P.obj_from_bmesh("_ContactBake", bm, mat)
 
+    old_samples, world_d = scene.cycles.samples, scene.world.light_settings.distance
     scene.cycles.samples = samples
-    world_d = scene.world.light_settings.distance
     layers = []
     for dist in (0.30, 0.07):                     # broad halo + tight seated line
         img = new_image("_contact_bake", w * 2, height=h * 2)
@@ -539,7 +578,7 @@ def build_contact_shadow(scene, root, tile, size=256, samples=256, cells=((0, 0)
         bpy.ops.object.bake(type="AO", margin=0, use_clear=False)
         layers.append(downsample2(image_to_array(img))[:, :, 0])
         bpy.data.images.remove(img)
-    scene.world.light_settings.distance = world_d
+    scene.world.light_settings.distance, scene.cycles.samples = world_d, old_samples
     halo, tight = 1.0 - layers[0], 1.0 - layers[1]
     # fade to nothing at the quad border so the decal never shows an edge
     yy, xx = np.mgrid[0:h, 0:w]
@@ -548,24 +587,100 @@ def build_contact_shadow(scene, root, tile, size=256, samples=256, cells=((0, 0)
     rgba = np.empty((h, w, 4), dtype=np.float32)
     rgba[..., 0], rgba[..., 1], rgba[..., 2] = 0.30, 0.225, 0.16      # warm-neutral umber (sRGB), never grey mud
     rgba[..., 3] = alpha
-    out = save_image(rgba, f"{tile}_contact", os.path.join(ASSETS, "textures", f"{tile}_contact.png"),
-                     "PNG", alpha=True)
-    tex = M.attach_bake_image(mat, out)
+    path = os.path.join(ASSETS, "textures", f"contact_{key}.png")
+    out = save_image(rgba, f"contact_{key}", path, "PNG", alpha=True)
+    bpy.data.images.remove(out)
+    bpy.data.objects.remove(plane)
+    bpy.data.materials.remove(mat)
+    nx = max(c[0] for c in cells) - min(c[0] for c in cells) + 1
+    ny = max(c[1] for c in cells) - min(c[1] for c in cells) + 1
+    with open(os.path.join(ASSETS, "textures", f"contact_{key}.json"), "w") as f:     # read back by write_manifest
+        json.dump(dict(file=f"textures/contact_{key}.png", cells=[nx, ny], size=[w, h], pad=CONTACT_PAD, z=CONTACT_Z,
+                       bytes=os.path.getsize(path)), f)
+    print(f"CONTACT {key}: {w}x{h} px, {os.path.getsize(path)} bytes")
+    return path
 
-    nt = mat.node_tree
-    bsdf = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
-    tex = nt.nodes["BakeAO"]
-    tex.image = out
-    nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
-    nt.links.new(tex.outputs["Alpha"], bsdf.inputs["Alpha"])
-    bsdf.inputs["Roughness"].default_value = 1.0
-    bsdf.inputs["Specular IOR Level"].default_value = 0.0
-    try:
-        mat.surface_render_method = "BLENDED"
-    except Exception:
-        pass
-    mat.blend_method = "BLEND"
-    return plane
+
+# ------------------------------------------------------------ static batching
+def merge_static(root, meshes, keep, casters, no_ao):
+    """Merge every mesh that never moves into one mesh per material; returns (batches, kept, info).
+
+    keep     names of the parts the runtime moves (TILE["movers"]): they, and whatever is parented to
+             them, stay nodes of their own
+    casters  names of the parts that cast a shadow (TILE["casters"]); no_ao: the emissive parts
+    A batch is keyed by (material, casts a shadow, emissive): the two flags are per NODE at runtime
+    (castShadow / receiveShadow), so parts that differ in them cannot share a mesh. Its name says so:
+    S_<Material> casts, S_<Material>_NoShadow does not, S_<Material>_Lit is light (no AO, no shadow).
+
+    Geometry goes into the root's space with its shading normals and atlas UVs untouched, so the baked
+    AO still lands where it was baked. info: {batch: dict(material, triangles, parts, caster, emissive)}."""
+    def moves(o):
+        while o is not None:
+            if o.name in keep:
+                return True
+            o = o.parent
+        return False
+
+    inv = root.matrix_world.inverted()
+    groups, kept = {}, []
+    for o in meshes:
+        if moves(o):
+            kept.append(o)
+            continue
+        me = o.data
+        mw = inv @ o.matrix_world
+        nm = mw.to_3x3().inverted_safe().transposed()
+        co = [mw @ v.co for v in me.vertices]
+        cn = [(nm @ n.vector).normalized() for n in me.corner_normals]
+        uvl = me.uv_layers.active
+        uv = [d.uv.copy() for d in uvl.data] if uvl else None
+        emissive = o.name in no_ao
+        casts = o.name in casters and not emissive
+        local = {}                                  # (group, vertex of this object) -> vertex of the batch
+        for p in me.polygons:
+            mat = me.materials[p.material_index]
+            caster = casts and mat.get("base", mat.name) not in NEVER_CASTS
+            key = (mat.name, caster, emissive)
+            g = groups.setdefault(key, dict(mat=mat, verts=[], faces=[], nors=[], uvs=[], has_uv=False, parts=[], tris=0))
+            if o.name not in g["parts"]:
+                g["parts"].append(o.name)
+            g["has_uv"] |= uv is not None
+            face = []
+            for li in p.loop_indices:
+                vi = me.loops[li].vertex_index
+                k = (key, vi)
+                if k not in local:
+                    local[k] = len(g["verts"])
+                    g["verts"].append(co[vi])
+                face.append(local[k])
+                g["nors"].append(cn[li])
+                g["uvs"].append(uv[li] if uv is not None else (0.0, 0.0))
+            g["faces"].append(face)
+            g["tris"] += len(face) - 2
+    batches, info = [], {}
+    for (mname, caster, emissive), g in sorted(groups.items(), key=lambda kv: kv[0]):
+        name = STATIC_PREFIX + mname + ("_Lit" if emissive else "" if caster else "_NoShadow")
+        me = bpy.data.meshes.new(name)
+        me.from_pydata(g["verts"], [], g["faces"])
+        me.materials.append(g["mat"])
+        me.polygons.foreach_set("use_smooth", [True] * len(g["faces"]))
+        me.update()
+        me.normals_split_custom_set(g["nors"])
+        if g["has_uv"]:
+            layer = me.uv_layers.new(name="UVMap")
+            layer.data.foreach_set("uv", [c for t in g["uvs"] for c in t])
+        ob = bpy.data.objects.new(name, me)
+        P.link(ob, root)
+        batches.append(ob)
+        info[name] = dict(material=mname, triangles=g["tris"], parts=g["parts"], caster=caster, emissive=emissive)
+    for o in meshes:
+        if o not in kept:
+            for ch in list(o.children):             # (a mover standing on a static part: it keeps its place)
+                mw = ch.matrix_world.copy()
+                ch.parent = root
+                ch.matrix_world = mw
+            bpy.data.objects.remove(o)
+    return batches, kept, info
 
 
 # --------------------------------------------------------------------- export
@@ -596,6 +711,7 @@ def glb_summary(path):
         bv = js["bufferViews"][im["bufferView"]]
         imgs.append((im.get("name"), im.get("mimeType"), bv["byteLength"]))
     return dict(nodes=[n["name"] for n in js["nodes"]],
+                primitives=sum(len(m["primitives"]) for m in js.get("meshes", [])),
                 materials=[(m["name"], m.get("alphaMode", "OPAQUE"), "occlusionTexture" in m) for m in js["materials"]],
                 images=imgs, extensions=js.get("extensionsUsed", []))
 
@@ -618,6 +734,19 @@ def export_boards():
         out[name] = dict(bytes=size, triangles=P.tri_count(board) + P.tri_count(lines), cells=list(cells), cell=cell,
                          origin=list(origin))
         print(f"BOARD {name}: {size} bytes")
+    for name, slabs in BOARD_SETS.items():
+        _hide_all()
+        for o in scene.objects:
+            o.name = "_" + o.name
+        objs, tris = [], 0
+        for slab, cells, cell, origin in slabs:
+            board, lines = P.build_board(mats, cells=cells, cell=cell, origin=origin, name=slab)
+            objs += [board, lines]
+            tris += P.tri_count(board) + P.tri_count(lines)
+        size = export_glb(os.path.join(ASSETS, name + ".glb"), objs, draco=True)
+        out[name] = dict(bytes=size, triangles=tris, cell=slabs[0][2], gap=DUEL_GAP, channel=round(DUEL_GAP - 2 * S.BOARD_MARGIN, 4),
+                         slabs=[dict(name=slab, cells=list(cells), origin=list(origin)) for slab, cells, _, origin in slabs])
+        print(f"BOARD {name}: {size} bytes")
     return out
 
 
@@ -634,6 +763,7 @@ def export_tile(name, a):
     scene = P.reset_scene()
     mats = M.make_materials(procedural=False)
     objs = mod.build(mats, procedural=False)
+    M.apply_tile_kit(mats, T)                    # what this tile's use of a palette material adds to the recipe
     root = objs[T["root"]]
     meshes = [o for o in objs.values() if o.type == "MESH"]
     marble = objs.get("Marble")
@@ -679,22 +809,39 @@ def export_tile(name, a):
     for m in {m for o in static for m in o.data.materials}:
         M.attach_bake_image(m, ao_img, as_occlusion=True)
 
-    # 6. contact shadow decal (tile only, no ground in the way; nor a part that will not stay where it was built)
-    for h in hidden:
-        h.hide_render = True
-    shadow = build_contact_shadow(scene, root, name, cells=T.get("cells", ((0, 0),)))
-    for h in hidden:
-        h.hide_render = False
+    # 6. the shared contact-shadow decal of this footprint, if this is the tile it is baked from: its bare
+    #    tray, no ground in the way
+    cells = T.get("cells", ((0, 0),))
+    ckey = contact_key(cells)
+    if CONTACT_SOURCE.get(ckey) == name:
+        for o in meshes:
+            o.hide_render = o.name != "Tray"
+        bake_contact_decal(scene, ckey, cells)
+        for o in meshes:
+            o.hide_render = False
+
+    # 7. static batching: one mesh per material for everything that never moves. (The reference Marble of
+    #    the cores is dropped here: the runtime pools its own orbs.)
+    part_tris = {o.name: P.tri_count(o) for o in meshes if o is not marble}
+    used = {m.name: m.get("base") for o in meshes if o is not marble for m in o.data.materials}
+    materials = sorted(used)
     if marble:
-        marble.hide_render = False
+        meshes.remove(marble)
+        bpy.data.objects.remove(marble)
+    casters = [c for c in T["casters"] if c != "Marble"]
+    batches, kept, batch_info = merge_static(root, meshes, set(T["movers"]), set(casters), set(T["no_ao"]))
+    for n, b in batch_info.items():
+        print(f"BATCH {n:28s} {b['triangles']:6d} tris  <- {', '.join(b['parts'])}")
 
-    # 7. export
-    everything = [root] + meshes + [shadow]
+    # 8. export
     tile_path = os.path.join(ASSETS, name + ".glb")
-    size = export_glb(tile_path, everything, draco=True)
+    size = export_glb(tile_path, [root] + batches + kept, draco=True)
 
-    # 8. metadata
-    tris = {o.name: P.tri_count(o) for o in meshes + [shadow]}
+    # 9. metadata. casters / emissive name NODES of the .glb (batches and movers); triangles is per source
+    #    part (what the tile is made of), batches is what is drawn
+    node_casters = [n for n, b in batch_info.items() if b["caster"]] + [o.name for o in kept if o.name in casters]
+    node_emissive = [n for n, b in batch_info.items() if b["emissive"]] + [o.name for o in kept if o.name in T["no_ao"]]
+    tris = part_tris
     plist = port_list(T["ports"])
     meta = dict(tile=name, title=T.get("title", name), root=T["root"],
                 ports=[key if cell is None else dict(key=key, side=side, cell=list(cell), role=role) for key, side, cell, role in plist],
@@ -702,20 +849,25 @@ def export_tile(name, a):
     if "cells" in T:                                 # a multi-cell piece: its cells and the port planes that bound it
         meta.update(cells=[list(c) for c in T["cells"]], footprint=list(S.footprint(T["cells"])))
     meta.update(mod.metadata())
+    summary = glb_summary(tile_path)
     meta.update(
-        casters=list(T["casters"]), movers=sorted(T["movers"]), emissive=sorted(T["no_ao"] - {"Marble"}),
+        casters=node_casters, movers=sorted(T["movers"]), emissive=sorted(node_emissive),
+        contact=dict(key=ckey, quad=contact_quad(cells), z=CONTACT_Z),
         portCheck=ports,
         triangles=tris, trianglesTotal=sum(tris.values()),
-        trianglesBeforeCull=sum(b for b, _ in stats.values()) + (P.tri_count(marble) if marble else 0),
+        trianglesBeforeCull=sum(b for n, (b, _) in stats.items()),
+        batches=batch_info, materials=materials,
+        clones={n: b for n, b in sorted(used.items()) if b},      # runtime clone -> the palette material it is
+        drawCalls=summary["primitives"],
         atlas=dict(size=ao_size, fill=round(float(fill), 3)),
-        bytes=dict(glb=size, aoWebp=os.path.getsize(ao_path),
-                   contactPng=os.path.getsize(os.path.join(ASSETS, "textures", f"{name}_contact.png"))),
-        glb=glb_summary(tile_path),
+        bytes=dict(glb=size, aoWebp=os.path.getsize(ao_path)),
+        glb=summary,
     )
     with open(os.path.join(ASSETS, name + ".json"), "w") as f:
         json.dump(meta, f, indent=1)
     print(f"TILE {name}: {size} bytes, {meta['trianglesTotal']} triangles "
-          f"(from {meta['trianglesBeforeCull']}), atlas {ao_size} px fill {fill:.0%}")
+          f"(from {meta['trianglesBeforeCull']}), {summary['primitives']} primitives in {len(summary['nodes']) - 1} mesh nodes, "
+          f"{len(materials)} materials, atlas {ao_size} px fill {fill:.0%}")
     return meta
 
 
@@ -723,7 +875,7 @@ def write_manifest(boards=None):
     """assets/manifest.json: what the viewer loads, with sizes (rebuilt from the per-tile JSON)."""
     path = os.path.join(ASSETS, "manifest.json")
     old = json.load(open(path)) if os.path.exists(path) else {}
-    tiles = {}
+    tiles, used, clones, contact = {}, set(), {}, {}
     for name in TILES:
         p = os.path.join(ASSETS, name + ".json")
         if os.path.exists(p):
@@ -732,26 +884,27 @@ def write_manifest(boards=None):
                                triangles=m["trianglesTotal"], ports=m["ports"], kind=m["kind"])
             if "cells" in m:
                 tiles[name]["cells"] = m["cells"]
-    man = dict(spec=kit_spec(), tiles=tiles, boards=boards or old.get("boards", {}))
-    man["totalBytes"] = sum(t["bytes"] for t in tiles.values()) + sum(b["bytes"] for b in man["boards"].values())
+            if "contact" in m:                       # kit v2: shared decal, batches, palette
+                tiles[name].update(contact=m["contact"]["key"], drawCalls=m["drawCalls"], materials=m["materials"])
+                used.update(m["materials"])
+                clones.update(m.get("clones", {}))
+                c = os.path.join(ASSETS, "textures", f"contact_{m['contact']['key']}.json")
+                if not os.path.exists(c):
+                    raise RuntimeError(f"no shared contact decal for footprint {m['contact']['key']}: export "
+                                       f"{CONTACT_SOURCE.get(m['contact']['key'], '?')} first")
+                contact[m["contact"]["key"]] = json.load(open(c))
+    man = dict(spec=kit_spec(), tiles=tiles, boards=boards or old.get("boards", {}), contact=contact)
+    # the palette as the tiles really use it: palette materials + the runtime clones drawn with them
+    bases = {n for n in used if n in M.PALETTE} | set(clones.values())
+    man["palette"] = dict(surfaces=[n for n in M.SURFACES if n in bases], emissive=[n for n in M.EMISSIVE if n in bases],
+                          clones={n: clones[n] for n in sorted(clones)}, unused=[n for n in M.SURFACES + M.EMISSIVE if n not in bases])
+    man["totalBytes"] = (sum(t["bytes"] for t in tiles.values()) + sum(b["bytes"] for b in man["boards"].values())
+                         + sum(c["bytes"] for c in contact.values()))
     with open(path, "w") as f:
         json.dump(man, f, indent=1)
-    print("MANIFEST", json.dumps({k: (v["bytes"], v["triangles"]) for k, v in tiles.items()}), "total", man["totalBytes"])
-
-
-def geometry_extras(tile):
-    """Kit extras that come from a tile's geometry, not from the palette (the analytic windings).
-    A full export gets them from the tile's build() / decorate(); --materials-only recomputes them here."""
-    if tile == "booster_coil":
-        mod = importlib.import_module(tile)
-        return {f"Arch{i}Wind": {"wind": list(mod.wind_groove(x0))} for i, x0 in enumerate(S.BC_ARCH_X, start=1)}
-    if tile == "resonator":
-        return {"CoreCoilWind": {"groove": list(importlib.import_module(tile).coil_groove())}}
-    if tile == "shuttle_2x":
-        return {"ShuttleWind": {"wind": list(importlib.import_module(tile).wind_groove()), "windAxis": [0.0, 0.0, -1.0]}}
-    if tile in ("pulse_core", "heavy_core"):
-        return {"CopperCoil": {"groove": list(importlib.import_module("pulse_core").coil_groove())}}
-    return {}
+    print("MANIFEST", json.dumps({k: (v["bytes"], v["triangles"], v.get("drawCalls")) for k, v in tiles.items()}), "total", man["totalBytes"])
+    print("PALETTE", len(man["palette"]["surfaces"]), "surfaces +", len(man["palette"]["emissive"]), "emissive presets in use;",
+          len(man["palette"]["clones"]), "runtime clones; unused:", man["palette"]["unused"])
 
 
 def patch_materials(only=None):
@@ -765,7 +918,8 @@ def patch_materials(only=None):
             n, tag = struct.unpack("<I4s", f.read(8))
             js = json.loads(f.read(n))
             rest = f.read()
-        changed, geo = [], geometry_extras(name)
+        changed = []
+        tile_kit = importlib.import_module(name).TILE.get("kit", {}) if name in TILES else {}
         for m in js["materials"]:
             extras = m.get("extras", {})
             base = extras.get("base", m["name"])
@@ -780,8 +934,12 @@ def patch_materials(only=None):
             if "emission" in p and "emissiveFactor" in m:
                 m["emissiveFactor"] = list(M.srgb(p["emission"])[:3])
                 m.setdefault("extensions", {}).setdefault("KHR_materials_emissive_strength", {})["emissiveStrength"] = p["emission_strength"]
-            m["extras"] = dict(p.get("kit", {}), **({"base": extras["base"]} if "base" in extras else {}),
-                               **geo.get(m["name"], {}))
+            # palette recipe, then what is this clone's / this tile's own (materials.set_own)
+            own = {k: extras[k] for k in extras.get("own", []) if k in extras}
+            own.update({k: (0 if v is None else v) for k, v in tile_kit.get(m["name"], {}).items()})
+            m["extras"] = dict(p.get("kit", {}), **({"base": extras["base"]} if "base" in extras else {}), **own)
+            if own:
+                m["extras"]["own"] = list(own)
             if not m["extras"]:
                 del m["extras"]
             changed.append(m["name"])

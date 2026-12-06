@@ -54,21 +54,30 @@
   "clearanceOverBoostedMarble": 0.0716
  },
  "casters": [
-  "Tray",
-  "Rails",
-  "TroughLiner",
-  "Arch1",
-  "Arch2",
-  "Arch1Coil",
-  "Arch2Coil",
-  "Arch1Clamps",
-  "Arch2Clamps"
+  "S_AnodTeal",
+  "S_Arch1Wind",
+  "S_Arch2Wind",
+  "S_Brass",
+  "S_Ceramic",
+  "S_CeramicFloorMint",
+  "S_CopperRail",
+  "S_Steel"
  ],
  "movers": [],
  "emissive": [
-  "Arch1LED",
-  "Arch2LED"
+  "S_Arch1Glow_Lit",
+  "S_Arch2Glow_Lit"
  ],
+ "contact": {
+  "key": "1x1",
+  "quad": [
+   -0.66,
+   0.66,
+   -0.66,
+   0.66
+  ],
+  "z": 0.0012
+ },
  "portCheck": {
   "W": {
    "railEnd": 0.5,
@@ -127,55 +136,172 @@
   "Arch2": 1204,
   "Arch2Coil": 118,
   "Arch2LED": 394,
-  "Arch2Clamps": 810,
-  "ContactShadow": 2
+  "Arch2Clamps": 810
  },
- "trianglesTotal": 7540,
+ "trianglesTotal": 7538,
  "trianglesBeforeCull": 8572,
+ "batches": {
+  "S_AnodTeal": {
+   "material": "AnodTeal",
+   "triangles": 2412,
+   "parts": [
+    "Arch1",
+    "Arch2"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Arch1Glow_Lit": {
+   "material": "Arch1Glow",
+   "triangles": 394,
+   "parts": [
+    "Arch1LED"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_Arch1Wind": {
+   "material": "Arch1Wind",
+   "triangles": 118,
+   "parts": [
+    "Arch1Coil"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Arch2Glow_Lit": {
+   "material": "Arch2Glow",
+   "triangles": 394,
+   "parts": [
+    "Arch2LED"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_Arch2Wind": {
+   "material": "Arch2Wind",
+   "triangles": 118,
+   "parts": [
+    "Arch2Coil"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Bore_NoShadow": {
+   "material": "Bore",
+   "triangles": 136,
+   "parts": [
+    "Arch1Clamps",
+    "Arch2Clamps"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Brass": {
+   "material": "Brass",
+   "triangles": 1484,
+   "parts": [
+    "Arch1Clamps",
+    "Arch2Clamps"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Ceramic": {
+   "material": "Ceramic",
+   "triangles": 1240,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CeramicFloorMint": {
+   "material": "CeramicFloorMint",
+   "triangles": 8,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CopperRail": {
+   "material": "CopperRail",
+   "triangles": 936,
+   "parts": [
+    "Rails"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Slate_NoShadow": {
+   "material": "Slate",
+   "triangles": 14,
+   "parts": [
+    "TroughSlate"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Steel": {
+   "material": "Steel",
+   "triangles": 284,
+   "parts": [
+    "TroughLiner"
+   ],
+   "caster": true,
+   "emissive": false
+  }
+ },
+ "materials": [
+  "AnodTeal",
+  "Arch1Glow",
+  "Arch1Wind",
+  "Arch2Glow",
+  "Arch2Wind",
+  "Bore",
+  "Brass",
+  "Ceramic",
+  "CeramicFloorMint",
+  "CopperRail",
+  "Slate",
+  "Steel"
+ ],
+ "clones": {
+  "Arch1Glow": "LEDCyan",
+  "Arch1Wind": "CopperCoil",
+  "Arch2Glow": "LEDCyan",
+  "Arch2Wind": "CopperCoil"
+ },
+ "drawCalls": 12,
  "atlas": {
   "size": 2048,
   "fill": 0.504
  },
  "bytes": {
-  "glb": 819720,
-  "aoWebp": 715982,
-  "contactPng": 38588
+  "glb": 775812,
+  "aoWebp": 715800
  },
  "glb": {
   "nodes": [
-   "Arch1",
-   "Arch1Clamps",
-   "Arch1Coil",
-   "Arch1LED",
-   "Arch2",
-   "Arch2Clamps",
-   "Arch2Coil",
-   "Arch2LED",
-   "ContactShadow",
-   "Rails",
-   "Tray",
-   "TroughLiner",
-   "TroughSlate",
+   "S_AnodTeal",
+   "S_Arch1Glow_Lit",
+   "S_Arch1Wind",
+   "S_Arch2Glow_Lit",
+   "S_Arch2Wind",
+   "S_Bore_NoShadow",
+   "S_Brass",
+   "S_Ceramic",
+   "S_CeramicFloorMint",
+   "S_CopperRail",
+   "S_Slate_NoShadow",
+   "S_Steel",
    "BoosterCoil"
   ],
+  "primitives": 12,
   "materials": [
    [
     "AnodTeal",
-    "OPAQUE",
-    true
-   ],
-   [
-    "BrassClamp",
-    "OPAQUE",
-    true
-   ],
-   [
-    "Bore",
-    "OPAQUE",
-    true
-   ],
-   [
-    "Arch1Wind",
     "OPAQUE",
     true
    ],
@@ -185,7 +311,7 @@
     false
    ],
    [
-    "Arch2Wind",
+    "Arch1Wind",
     "OPAQUE",
     true
    ],
@@ -195,12 +321,17 @@
     false
    ],
    [
-    "ContactShadow",
-    "BLEND",
-    false
+    "Arch2Wind",
+    "OPAQUE",
+    true
    ],
    [
-    "CopperRail",
+    "Bore",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Brass",
     "OPAQUE",
     true
    ],
@@ -215,12 +346,17 @@
     true
    ],
    [
-    "Steel",
+    "CopperRail",
     "OPAQUE",
     true
    ],
    [
     "Slate",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Steel",
     "OPAQUE",
     true
    ]
@@ -229,18 +365,12 @@
    [
     "booster_coil_ao",
     "image/webp",
-    715982
-   ],
-   [
-    "booster_coil_contact",
-    "image/png",
-    38588
+    715800
    ]
   ],
   "extensions": [
    "KHR_draco_mesh_compression",
    "KHR_materials_emissive_strength",
-   "KHR_materials_specular",
    "EXT_texture_webp"
   ]
  }

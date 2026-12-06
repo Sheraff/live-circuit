@@ -197,11 +197,11 @@
   "clearanceOverRims": 0.012
  },
  "casters": [
-  "Tray",
-  "Rails",
-  "TroughLiner",
-  "Stanchions",
-  "GuideRods",
+  "S_Ceramic",
+  "S_CeramicFloorMint",
+  "S_CopperRail",
+  "S_Gunmetal",
+  "S_Steel",
   "ShuttleHead"
  ],
  "movers": [
@@ -209,10 +209,20 @@
   "ShuttleLED"
  ],
  "emissive": [
-  "PadLeftLED",
-  "PadRightLED",
+  "S_PadLeftGlow_Lit",
+  "S_PadRightGlow_Lit",
   "ShuttleLED"
  ],
+ "contact": {
+  "key": "1x2",
+  "quad": [
+   -0.66,
+   0.66,
+   -0.66,
+   1.66
+  ],
+  "z": 0.0012
+ },
  "portCheck": {
   "W@0,0": {
    "railEnd": 0.5,
@@ -313,43 +323,164 @@
   "Stanchions": 1412,
   "GuideRods": 64,
   "ShuttleHead": 2510,
-  "ShuttleLED": 524,
-  "ContactShadow": 2
+  "ShuttleLED": 524
  },
- "trianglesTotal": 10146,
+ "trianglesTotal": 10144,
  "trianglesBeforeCull": 7800,
+ "batches": {
+  "S_Bore_NoShadow": {
+   "material": "Bore",
+   "triangles": 124,
+   "parts": [
+    "Stanchions"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Ceramic": {
+   "material": "Ceramic",
+   "triangles": 2478,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CeramicFloorMint": {
+   "material": "CeramicFloorMint",
+   "triangles": 16,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CopperRail": {
+   "material": "CopperRail",
+   "triangles": 1872,
+   "parts": [
+    "Rails"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Gunmetal": {
+   "material": "Gunmetal",
+   "triangles": 884,
+   "parts": [
+    "Stanchions"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_PadLeftGlow_Lit": {
+   "material": "PadLeftGlow",
+   "triangles": 336,
+   "parts": [
+    "PadLeftLED"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_PadRightGlow_Lit": {
+   "material": "PadRightGlow",
+   "triangles": 336,
+   "parts": [
+    "PadRightLED"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_Slate_NoShadow": {
+   "material": "Slate",
+   "triangles": 28,
+   "parts": [
+    "TroughSlate"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Steel": {
+   "material": "Steel",
+   "triangles": 1036,
+   "parts": [
+    "TroughLiner",
+    "Stanchions",
+    "GuideRods"
+   ],
+   "caster": true,
+   "emissive": false
+  }
+ },
+ "materials": [
+  "AnodGreen",
+  "Bore",
+  "Brass",
+  "Ceramic",
+  "CeramicFloorMint",
+  "CopperRail",
+  "Gunmetal",
+  "PadLeftGlow",
+  "PadRightGlow",
+  "ShuttleGlow",
+  "ShuttleWind",
+  "Slate",
+  "Steel"
+ ],
+ "clones": {
+  "PadLeftGlow": "LEDEmerald",
+  "PadRightGlow": "LEDEmerald",
+  "ShuttleGlow": "LEDEmerald",
+  "ShuttleWind": "CopperCoil"
+ },
+ "drawCalls": 16,
  "atlas": {
   "size": 2048,
   "fill": 0.49
  },
  "bytes": {
-  "glb": 848456,
-  "aoWebp": 704036,
-  "contactPng": 64752
+  "glb": 780360,
+  "aoWebp": 703840
  },
  "glb": {
   "nodes": [
-   "ContactShadow",
-   "GuideRods",
-   "PadLeftLED",
-   "PadRightLED",
-   "Rails",
+   "S_Bore_NoShadow",
+   "S_Ceramic",
+   "S_CeramicFloorMint",
+   "S_CopperRail",
+   "S_Gunmetal",
+   "S_PadLeftGlow_Lit",
+   "S_PadRightGlow_Lit",
+   "S_Slate_NoShadow",
+   "S_Steel",
    "ShuttleHead",
    "ShuttleLED",
-   "Stanchions",
-   "Tray",
-   "TroughLiner",
-   "TroughSlate",
    "Shuttle2x"
   ],
+  "primitives": 16,
   "materials": [
    [
-    "ContactShadow",
-    "BLEND",
-    false
+    "Bore",
+    "OPAQUE",
+    true
    ],
    [
-    "Steel",
+    "Ceramic",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CeramicFloorMint",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CopperRail",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Gunmetal",
     "OPAQUE",
     true
    ],
@@ -364,22 +495,17 @@
     false
    ],
    [
-    "CopperRail",
+    "Slate",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Steel",
     "OPAQUE",
     true
    ],
    [
     "AnodGreen",
-    "OPAQUE",
-    true
-   ],
-   [
-    "Gunmetal",
-    "OPAQUE",
-    true
-   ],
-   [
-    "Bore",
     "OPAQUE",
     true
    ],
@@ -397,44 +523,18 @@
     "ShuttleGlow",
     "OPAQUE",
     false
-   ],
-   [
-    "GunSteel",
-    "OPAQUE",
-    true
-   ],
-   [
-    "Ceramic",
-    "OPAQUE",
-    true
-   ],
-   [
-    "CeramicFloorMint",
-    "OPAQUE",
-    true
-   ],
-   [
-    "Slate",
-    "OPAQUE",
-    true
    ]
   ],
   "images": [
    [
-    "shuttle_2x_contact",
-    "image/png",
-    64752
-   ],
-   [
     "shuttle_2x_ao",
     "image/webp",
-    704036
+    703840
    ]
   ],
   "extensions": [
    "KHR_draco_mesh_compression",
    "KHR_materials_emissive_strength",
-   "KHR_materials_specular",
    "EXT_texture_webp"
   ]
  }

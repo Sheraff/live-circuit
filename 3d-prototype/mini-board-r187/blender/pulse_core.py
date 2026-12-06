@@ -6,11 +6,11 @@ Node hierarchy (all names are stable animation handles):
       Tray          ceramic shell (+ tinted floor inlay material)
       TroughLiner   brushed steel U-channel
       TroughSlate   dark slate bed
-      Ring          two-zone stepped ring: dark land + bevelled wall, pewter collar,
-                    conical inner wall (the plunger bore is drilled into that wall, the
+      Ring          two-zone stepped ring: dark gunmetal land + bevelled wall, lathe-brushed steel
+                    collar, conical inner wall (the plunger bore is drilled into that wall, the
                     outer silhouette is never broken), cut only by the exit trough
-      Coil          concentric copper windings on a concave cone + steel skirt
-      Socket        two-tier concave champagne-gold dish + marble cup
+      Coil          } the kit's producer bowl (parts.build_core_bowl): concentric copper windings on
+      Socket        } a concave cone + steel skirt, round the two-tier golden dish + marble cup
       Plunger       brass kicker, origin at its base, travels along +X
       Heatsink      machined block, rounded ribs wrapping over both short ends
       LEDs          two recessed warm status dots
@@ -39,6 +39,7 @@ TILE = dict(
     uv_density={"Tray": 0.80, "TroughSlate": 1.25, "TroughLiner": 1.2, "Ring": 1.6, "Coil": 1.5,
                 "Socket": 1.5, "Plunger": 1.7, "Heatsink": 1.5, "Rails": 1.6},
     casters=["Tray", "Ring", "Heatsink", "Rails", "Plunger", "Marble", "TroughLiner", "Coil"],
+    kit={"Gunmetal": dict(spin=0.60)},      # here the gunmetal is a lathe-turned ring round the tile axis
 )
 
 EXIT_PORT = "E"
@@ -89,105 +90,19 @@ def build_ring(mats, parent, bore=True):
                     matrix=Matrix.Translation((0, 0, S.PC_PLUNGER_Z)) @ Matrix.Rotation(math.pi, 4, "Z") @ P.LATHE_ALONG_X)
         P.boolean(ring, P.cutter_from_bmesh(bm))
 
-    # two-zone finish: dark anodised body, brushed pewter collar
-    ring.data.materials.append(mats["Pewter"])
-    ring.data.materials.append(mats["RingBore"])
+    # two-zone finish: dark anodised body, lathe-brushed steel collar
+    ring.data.materials.append(mats["SteelFunnel"])
     slots = list(ring.data.materials)          # (the exact boolean may leave an empty slot behind)
-    pewter, bore = slots.index(mats["Pewter"]), slots.index(mats["RingBore"])
+    pewter, bore = slots.index(mats["SteelFunnel"]), slots.index(mats["Gunmetal"])
     for poly in ring.data.polygons:
         rad = math.hypot(poly.center.x, poly.center.y)
         if ci - 0.0005 < rad < li - 0.0002 and cz - 0.0045 < poly.center.z < cz + 0.0005 and poly.normal.z > 0.5:
             poly.material_index = pewter
         elif wb - 0.0005 < rad < ci and gz + 0.004 < poly.center.z < cz - 0.003 and 0.1 < poly.normal.z < 0.8:
-            poly.material_index = bore          # polished cone that mirrors the copper coil
+            poly.material_index = bore          # the cone that mirrors the copper coil: the ring's own gunmetal
     # hard profile edges: flat land + faceted bevels read as machined, not bulbous
     P.finish(ring, 12.0, weighted=False)
     return ring
-
-
-def coil_groove():
-    """(r_in, pitch, crown) of the windings: the runtime draws them analytically (web/kit.js)."""
-    pitch = (S.PC_COIL_R_OUT - S.PC_COIL_R_IN) / S.PC_COIL_TURNS
-    return S.PC_COIL_R_IN, pitch, 0.20
-
-
-def build_coil(mats, parent, windings=True):
-    """Concentric round-wire windings laid on a concave cone that falls toward the socket.
-
-    windings=True   real geometry (Cycles reference)
-    windings=False  smooth cone for the real-time asset: the windings are an analytic, band-limited
-                    groove normal in the shader (no moire at any zoom, ~6,000 triangles saved)
-    """
-    r_in, r_out, n = S.PC_COIL_R_IN, S.PC_COIL_R_OUT, S.PC_COIL_TURNS
-    pitch = (r_out - r_in) / n
-    h = pitch * 0.20                                   # low crown: broad turns, fine grooves
-    slope = (S.PC_COIL_OUT_Z - S.PC_COIL_IN_Z) / (r_out - r_in - pitch)
-
-    def crest(r):
-        return S.PC_COIL_IN_Z + (r - (r_in + pitch / 2)) * slope
-
-    K = 4
-    prof = [(r_out, S.SLATE_TOP_Z - 0.004)]            # steel skirt (seen through the exit gap)
-    if windings:
-        for k in range(n):
-            rc = r_out - (k + 0.5) * pitch
-            for i in range(K):
-                phi = math.pi * i / K
-                r = rc + pitch / 2 * math.cos(phi)
-                prof.append((r, crest(r) - h + h * math.sin(phi) ** 0.55))
-        prof.append((r_in, crest(r_in) - h))
-    else:
-        for i in range(5):                             # mean winding surface
-            r = r_out + (r_in - r_out) * i / 4
-            prof.append((r, crest(r) - h * 0.35))
-    prof.append((r_in, S.PC_SOCKET_RIM_Z - 0.0050))    # short dark drop to the dish
-    prof.append((S.PC_SOCKET_R - 0.0010, S.PC_SOCKET_RIM_Z - 0.0050))
-    bm = bmesh.new()
-    P.add_lathe(bm, prof, 72)
-    coil = P.obj_from_bmesh("Coil", bm, mats["CopperCoil"], parent)
-    coil.data.materials.append(mats["Steel"])
-    for poly in coil.data.polygons:
-        if abs(poly.normal.z) < 0.2 and math.hypot(poly.center.x, poly.center.y) > r_out - pitch * 0.2:
-            poly.material_index = 1
-    P.finish(coil, 50.0, weighted=False)
-    return coil
-
-
-def socket_profile():
-    """(r, z) profile of the dish, outside -> centre. Shared with the runtime glow decal."""
-    R, rz = S.PC_SOCKET_R, S.PC_SOCKET_RIM_Z
-    T, cr, cz, fz = S.PC_SOCKET_TIER_R, S.PC_SOCKET_CUP_R, S.PC_SOCKET_CUP_Z, S.PC_SOCKET_FLOOR_Z
-    prof = [(R, rz - 0.0120), (R, rz - 0.0014), (R - 0.0014, rz),          # rim + edge break
-            ((R + T) / 2, rz - 0.0013), (T + 0.0014, rz - 0.0020),        # tier 1: broad, barely concave
-            (T, rz - 0.0034),                                              # crisp break
-            (T - 0.0006, rz - 0.0056)]                                     # riser
-    # tier 2: concave sweep down to the cup rim
-    a, b = (T - 0.0012, rz - 0.0058), (cr + 0.0014, cz + 0.0012)
-    for i in range(5):
-        t = i / 4
-        sag = 0.0026 * math.sin(math.pi * t)
-        prof.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t - sag))
-    prof.append((cr, cz))                                                  # crisp break
-    # cup: sphere through the rim and the floor (shallower than the marble: it rests on the floor)
-    rc = (cr * cr + (cz - fz) ** 2) / (2 * (cz - fz))
-    zc = fz + rc
-    a0 = math.degrees(math.asin((cz - zc) / rc))
-    prof += P.arc_profile(0.0, zc, rc, a0, -90.0, 9)[1:]
-    prof[-1] = (0.0, fz)
-    return prof
-
-
-def build_socket(mats, parent):
-    bm = bmesh.new()
-    P.add_lathe(bm, socket_profile(), 64)
-    sock = P.obj_from_bmesh("Socket", bm, mats["Gold"], parent)
-    # two-tone like the ring: polished gold outer tier, satin champagne-brass dish + cup
-    sock.data.materials.append(mats["Champagne"])
-    for poly in sock.data.polygons:
-        if math.hypot(poly.center.x, poly.center.y) < S.PC_SOCKET_TIER_R - 0.0002:
-            poly.material_index = 1
-    P.finish(sock, 22.0, weighted=False)
-    return sock
 
 
 def build_plunger(mats, parent):
@@ -294,8 +209,8 @@ def build_heatsink(mats, parent):
 
     bm = bmesh.new()
     bm.from_mesh(hs.data)
-    hs.data.materials.append(mats["HeatsinkRib"])       # bare machined crests on the anodised block
-    rib = list(hs.data.materials).index(mats["HeatsinkRib"])
+    hs.data.materials.append(mats["Steel"])       # bare machined crests on the anodised block
+    rib = list(hs.data.materials).index(mats["Steel"])
     for sy in (1, -1):
         for f in _rib_comb(bm, d, sy, yc, c_x0=c0, c_x1=c1):
             f.material_index = rib
@@ -307,7 +222,7 @@ def build_heatsink(mats, parent):
     for x, y in LED_POS:
         P.add_lathe(bm, [(0.0080, z1 - 0.0030), (0.0080, z1 - 0.0012), (0.0062, z1 - 0.0006), (0.0, z1 - 0.0004)],
                     20, matrix=Matrix.Translation((x, y, 0.0)))
-    leds = P.obj_from_bmesh("LEDs", bm, mats["LED"], parent)
+    leds = P.obj_from_bmesh("LEDs", bm, mats["LEDAmber"], parent)
     P.finish(leds, 50.0, weighted=False)
     return hs, leds
 
@@ -321,8 +236,7 @@ def build(mats=None, procedural=True, with_marble=True):
                                   well_radius=S.PC_RING_R_OUT - 0.010, parent=root)
     o["TroughLiner"], o["TroughSlate"] = P.build_trough(mats, EXIT_PORT, CHANNEL_START, parent=root)
     o["Ring"] = build_ring(mats, root)
-    o["Coil"] = build_coil(mats, root, windings=procedural)
-    o["Socket"] = build_socket(mats, root)
+    o["Coil"], o["Socket"] = P.build_core_bowl(mats, root, windings=procedural)      # the shared producer bowl
     o["Plunger"] = build_plunger(mats, root)
     o["Heatsink"], o["LEDs"] = build_heatsink(mats, root)
     o["Rails"] = P.build_exit_rails(mats, EXIT_PORT, RAIL_START, parent=root)
@@ -334,12 +248,6 @@ def build(mats=None, procedural=True, with_marble=True):
 def path():
     """Tile centre -> E port (the marble is kicked out of the cup, over the coil, onto the rails)."""
     return P.port_path(0.0)
-
-
-def decorate(root, mats):
-    """glTF extras: the analytic windings of the coil + the lathe axis of the spun metals."""
-    mats["CopperCoil"]["groove"] = list(coil_groove())      # r_in, pitch, crown
-    root["spinAxis"] = [0.0, 0.0]
 
 
 def metadata():

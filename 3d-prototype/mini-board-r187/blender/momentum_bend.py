@@ -155,7 +155,7 @@ def build_stator(mats, parent):
     for i in range(q["n"]):
         s = S.EL_LEAD + ARC * (i + 0.5) / q["n"]
         P.add_solid(bm, lambda t, s=s: P.add_sweep(t, P.rect(-q["reach"], q["reach"], z0, z1), pth, s - q["hw"], s + q["hw"]))
-    stator = P.obj_from_bmesh("Stator", bm, mats["StatorCopper"], parent)
+    stator = P.obj_from_bmesh("Stator", bm, mats["CopperCoil"], parent)
     P.finish(stator, 30.0, weighted=False)
     return stator
 
@@ -167,7 +167,7 @@ def build_spine(mats, parent):
     rc, c = RS + q["proud"], q["chamfer"]
     bm = bmesh.new()
     _tube(bm, pth, [(q["len"] - 0.004, RS), (L - q["len"] + 0.004, RS)])
-    body = P.obj_from_bmesh("_body", bm, mats["RubberCharcoal"])
+    body = P.obj_from_bmesh("_body", bm, mats["Heatsink"])
     caps = []
     g0 = q["len"] * 0.56
     for end in (0, 1):
@@ -177,7 +177,7 @@ def build_spine(mats, parent):
         st = [(f(d), r) for d, r in st]
         bm = bmesh.new()
         _tube(bm, pth, st if end == 0 else list(reversed(st)))
-        caps.append(P.obj_from_bmesh("_cap", bm, mats["AccelBrass"]))
+        caps.append(P.obj_from_bmesh("_cap", bm, mats["Brass"]))
     spine = P.join([body] + caps, "Spine")
     spine.parent = parent
     P.finish(spine, 32.0, weighted=False)
@@ -216,7 +216,7 @@ def build_coil(mats, parent, index, deg):
     st = [(sc + d, rr) for d, rr in half] + [(sc - d, rr) for d, rr in reversed(half)]
     bm = bmesh.new()
     P.add_solid(bm, lambda t: P.add_loft(t, [_clamp_ring(pth, s, rr) for s, rr in st], cap_start=True, cap_end=True))
-    coil = P.obj_from_bmesh(f"Coil{index}", bm, mats["AccelCopper"], parent)
+    coil = P.obj_from_bmesh(f"Coil{index}", bm, mats["CopperCoil"], parent)
     P.finish(coil, 32.0, weighted=False)
 
     # the slit: a strip in the groove, over the crest (psi: round the tube, 0 = outward, 90 = up)
@@ -231,7 +231,7 @@ def build_coil(mats, parent, index, deg):
         rings.append(ring)
     bm = bmesh.new()
     P.add_solid(bm, lambda t: P.add_loft(t, rings, cap_start=True, cap_end=True))
-    glow = P.obj_from_bmesh(f"CoilLED{index}", bm, M.variant(mats, "CoilAmber", f"CoilGlow{index}"), parent)
+    glow = P.obj_from_bmesh(f"CoilLED{index}", bm, M.variant(mats, "LEDAmber", f"CoilGlow{index}"), parent)
     P.finish(glow, 50.0, weighted=False)
     return {f"Coil{index}": coil, f"CoilLED{index}": glow}
 

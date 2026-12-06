@@ -4,12 +4,14 @@
 //   node tools/capture.mjs shot   <out.png> [query]          e.g. shot renders/board.png "view=board&t=4.2&ss=2"
 //   node tools/capture.mjs series <prefix> <query> <t,t,..>   one page, one frozen frame per time
 //   node tools/capture.mjs test   [out-prefix]               loads all tiles, scans the circuit timeline, drives
-//                                                            0-9 / S / A / M / N / X / R / O / Space / B / G / V, checks the r187
+//                                                            0-9 / S / A / M / N / X / D / R / O / Space / B / G / V, checks the r187
 //                                                            HDR chain (bloom, GTAO, ?bloom=0&gtao=0), the
-//                                                            shadow / GTAO caches, their suspension while
-//                                                            a tile turns or the camera orbits, render-on-
-//                                                            demand and the interactive budget (60 fps,
-//                                                            dpr <= 1.5, bloom <= 960 px), and reports
+//                                                            shadow / GTAO caches (never rebuilt by the
+//                                                            simulation), their suspension while a tile
+//                                                            turns or the camera orbits, the 27-tile duel
+//                                                            (13 types, 8+ marbles, 0 rebuilds), render-on-
+//                                                            demand and the live window (native dpr up to
+//                                                            2, display rate, bloom <= 960 px), and reports
 //                                                            console errors
 //   node tools/capture.mjs info   [t]                        draw calls + triangles of every view: a steady
 //                                                            animated frame, a rebuild frame, the old path
@@ -155,9 +157,35 @@ try {
     await until(`!s.paused && s.cache.drawn >= ${c0.drawn} + 4`, 'four animated frames'); s = await state();
     check(s.cache.shadowBakes === c0.shadowBakes && s.cache.aoBakes === c0.aoBakes && !s.cache.lastShadow && !s.cache.lastAO,
       'animated frames rebuild neither the shadow map nor the GTAO buffer', `${s.cache.drawn - c0.drawn} frames, rebuilds ${s.cache.shadowBakes - c0.shadowBakes} / ${s.cache.aoBakes - c0.aoBakes}`);
-    check(s.cache.patches === 0 && !s.cache.liveGtao, 'no live AO patches, no per-frame depth copies (they are behind ?liveGtao=1)', `${s.cache.patches} patches`);
+    check(s.cache.unasked.shadow === 0 && s.cache.unasked.ao === 0 && s.cache.movers >= 2 && s.cache.moverDraws >= 1,
+      'the simulation has caused no rebuild: the plunger and the barrel are drawn into the moving parts\' own small map instead', `${s.cache.movers} moving casters, ${s.cache.moverMap} px map, ${s.cache.moverDraws} draws`);
     const steady = await page.evaluate('window.viewer.info()');
-    check(steady.steadyCalls > 0 && steady.steadyCalls < 120, 'a steady board frame stays under 120 draw calls (it was 131 with live patches, 253 before the caches)', `${steady.steadyCalls} calls, ${steady.steadyTriangles} triangles`);
+    check(steady.steadyCalls > 0 && steady.steadyCalls <= 106, 'a steady board frame costs no more draw calls than before the renderer overhaul (106)', `${steady.steadyCalls} calls, ${steady.steadyTriangles} triangles`);
+    check(steady.kitPrograms <= 8 && steady.programs <= 26, 'the whole kit is at most 8 shader programs (it was one per combination of features: 16 on this board, 17 across all views)', `${steady.kitPrograms} kit programs, ${steady.programs} in all`);
+
+    // --- kit v2: one palette, static batches, shared contact decals
+    const kit2 = await page.evaluate(`(() => { const w = window.viewer, pal = w.manifest.palette, out = { surfaces: pal.surfaces.length, emissive: pal.emissive.length, unused: pal.unused, stray: [], loose: [], calls: {}, decals: {}, marble: [] };
+      const known = new Set([...pal.surfaces, ...pal.emissive, ...Object.keys(pal.clones), 'ContactShadow']);
+      for (const [type, L] of Object.entries(w.lib)) {
+        let calls = 0; const movers = new Set(L.meta.movers);
+        L.scene.traverse((o) => { if (!o.isMesh) return; calls++;
+          if (!known.has(o.material.name)) out.stray.push(type + ':' + o.material.name);
+          if (/Marble/.test(o.name) || /Marble/.test(o.material.name)) out.marble.push(type + ':' + o.name);
+          const owner = o.parent && o.parent.isGroup ? o.parent.name : o.name;
+          if (!/^S_/.test(o.name) && o.name !== 'ContactShadow' && !movers.has(owner) && !movers.has(o.name)) out.loose.push(type + ':' + o.name); });
+        out.calls[type] = calls;
+        const d = L.scene.getObjectByName('ContactShadow');
+        (out.decals[L.meta.contact.key] ||= new Set()).add(d ? d.material.uuid + '/' + d.material.map.uuid : 'none');
+      }
+      for (const k of Object.keys(out.decals)) out.decals[k] = [...out.decals[k]];
+      return out; })()`);
+    check(kit2.surfaces <= 24 && kit2.emissive <= 6 && kit2.stray.length === 0 && kit2.unused.length === 0,
+      'one factory palette: at most 24 surface materials + 6 emissive presets across all 13 tiles, every one in use, nothing outside it', `${kit2.surfaces} surfaces + ${kit2.emissive} emissive presets${kit2.stray.length ? '; stray: ' + kit2.stray.join(' ') : ''}${kit2.unused.length ? '; unused: ' + kit2.unused.join(' ') : ''}`);
+    check(kit2.loose.length === 0 && kit2.marble.length === 0, 'everything that never moves is a static batch (S_<Material>); only movers are nodes of their own, and no tile ships a marble', kit2.loose.concat(kit2.marble).join(' ') || Object.entries(kit2.calls).map(([t, n]) => `${t} ${n}`).join(', '));
+    check(Object.keys(kit2.decals).sort().join() === '1x1,1x2,1x3' && Object.values(kit2.decals).every((d) => d.length === 1 && d[0] !== 'none'),
+      'three shared contact-shadow decals (1x1, 1x2, 1x3): every tile of a footprint draws the very same material and texture', Object.entries(kit2.decals).map(([k, d]) => `${k}: ${d.length}`).join(', '));
+    // a part that no longer has a node is found through the tile's metadata: the batch made of that part alone
+    const batchOf = (type, part) => page.evaluate(`(() => { const b = Object.entries(window.viewer.lib['${type}'].meta.batches).filter(([, v]) => v.parts.length === 1 && v.parts[0] === '${part}').sort((x, y) => y[1].triangles - x[1].triangles)[0]; return b ? b[0] : null; })()`);
 
     // --- 1..5 solo views, 0 back to the board
     for (let i = 0; i < 5; i++) {
@@ -274,11 +302,14 @@ try {
         check(camGap > 0.001 && railGap > -1e-4 && bedGap > -1e-4, 'zero clipping: no marble ever cuts into the cam, a rail or the bed',
           `closest: cam ${(camGap * 1000).toFixed(1)} mm, rails ${(railGap * 1000).toFixed(2)} mm, bed ${(bedGap * 1000).toFixed(2)} mm`);
         check(guided < 0.008, 'the turned marble runs along the cam\'s concave face', `${(guided * 1000).toFixed(1)} mm off it at the closest`);
-        // the shadow map follows the cam while it turns, and only then
+        // the cam and the gears cast their shadow from a small map of their own: redrawn when they have moved, and only then
         const mid = sc2[sw[Math.floor(sw.length / 4)]].t, still = rest('turn').t;
-        const bakes = async (t) => { await page.evaluate(`window.viewer.setTime(${t})`); return (await state()).cache.lastShadow; };
+        const bakes = async (t) => { const a = (await state()).cache; await page.evaluate(`window.viewer.setTime(${t})`); const b = (await state()).cache;
+          return { movers: b.moverDraws - a.moverDraws, fixed: b.shadowBakes - a.shadowBakes + b.aoBakes - a.aoBakes }; };
         const b1 = await bakes(still), b2 = await bakes(still), b3 = await bakes(mid), b4 = await bakes(mid);
-        check(!b2 && b3 && !b4, 'the shadow map is redrawn when the cam has moved, and cached while it stands still', `still ${b1}/${b2}, turned ${b3}/${b4}`);
+        check(b2.movers === 0 && b3.movers === 1 && b4.movers === 0 && b1.fixed + b2.fixed + b3.fixed + b4.fixed === 0,
+          'the moving parts\' map is redrawn when the cam has moved and kept while it stands still; the shadow map and the GTAO buffer are not rebuilt either way',
+          `still ${b1.movers}/${b2.movers}, turned ${b3.movers}/${b4.movers}, static rebuilds ${b1.fixed + b2.fixed + b3.fixed + b4.fixed}`);
         await grab(page, `${out}_alternator_gate_switching.png`);
         const turning = sc2.find((f) => f.gate.state === 'turn' && f.marbles.some((m) => m.lane === 0 && Math.abs(m.pos[0] + m.pos[2]) < 0.02 && m.pos[2] > 0.01));
         await page.evaluate(`window.viewer.setTime(${turning ? turning.t : 30.7})`);
@@ -376,10 +407,13 @@ try {
         check(Hd.tubeUnderBevel[0] > 0.01 && Hd.tubeUnderBevel[1] < 0.04 && Hd.topHx > Hd.noseHx + 0.005 && Hd.topHx < 0.7 * Hd.hx && Hd.topHxTail < 0.6 * Hd.topHx && Hd.bayHx < Hd.topHxTail && Hd.crownZ > Hd.tunnelTop + 0.03 && Hd.bayHx < Hd.topHx && A.rodX < 0.0505 && A.rodR >= 0.015,
           'the flat top is wider than the nose face at the nose and narrows toward the tail; the two bronze tubes the carriage rides on lie under the facets that narrow it and show in the openings cut in them',
           `rods r ${A.rodR} at +-${A.rodX}, tubes r ${A.bearingR}, ${(Hd.tubeUnderBevel[0] * 1000).toFixed(0)} to ${(Hd.tubeUnderBevel[1] * 1000).toFixed(0)} mm under each facet; top ${(2 * Hd.topHx).toFixed(3)} wide at the nose, ${(2 * Hd.topHxTail).toFixed(3)} at the tail, of ${(2 * Hd.hx).toFixed(3)} (nose face ${(2 * Hd.noseHx).toFixed(3)}), opening in it ${(2 * Hd.bayHx).toFixed(3)}`);
-        const posts = await page.evaluate(`(() => { const o = window.viewer.lib.shuttle_2x.scene.getObjectByName('Stanchions'), names = [], lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
-          o.traverse((m) => { if (!m.isMesh) return; names.push(m.material.name); const p = m.geometry.attributes.position; for (let i = 0; i < p.count; i++) { const k = p.getZ(i) > -0.5 ? 0 : 1, v = Math.abs(p.getZ(i) + (k ? 1 : 0)); lo[k] = Math.min(lo[k], v); hi[k] = Math.max(hi[k], v); } });
+        // (the stanchions are static: they are the one part of the gunmetal batch; what they are made of is in the metadata)
+        const stanch = await batchOf('shuttle_2x', 'Stanchions');
+        const posts = await page.evaluate(`(() => { const L = window.viewer.lib.shuttle_2x, o = L.scene.getObjectByName('${stanch}'), lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
+          const names = Object.values(L.meta.batches).filter((b) => b.parts.includes('Stanchions')).map((b) => L.meta.clones[b.material] || b.material);
+          o.traverse((m) => { if (!m.isMesh) return; const p = m.geometry.attributes.position; for (let i = 0; i < p.count; i++) { const k = p.getZ(i) > -0.5 ? 0 : 1, v = Math.abs(p.getZ(i) + (k ? 1 : 0)); lo[k] = Math.min(lo[k], v); hi[k] = Math.max(hi[k], v); } });
           return { names, lo, hi }; })()`);
-        check(!posts.names.some((n) => /Brass/.test(n)) && Math.abs(posts.lo[0] - posts.lo[1]) < 1e-4 && Math.abs(posts.hi[0] - posts.hi[1]) < 1e-4,
+        check(stanch && posts.names.length > 0 && !posts.names.some((n) => /Brass/.test(n)) && Math.abs(posts.lo[0] - posts.lo[1]) < 1e-4 && Math.abs(posts.hi[0] - posts.hi[1]) < 1e-4,
           'the two stanchions are the same and carry no brass: the bronze is all on the carriage', `materials ${[...new Set(posts.names)].join(' ')}; both reach from ${posts.lo[0].toFixed(3)} to ${posts.hi[0].toFixed(3)} from their track`);
         // the slide: smooth, one way then back, and never over a marble
         const slides = [10, 11].map((k) => sc2.filter((f) => f.shuttle.moving && f.shuttle.k === k).map((f) => f.shuttle.f));
@@ -432,7 +466,7 @@ try {
           'it stays on both rails round the banked bend, the same size all the way', `${inBend.length} frames, ${(off * 1000).toFixed(2)} mm off the banked centre line, ${(seat * 1000).toFixed(2)} mm off the rails`);
         check(Math.abs(top * 180 / Math.PI - A.bank.deg) < 0.2 && lift > 0.012 && flat.length > 10 && flat.every((m) => Math.abs(m.pos[1] - SPB.marbleRideZ) < 1e-4),
           'the track is banked into the turn and dead flat at both ports', `${(top * 180 / Math.PI).toFixed(1)} deg over the middle (marble ${(lift * 1000).toFixed(1)} mm up), ${flat.length} flat frames outside the bend`);
-        const partsB = await page.evaluate('(() => { const names = []; window.viewer.lib.momentum_bend.scene.traverse((o) => names.push(o.name)); return names; })()');
+        const partsB = await page.evaluate('Object.keys(window.viewer.lib.momentum_bend.meta.triangles)');           // the parts it is built from (they are batched per material in the .glb)
         check(!partsB.some((n) => /ExitClamps|Kerb|Trim/.test(n)) && ['Spine', 'Coil1', 'Coil4', 'ClampScrews', 'Stator'].every((n) => partsB.includes(n))
           && (A.spine.radius - A.spine.tubeR) * Math.sin(A.spine.endDeg * Math.PI / 180) > 0.03 && A.bendCentre[0] + A.clampFootR < 0.5 - 0.07 - 0.03,
           'plain kit track ends (no brackets, no kerb, no trim); the rubber tube and its clamps stay on the floor, clear of the rim',
@@ -463,7 +497,8 @@ try {
       await until('s.spinDeg === -90 && s.lift === 0', `${type} settled at -90`); s = await state();
       check(s.spinDeg === -90 && s.lift === 0, `R rotates the ${type} tile 90 deg and settles`);
       if (type === 'shuttle_2x') {                         // the piece turns about the middle of the board (its track B cell), rods and carriage with it
-        const at = await page.evaluate(`['Stanchions', 'ShuttleHead'].map((n) => { const o = window.viewer.scene.getObjectByName(n), c = new o.position.constructor(), lo = c.clone().setScalar(Infinity), hi = c.clone().setScalar(-Infinity), p = c.clone();
+        const stanch = await batchOf('shuttle_2x', 'Stanchions');
+        const at = await page.evaluate(`['${stanch}', 'ShuttleHead'].map((n) => { const o = window.viewer.scene.getObjectByName(n), c = new o.position.constructor(), lo = c.clone().setScalar(Infinity), hi = c.clone().setScalar(-Infinity), p = c.clone();
           o.updateWorldMatrix(true, true); o.traverse((m) => { if (!m.isMesh) return; m.geometry.computeBoundingBox(); const b = m.geometry.boundingBox;
             for (let k = 0; k < 8; k++) { p.set(k & 1 ? b.max.x : b.min.x, k & 2 ? b.max.y : b.min.y, k & 4 ? b.max.z : b.min.z).applyMatrix4(m.matrixWorld); lo.min(p); hi.max(p); } });
           return [hi.x - lo.x, hi.z - lo.z, (lo.x + hi.x) / 2, (lo.z + hi.z) / 2]; })`);
@@ -473,14 +508,16 @@ try {
         await until('s.shuttle.moving', 'the carriage slides on the turned piece'); s = await state();
         const c0 = s.cache;
         await until(`s.cache.drawn >= ${c0.drawn} + 3 && s.shuttle.moving`, 'three frames of the slide'); s = await state();
-        check(s.cache.shadowBakes - c0.shadowBakes >= 3 && s.cache.aoBakes - c0.aoBakes >= 3 && s.cache.aoFade === 1,
-          'while the carriage slides, the shadow map and the GTAO follow it frame by frame (no stale occlusion, nothing fades)', `${s.cache.drawn - c0.drawn} frames: shadow +${s.cache.shadowBakes - c0.shadowBakes}, GTAO +${s.cache.aoBakes - c0.aoBakes}`);
+        check(s.cache.shadowBakes === c0.shadowBakes && s.cache.aoBakes === c0.aoBakes && s.cache.aoFade === 1 && s.cache.moverDraws - c0.moverDraws >= 3,
+          'while the carriage slides, its own small shadow map follows it frame by frame; the shadow map and the GTAO buffer are not rebuilt (nothing snaps, nothing fades)',
+          `${s.cache.drawn - c0.drawn} frames: movers' map +${s.cache.moverDraws - c0.moverDraws}, shadow +${s.cache.shadowBakes - c0.shadowBakes}, GTAO +${s.cache.aoBakes - c0.aoBakes}`);
         await until('!s.shuttle.moving', 'the carriage has docked'); const c1 = (await state()).cache;
         await until(`s.cache.drawn >= ${c1.drawn} + 4 && !s.shuttle.moving`, 'four frames docked'); s = await state();
-        check(s.cache.shadowBakes - c1.shadowBakes <= 1 && s.cache.aoBakes - c1.aoBakes <= 1, 'docked, both are cached again while the marbles roll', `${s.cache.drawn - c1.drawn} frames: shadow +${s.cache.shadowBakes - c1.shadowBakes}, GTAO +${s.cache.aoBakes - c1.aoBakes}`);
+        check(s.cache.shadowBakes === c1.shadowBakes && s.cache.aoBakes === c1.aoBakes, 'docked, both stay cached while the marbles roll', `${s.cache.drawn - c1.drawn} frames: shadow +${s.cache.shadowBakes - c1.shadowBakes}, GTAO +${s.cache.aoBakes - c1.aoBakes}`);
       }
       if (type === 'resonator') {                          // the whole bar turns about its centre cell
-        const at = await page.evaluate(`['ArchLeft', 'ArchRight', 'Socket'].map((n) => { const o = window.viewer.scene.getObjectByName(n), c = new o.position.constructor(), p = c.clone(); let k = 0;
+        const names = [await batchOf('resonator', 'ArchLeftLED'), await batchOf('resonator', 'ArchRightLED'), await batchOf('resonator', 'Socket')];   // (static parts: found as batches)
+        const at = await page.evaluate(`${JSON.stringify(names)}.map((n) => { const o = window.viewer.scene.getObjectByName(n), c = new o.position.constructor(), p = c.clone(); let k = 0;
           o.updateWorldMatrix(true, true); o.traverse((m) => { if (m.isMesh) { m.geometry.computeBoundingBox(); c.add(m.geometry.boundingBox.getCenter(p).applyMatrix4(m.matrixWorld)); k++; } });
           return [c.x / k, c.z / k]; })`);
         check(Math.abs(Math.abs(at[0][0] - at[1][0]) - 2) < 0.05 && Math.abs(at[0][1] - at[1][1]) < 0.05 && Math.hypot(at[2][0], at[2][1]) < 0.02,
@@ -570,7 +607,7 @@ try {
     const base = await frame();
     // the cached frame is the frame: forcing a full rebuild of shadow map + GTAO gives the same picture
     const b0 = (await state()).cache;
-    const rebuilt = await page.evaluate('(() => { window.viewer.STATIC.shadow = window.viewer.STATIC.ao = true; return window.viewer.dataURL(); })()');
+    const rebuilt = await page.evaluate('(() => { const S = window.viewer.STATIC; S.shadow = S.ao = S.told = true; return window.viewer.dataURL(); })()');
     s = await state();
     check(s.cache.shadowBakes === b0.shadowBakes + 1 && s.cache.aoBakes === b0.aoBakes + 1 && rebuilt === base, 'a forced rebuild of shadow map + GTAO reproduces the cached frame bit for bit');
     for (const [key, name] of [['b', 'bloom'], ['g', 'gtao'], ['v', 'vignette']]) {
@@ -592,6 +629,62 @@ try {
     const fps = await page.evaluate(`new Promise((res) => { let n = 0; const t0 = performance.now(); const tick = () => { n++; performance.now() - t0 < 2000 ? requestAnimationFrame(tick) : res(+(n / 2).toFixed(1)); }; requestAnimationFrame(tick); })`);
     console.log('info', JSON.stringify(await page.evaluate('window.viewer.info()')), 'fps(this GL backend)', fps, JSON.stringify(await page.evaluate('window.viewer.gl()')));
 
+    // --- the duel: two 4x4 boards, every tile type at once (key D)
+    await page.keyboard.press('Space'); s = await state();                 // (freeze it: the scans below set the clock themselves)
+    if (!s.paused) await page.keyboard.press('Space');
+    await page.keyboard.press('d'); s = await state();
+    check(s.view === 'duel', 'D shows the duel view');
+    await page.click('button[data-view="board"]'); await page.click('button[data-view="duel"]'); s = await state();
+    check(s.view === 'duel', 'the Duel button works');
+    check(s.loaded.length === 13 && s.types.length === 13, 'all 13 tile types are loaded and every one of them stands on the two boards', s.types.join(' '));
+    check(s.placed >= 20 && s.placed <= 28, 'more than 20 tiles are placed (two 4x4 boards)', `${s.placed} tiles in ${s.circuits.length} circuits`);
+    check(s.seamGap < 1e-6 && s.seamKink < 1e-9 && s.problems.length === 0, 'every circuit of the duel is continuous across its seams', `gap ${s.seamGap.toExponential(1)} kink ${s.seamKink.toExponential(1)}`);
+    {
+      // two periods of the frozen timeline (the gate and the shuttle alternate): how many marbles, and does one ever jump?
+      const PD = s.period;
+      const duel = await page.evaluate(`(() => { const w = window.viewer, P = ${PD}, out = { min: 99, max: 0, sum: 0, n: 0, jumps: [], seen: {} };
+        const far = (a, list) => !list.some((b) => Math.hypot(a.pos[0] - b.pos[0], a.pos[1] - b.pos[1], a.pos[2] - b.pos[2]) < 0.05);
+        const hi = (k, v) => { out.seen[k] = Math.max(out.seen[k] ?? -1e9, v); }, lo = (k, v) => { out.seen[k] = Math.min(out.seen[k] ?? 1e9, v); };
+        let prev = null;
+        for (let t = 40; t < 40 + 2 * P; t += 0.01) {
+          const f = w.sample(t), m = f.marbles;
+          out.min = Math.min(out.min, m.length); out.max = Math.max(out.max, m.length); out.sum += m.length; out.n++;
+          // a full-size marble that is there in one sample and nowhere near in the next has jumped (a piece hands its marble over: it must not)
+          if (prev) { for (const a of prev) if (a.size > 0.6 && far(a, m)) out.jumps.push(t.toFixed(2)); for (const b of m) if (b.size > 0.6 && far(b, prev)) out.jumps.push(t.toFixed(2)); }
+          prev = m;
+          hi('plunger', f.pulse.plungerX); hi('bars', Math.min(...f.heavy.bars)); hi('arch', Math.max(...f.arches)); hi('bolt', f.cannon.bolt); hi('recoil', -f.cannon.recoil);
+          hi('shield', f.aegis.shield); hi('grip', f.aegis.grip); hi('spark', f.splitter.flash); hi('coils', Math.max(...f.bend.pulse)); hi('streak', f.bend.streak);
+          hi('gateHi', f.gate.f); lo('gateLo', f.gate.f); hi('carriageHi', f.shuttle.f); lo('carriageLo', f.shuttle.f); hi('flare', f.shuttle.flare); hi('ring', f.reson.ring); hi('wing', Math.max(...f.reson.arch));
+        }
+        out.mean = +(out.sum / out.n).toFixed(2); return out; })()`);
+      check(duel.min >= 8 && duel.max <= 16, 'at least 8 marbles are rolling at every instant, never more than the pool of 16', `min ${duel.min}, mean ${duel.mean}, max ${duel.max}`);
+      check(duel.jumps.length === 0, 'no marble ever jumps: the Resonator and the Shuttle hand theirs over to the circuits they feed without a seam', duel.jumps.slice(0, 6).join(' '));
+      const z = duel.seen;
+      check(z.plunger > 0.025 && z.bars > 0.9 && z.arch > 0.95 && z.bolt > 0.3 && z.recoil > 0.02 && z.shield > 0.9 && z.grip > 0.99 && z.spark > 0.5 && z.coils > 0.9 && z.streak > 0.5
+        && z.gateHi === 1 && z.gateLo === 0 && z.carriageHi === 1 && z.carriageLo === 0 && z.flare > 0.9 && z.ring > 0.8 && z.wing > 0.95,
+        'every mechanism runs: plungers, charge bars, arches, cannon bolts, shields and jaws, the splitter\'s spark, the bend\'s coils and streak, the gate\'s cam, the shuttle\'s carriage, the resonator',
+        Object.entries(z).map(([k, v]) => `${k} ${+v.toFixed(2)}`).join(', '));
+      // steady simulation: step the clock through two whole periods, drawing every frame. Nothing static may be rebuilt
+      await page.evaluate('window.viewer.setTime(40)');
+      const d0 = (await state()).cache;
+      const stepped = await page.evaluate(`(() => { const w = window.viewer; let n = 0, calls = 0, most = 0; for (let t = 40.3; t < 40 + 2 * ${PD}; t += 0.3) { w.setTime(t); const i = w.info(); n++; calls += i.calls; most = Math.max(most, i.calls); } return { n, mean: Math.round(calls / n), most }; })()`);
+      s = await state();
+      check(s.cache.shadowBakes === d0.shadowBakes && s.cache.aoBakes === d0.aoBakes && s.cache.unasked.shadow === 0 && s.cache.unasked.ao === 0,
+        '0 shadow-map rebuilds and 0 GTAO rebuilds while the duel runs (jaws, cams, carriage, plungers and barrels all move)', `${stepped.n} frames over two periods: shadow +${s.cache.shadowBakes - d0.shadowBakes}, GTAO +${s.cache.aoBakes - d0.aoBakes}, movers' map +${s.cache.moverDraws - d0.moverDraws}`);
+      check(s.cache.moverDraws - d0.moverDraws >= stepped.n - 2 && s.cache.movers >= 20, 'the moving parts are grounded by their own map, redrawn as they move', `${s.cache.movers} moving casters, ${s.cache.moverMap} px`);
+      const di = await page.evaluate('window.viewer.info()');
+      check(di.batched.batches >= 20 && di.batched.merged >= 100, 'repeated static tiles are drawn as instanced batches', `${di.batched.merged} meshes in ${di.batched.batches} InstancedMesh`);
+      check(stepped.most <= 330 && di.kitPrograms <= 8 && di.programs <= 36, 'the duel frame: draw calls and shader programs stay bounded', `${stepped.mean} calls a frame on average (most ${stepped.most}), ${Math.round(di.frameTriangles).toLocaleString()} triangles, ${di.kitPrograms} kit programs of ${di.programs}, ${di.textures} textures`);
+      await page.evaluate('window.viewer.setTime(41.9)');
+      await grab(page, `${out}_duel.png`);
+      // and with the clock running
+      await page.keyboard.press('Space');
+      const r0 = (await state()).cache;
+      await until(`!s.paused && s.cache.drawn >= ${r0.drawn} + 5`, 'five animated frames of the duel'); s = await state();
+      check(s.cache.shadowBakes === r0.shadowBakes && s.cache.aoBakes === r0.aoBakes && s.marbles.length >= 8, 'running live: 8+ marbles, nothing rebuilt', `${s.cache.drawn - r0.drawn} frames, ${s.marbles.length} marbles`);
+      await page.click('button[data-view="board"]');
+    }
+
     // --- the same switches as query parameters (same tab, reloaded: one software-GL context at a time)
     await page.goto(BASE + '?size=512&ui=0&t=32.17&bloom=0&gtao=0&vig=0', { waitUntil: 'load' });
     await page.waitForFunction('window.viewer && window.viewer.ready', null, { timeout: 120000 });
@@ -602,19 +695,17 @@ try {
     const load = async (q) => { await page.goto(BASE + '?size=768&ui=0&t=32.17' + q, { waitUntil: 'load' }); await page.waitForFunction('window.viewer && window.viewer.ready', null, { timeout: 120000 }); return frame(); };
     const cachedShot = await load('');
     const cachedInfo = await page.evaluate('window.viewer.info()');
-    const liveShot = await load('&liveGtao=1');
-    s = await state();
-    check(s.cache.liveGtao && s.cache.patches >= 1, '?liveGtao=1 brings the live AO patches back', `${s.cache.patches} patches`);
     const legacyShot = await load('&gtaoCache=0&shadowCache=0');
     s = await state();
     const legacyInfo = await page.evaluate('window.viewer.info()');
     check(!s.cache.gtao && !s.cache.shadow && s.cache.shadowAuto, '?gtaoCache=0&shadowCache=0 restore the per-frame shadow map + GTAO', JSON.stringify(s.cache));
-    const dl = await pixelDiff(liveShot, legacyShot);
-    check(dl.max <= 12 && dl.over <= 60, 'cached frame with live patches matches the per-frame path', `max difference ${dl.max} / 255, ${dl.over} of ${dl.pixels} pixels differ by more than 4`);
-    // default: marbles are shaded analytically instead of by GTAO, so only they may differ (3 marbles, ~40 px across at this size)
+    // default: marbles are shaded analytically and moving parts from their own map instead of by the shadow map + GTAO, so only they may differ
+    // (3 marbles, ~40 px across at this size; the plunger and the barrel)
     const dd = await pixelDiff(cachedShot, legacyShot);
-    check(dd.over <= 0.006 * dd.pixels, 'default cached frame matches the per-frame path everywhere but on the marbles', `max difference ${dd.max} / 255, ${dd.over} of ${dd.pixels} pixels (${(100 * dd.over / dd.pixels).toFixed(2)} %) differ by more than 4`);
+    check(dd.over <= 0.006 * dd.pixels, 'default cached frame matches the per-frame path everywhere but on the marbles and the moving parts', `max difference ${dd.max} / 255, ${dd.over} of ${dd.pixels} pixels (${(100 * dd.over / dd.pixels).toFixed(2)} %) differ by more than 4`);
     console.log(`board frame, per-frame path: ${legacyInfo.calls} calls, ${legacyInfo.frameTriangles} triangles; cached: ${cachedInfo.steadyCalls} calls, ${cachedInfo.steadyTriangles} triangles`);
+    const dm = await pixelDiff(cachedShot, await load('&movers=0'));
+    check(dm.over >= 20 && dm.over <= 0.004 * dm.pixels, 'the moving parts\' shadow is in the picture (?movers=0 takes it out, and nothing else)', `${dm.over} of ${dm.pixels} pixels differ by more than 4`);
 
     // --- the far ground (cheap material) meets the near ground (full kit material) without a seam
     const split = await load('&zoom=0.5&bloom=0'), whole = await (async () => { await load('&zoom=0.5&bloom=0&ground=full'); return frame(); })();
@@ -625,30 +716,40 @@ try {
     // --- interactive budget: a live window (no ?size=) on a 2x display, as on a MacBook
     await page.close();
     const live = await open('ui=0&perf=1', 0, { width: 1200, height: 750 }, 2);
-    const li = await live.evaluate('window.viewer.info()'), hud = await live.evaluate(`document.getElementById('perf').textContent`);
-    check(li.dpr === 1.5 && li.buffer[0] === 1800 && li.buffer[1] === 1125, 'live window on a 2x display renders at 1.5 device pixels per CSS pixel', `dpr ${li.dpr}, ${li.buffer.join('x')}`);
-    check(li.fpsCap === 60 && li.msaa === 2, 'live window is capped at 60 fps, 2x MSAA', `cap ${li.fpsCap}, msaa ${li.msaa}x`);
+    const li = await live.evaluate('window.viewer.info()'), hud = await live.evaluate(`document.getElementById('perf').textContent`), ls = await live.evaluate('window.viewer.state()');
+    check(li.dpr === 2 && li.buffer[0] === 2400 && li.buffer[1] === 1500, 'live window on a 2x display renders at its native 2 device pixels per CSS pixel', `dpr ${li.dpr}, ${li.buffer.join('x')}`);
+    check(li.fpsCap === 0 && li.msaa === 2, 'live window runs at the display\'s refresh rate (no cap), 2x MSAA', `cap ${li.fpsCap}, msaa ${li.msaa}x`);
     check(Math.max(...li.bloom) <= 960 && Math.max(...li.bloom) >= 900, 'bloom chain starts at no more than 960 px', li.bloom.join('x'));
-    check(/cap 60/.test(hud) && /dpr 1\.5/.test(hud) && /gpu/.test(hud) && /bloom/.test(hud) && !/live patch/.test(hud), '?perf=1 shows the fps cap, dpr, gpu time, bloom size and no live patches');
+    check(ls.cache.aoBuffer[0] === 1200 && ls.cache.aoBuffer[1] === 750, 'the cached GTAO buffer is one texel per CSS pixel on a 2x display', ls.cache.aoBuffer.join('x'));
+    check(/fps/.test(hud) && /display rate/.test(hud) && /dpr 2/.test(hud) && /gpu/.test(hud) && /cpu/.test(hud) && /steady/.test(hud) && /programs/.test(hud) && /marbles/.test(hud) && /during simulation/.test(hud) && /msaa/.test(hud) && /bloom/.test(hud),
+      '?perf=1 shows fps, gpu ms, cpu ms, steady draw calls and triangles, shader programs, marbles, shadow / GTAO rebuilds, target size, dpr and msaa');
     console.log(hud);
     const ticks = await live.evaluate(`new Promise((res) => { const d0 = window.viewer.PERF.frames; let n = 0; const tick = () => { ++n < 40 ? requestAnimationFrame(tick) : res([n, window.viewer.PERF.frames - d0]); }; requestAnimationFrame(tick); })`);
     check(ticks[1] <= ticks[0], 'never more than one frame per display refresh', `${ticks[1]} frames in ${ticks[0]} refreshes`);
-    await live.goto(BASE + '?ui=0&dpr=2&fps=0&bloomMax=0', { waitUntil: 'load' });
+    await live.goto(BASE + '?ui=0&dpr=1.5&fps=60&bloomMax=0&aoScale=1&msaa=4', { waitUntil: 'load' });
     await live.waitForFunction('window.viewer && window.viewer.ready', null, { timeout: 120000 });
-    const lo = await live.evaluate('window.viewer.info()');
-    check(lo.dpr === 2 && lo.fpsCap === 0 && lo.bloom[0] === 1200, '?dpr=2&fps=0&bloomMax=0 lift the three caps', `dpr ${lo.dpr}, cap ${lo.fpsCap}, bloom ${lo.bloom.join('x')}`);
+    const lo = await live.evaluate('window.viewer.info()'), los = await live.evaluate('window.viewer.state()');
+    check(lo.dpr === 1.5 && lo.fpsCap === 60 && lo.bloom[0] === 900 && lo.msaa === 4 && los.cache.aoBuffer[0] === 1800, '?dpr=1.5&fps=60&bloomMax=0&aoScale=1&msaa=4 override the defaults',
+      `dpr ${lo.dpr}, cap ${lo.fpsCap}, bloom ${lo.bloom.join('x')}, msaa ${lo.msaa}x, GTAO ${los.cache.aoBuffer.join('x')}`);
+    // the benchmark page: the duel in a live window with the HUD
+    await live.goto(BASE + '?view=duel&perf=1', { waitUntil: 'load' });
+    await live.waitForFunction('window.viewer && window.viewer.ready && window.viewer.PERF.frames >= 3', null, { timeout: 180000 });
+    const bs = await live.evaluate('window.viewer.state()'), bh = await live.evaluate(`document.getElementById('perf').textContent`);
+    check(bs.view === 'duel' && !bs.paused && bs.marbles.length >= 8 && bs.cache.unasked.shadow === 0 && bs.cache.unasked.ao === 0 && /0 during simulation/.test(bh),
+      '?view=duel&perf=1 opens the running benchmark: 8+ marbles, no rebuild caused by the simulation', `${bs.placed} tiles, ${bs.marbles.length} marbles, ${bs.cache.drawn} frames`);
+    console.log(bh);
   } else if (mode === 'info') {                          // draw calls / triangles per view
-    const t = Number(a1) || 32.11, VIEWS = ['board', 'pulse_core', 'booster_coil', 'rail_cannon', 'straight_pipe', 'elbow_pipe', 'pipes', 'empty_ceramic', 'heavy_core', 'aegis_clamp', 'splitter', 'alternator_gate', 'momentum_bend', 'resonator', 'shuttle_2x'];
+    const t = Number(a1) || 32.11, VIEWS = ['board', 'pulse_core', 'booster_coil', 'rail_cannon', 'straight_pipe', 'elbow_pipe', 'pipes', 'empty_ceramic', 'heavy_core', 'aegis_clamp', 'splitter', 'alternator_gate', 'momentum_bend', 'resonator', 'shuttle_2x', 'duel'];
     const page = await open('size=1024&ui=0&t=0', 1024);
-    console.log('view            steady frame (calls / triangles)   rebuild frame = steady + bake (calls / triangles)   frame of a turn (R)        live AO patches');
+    console.log('view            steady frame (calls / triangles)   rebuild frame = steady + bake (calls / triangles)   frame of a turn (R)        tiles / marbles');
     for (const v of VIEWS) {
       // first frame of a view rebuilds the shadow map + GTAO buffer; the second one is what the animation costs
       const first = await page.evaluate(`(() => { window.viewer.setView('${v}'); window.viewer.setTime(${t}); return window.viewer.info(); })()`);
       const i = await page.evaluate(`(() => { window.viewer.setTime(${t}); return window.viewer.info(); })()`);
       // a frame in mid-turn (solo views only): light shadow map, no GTAO. The turn is then run to its end.
-      const turn = v === 'board' || v === 'pipes' ? null : await page.evaluate(`(async () => { const w = window.viewer; w.rotate(); w.frame(); await new Promise((r) => setTimeout(r, 60)); w.frame(); const i = w.info();
+      const turn = v === 'board' || v === 'pipes' || v === 'duel' ? null : await page.evaluate(`(async () => { const w = window.viewer; w.rotate(); w.frame(); await new Promise((r) => setTimeout(r, 60)); w.frame(); const i = w.info();
         for (let n = 0; n < 200 && w.state().lift !== 0; n++) { await new Promise((r) => setTimeout(r, 30)); w.frame(); } return i; })()`);
-      console.log(`${v.padEnd(15)} ${String(i.calls).padStart(4)} / ${String(Math.round(i.frameTriangles)).padStart(7)}                    ${String(first.calls).padStart(4)} / ${String(Math.round(first.frameTriangles)).padStart(7)}  (bake ${first.bakeCalls} / ${Math.round(first.bakeTriangles)})                 ${turn ? `${String(turn.movingCalls).padStart(4)} / ${String(Math.round(turn.movingTriangles)).padStart(7)}` : '   (does not turn)'}            ${i.livePatches}`);
+      console.log(`${v.padEnd(15)} ${String(i.calls).padStart(4)} / ${String(Math.round(i.frameTriangles)).padStart(7)}                    ${String(first.calls).padStart(4)} / ${String(Math.round(first.frameTriangles)).padStart(7)}  (bake ${first.bakeCalls} / ${Math.round(first.bakeTriangles)})                 ${turn ? `${String(turn.movingCalls).padStart(4)} / ${String(Math.round(turn.movingTriangles)).padStart(7)}` : '   (does not turn)'}        ${String(i.tiles).padStart(3)} / ${i.marbles}`);
     }
     console.log(JSON.stringify(await page.evaluate('window.viewer.info()')));
     // what each pass costs: the board again with one pass off at a time, then with both off
@@ -658,6 +759,14 @@ try {
       const i = await page.evaluate('window.viewer.info()');
       console.log(`board, ${off.join(' + ')} off: ${i.calls} calls, ${i.frameTriangles} triangles`);
       await page.evaluate(`${off.map((n) => `window.viewer.setFx('${n}', true);`).join(' ')}`);
+    }
+    // what a view costs on its own: a fresh page each (programs, textures and geometries add up over a session)
+    console.log('fresh page        steady calls / triangles    programs (kit + pipeline)   textures  geometries  materials  tiles  marbles');
+    for (const v of ['board', 'duel', 'resonator', 'shuttle_2x', 'aegis_clamp', 'alternator_gate']) {
+      await page.goto(BASE + `?size=1024&ui=0&view=${v}&t=${t}`, { waitUntil: 'load' });
+      await page.waitForFunction('window.viewer && window.viewer.ready', null, { timeout: 120000 });
+      const i = await page.evaluate(`(() => { window.viewer.setTime(${t}); window.viewer.setTime(${t}); return window.viewer.info(); })()`);
+      console.log(`${v.padEnd(17)} ${String(i.calls).padStart(4)} / ${String(Math.round(i.frameTriangles)).padStart(7)}             ${String(i.programs).padStart(3)} (${i.kitPrograms} + ${i.programs - i.kitPrograms})                 ${String(i.textures).padStart(4)}      ${String(i.geometries).padStart(4)}       ${String(i.materials).padStart(4)}   ${String(i.tiles).padStart(4)}     ${String(i.marbles).padStart(3)}`);
     }
     // the old path, for reference: shadow map + full-frame GTAO redrawn every frame
     await page.goto(BASE + '?size=1024&ui=0&t=0&gtaoCache=0&shadowCache=0', { waitUntil: 'load' });

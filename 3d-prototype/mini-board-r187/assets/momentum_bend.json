@@ -119,22 +119,31 @@
   "clampFootR": 0.787
  },
  "casters": [
-  "Tray",
-  "Rails",
-  "TroughLiner",
-  "Spine",
-  "Coil1",
-  "Coil2",
-  "Coil3",
-  "Coil4"
+  "S_Brass",
+  "S_Ceramic",
+  "S_CeramicFloor",
+  "S_CopperCoil",
+  "S_CopperRail",
+  "S_Heatsink",
+  "S_Steel"
  ],
  "movers": [],
  "emissive": [
-  "CoilLED1",
-  "CoilLED2",
-  "CoilLED3",
-  "CoilLED4"
+  "S_CoilGlow1_Lit",
+  "S_CoilGlow2_Lit",
+  "S_CoilGlow3_Lit",
+  "S_CoilGlow4_Lit"
  ],
+ "contact": {
+  "key": "1x1",
+  "quad": [
+   -0.66,
+   0.66,
+   -0.66,
+   0.66
+  ],
+  "z": 0.0012
+ },
  "portCheck": {
   "W": {
    "railEnd": 0.5,
@@ -196,53 +205,219 @@
   "CoilLED3": 88,
   "Coil4": 730,
   "CoilLED4": 88,
-  "ClampScrews": 832,
-  "ContactShadow": 2
+  "ClampScrews": 832
  },
- "trianglesTotal": 11341,
+ "trianglesTotal": 11339,
  "trianglesBeforeCull": 15882,
+ "batches": {
+  "S_Bore_NoShadow": {
+   "material": "Bore",
+   "triangles": 216,
+   "parts": [
+    "ClampScrews"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Brass": {
+   "material": "Brass",
+   "triangles": 992,
+   "parts": [
+    "Spine"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Ceramic": {
+   "material": "Ceramic",
+   "triangles": 1464,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CeramicFloor": {
+   "material": "CeramicFloor",
+   "triangles": 35,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CoilGlow1_Lit": {
+   "material": "CoilGlow1",
+   "triangles": 88,
+   "parts": [
+    "CoilLED1"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_CoilGlow2_Lit": {
+   "material": "CoilGlow2",
+   "triangles": 88,
+   "parts": [
+    "CoilLED2"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_CoilGlow3_Lit": {
+   "material": "CoilGlow3",
+   "triangles": 88,
+   "parts": [
+    "CoilLED3"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_CoilGlow4_Lit": {
+   "material": "CoilGlow4",
+   "triangles": 88,
+   "parts": [
+    "CoilLED4"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_CopperCoil_NoShadow": {
+   "material": "CopperCoil",
+   "triangles": 300,
+   "parts": [
+    "Stator"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_CopperCoil": {
+   "material": "CopperCoil",
+   "triangles": 2900,
+   "parts": [
+    "Coil1",
+    "Coil2",
+    "Coil3",
+    "Coil4"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CopperRail": {
+   "material": "CopperRail",
+   "triangles": 2232,
+   "parts": [
+    "Rails"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Gunmetal_NoShadow": {
+   "material": "Gunmetal",
+   "triangles": 616,
+   "parts": [
+    "ClampScrews"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Heatsink": {
+   "material": "Heatsink",
+   "triangles": 1184,
+   "parts": [
+    "Spine"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Slate_NoShadow": {
+   "material": "Slate",
+   "triangles": 208,
+   "parts": [
+    "TroughSlate"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Steel": {
+   "material": "Steel",
+   "triangles": 840,
+   "parts": [
+    "TroughLiner"
+   ],
+   "caster": true,
+   "emissive": false
+  }
+ },
+ "materials": [
+  "Bore",
+  "Brass",
+  "Ceramic",
+  "CeramicFloor",
+  "CoilGlow1",
+  "CoilGlow2",
+  "CoilGlow3",
+  "CoilGlow4",
+  "CopperCoil",
+  "CopperRail",
+  "Gunmetal",
+  "Heatsink",
+  "Slate",
+  "Steel"
+ ],
+ "clones": {
+  "CoilGlow1": "LEDAmber",
+  "CoilGlow2": "LEDAmber",
+  "CoilGlow3": "LEDAmber",
+  "CoilGlow4": "LEDAmber"
+ },
+ "drawCalls": 15,
  "atlas": {
   "size": 2048,
   "fill": 0.371
  },
  "bytes": {
-  "glb": 900584,
-  "aoWebp": 764736,
-  "contactPng": 43863
+  "glb": 850752,
+  "aoWebp": 764576
  },
  "glb": {
   "nodes": [
-   "ClampScrews",
-   "Coil1",
-   "Coil2",
-   "Coil3",
-   "Coil4",
-   "CoilLED1",
-   "CoilLED2",
-   "CoilLED3",
-   "CoilLED4",
-   "ContactShadow",
-   "Rails",
-   "Spine",
-   "Stator",
-   "Tray",
-   "TroughLiner",
-   "TroughSlate",
+   "S_Bore_NoShadow",
+   "S_Brass",
+   "S_Ceramic",
+   "S_CeramicFloor",
+   "S_CoilGlow1_Lit",
+   "S_CoilGlow2_Lit",
+   "S_CoilGlow3_Lit",
+   "S_CoilGlow4_Lit",
+   "S_CopperCoil",
+   "S_CopperCoil_NoShadow",
+   "S_CopperRail",
+   "S_Gunmetal_NoShadow",
+   "S_Heatsink",
+   "S_Slate_NoShadow",
+   "S_Steel",
    "MomentumBend"
   ],
+  "primitives": 15,
   "materials": [
-   [
-    "Gunmetal",
-    "OPAQUE",
-    true
-   ],
    [
     "Bore",
     "OPAQUE",
     true
    ],
    [
-    "AccelCopper",
+    "Brass",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Ceramic",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CeramicFloor",
     "OPAQUE",
     true
    ],
@@ -267,9 +442,9 @@
     false
    ],
    [
-    "ContactShadow",
-    "BLEND",
-    false
+    "CopperCoil",
+    "OPAQUE",
+    true
    ],
    [
     "CopperRail",
@@ -277,37 +452,22 @@
     true
    ],
    [
-    "RubberCharcoal",
+    "Gunmetal",
     "OPAQUE",
     true
    ],
    [
-    "AccelBrass",
-    "OPAQUE",
-    true
-   ],
-   [
-    "StatorCopper",
-    "OPAQUE",
-    true
-   ],
-   [
-    "Ceramic",
-    "OPAQUE",
-    true
-   ],
-   [
-    "CeramicFloor",
-    "OPAQUE",
-    true
-   ],
-   [
-    "Steel",
+    "Heatsink",
     "OPAQUE",
     true
    ],
    [
     "Slate",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Steel",
     "OPAQUE",
     true
    ]
@@ -316,18 +476,12 @@
    [
     "momentum_bend_ao",
     "image/webp",
-    764736
-   ],
-   [
-    "momentum_bend_contact",
-    "image/png",
-    43863
+    764576
    ]
   ],
   "extensions": [
    "KHR_draco_mesh_compression",
    "KHR_materials_emissive_strength",
-   "KHR_materials_specular",
    "EXT_texture_webp"
   ]
  }

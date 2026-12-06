@@ -38,7 +38,6 @@ from mathutils import Matrix
 
 import materials as M
 import parts as P
-import pulse_core as PC
 import spec as S
 
 LEFT, CORE, RIGHT = S.RS_CELLS
@@ -59,6 +58,7 @@ TILE = dict(
                 "Bezel": 1.4, "Lugs": 1.3, "CoreCoil": 1.3, "Socket": 1.3},
     casters=["Tray", "Rails", "TroughLiner", "ArchLeft", "ArchRight", "ArchLeftCoil", "ArchRightCoil",
              "CouplerLeft", "CouplerRight", "Bezel", "Lugs", "CoreCoil"],
+    kit={"Gunmetal": dict(spin=0.60)},      # the bezel: gunmetal turned about the piece's centre axis
 )
 
 A, F, TM, ROD, SPR, CL, BZ, CO, LG = S.RS_ARCH, S.RS_FOOT, S.RS_TERMINAL, S.RS_ROD, S.RS_SPRING, S.RS_CLAMP, S.RS_BEZEL, S.RS_COIL, S.RS_LUG
@@ -94,7 +94,7 @@ def build_track(mats, root):
     liners.append(li), slates.append(sl)
     rails.append(P.build_exit_rails(mats, "E", S.RS_RAIL_START, parent=root, name="_rails"))
     for cell in (LEFT, RIGHT):
-        trays.append(P.to_cell(P.build_base_tray(mats, ports=("E",), channel_start=-0.6, floor_material="CeramicFloorIvory",
+        trays.append(P.to_cell(P.build_base_tray(mats, ports=("E",), channel_start=-0.6, floor_material="CeramicFloor",
                                                  parent=root, name="_tray"), cell))
         li, sl = P.build_trough_along(mats, wing_path(cell), (True, True), parent=root, name="_trough")
         liners.append(li), slates.append(sl)
@@ -129,13 +129,13 @@ def build_arch(mats, root, name, cell, mirror):
     bm = bmesh.new()
     for xa, xb in (back, front):
         P.add_loft(bm, P.arch_rings(P.box_profile(ri, ro, xa, xb, 0.0032), zc, F["z1"] - 0.006, segments=40), cap_start=True, cap_end=True)
-    frame = P.obj_from_bmesh("_frame", bm, mats["ResonSteel"])
+    frame = P.obj_from_bmesh("_frame", bm, mats["Steel"])
     bm = bmesh.new()
     for sy in (-1, 1):
         ya, yb = sorted((sy * F["y0"], sy * F["y1"]))
         P.add_prism(bm, P.chamfered_rect(-F["hx"], F["hx"], ya, yb, F["chamfer"]), F["z0"], F["z1"])
     P.add_prism(bm, P.chamfered_rect(-TM["hx"], TM["hx"], TM["y0"], TM["y1"], 0.006), F["z1"] - 0.002, TM["z1"])
-    feet = P.obj_from_bmesh("_feet", bm, mats["WallSteel"])
+    feet = P.obj_from_bmesh("_feet", bm, mats["Steel"])
     P.bevel(feet, 0.0045, 1)
     # one dark screw through each flange end, on the outward face
     rho, a = (ri + ro) / 2, math.radians(A["screw_deg"])
@@ -154,7 +154,7 @@ def build_arch(mats, root, name, cell, mirror):
         t = math.pi * k / (A["bars"] + 1)
         P.add_lathe(bm, [(A["bar_r"], span[0] - 0.003), (A["bar_r"], span[1] + 0.003)], 12,
                     matrix=Matrix.Translation((0.0, -A["bar_rho"] * math.cos(t), zc + A["bar_rho"] * math.sin(t))) @ P.LATHE_ALONG_X)
-    coil = P.obj_from_bmesh(f"Arch{name}Coil", bm, M.variant(mats, "ResonCopper", f"Arch{name}Wind"), root)
+    coil = P.obj_from_bmesh(f"Arch{name}Coil", bm, M.variant(mats, "CopperCoil", f"Arch{name}Wind"), root)
     P.to_cell(coil, cell, mirror)
     P.finish(coil, 50.0, weighted=False)
     out[f"Arch{name}Coil"] = coil
@@ -166,17 +166,11 @@ def build_arch(mats, root, name, cell, mirror):
         xa, xb = sorted((x_in, x_out))
         P.add_solid(bm, lambda tmp: P.add_loft(tmp, _arc_rings(P.box_profile(A["led"][0], A["led"][1], xa, xb), zc, a0, 180.0 - a0, 44),
                                                cap_start=True, cap_end=True))
-    led = P.obj_from_bmesh(f"Arch{name}LED", bm, M.variant(mats, "ResonAmber", f"Arch{name}Glow"), root)
+    led = P.obj_from_bmesh(f"Arch{name}LED", bm, M.variant(mats, "LEDAmber", f"Arch{name}Glow"), root)
     P.to_cell(led, cell, mirror)
     P.finish(led, 50.0, weighted=False)
     out[f"Arch{name}LED"] = led
     return out
-
-
-def _capsule(cx, cy, hl, hw, n=6):
-    """CCW capsule outline, long axis along X."""
-    pts = [(cx + hl - hw + hw * math.cos(math.radians(a)), cy + hw * math.sin(math.radians(a))) for a in (-90 + 180 * i / (2 * n) for i in range(2 * n + 1))]
-    return pts + [(cx - hl + hw + hw * math.cos(math.radians(a)), cy + hw * math.sin(math.radians(a))) for a in (90 + 180 * i / (2 * n) for i in range(2 * n + 1))]
 
 
 def _add_spring(bm, x, z, y0, y1, seg=12, sides=6):
@@ -205,26 +199,26 @@ def build_coupler(mats, root, name, cell, mirror):
             prof += [(ROD["r"], ya), (ROD["collar_r"], ya), (ROD["collar_r"], yb - 0.0015), (ROD["collar_r"] - 0.0015, yb), (ROD["r"], yb)]
         prof += [(ROD["r"], y_end), (0.0, y_end)]
         P.add_solid(bm, lambda tmp: P.add_lathe(tmp, prof, 16, matrix=Matrix.Translation((sx * ROD["x"], 0.0, ROD["z"])) @ P.LATHE_ALONG_Y))
-    parts.append(P.obj_from_bmesh("_rods", bm, mats["ResonBrass"]))
+    parts.append(P.obj_from_bmesh("_rods", bm, mats["Brass"]))
     # open copper springs, two sections per rod
     bm = bmesh.new()
     for sx in (-1, 1):
         for y0, y1 in (SPR["a"], SPR["b"]):
             _add_spring(bm, sx * ROD["x"], ROD["z"], y0, y1)
-    parts.append(P.obj_from_bmesh("_springs", bm, M.variant(mats, "ResonCopper", f"Coupler{name}Wind")))
+    parts.append(P.obj_from_bmesh("_springs", bm, M.variant(mats, "CopperCoil", f"Coupler{name}Wind")))
     # the clamp: a steel saddle on both rims, a gunmetal cap over the rods
     zs = CL["z0"] + CL["base"]
     bm = bmesh.new()
     P.add_prism(bm, P.chamfered_rect(-CL["hx"] - 0.007, CL["hx"] + 0.007, CL["y0"] - 0.004, CL["y1"] + 0.004, 0.008), CL["z0"], zs)
-    saddle = P.obj_from_bmesh("_saddle", bm, mats["WallSteel"])
+    saddle = P.obj_from_bmesh("_saddle", bm, mats["Steel"])
     P.bevel(saddle, 0.0035, 1)
     bm = bmesh.new()
     P.add_tapered_prism(bm, lambda i: P.chamfered_rect(-CL["hx"] + i, CL["hx"] - i, CL["y0"] + i, CL["y1"] - i, CL["chamfer"]), zs - 0.001, CL["z1"], 0.007)
-    cap = P.obj_from_bmesh("_cap", bm, mats["AccelGunmetal"])
+    cap = P.obj_from_bmesh("_cap", bm, mats["Gunmetal"])
     cap.data.materials.append(mats["Bore"])
     bm = bmesh.new()                                            # shallow pocket the tell-tale sits in
     yc = (CL["y0"] + CL["y1"]) / 2
-    P.add_prism(bm, _capsule(0.0, yc, CL["led_hx"] + 0.004, CL["led_hy"] + 0.004), CL["z1"] - 0.003, CL["z1"] + 0.01)
+    P.add_prism(bm, P.capsule(0.0, yc, CL["led_hx"] + 0.004, CL["led_hy"] + 0.004, n=6), CL["z1"] - 0.003, CL["z1"] + 0.01)
     P.boolean(cap, P.cutter_from_bmesh(bm))
     bore = list(cap.data.materials).index(mats["Bore"])
     for poly in cap.data.polygons:
@@ -236,11 +230,8 @@ def build_coupler(mats, root, name, cell, mirror):
     P.to_cell(coupler, cell, mirror)
     P.finish(coupler, 40.0, weighted=False)
 
-    bm = bmesh.new()
-    P.add_prism(bm, _capsule(0.0, yc, CL["led_hx"], CL["led_hy"]), CL["z1"] - 0.0035, CL["z1"] - 0.0008)
-    led = P.obj_from_bmesh(f"Coupler{name}LED", bm, M.variant(mats, "ResonAmber", f"Coupler{name}Glow"), root)
-    P.to_cell(led, cell, mirror)
-    P.finish(led, 50.0, weighted=False)
+    led = P.build_led(mats, f"Coupler{name}LED", f"Coupler{name}Glow", P.capsule(0.0, yc, CL["led_hx"], CL["led_hy"], n=6),
+                      CL["z1"] - 0.0035, CL["z1"] - 0.0008, parent=root, cell=(cell, mirror))
     return {"Coupler" + name: coupler, f"Coupler{name}LED": led}
 
 
@@ -275,8 +266,8 @@ def build_bezel(mats, root):
     P.add_lathe(bm, prof, 96, close=True)
     ring = P.obj_from_bmesh("Bezel", bm, mats["Gunmetal"], root)
     P.boolean(ring, _exit_gap())
-    ring.data.materials.append(mats["ResonRim"])
-    rim = list(ring.data.materials).index(mats["ResonRim"])
+    ring.data.materials.append(mats["Steel"])
+    rim = list(ring.data.materials).index(mats["Steel"])
     for poly in ring.data.polygons:
         rad = math.hypot(poly.center.x, poly.center.y)
         if ro - c - 0.002 < rad < ro and poly.center.z > top - c - 0.002 and 0.2 < poly.normal.z < 0.95:
@@ -293,7 +284,7 @@ def build_lugs(mats, root):
     for deg in LG["angles"]:
         bm = bmesh.new()
         P.add_section_y(bm, sec, -LG["hw"], LG["hw"])
-        lug = P.obj_from_bmesh("_lug", bm, mats["WallSteel"])
+        lug = P.obj_from_bmesh("_lug", bm, mats["Steel"])
         P.bevel(lug, 0.0042, 1)
         P.rotate_mesh_z(lug, math.radians(deg))
         lugs.append(lug)
@@ -310,13 +301,13 @@ def build_ring_led(mats, root):
     f = [(front[0][0] - shrink * 0.67, front[0][1] - shrink * 0.74), (front[1][0] + shrink * 0.67, front[1][1] + shrink * 0.74)]
     bm = bmesh.new()
     P.add_solid(bm, lambda tmp: P.add_lathe(tmp, [back[1], back[0], f[0], f[1]], 96, close=True))
-    led = P.obj_from_bmesh("CoreRingLED", bm, M.variant(mats, "ResonAmber", "CoreRingGlow"), root)
+    led = P.obj_from_bmesh("CoreRingLED", bm, M.variant(mats, "LEDAmber", "CoreRingGlow"), root)
     P.boolean(led, _exit_gap())
     z1 = BZ["top"] + LG["plate"]
     slots = []
     for deg in LG["angles"]:
         bm = bmesh.new()
-        P.add_prism(bm, _capsule(sum(LG["led_r"]) / 2, 0.0, (LG["led_r"][1] - LG["led_r"][0]) / 2, LG["led_hw"]), z1 - 0.003, z1 + 0.0010)
+        P.add_prism(bm, P.capsule(sum(LG["led_r"]) / 2, 0.0, (LG["led_r"][1] - LG["led_r"][0]) / 2, LG["led_hw"], n=6), z1 - 0.003, z1 + 0.0010)
         s = P.obj_from_bmesh("_slot", bm, led.data.materials[0])
         P.rotate_mesh_z(s, math.radians(deg))
         slots.append(s)
@@ -331,41 +322,25 @@ def coil_groove():
     return CO["r_in"], (CO["r_out"] - CO["r_in"]) / CO["turns"], 0.22
 
 
-def build_coil(mats, root):
-    """The bowl: copper windings lining a dish that falls from its lip (flush with the slate bed of the
-    exit) to the golden socket. Nothing crosses it: the rails start outside the lip."""
+def coil_profile():
+    """The bowl the Resonator's copper is wound on: it falls from its lip (flush with the slate bed of the
+    exit) to the golden socket, deeper than the Pulse Core's cone. Nothing crosses it: the rails start
+    outside the lip. A closed profile (it walks back under the bowl to its start)."""
     r_in, r_out, zb = CO["r_in"], CO["r_out"], CO["in_z"] - 0.030
     n = 10
     prof = [(r_out, zb)]
     prof += [(r_out + (r_in - r_out) * i / n, CO["in_z"] + (CO["out_z"] - CO["in_z"]) * (1.0 - i / n) ** CO["bowl"]) for i in range(n + 1)]
     prof += [(r_in, SOCKET_RIM_Z - 0.0050), (S.PC_SOCKET_R - 0.0010, SOCKET_RIM_Z - 0.0050), (S.PC_SOCKET_R - 0.0010, zb)]
-    bm = bmesh.new()
-    P.add_lathe(bm, prof, 72, close=True)
-    coil = P.obj_from_bmesh("CoreCoil", bm, M.variant(mats, "CopperCoil", "CoreCoilWind"), root)
-    coil.data.materials.append(mats["Steel"])
-    steel = list(coil.data.materials).index(mats["Steel"])
-    for poly in coil.data.polygons:
-        c = poly.center
-        if abs(poly.normal.z) < 0.2 and math.hypot(c.x, c.y) > r_out - 0.002:
-            poly.material_index = steel
-    P.finish(coil, 50.0, weighted=False)
-    mats["CoreCoilWind"]["groove"] = list(coil_groove())
-    return coil
+    return prof
 
 
-def build_socket(mats, root):
-    """The Pulse Core's two-tier dish, moved by RS_SOCKET_LIFT: it is the bottom of the bowl."""
-    prof = [(r, z + S.RS_SOCKET_LIFT) for r, z in PC.socket_profile()]
-    prof[0] = (prof[0][0], max(prof[0][1] - 0.02, S.RS_WELL_Z + 0.002))   # (its skirt reaches down to the coil's seat)
-    bm = bmesh.new()
-    P.add_lathe(bm, prof, 64)
-    sock = P.obj_from_bmesh("Socket", bm, mats["Gold"], root)
-    sock.data.materials.append(mats["Champagne"])
-    for poly in sock.data.polygons:
-        if math.hypot(poly.center.x, poly.center.y) < S.PC_SOCKET_TIER_R - 0.0002:
-            poly.material_index = 1
-    P.finish(sock, 22.0, weighted=False)
-    return sock
+def build_bowl(mats, root):
+    """The kit's producer bowl (parts.build_core_bowl, the very builder and materials of the Pulse Core and
+    the Heavy Core), wound on this tile's deeper cone, its dish moved by RS_SOCKET_LIFT: it is the bottom
+    of the bowl, and its skirt reaches down to the coil's seat."""
+    skirt = max(P.socket_profile(S.RS_SOCKET_LIFT)[0][1] - 0.02, S.RS_WELL_Z + 0.002)
+    return P.build_core_bowl(mats, root, profile=coil_profile(), groove=coil_groove(), skirt_r=CO["r_out"] - 0.002, close=True,
+                             lift=S.RS_SOCKET_LIFT, skirt_z=skirt, coil_name="CoreCoil")
 
 
 # ------------------------------------------------------------------ whole
@@ -380,8 +355,7 @@ def build(mats=None, procedural=True, with_marble=False):
     o["Bezel"] = build_bezel(mats, root)
     o["Lugs"] = build_lugs(mats, root)
     o["CoreRingLED"] = build_ring_led(mats, root)
-    o["CoreCoil"] = build_coil(mats, root)
-    o["Socket"] = build_socket(mats, root)
+    o["CoreCoil"], o["Socket"] = build_bowl(mats, root)
     if with_marble:                                            # the frame of the concept: one under each arch, one in the dish
         for name, cell, _ in SIDES:
             ox, oy = S.cell_origin(cell)
@@ -389,10 +363,6 @@ def build(mats=None, procedural=True, with_marble=False):
         o["Marble"] = P.build_marble(mats, (0.0, 0.0, S.RS_MARBLE_REST_Z), parent=root)
         o["Marble"].scale = (S.RS_GROW,) * 3
     return o
-
-
-def decorate(root, mats):
-    root["spinAxis"] = [0.0, 0.0]
 
 
 def metadata():

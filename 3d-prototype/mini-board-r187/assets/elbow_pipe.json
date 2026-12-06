@@ -64,12 +64,23 @@
   "bendRadius": 0.43
  },
  "casters": [
-  "Tray",
-  "Rails",
-  "TroughLiner"
+  "S_Ceramic",
+  "S_CeramicFloor",
+  "S_CopperRail",
+  "S_Steel"
  ],
  "movers": [],
  "emissive": [],
+ "contact": {
+  "key": "1x1",
+  "quad": [
+   -0.66,
+   0.66,
+   -0.66,
+   0.66
+  ],
+  "z": 0.0012
+ },
  "portCheck": {
   "E": {
    "railEnd": 0.5,
@@ -120,40 +131,85 @@
   "Tray": 1503,
   "TroughLiner": 868,
   "TroughSlate": 208,
-  "Rails": 2298,
-  "ContactShadow": 2
+  "Rails": 2298
  },
- "trianglesTotal": 4879,
+ "trianglesTotal": 4877,
  "trianglesBeforeCull": 6280,
+ "batches": {
+  "S_Ceramic": {
+   "material": "Ceramic",
+   "triangles": 1468,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CeramicFloor": {
+   "material": "CeramicFloor",
+   "triangles": 35,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CopperRail": {
+   "material": "CopperRail",
+   "triangles": 2298,
+   "parts": [
+    "Rails"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Slate_NoShadow": {
+   "material": "Slate",
+   "triangles": 208,
+   "parts": [
+    "TroughSlate"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Steel": {
+   "material": "Steel",
+   "triangles": 868,
+   "parts": [
+    "TroughLiner"
+   ],
+   "caster": true,
+   "emissive": false
+  }
+ },
+ "materials": [
+  "Ceramic",
+  "CeramicFloor",
+  "CopperRail",
+  "Slate",
+  "Steel"
+ ],
+ "clones": {},
+ "drawCalls": 5,
  "atlas": {
   "size": 1024,
   "fill": 0.379
  },
  "bytes": {
-  "glb": 202200,
-  "aoWebp": 128178,
-  "contactPng": 41096
+  "glb": 160192,
+  "aoWebp": 128178
  },
  "glb": {
   "nodes": [
-   "ContactShadow",
-   "Rails",
-   "Tray",
-   "TroughLiner",
-   "TroughSlate",
+   "S_Ceramic",
+   "S_CeramicFloor",
+   "S_CopperRail",
+   "S_Slate_NoShadow",
+   "S_Steel",
    "ElbowPipe"
   ],
+  "primitives": 5,
   "materials": [
-   [
-    "ContactShadow",
-    "BLEND",
-    false
-   ],
-   [
-    "CopperRail",
-    "OPAQUE",
-    true
-   ],
    [
     "Ceramic",
     "OPAQUE",
@@ -165,7 +221,7 @@
     true
    ],
    [
-    "Steel",
+    "CopperRail",
     "OPAQUE",
     true
    ],
@@ -173,14 +229,14 @@
     "Slate",
     "OPAQUE",
     true
+   ],
+   [
+    "Steel",
+    "OPAQUE",
+    true
    ]
   ],
   "images": [
-   [
-    "elbow_pipe_contact",
-    "image/png",
-    41096
-   ],
    [
     "elbow_pipe_ao",
     "image/webp",
@@ -189,7 +245,6 @@
   ],
   "extensions": [
    "KHR_draco_mesh_compression",
-   "KHR_materials_specular",
    "EXT_texture_webp"
   ]
  }

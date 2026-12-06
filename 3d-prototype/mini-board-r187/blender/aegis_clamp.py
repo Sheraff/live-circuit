@@ -1,7 +1,7 @@
 """Aegis Clamp tile (concept: aegis-clamp.jpg): a receiver that grips the marble and raises a shield.
 
 Input port W, the very port of the Rail Cannon; the funnel and the cup the marble lands in are the
-cannon's too, number for number (rail_cannon.bowl_z / cup_profile). The E border of the tray is cut down
+cannon's too: the kit's one sink receiver (parts.build_sink_bowl / build_receiver_cup). The E border of the tray is cut down
 to a low sill where the foot of the front wall goes through it.
 
     AegisClamp
@@ -47,7 +47,6 @@ from mathutils import Matrix
 
 import materials as M
 import parts as P
-import rail_cannon as RC
 import spec as S
 
 TILE = dict(
@@ -64,10 +63,12 @@ TILE = dict(
                 "Bumper": 1.25},
     casters=["Tray", "Rails", "TroughLiner", "Collar", "Bowl", "Cup", "ClampLeft", "ClampRight", "HeadLeft", "HeadRight",
              "ClampPins", "Bumper"],
+    # the receiver's lathe axis, in three.js coordinates (x, up, -y): see rail_cannon.TILE
+    kit={"SteelFunnel": dict(spinAxis=[S.AC_CX, 0.0, 0.0]), "Champagne": dict(spinAxis=[S.AC_CX, 0.0, 0.0])},
 )
 
 IN_PORT = "W"
-SEG = 96
+SEG = P.SINK_SEG
 CX = S.AC_CX          # Collar, Bowl and Cup are modelled around their own axis and placed at (CX, 0, 0)
 PY = S.AC_PYLON
 ARM, HINGE, HEAD, PAD = S.AC_ARM, S.AC_HINGE, S.AC_HEAD, S.AC_PAD
@@ -109,54 +110,6 @@ def build_collar(mats, parent):
     P.finish(collar, 12.0, weighted=False)
     collar.location = (CX, 0.0, 0.0)
     return collar
-
-
-def build_bowl(mats, parent):
-    """The cannon's funnel, without its LED boss: flat land inside the collar, then the bowl."""
-    top, rc = S.AC_LAND_Z, RC.bed_radius()
-    r0, z0, r1, z1 = RC._R0, RC._Z0, RC._R1, RC._Z1
-    ro = S.AC_COLLAR_R_IN - 0.0015                                  # hairline groove against the collar
-    radii = sorted({round(r0 + (r1 - r0) * i / 12, 6) for i in range(1, 12)} | {round(rc, 6)}, reverse=True)
-    prof = [(ro, 0.030), (ro, top), (S.RC_LAND_R_IN, top), (r1, z1)]
-    prof += [(r, RC.bowl_z(r)) for r in radii]
-    prof += [(r0, z0), (r0, 0.030)]
-    bm = bmesh.new()
-    P.add_lathe(bm, prof, SEG, close=True)
-    bowl = P.obj_from_bmesh("Bowl", bm, mats["SteelFunnel"], parent)
-    P.bevel(bowl, 0.0020, 1, 50.0)
-    bm = bmesh.new()                                                # entry trough, down to the slate bed
-    P.add_box(bm, -0.6, RC.bed_end_x(), -S.PORT_CUT_W / 2, S.PORT_CUT_W / 2, S.SLATE_TOP_Z - 0.002, 0.3)
-    P.boolean(bowl, P.cutter_from_bmesh(bm))
-    P.finish(bowl, 20.0, weighted=False)
-    bowl.location = (CX, 0.0, 0.0)
-    return bowl
-
-
-def trim_trough(liner, slate):
-    """End the liner and the slate bed on the arc where the funnel takes over."""
-    for ob in (liner, slate):
-        bm = bmesh.new()
-        P.add_prism(bm, P.circle(RC.bed_radius(), SEG, CX, 0.0), 0.0, 0.3)
-        P.boolean(ob, P.cutter_from_bmesh(bm))
-        if ob is liner:
-            bm = bmesh.new()
-            P.add_box(bm, CX + RC.bed_end_x() - 0.0015, 0.5, -0.3, 0.3, 0.0, 0.3)
-            P.boolean(ob, P.cutter_from_bmesh(bm))
-        P.finish(ob)
-
-
-def build_cup(mats, parent):
-    prof, r_dish = RC.cup_profile()
-    bm = bmesh.new()
-    P.add_lathe(bm, prof, 64)
-    cup = P.obj_from_bmesh("Cup", bm, mats["Brass"], parent)
-    cup.data.materials.append(mats["Champagne"])
-    for poly in cup.data.polygons:
-        if math.hypot(poly.center.x, poly.center.y) < r_dish:
-            poly.material_index = 1
-    P.finish(cup, 22.0, weighted=False)
-    cup.location = (CX, 0.0, 0.0)
-    return cup
 
 
 # ------------------------------------------------------------------- clamp
@@ -237,7 +190,7 @@ def build_head(mats, parent, name, sy):
 
     bm = bmesh.new()
     P.add_solid(bm, lambda t: P.add_prism(t, _pad_section(), CX - hw, CX + hw, P.PRISM_ALONG_X))
-    pad = P.obj_from_bmesh("_pad", bm, mats["RubberCharcoal"])
+    pad = P.obj_from_bmesh("_pad", bm, mats["Heatsink"])
 
     out = _mirror(P.join([body, pad, hinge], name), sy)
     out.parent = parent
@@ -356,7 +309,7 @@ def build_bumper(mats, parent):
             poly.material_index = bore                               # emitter slot
 
     # --- steel: the two slabs let into the pillars, the table between them, the kick strip in the foot
-    slabs = _wall_body(mats["WallSteel"])
+    slabs = _wall_body(mats["Steel"])
     P.boolean(slabs, _insert_cutter(), "INTERSECT")
     P.bevel(slabs, 0.0048, 1, 30.0)
     T = S.AC_TABLE
@@ -368,7 +321,7 @@ def build_bumper(mats, parent):
                     [(x, y, T["top"]) for x, y in crown]], cap_start=True, cap_end=True)
     R = RECESS
     P.add_box(bm, x1 - R["depth"] - 0.001, x1 - 0.0012, -R["hy"] + 0.012, R["hy"] - 0.012, R["z0"] + 0.002, R["z0"] + 0.017)
-    steel = P.obj_from_bmesh("_steel", bm, mats["WallSteel"])
+    steel = P.obj_from_bmesh("_steel", bm, mats["Steel"])
     P.bevel(steel, 0.0022, 1, 30.0)
 
     # --- charcoal rubber pads on the front of the foot, either side of the LED bar: a grooved vertical bar each
@@ -376,7 +329,7 @@ def build_bumper(mats, parent):
     bm = bmesh.new()
     for sy in (-1, 1):
         P.add_box(bm, x1 - 0.004, D["out"], sy * D["y"] - D["hw"], sy * D["y"] + D["hw"], D["z0"], D["z1"])
-    pads = P.obj_from_bmesh("_pads", bm, mats["RubberCharcoal"])
+    pads = P.obj_from_bmesh("_pads", bm, mats["Heatsink"])
     P.bevel(pads, 0.0030, 1, 30.0)
     for sy in (-1, 1):
         bm = bmesh.new()
@@ -402,7 +355,7 @@ def build_shield(mats, parent):
     P.add_box(bm, S.AC_SLOT["x0"] + 0.0015, S.AC_SLOT["x1"] - 0.0015, -PY["y0"] + 0.003, PY["y0"] - 0.003, deck - 0.0095, deck - 0.0030)
     P.add_prism(bm, P.chamfered_rect(-L["hy"] + 0.0015, L["hy"] - 0.0015, L["z0"] + 0.0015, L["z1"] - 0.0015, 0.004),
                 x1 - L["depth"] - 0.001, x1 - 0.0016, P.PRISM_ALONG_X)                # the LED bar under the table
-    led = P.obj_from_bmesh("ShieldLED", bm, M.variant(mats, "ShieldCyan", "ShieldLED"), parent)
+    led = P.obj_from_bmesh("ShieldLED", bm, M.variant(mats, "LEDCyan", "ShieldLED"), parent)
     P.finish(led, 30.0, weighted=False)
 
     hy = Q["hy"]                                                     # a plain sheet: three of its edges are in the wall
@@ -428,13 +381,13 @@ def build(mats=None, procedural=True, with_marble=False):
     sill = (P.rect(h - S.WALL_T - 0.002, h + 0.1, -w, w), S.AC_SILL_Z)
     o["Tray"] = P.build_base_tray(mats, ports=(IN_PORT,), channel_start=S.AC_CHANNEL_START, well_radius=S.AC_WELL_R,
                                   floor_material="CeramicFloorBlue", parent=root, cuts=[sill])
-    o["TroughLiner"], o["TroughSlate"] = P.build_trough(mats, IN_PORT, -(CX + RC.bed_end_x()) - 0.020, parent=root)
-    trim_trough(o["TroughLiner"], o["TroughSlate"])
+    o["TroughLiner"], o["TroughSlate"] = P.build_trough(mats, IN_PORT, -(CX + P.sink_bed_end_x()) - 0.020, parent=root)
+    P.trim_sink_trough(o["TroughLiner"], o["TroughSlate"], CX)
     o["Rails"] = P.build_rails(mats, P.port_path(S.AC_RAIL_STOP - CX), ("cap", "cap"), parent=root)
     P.rotate_mesh_z(o["Rails"], S.PORT_ANGLE[IN_PORT])
     o["Collar"] = build_collar(mats, root)
-    o["Bowl"] = build_bowl(mats, root)
-    o["Cup"] = build_cup(mats, root)
+    o["Bowl"] = P.build_sink_bowl(mats, root, CX, S.AC_LAND_Z, S.AC_COLLAR_R_IN - 0.0015)    # (a hairline groove against the collar)
+    o["Cup"] = P.build_receiver_cup(mats, root, CX)
     o["ClampPins"] = build_pins(mats, root)
     o["ClampLeft"] = build_arm(mats, root, "ClampLeft", -1)
     o["ClampRight"] = build_arm(mats, root, "ClampRight", 1)
@@ -464,7 +417,7 @@ def metadata():
                 posed=["ClampLeft", "ClampRight", "HeadLeft", "HeadRight", "ShieldPane"],
                 anchors=dict(cup=[CX, 0.0, S.AC_MARBLE_REST_Z - S.MARBLE_R], cupFloorZ=S.RC_CUP_FLOOR_Z + 0.001,
                              cupRimR=S.RC_CUP_R, cupRimZ=S.RC_CUP_RIM_Z, ringR=S.RC_RING_R,
-                             bedRadius=round(RC.bed_radius(), 5),
+                             bedRadius=round(P.sink_bed_radius(), 5),
                              clamps=[clamp("Left", -1), clamp("Right", 1)],
                              padFaceY=S.AC_PAD_FACE_Y,
                              pane=dict(origin=[(Q["x0"] + Q["x1"]) / 2, 0.0, Q["z0"]], halfWidth=Q["hy"],

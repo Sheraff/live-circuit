@@ -50,6 +50,9 @@ TILE = dict(
     uv_density={"Tray": 0.75, "TroughSlate": 1.0, "TroughLiner": 1.1, "Rails": 1.4, "Turntable": 1.5, "GearIdler": 1.4,
                 "GearDriven": 1.4, "GearPinion": 1.5, "Bridge": 1.5, "RailCaps": 1.3, "LEDBezels": 1.2, "TurntableBed": 0.6},
     casters=["Tray", "Rails", "TroughLiner", "Turntable", "GearIdler", "GearDriven", "GearPinion", "Bridge", "RailCaps"],
+    # every brass part of this tile is a wheel on its own axle (each one a node whose origin is its axis):
+    # here the kit's brass is lathe-turned, and the softbox draws a bow-tie sheen that turns with the gear
+    kit={"Brass": dict(spin=0.55)},
 )
 
 G = S.RAIL_GAUGE / 2
@@ -160,7 +163,7 @@ def build_rails(mats, parent, step_deg=5.0, segments=20):
         m = Matrix.Translation((sx * (S.AG_RAIL_END - 0.0022), G, S.RAIL_Z)) @ Matrix.Rotation(sx * math.pi / 2, 4, "Y")
         P.add_solid(bm, lambda t, m=m: P.add_lathe(t, [(0.0, 0.0018), (rc - 0.0075, 0.0018), (rc - 0.0075, 0.0), (rc - 0.003, 0.0), (rc, 0.003),
                                                        (rc, ln - 0.002), (rc - 0.002, ln), (S.RAIL_R - 0.002, ln)], 24, matrix=m))
-    caps = P.obj_from_bmesh("RailCaps", bm, mats["RubberCharcoal"], parent)
+    caps = P.obj_from_bmesh("RailCaps", bm, mats["Heatsink"], parent)
     P.finish(caps, 30.0, weighted=False)
     return rails, caps
 
@@ -212,13 +215,39 @@ def gear_polar(n, phase):
     return out
 
 
-def add_gear_ring(bm, n, phase, z0, z1, r_in):
-    """The toothed rim: teeth outside, a plain bore of radius r_in inside."""
+EDGE = 0.0014               # the machined edge break on the upper face of every gear: what catches the softboxes
+
+
+def inset_outline(pts, d):
+    """A CCW outline moved inward by d (mitred, the mitre capped at 2.2 d): the upper edge of a chamfer."""
+    out, n = [], len(pts)
+    for i, (x, y) in enumerate(pts):
+        (ax, ay), (bx, by) = pts[i - 1], pts[(i + 1) % n]
+        e1, e2 = (x - ax, y - ay), (bx - x, by - y)
+        l1, l2 = math.hypot(*e1), math.hypot(*e2)
+        n1, n2 = (-e1[1] / l1, e1[0] / l1), (-e2[1] / l2, e2[0] / l2)       # inward normals of the two edges
+        mx, my = n1[0] + n2[0], n1[1] + n2[1]
+        ml = math.hypot(mx, my) or 1.0
+        k = d / max(ml / 2.0 * ml, ml / 2.2)                                # d / cos(half angle), capped
+        out.append((x + mx * k, y + my * k))
+    return out
+
+
+def add_gear_ring(bm, n, phase, z0, z1, r_in, bore_edge=True):
+    """The toothed rim: teeth outside, a plain bore of radius r_in inside. The upper edges are broken by a
+    chamfer of EDGE (round the teeth and, with bore_edge, round the bore): seen from above the outline is
+    the very same, but every tooth now turns a facet to the softboxes."""
     pol = gear_polar(n, phase)
     outer = [(r * math.cos(a), r * math.sin(a)) for r, a in pol]
     inner = [(r_in * math.cos(a), r_in * math.sin(a)) for _, a in pol]
-    rings = [[(x, y, z0) for x, y in outer], [(x, y, z1) for x, y in outer], [(x, y, z1) for x, y in inner],
-             [(x, y, z0) for x, y in inner], [(x, y, z0) for x, y in outer]]
+    top = inset_outline(outer, EDGE)
+    rings = [[(x, y, z0) for x, y in outer], [(x, y, z1 - EDGE) for x, y in outer], [(x, y, z1) for x, y in top]]
+    if bore_edge:
+        k = (r_in + EDGE) / r_in
+        rings += [[(x * k, y * k, z1) for x, y in inner], [(x, y, z1 - EDGE) for x, y in inner]]
+    else:
+        rings += [[(x, y, z1) for x, y in inner]]
+    rings += [[(x, y, z0) for x, y in inner], [(x, y, z0) for x, y in outer]]
 
     def make(t):
         P.add_loft(t, rings)
@@ -259,10 +288,12 @@ def build_gear(mats, parent, name, obj_name, spokes, hub_r):
             P.add_solid(bm, lambda t, rot=rot: P.add_prism(t, P.rect(hub_r - 0.003, r_in + 0.003, -0.0062, 0.0062), GZ0 + 0.007, GZ2 - 0.008, rot))
     else:                                                               # the pinion: solid
         pol = gear_polar(n, phases()[name])
-        P.add_solid(bm, lambda t: P.add_prism(t, [(r * math.cos(a), r * math.sin(a)) for r, a in pol], GZ0, GZ2))
+        out = [(r * math.cos(a), r * math.sin(a)) for r, a in pol]
+        P.add_solid(bm, lambda t: P.add_loft(t, [[(x, y, GZ0) for x, y in out], [(x, y, GZ2 - EDGE) for x, y in out],
+                                                 [(x, y, GZ2) for x, y in inset_outline(out, EDGE)]], cap_start=True, cap_end=True))
     c = 0.002
     P.add_solid(bm, lambda t: P.add_lathe(t, [(hub_r, GZ0), (hub_r, GZ2 + 0.002 - c), (hub_r - c, GZ2 + 0.002), (0.0, GZ2 + 0.002)], 28))
-    gear = P.obj_from_bmesh(obj_name, bm, mats["GearBrass"], parent)
+    gear = P.obj_from_bmesh(obj_name, bm, mats["Brass"], parent)
     gear.location = (S.AG_GEARS[name][0], S.AG_GEARS[name][1], 0.0)
     P.finish(gear, 30.0, weighted=False)
     return gear
@@ -302,19 +333,19 @@ def build_turntable(mats, parent):
     r_in = S.AG_MODULE * T / 2 - 1.25 * S.AG_MODULE - 0.0075
 
     bm = bmesh.new()
-    inner = add_gear_ring(bm, T, phases()["turntable"], GZ0, GZ1, r_in)
-    ring = P.obj_from_bmesh("_ring", bm, mats["GearBrass"])
+    inner = add_gear_ring(bm, T, phases()["turntable"], GZ0, GZ1, r_in, bore_edge=False)      # (the deck lies flush in its bore)
+    ring = P.obj_from_bmesh("_ring", bm, mats["Brass"])
     bm = bmesh.new()                                                        # the deck: flush with the teeth and with the bed
     P.add_solid(bm, lambda t: P.add_prism(t, inner, GZ0, GZ1))
-    deck = P.obj_from_bmesh("_deck", bm, mats["GateDeck"])
+    deck = P.obj_from_bmesh("_deck", bm, mats["Gunmetal"])
 
     bm = bmesh.new()                                                        # the cam: a thick plate ...
     P.add_solid(bm, lambda t: P.add_prism(t, local(cam_outline()), q["z0"], q["z1"]))
-    plate = P.obj_from_bmesh("_plate", bm, mats["CamBrass"])
+    plate = P.obj_from_bmesh("_plate", bm, mats["Brass"])
     P.bevel(plate, q["bevel"], 1, 30.0)
     bm = bmesh.new()                                                        # ... on a foot that stays on the deck
     P.add_solid(bm, lambda t: P.add_prism(t, local(cam_outline(0.0045)), GZ1 - 0.0005, q["z0"] + 0.003))
-    foot = P.obj_from_bmesh("_foot", bm, mats["CamBrass"])
+    foot = P.obj_from_bmesh("_foot", bm, mats["Brass"])
     bm = bmesh.new()
     _disc(bm, q["hub_r"], GZ1 - 0.01, q["z0"] + 0.01)
     P.boolean(foot, P.cutter_from_bmesh(bm), "INTERSECT")
@@ -373,23 +404,16 @@ def build_bridge(mats, parent):
 
 
 # -------------------------------------------------------------------- the LEDs
-def _capsule(cx, cy, hl, hw, along_x, n=8):
-    pts = [(hl - hw + hw * math.cos(math.radians(a)), hw * math.sin(math.radians(a))) for a in (-90 + 180 * i / (2 * n) for i in range(2 * n + 1))]
-    pts += [(-(hl - hw) + hw * math.cos(math.radians(a)), hw * math.sin(math.radians(a))) for a in (90 + 180 * i / (2 * n) for i in range(2 * n + 1))]
-    return [((x if along_x else -y) + cx, (y if along_x else x) + cy) for x, y in pts]
-
-
 def build_leds(mats, parent):
+    """Two pill tell-tales in the bed (the kit's parts.build_led), each in a dark bezel."""
     q = S.AG_LED
     out = {}
     bm_b = bmesh.new()
     for key, name, along_x in (("turn", "LEDTurn", False), ("straight", "LEDStraight", True)):
         cx, cy = q[key]
-        P.add_solid(bm_b, lambda t: P.add_prism(t, _capsule(cx, cy, q["hl"] + 0.0048, q["hw"] + 0.0048, along_x), BED - 0.002, BED + 0.0009))
-        bm = bmesh.new()
-        P.add_solid(bm, lambda t: P.add_prism(t, _capsule(cx, cy, q["hl"], q["hw"], along_x), BED - 0.002, BED + 0.0019))
-        out[name] = P.obj_from_bmesh(name, bm, M.variant(mats, "GateAmber", name + "Glow"), parent)
-        P.finish(out[name], 50.0, weighted=False)
+        P.add_solid(bm_b, lambda t: P.add_prism(t, P.capsule(cx, cy, q["hl"] + 0.0048, q["hw"] + 0.0048, along_x), BED - 0.002, BED + 0.0009))
+        out[name] = P.build_led(mats, name, name + "Glow", P.capsule(cx, cy, q["hl"], q["hw"], along_x), BED - 0.002, BED + 0.0019,
+                                parent=parent, solid=True)
     out["LEDBezels"] = P.obj_from_bmesh("LEDBezels", bm_b, mats["Bore"], parent)
     P.finish(out["LEDBezels"], 30.0, weighted=False)
     return out

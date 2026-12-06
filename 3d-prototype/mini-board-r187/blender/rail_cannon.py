@@ -40,10 +40,13 @@ TILE = dict(
     uv_density={"Tray": 0.75, "TroughSlate": 1.1, "TroughLiner": 1.1, "Rails": 1.4, "Bezel": 1.4,
                 "Bowl": 1.4, "Cup": 1.6, "JewelRing": 1.6, "BarrelBase": 1.3, "Barrel": 1.5},
     casters=["Tray", "Rails", "TroughLiner", "Bezel", "Bowl", "Cup", "Barrel", "BarrelBase"],
+    # the receiver's lathe axis, in three.js coordinates (x, up, -y): the brush and the turned sheen of
+    # its funnel and dish run round it wherever the exporter batches their triangles
+    kit={"SteelFunnel": dict(spinAxis=[S.RC_CX, 0.0, 0.0]), "Champagne": dict(spinAxis=[S.RC_CX, 0.0, 0.0])},
 )
 
 IN_PORT = "W"
-SEG = 96                                    # lathe resolution of bezel / bowl (the slate is trimmed on the same polygon)
+SEG = P.SINK_SEG                            # lathe resolution of bezel / bowl (the slate is trimmed on the same polygon)
 PIN = dict(x0=S.RC_BARREL_X0 + 0.030, pitch=0.0160, w=0.0068, count=10, t=0.0060, pad=0.017)
 CX = S.RC_CX          # Bezel, Bowl and Cup are modelled around their own axis and placed at (CX, 0, 0):
                      # the lathe-turned shading and the lathe UVs are centred on the object origin
@@ -54,29 +57,9 @@ def path():
     return P.Path([P.Path.line((-S.PORT_PLANE, 0.0), (S.RC_CX - S.RC_RAIL_STOP, 0.0))])
 
 
-# ------------------------------------------------------------------ funnel
-_R0, _Z0 = S.RC_BOWL_R_BOTTOM, S.RC_BOWL_BOTTOM_Z
-_R1, _Z1 = S.RC_LAND_R_IN - 0.003, S.RC_TOP_Z - 0.002
-
-
-def bowl_z(r):
-    """Height of the funnel at radius r: a bowl, steeper at the rim."""
-    t = min(max((r - _R0) / (_R1 - _R0), 0.0), 1.0)
-    return _Z0 + (_Z1 - _Z0) * t ** S.RC_BOWL_POWER
-
-
-def bed_radius():
-    """Where the funnel dips below the slate bed: the trough ends on this arc."""
-    t = ((S.SLATE_TOP_Z - _Z0) / (_Z1 - _Z0)) ** (1.0 / S.RC_BOWL_POWER)
-    return _R0 + (_R1 - _R0) * t
-
-
-def bed_end_x():
-    """x (from the receiver axis) where that arc meets the edges of the slate: the channel through the
-    funnel wall, and the cheeks of the liner, end square on this line."""
-    return -math.sqrt(max(bed_radius() ** 2 - (S.PORT_W / 2) ** 2, 0.0))
-
-
+# ---------------------------------------------------------------- receiver
+# Bowl and Cup are the kit's sink receiver (parts.build_sink_bowl / build_receiver_cup), the very one of
+# the Aegis Clamp; the cannon's own are the bezel round it and the LED boss its land grows toward the cup.
 def build_bezel(mats, parent):
     zb, top = S.FLOOR_Z - 0.020, S.RC_TOP_Z
     ro, ri, c = S.RC_BEZEL_R_OUT, S.RC_BEZEL_R_IN, S.RC_BEZEL_CHAMFER
@@ -95,85 +78,6 @@ def build_bezel(mats, parent):
     return bezel
 
 
-def build_bowl(mats, parent):
-    top, rc = S.RC_TOP_Z, bed_radius()
-    ro = S.RC_BEZEL_R_IN - 0.0015                                   # hairline groove against the bezel
-    radii = sorted({round(_R0 + (_R1 - _R0) * i / 12, 6) for i in range(1, 12)} | {round(rc, 6)}, reverse=True)
-    prof = [(ro, 0.030), (ro, top), (S.RC_LAND_R_IN, top), (_R1, _Z1)]            # skirt, flat land, crisp break
-    prof += [(r, bowl_z(r)) for r in radii]                                       # funnel
-    prof += [(_R0, _Z0), (_R0, 0.030)]
-    bm = bmesh.new()
-    P.add_lathe(bm, prof, SEG, close=True)
-    bowl = P.obj_from_bmesh("Bowl", bm, mats["SteelFunnel"], parent)
-    # the boss that carries the LED: the land itself, grown in toward the cup at the same height
-    # (a teardrop: wide where it leaves the land, round around the LED)
-    jx, br = S.RC_JEWEL_X - CX, S.RC_BOSS_R
-    boss = [(0.222, -0.070), (0.222, 0.070)]
-    boss += [(jx + br * math.cos(math.radians(a)), br * math.sin(math.radians(a))) for a in range(100, 261, 10)]
-    assert math.hypot(*boss[0]) < ro - 0.002, "the root of the LED boss must stay on the land"
-    bm = bmesh.new()
-    P.add_prism(bm, boss, 0.030, top)
-    P.boolean(bowl, P.cutter_from_bmesh(bm), "UNION")
-    # ... with a round pocket for the LED and its countersink
-    rp = S.RC_JEWEL_R + 0.0090
-    bm = bmesh.new()
-    P.add_lathe(bm, [(0.0, top - 0.013), (rp, top - 0.013), (rp, top + 0.002), (0.0, top + 0.002)], 40,
-                matrix=Matrix.Translation((jx, 0.0, 0.0)))
-    P.boolean(bowl, P.cutter_from_bmesh(bm))
-    P.bevel(bowl, 0.0020, 1, 50.0)
-    # the entry trough is cut through the land and the funnel wall, down to the slate bed (after the
-    # edge break: where this cut runs out against the funnel its faces taper to nothing, and a bevel
-    # there turns into slivers)
-    bm = bmesh.new()
-    P.add_box(bm, -0.6, bed_end_x(), -S.PORT_CUT_W / 2, S.PORT_CUT_W / 2, S.SLATE_TOP_Z - 0.002, 0.3)
-    P.boolean(bowl, P.cutter_from_bmesh(bm))
-    P.finish(bowl, 20.0, weighted=False)
-    bowl.location = (CX, 0.0, 0.0)
-    return bowl
-
-
-def trim_trough(liner, slate):
-    """End the liner and the slate bed on the arc where the funnel takes over."""
-    for ob in (liner, slate):
-        bm = bmesh.new()
-        P.add_prism(bm, P.circle(bed_radius(), SEG, CX, 0.0), 0.0, 0.3)
-        P.boolean(ob, P.cutter_from_bmesh(bm))
-        if ob is liner:                                     # (two cuts: one self-overlapping cutter leaves slivers)
-            bm = bmesh.new()
-            P.add_box(bm, CX + bed_end_x() - 0.0015, 0.5, -0.3, 0.3, 0.0, 0.3)
-            P.boolean(ob, P.cutter_from_bmesh(bm))
-        P.finish(ob)
-
-
-def cup_profile():
-    rf, zf, rd, fz = S.RC_RING_R, S.RC_RING_TOP_Z, S.RC_CUP_R, S.RC_CUP_FLOOR_Z
-    prof = [(rf, S.RC_BOWL_BOTTOM_Z - 0.012), (rf, zf - 0.0110),                 # ring wall
-            (rf - 0.0090, zf - 0.0012), (rf - 0.0110, zf),                       # broad chamfer
-            (rd + 0.0040, zf), (rd + 0.0015, zf - 0.0025),                       # flat flange (rail seat), dish break
-            (rd, zf - 0.0130)]                                                   # steep wall of the dish
-    r0, z0 = rd, zf - 0.0130
-    rc = (r0 * r0 + (z0 - fz) ** 2) / (2 * (z0 - fz))       # sphere through the wall foot and the floor
-    zc = fz + rc
-    a0 = math.degrees(math.asin((z0 - zc) / rc))
-    prof += P.arc_profile(0.0, zc, rc, a0, -90.0, 10)[1:]
-    prof[-1] = (0.0, fz)
-    return prof, rd + 0.0010
-
-
-def build_cup(mats, parent):
-    prof, r_dish = cup_profile()
-    bm = bmesh.new()
-    P.add_lathe(bm, prof, 64)
-    cup = P.obj_from_bmesh("Cup", bm, mats["Brass"], parent)
-    cup.data.materials.append(mats["Champagne"])        # brass ring, satin dish (like the Pulse Core socket)
-    for poly in cup.data.polygons:
-        if math.hypot(poly.center.x, poly.center.y) < r_dish:
-            poly.material_index = 1
-    P.finish(cup, 22.0, weighted=False)
-    cup.location = (CX, 0.0, 0.0)
-    return cup
-
-
 def build_jewel(mats, parent):
     jx, r, top = S.RC_JEWEL_X, S.RC_JEWEL_R, S.RC_TOP_Z
     rp = r + 0.0085
@@ -181,12 +85,12 @@ def build_jewel(mats, parent):
     bm = bmesh.new()
     P.add_lathe(bm, [(rp, top - 0.0128), (rp, top + 0.0004), (rp - 0.0026, top + 0.0004),      # thin flush rim
                      (r, top - 0.0072), (r, top - 0.0128)], 40, close=True, matrix=m)          # countersink
-    ring = P.obj_from_bmesh("JewelRing", bm, mats["BrassClamp"], parent)
+    ring = P.obj_from_bmesh("JewelRing", bm, mats["Brass"], parent)
     P.finish(ring, 25.0, weighted=False)
     bm = bmesh.new()
     P.add_lathe(bm, [(r + 0.0003, top - 0.0100), (r * 0.86, top - 0.0080), (r * 0.5, top - 0.0068), (0.0, top - 0.0063)],
                 40, matrix=m)
-    lens = P.obj_from_bmesh("CapacitorLED", bm, M.variant(mats, "JewelAmber", "CapacitorLED"), parent)
+    lens = P.obj_from_bmesh("CapacitorLED", bm, M.variant(mats, "LEDAmber", "CapacitorLED"), parent)
     P.finish(lens, 60.0, weighted=False)
     return ring, lens
 
@@ -265,7 +169,7 @@ def build_barrel(mats, parent):
     top = S.RC_BLADE_TOP_Z
     bm = bmesh.new()
     P.add_box(bm, x0 + 0.004, x1 - 0.0030, -S.RC_PANE_HW + 0.0004, S.RC_PANE_HW - 0.0004, za - R, top)
-    pane = P.obj_from_bmesh("_pane", bm, mats["BronzeTarnish"])
+    pane = P.obj_from_bmesh("_pane", bm, mats["ArmorBronze"])
     P.bevel(pane, 0.0015, 1)
     out = P.join([barrel, pane], "Barrel")
     out.parent = parent
@@ -287,13 +191,15 @@ def build(mats=None, procedural=True, with_marble=False):
     o = {TILE["root"]: root}
     o["Tray"] = P.build_base_tray(mats, ports=("W", "E"), channel_start=S.RC_CHANNEL_START,
                                   well_radius=S.RC_WELL_R, floor_material="CeramicFloorBlush", parent=root)
-    o["TroughLiner"], o["TroughSlate"] = P.build_trough(mats, IN_PORT, -(CX + bed_end_x()) - 0.020, parent=root)   # runs past the arc, then trimmed
-    trim_trough(o["TroughLiner"], o["TroughSlate"])
+    o["TroughLiner"], o["TroughSlate"] = P.build_trough(mats, IN_PORT, -(CX + P.sink_bed_end_x()) - 0.020, parent=root)   # runs past the arc, then trimmed
+    P.trim_sink_trough(o["TroughLiner"], o["TroughSlate"], CX)
     o["Rails"] = P.build_rails(mats, P.port_path(S.RC_RAIL_STOP - S.RC_CX), ("cap", "cap"), parent=root)
     P.rotate_mesh_z(o["Rails"], S.PORT_ANGLE[IN_PORT])
     o["Bezel"] = build_bezel(mats, root)
-    o["Bowl"] = build_bowl(mats, root)
-    o["Cup"] = build_cup(mats, root)
+    o["Bowl"] = P.build_sink_bowl(mats, root, CX, S.RC_TOP_Z, S.RC_BEZEL_R_IN - 0.0015,       # (a hairline groove against the bezel)
+                                  boss=dict(x=S.RC_JEWEL_X - CX, r=S.RC_BOSS_R, root=(0.222, 0.070),
+                                            pocket_r=S.RC_JEWEL_R + 0.0090, pocket_depth=0.013))
+    o["Cup"] = P.build_receiver_cup(mats, root, CX)
     o["JewelRing"], o["CapacitorLED"] = build_jewel(mats, root)
     o["BarrelBase"] = build_barrel_base(mats, root)
     o["Barrel"], o["BarrelGlow"] = build_barrel(mats, root)
@@ -308,4 +214,4 @@ def metadata():
                              jewel=[S.RC_JEWEL_X, 0.0, S.RC_TOP_Z], jewelR=S.RC_JEWEL_R,
                              muzzle=[S.RC_BARREL_X1, 0.0, S.RC_BARREL_AXIS_Z], muzzleDir=[1.0, 0.0, 0.0],
                              barrelStart=S.RC_BARREL_X0, barrelR=S.RC_BARREL_R, barrelWall=S.RC_BARREL_WALL,
-                             bladeTopZ=S.RC_BLADE_TOP_Z, bedRadius=round(bed_radius(), 5)))
+                             bladeTopZ=S.RC_BLADE_TOP_Z, bedRadius=round(P.sink_bed_radius(), 5)))

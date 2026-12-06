@@ -12,9 +12,14 @@
 //                                                                             (iron specks, fibres, mica glints)
 //                                 coat / coatRough                         -> sealed-anodising clearcoat
 //                                 spin                                     -> radial (lathe-turned) anisotropy
+//                                 spinAxis [x, y, z]                       -> a point on that (vertical) lathe axis,
+//                                                                             in the space of the node the material
+//                                                                             is drawn on (default: its origin)
 //                                 brush [relief, tiles/unit, tiles/turn, contrast]
 //                                                                          -> visible lathe-brushed scratches
 //                                                                             around the same axis
+//                               Every one of these is a uniform of ONE shader (no #define per feature): a board
+//                               compiles four kit programs, whatever its tiles are made of
 //                                 groove [r0, pitch, crown]                -> analytic, band-limited windings
 //                                                                             (concentric, around the lathe axis)
 //                                 wind [x0, pitch, crown]                  -> the same windings stacked along one
@@ -169,24 +174,44 @@ export function createShieldMaterial(src, { env = null, envIntensity = 1, overri
 // ---------------------------------------------------------------------------------------------
 // material upgrade
 // ---------------------------------------------------------------------------------------------
+// ONE shader per kind of three.js material, not one per combination of extras. Every kit feature is
+// switched by a uniform (a branch on a uniform costs nothing when it is not taken; texture reads inside
+// one use explicit gradients), so the only things that still make a new program are three's own:
+//   standard + AO atlas (tile parts)   standard, no atlas (board, ground)
+//   physical + anisotropy (spun)       physical + clearcoat (anodised)        (x instanced, where used)
+// It was one program per set of #defines: 16 on the 3x3 board, 17 once every view had been shown.
 const VERT_PARS = /* glsl */`
 varying vec3 vKitPos;
 varying vec3 vKitNrm;
 varying vec3 vKitWPos;
+flat varying mat3 vKitNM;     // object-space direction -> view space (with the instance's own turn, when instanced)
 `;
-export const MAX_ORBS = 4;
+const VERT_MAIN = /* glsl */`
+vKitPos = position; vKitNrm = normal;
+#ifdef USE_INSTANCING
+  vKitWPos = ( modelMatrix * instanceMatrix * vec4( position, 1.0 ) ).xyz;
+  vKitNM = normalMatrix * mat3( instanceMatrix );
+#else
+  vKitWPos = ( modelMatrix * vec4( position, 1.0 ) ).xyz;
+  vKitNM = normalMatrix;
+#endif
+`;
+export const MAX_ORBS = 16;
 const FRAG_PARS = /* glsl */`
+#define KIT_MAX_ORBS ${MAX_ORBS}
 varying vec3 vKitPos;
 varying vec3 vKitNrm;
 varying vec3 vKitWPos;
-uniform mat3 normalMatrix;
+flat varying mat3 vKitNM;
 uniform sampler2D uKitGrain;  // the material's micro-surface: RG slope, B satin mask, A albedo clouds + flecks
 uniform sampler2D uKitBrushTex;
 uniform vec4 uKitGrainP;      // normal strength, tiles per unit, roughness break-up, mottle
+uniform float uKitGrainOn;    // 1: the tri-planar micro-surface is sampled at all
 uniform float uKitSpeck;      // strength of the flecks in the micro texture's alpha
-uniform vec4 uKitOrb[ 4 ];     // marbles: world position, radius (0 = none)
-uniform vec4 uKitOrbGlow[ 4 ]; // rgb: the marble as a light, a: how much it grounds itself (0 while seated in a dish)
-uniform float uKitOrbSeat[ 4 ]; // how firmly each marble sits in a dish: the tight contact shade GTAO used to trace there
+uniform int uKitOrbN;         // how many marbles are live (0 on a material that ignores them)
+uniform vec4 uKitOrb[ KIT_MAX_ORBS ];     // marbles: world position, radius
+uniform vec4 uKitOrbGlow[ KIT_MAX_ORBS ]; // rgb: the marble as a light, a: how much it grounds itself (0 while seated in a dish)
+uniform float uKitOrbSeat[ KIT_MAX_ORBS ]; // how firmly each marble sits in a dish: the tight contact shade GTAO used to trace there
 uniform vec3 uKitKeyW;        // world, toward the key softbox
 uniform vec4 uKitOrbP;        // contact occlusion, penumbra slope, key-shadow depth, golden-pool gain
 uniform vec2 uKitSeat;        // seated contact shade: depth, tightness (exponent on the solid-angle term)
@@ -201,66 +226,70 @@ uniform vec3 uKitOccTint;     // what the occluder leaves behind (a seated amber
 uniform float uKitAoOpen;     // convex parts: reflections that leave upward are not occluded by what the part rests on
 uniform float uKitKeySpec;    // key-light specular gain (metals already mirror the key softbox in the tent)
 uniform vec4 uKitGroove;      // r0 (or x0), pitch, flank tilt, cavity darkening
+uniform float uKitGrooveMode; // 0: none, 1: wound around the lathe axis, 2: stacked along uKitWindAxis
 uniform vec3 uKitWindAxis;    // object-space axis the turns of a wound band stack along
 uniform vec4 uKitBrush;       // scratch relief, tiles per unit across the scratches, tiles per turn, tone contrast
 uniform vec4 uKitUnder;       // rgb: what the part rests on, a: amount
 uniform vec4 uKitVigA;        // slab centre xz, half extents xz
 uniform vec2 uKitVigB;        // width, amount
-uniform vec4 uKitFade;        // KIT_FADE: centre xy, half extents xy of a plane in its own XY (the near ground)
-uniform float uKitFadeW;      // ... and the width of the band along its rim over which the extras fade out
+uniform vec4 uKitFade;        // centre xy, half extents xy of a plane in its own XY (the near ground)
+uniform float uKitFadeW;      // ... and the width of the band along its rim over which the extras fade out (0: no fade)
 uniform vec4 uKitAO;          // crevice knee, key shadowing by crevices, warm bounce gain, multi-bounce amount
 uniform vec3 uKitWarm;        // colour of the light bounced off nearby copper / brass
+uniform float uKitAlpha;      // written to the target's alpha: 0 = "not in the cached GTAO buffer" (a moving part)
+uniform sampler2D uKitMov;    // moving parts seen from the key: r = blurred coverage, g = blurred coverage x height
+uniform mat4 uKitMovMat;      // world -> that map
+uniform vec4 uKitMovP;        // key shadow depth, ambient (contact) shade, height bias, contact fall-off height
 float kitSawI( float p ) { float f = fract( p ); return f * f - f; }                 // integral of 2 fract(p) - 1
 float kitPulseI( float q, float e ) { return floor( q ) * 2.0 * e + clamp( fract( q ) - ( 0.5 - e ), 0.0, 2.0 * e ); }
 `;
 // sampled once, right after the base colour, reused for roughness + normal
 const FRAG_GRAIN_SAMPLE = /* glsl */`
-// KIT_FADE: grain, mottle and the marbles' light / shadow all reach exactly zero at the rim of the
-// plane, so a second, much cheaper material can carry on from there without a seam (the far ground).
+// fade: grain, mottle and the marbles' light / shadow all reach exactly zero at the rim of the
+// plane, so the far ground (the same program with everything switched off) carries on without a seam.
 float kFade = 1.0;
-#ifdef KIT_FADE
+if ( uKitFadeW > 0.0 ) {
   vec2 kFd = uKitFade.zw - abs( vKitPos.xy - uKitFade.xy );
   kFade = smoothstep( 0.0, uKitFadeW, min( kFd.x, kFd.y ) );
-#endif
-#ifdef KIT_GRAIN
-  vec3 kN = normalize( vKitNrm );
-  vec3 kW = abs( kN ); kW = kW * kW; kW = kW * kW; kW /= ( kW.x + kW.y + kW.z );
-  vec3 kP = vKitPos * uKitGrainP.y;
-  vec4 kGx = texture2D( uKitGrain, kP.zy ), kGy = texture2D( uKitGrain, kP.xz ), kGz = texture2D( uKitGrain, kP.xy );
+}
+vec3 kN = normalize( vKitNrm ), kW = vec3( 0.0 );
+vec4 kGx = vec4( 0.5 ), kGy = vec4( 0.5 ), kGz = vec4( 0.5 );
+float kFine = 0.0, kLow = 0.0;
+if ( uKitGrainOn > 0.5 ) {
+  kW = abs( kN ); kW = kW * kW; kW = kW * kW; kW /= ( kW.x + kW.y + kW.z );
+  vec3 kP = vKitPos * uKitGrainP.y, kPx = dFdx( kP ), kPy = dFdy( kP );
+  kGx = textureGrad( uKitGrain, kP.zy, kPx.zy, kPy.zy ); kGy = textureGrad( uKitGrain, kP.xz, kPx.xz, kPy.xz ); kGz = textureGrad( uKitGrain, kP.xy, kPx.xy, kPy.xy );
   vec4 kG = kW.x * kGx + kW.y * kGy + kW.z * kGz;
-  float kFine = kG.b - 0.5, kFleckA = kG.a - 0.5;
+  kFine = kG.b - 0.5;
+  float kFleckA = kG.a - 0.5;
   // the same clouds once more, four times larger: no visible repeat across a board
-  vec3 kQ = kP * 0.23 + 0.37;
-  float kLow = dot( kW, vec3( texture2D( uKitGrain, kQ.zy ).a, texture2D( uKitGrain, kQ.xz ).a, texture2D( uKitGrain, kQ.xy ).a ) ) - 0.5;
+  vec3 kQ = kP * 0.23 + 0.37, kQx = kPx * 0.23, kQy = kPy * 0.23;
+  kLow = dot( kW, vec3( textureGrad( uKitGrain, kQ.zy, kQx.zy, kQy.zy ).a, textureGrad( uKitGrain, kQ.xz, kQx.xz, kQy.xz ).a, textureGrad( uKitGrain, kQ.xy, kQx.xy, kQy.xy ).a ) ) - 0.5;
   diffuseColor.rgb *= 1.0 + kFade * uKitGrainP.w * ( 2.4 * kLow + 1.2 * kFleckA );
-  #ifdef KIT_SPECK
-    // flecks sit at the two ends of the alpha range: dark iron specks / shives, pale fibres / mica
-    float kFl = smoothstep( 0.20, 0.40, abs( kFleckA ) );
-    diffuseColor.rgb *= kFleckA < 0.0 ? vec3( 1.0 ) - uKitSpeck * vec3( 0.75, 0.9, 1.0 ) * kFl : vec3( 1.0 + uKitSpeck * 0.8 * kFl );
-  #endif
-#endif
-#ifdef KIT_VIGNETTE
+  // flecks sit at the two ends of the alpha range: dark iron specks / shives, pale fibres / mica
+  float kFl = smoothstep( 0.20, 0.40, abs( kFleckA ) );
+  diffuseColor.rgb *= kFleckA < 0.0 ? vec3( 1.0 ) - uKitSpeck * vec3( 0.75, 0.9, 1.0 ) * kFl : vec3( 1.0 + uKitSpeck * 0.8 * kFl );
+}
+if ( uKitVigB.y > 0.0 ) {
   vec2 kVd = uKitVigA.zw - abs( vKitPos.xz - uKitVigA.xy );
   float kVig = 1.0 - smoothstep( 0.0, uKitVigB.x, min( kVd.x, kVd.y ) );
   diffuseColor.rgb *= 1.0 - uKitVigB.y * kVig * kVig * vec3( 0.75, 0.95, 1.25 );      // a warm burn, not a grey one
-#endif
-#ifdef KIT_GLOW
+}
+if ( uKitOcc.w > 0.0 ) {
   vec2 kO = vKitPos.xz - uKitOcc.xy;
   diffuseColor.rgb *= mix( vec3( 1.0 ), uKitOccTint, uKitOcc.w * exp( - dot( kO, kO ) * uKitOcc.z ) );
-#endif
+}
 `;
 const FRAG_GRAIN_ROUGH = /* glsl */`
-#ifdef KIT_GRAIN
-  roughnessFactor = clamp( roughnessFactor * ( 1.0 + kFade * uKitGrainP.z * ( 2.6 * kFine + 1.4 * kLow ) ), 0.045, 1.0 );
-#endif
+roughnessFactor = clamp( roughnessFactor * ( 1.0 + kFade * uKitGrainP.z * ( 2.6 * kFine + 1.4 * kLow ) ), 0.045, 1.0 );
 `;
 const FRAG_GRAIN_NORMAL = /* glsl */`
-#ifdef KIT_GRAIN
+if ( uKitGrainOn > 0.5 ) {
   vec3 kB = kW.x * vec3( 0.0, kGx.g - 0.5, kGx.r - 0.5 ) + kW.y * vec3( kGy.r - 0.5, 0.0, kGy.g - 0.5 ) + kW.z * vec3( kGz.r - 0.5, kGz.g - 0.5, 0.0 );
   kB -= kN * dot( kB, kN );
-  normal = normalize( normal - normalMatrix * kB * ( 0.55 * uKitGrainP.x * kFade ) );
-#endif
-#ifdef KIT_GROOVE
+  normal = normalize( normal - vKitNM * kB * ( 0.55 * uKitGrainP.x * kFade ) );
+}
+if ( uKitGrooveMode > 0.5 && uKitGrooveMode < 1.5 ) {
   // Round-wire windings around the lathe axis, drawn analytically. Both the flank slope (a sawtooth
   // in the radius) and the dark line between two wires (a pulse train) are box-filtered over the
   // pixel footprint in closed form, so the coil cannot alias or moire at any zoom; what the filter
@@ -270,14 +299,15 @@ const FRAG_GRAIN_NORMAL = /* glsl */`
   float kFw = max( fwidth( kPh ), 1e-3 );
   float kSaw = ( kitSawI( kPh + 0.5 * kFw ) - kitSawI( kPh - 0.5 * kFw ) ) / kFw;
   float kCav = ( kitPulseI( kPh + 0.5 + 0.5 * kFw, 0.15 ) - kitPulseI( kPh + 0.5 - 0.5 * kFw, 0.15 ) ) / kFw;
-  vec3 kRadial = normalMatrix * vec3( kGr.x, 0.0, kGr.z );
-  kRadial = normalize( kRadial - normal * dot( kRadial, normal ) );
+  vec3 kRadial = vKitNM * vec3( kGr.x, 0.0, kGr.z );
+  kRadial -= normal * dot( kRadial, normal );
+  float kRl = length( kRadial );
   float kTop = smoothstep( 0.35, 0.75, normalize( vKitNrm ).y );          // windings lie on the cone, not on its risers
-  normal = normalize( normal + kRadial * ( uKitGroove.z * kSaw * kTop ) );
+  if ( kRl > 1e-6 ) normal = normalize( normal + ( kRadial / kRl ) * ( uKitGroove.z * kSaw * kTop ) );
   diffuseColor.rgb *= 1.0 - uKitGroove.w * kCav * kTop;
   roughnessFactor = min( 1.0, roughnessFactor + 0.22 * uKitGroove.z * kTop * smoothstep( 0.25, 1.5, kFw ) );
-#endif
-#ifdef KIT_BRUSH
+}
+if ( uKitBrush.x + uKitBrush.w > 0.0 ) {
   // Lathe-brushed metal: scratches that run around the lathe axis. The shared grain texture is read
   // in (radius, angle) with the angle stretched far out, so every grain becomes a long concentric
   // streak. Explicit gradients keep the mip level sane across the atan seam.
@@ -298,21 +328,21 @@ const FRAG_GRAIN_NORMAL = /* glsl */`
   }
   kB1 = ( kB1 * 0.2 - 0.5 ) * 2.2; kB2 = ( kB2 * 0.2 - 0.5 ) * 2.2;
   float kBf = kB1.b + 0.6 * kB2.b;
-  vec3 kBdir = normalMatrix * vec3( kBp.x, 0.0, kBp.z );
+  vec3 kBdir = vKitNM * vec3( kBp.x, 0.0, kBp.z );
   kBdir -= normal * dot( kBdir, normal );
   float kBl = length( kBdir );
   if ( kBl > 1e-4 ) normal = normalize( normal + ( kBdir / kBl ) * ( uKitBrush.x * ( kB1.r + 0.6 * kB2.r ) ) );
   diffuseColor.rgb *= 1.0 + uKitBrush.w * 1.6 * kBf;
   roughnessFactor = clamp( roughnessFactor * ( 1.0 + uKitBrush.w * 2.2 * kBf ), 0.045, 1.0 );
-#endif
-#ifdef KIT_WIND
+}
+if ( uKitGrooveMode > 1.5 ) {
   // The same wire, wound across an arch instead of around a lathe axis: the turns stack along one
   // object-space axis, so the phase is linear in the position. Same closed-form box filter.
   float kWp = ( dot( vKitPos, uKitWindAxis ) - uKitGroove.x ) / uKitGroove.y;
   float kWf = max( fwidth( kWp ), 1e-3 );
   float kWs = ( kitSawI( kWp + 0.5 * kWf ) - kitSawI( kWp - 0.5 * kWf ) ) / kWf;
   float kWc = ( kitPulseI( kWp + 0.5 + 0.5 * kWf, 0.15 ) - kitPulseI( kWp + 0.5 - 0.5 * kWf, 0.15 ) ) / kWf;
-  vec3 kWa = normalMatrix * uKitWindAxis;
+  vec3 kWa = vKitNM * uKitWindAxis;
   kWa -= normal * dot( kWa, normal );
   float kWl = length( kWa );
   if ( kWl > 0.2 ) {                                                      // (not on a face that looks along the axis)
@@ -320,16 +350,20 @@ const FRAG_GRAIN_NORMAL = /* glsl */`
     diffuseColor.rgb *= 1.0 - uKitGroove.w * kWc;
     roughnessFactor = min( 1.0, roughnessFactor + 0.22 * uKitGroove.z * smoothstep( 0.25, 1.5, kWf ) );
   }
-#endif
+}
 `;
-// lathe-turned metal: grooves run around the axis, so the rough direction is the meridian
+// lathe-turned metal (any material with anisotropy): grooves run around the axis, so the rough direction is the meridian
 const FRAG_SPIN = /* glsl */`
-#if defined( KIT_SPIN ) && defined( USE_ANISOTROPY )
+#ifdef USE_ANISOTROPY
   vec3 kR = vKitPos - uKitSpinAxis;
-  vec3 kGroove = normalMatrix * vec3( kR.z, 0.0, - kR.x );
-  kGroove = normalize( kGroove - normal * dot( kGroove, normal ) );
-  material.anisotropyB = kGroove;
-  material.anisotropyT = normalize( cross( kGroove, normal ) );
+  vec3 kGroove = vKitNM * vec3( kR.z, 0.0, - kR.x );
+  kGroove -= normal * dot( kGroove, normal );
+  float kGl = length( kGroove );
+  if ( kGl > 1e-6 ) {
+    kGroove /= kGl;
+    material.anisotropyB = kGroove;
+    material.anisotropyT = normalize( cross( kGroove, normal ) );
+  }
 #endif
 `;
 // The key is a softbox, not a point: widen the GGX lobe of the punctual lights (Karis' area-light
@@ -382,20 +416,35 @@ reflectedLight.directSpecular *= uKitKeySpec;
     #ifdef USE_CLEARCOAT
       clearcoatSpecularIndirect *= mix( max( computeSpecularOcclusion( dotNV, ambientOcclusion, material.clearcoatRoughness ), 0.10 ), 1.0, uKitAoOpen * smoothstep( -0.05, 0.45, kRy ) );
     #endif
-    #ifdef KIT_UNDER
-      // A part that rests on something dark (rails on slate, the plunger over the coil) cannot mirror
-      // the bright studio floor in the downward half of its reflections: tint that half with what is
-      // really there, the more so the more enclosed the texel is (an open end cap still sees the board).
-      kOcc3 = mix( kOcc3, uKitUnder.rgb, uKitUnder.a * smoothstep( 0.15, -0.30, kRy ) * smoothstep( 0.92, 0.40, ambientOcclusion ) );
-    #endif
+    // A part that rests on something dark (rails on slate, the plunger over the coil) cannot mirror
+    // the bright studio floor in the downward half of its reflections: tint that half with what is
+    // really there, the more so the more enclosed the texel is (an open end cap still sees the board).
+    kOcc3 = mix( kOcc3, uKitUnder.rgb, uKitUnder.a * smoothstep( 0.15, -0.30, kRy ) * smoothstep( 0.92, 0.40, ambientOcclusion ) );
     reflectedLight.indirectSpecular *= kOcc3;
   #endif
   float kWarm = clamp( ( kAoTex.r - kAoTex.b ) * 2.0, 0.0, 1.0 ) * uKitAO.z;
   reflectedLight.indirectDiffuse += material.diffuseContribution * uKitWarm * kWarm;
   reflectedLight.indirectSpecular += material.specularColorBlended * uKitWarm * ( kWarm * 0.6 );
 #endif
-#ifdef KIT_ORBS
-{
+if ( uKitMovP.x + uKitMovP.y > 0.0 ) {
+  // Parts that move (clamp jaws, a cam, a carriage, a plunger) are in neither the cached shadow map nor
+  // the cached GTAO buffer. A small map drawn from the key holds them: their silhouette, blurred, and
+  // their height. A texel shadows what lies under it along the light; close under it, it also shades
+  // the ambient light (the contact the GTAO would have traced). Nothing here is ever rebuilt in full.
+  vec4 kMc = uKitMovMat * vec4( vKitWPos, 1.0 );
+  if ( kMc.x > 0.0 && kMc.x < 1.0 && kMc.y > 0.0 && kMc.y < 1.0 ) {
+    vec2 kMv = textureLod( uKitMov, kMc.xy, 0.0 ).rg;
+    if ( kMv.r > 0.004 ) {
+      float kMh = kMv.g / kMv.r - vKitWPos.y;                              // how far above this point the part is
+      float kMg = smoothstep( uKitMovP.z, 3.0 * uKitMovP.z, kMh ) * smoothstep( 0.0, 0.85, kMv.r );
+      float kMs = 1.0 - uKitMovP.x * kMg;
+      reflectedLight.directDiffuse *= kMs; reflectedLight.directSpecular *= kMs;
+      float kMa = 1.0 - uKitMovP.y * kMg * exp( - max( kMh, 0.0 ) / uKitMovP.w );
+      reflectedLight.indirectDiffuse *= kMa; reflectedLight.indirectSpecular *= mix( 1.0, kMa, 0.75 );
+    }
+  }
+}
+if ( uKitOrbN > 0 ) {
   // Every marble, analytically (no shadow map can keep a 7 mm ball crisp on a 3 m board):
   //   * it shadows the key: a soft disc along the light axis whose penumbra opens with distance,
   //     and, being amber glass, it focuses a golden pool into the middle of that shadow
@@ -406,11 +455,13 @@ reflectedLight.directSpecular *= uKitKeySpec;
   float kA2 = max( material.roughness * material.roughness, 0.02 );
   float kOrbSh = 1.0, kOrbOc = 1.0, kOrbPool = 0.0, kOrbSeat = 1.0;
   vec3 kOrbD = vec3( 0.0 ), kOrbS = vec3( 0.0 );
-  for ( int kI = 0; kI < 4; kI ++ ) {
-    vec4 kO = uKitOrb[ kI ], kOg = uKitOrbGlow[ kI ];
+  for ( int kI = 0; kI < KIT_MAX_ORBS; kI ++ ) {
+    if ( kI >= uKitOrbN ) break;
+    vec4 kO = uKitOrb[ kI ];
     vec3 kOc = kO.xyz - vKitWPos;
     float kD2 = dot( kOc, kOc ), kR = kO.w;
     if ( kR > 0.0 && kD2 < 200.0 * kR * kR ) {
+      vec4 kOg = uKitOrbGlow[ kI ];
       float kD = sqrt( kD2 );
       float kForm = ( kR * kR / max( kD2, kR * kR ) ) * clamp( dot( kNw, kOc ) / kD * 0.8 + 0.2, 0.0, 1.0 );
       kOrbOc *= 1.0 - min( uKitOrbP.x * kOg.a * kForm, 0.95 );
@@ -434,10 +485,8 @@ reflectedLight.directSpecular *= uKitKeySpec;
       }
     }
   }
-  #ifdef KIT_FADE
-    kOrbSh = mix( 1.0, kOrbSh, kFade ); kOrbOc = mix( 1.0, kOrbOc, kFade ); kOrbPool *= kFade; kOrbD *= kFade; kOrbS *= kFade;
-    kOrbSeat = mix( 1.0, kOrbSeat, kFade );
-  #endif
+  kOrbSh = mix( 1.0, kOrbSh, kFade ); kOrbOc = mix( 1.0, kOrbOc, kFade ); kOrbPool *= kFade; kOrbD *= kFade; kOrbS *= kFade;
+  kOrbSeat = mix( 1.0, kOrbSeat, kFade );
   reflectedLight.directDiffuse *= kOrbSh;
   reflectedLight.directSpecular *= kOrbSh;
   reflectedLight.indirectDiffuse *= kOrbOc;
@@ -459,13 +508,12 @@ reflectedLight.directSpecular *= uKitKeySpec;
   reflectedLight.indirectDiffuse *= kSeat3; reflectedLight.indirectSpecular *= kSeat3;
   totalEmissiveRadiance *= kSeat3;                                    // (the dish's caustic decal is emissive)
 }
-#endif
 `;
 const FRAG_GLOW = /* glsl */`
-#ifdef KIT_GLOW
+if ( uKitGlow.w > 0.0 ) {
   vec2 kD = vKitPos.xz - uKitGlow.xy;
   totalEmissiveRadiance += uKitGlowColor * ( uKitGlow.w * exp( - dot( kD, kD ) * uKitGlow.z ) );
-#endif
+}
 `;
 
 function inject(src, anchor, code, mode = 'after') {
@@ -484,8 +532,9 @@ export function createKit({ micro = {}, brushGrain = createGrainTexture(), keyAn
   const area = { value: Math.tan(THREE.MathUtils.degToRad(keyAngleDeg / 2)) * 0.5 };
   const ao = { value: new THREE.Vector4(look.creviceKnee ?? 0.45, look.creviceKey ?? 0.75, look.warmGain ?? 0.5, look.multiBounce ?? 1.0) };
   const warm = { value: new THREE.Color(...(look.warmColor ?? [1.0, 0.56, 0.34])) };
-  // the marbles, shared by every material: written once per frame by the viewer
+  // the marbles, shared by every material: written once per frame by the viewer (the live ones first)
   const orbs = {
+    uKitOrbN: { value: 0 },
     uKitOrb: { value: Array.from({ length: MAX_ORBS }, () => new THREE.Vector4()) },
     uKitOrbGlow: { value: Array.from({ length: MAX_ORBS }, () => new THREE.Vector4()) },
     uKitOrbSeat: { value: new Array(MAX_ORBS).fill(0) },
@@ -495,8 +544,18 @@ export function createKit({ micro = {}, brushGrain = createGrainTexture(), keyAn
     uKitOrbBody: { value: new THREE.Color(...(look.orbBody ?? [0.62, 0.30, 0.05])) },
     uKitPool: { value: new THREE.Color(...(look.orbPoolColor ?? [1.0, 0.60, 0.16])) },
   };
-  const shared = { uKitBrushTex: { value: brushGrain }, uKitArea: area, uKitAO: ao, uKitWarm: warm, ...orbs };
+  // the moving parts' own little shadow map (the viewer draws it and sets the texture and the matrix)
+  const movers = {
+    uKitMov: { value: null },
+    uKitMovMat: { value: new THREE.Matrix4() },
+    uKitMovP: { value: new THREE.Vector4(look.moverShadow ?? 0.80, look.moverContact ?? 0.45, look.moverBias ?? 0.006, look.moverReach ?? 0.05) },
+  };
+  const OFF = { n: { value: 0 }, mov: { value: new THREE.Vector4(0, 0, 1, 1) } };
+  const shared = { uKitBrushTex: { value: brushGrain }, uKitArea: area, uKitAO: ao, uKitWarm: warm, ...orbs, ...movers };
 
+  // overrides (beyond the glTF extras): `orbs: false` a surface no marble lights or shades; `live: true` a
+  // part that moves (it is not in the cached GTAO buffer; the movers' map shades it like everything else:
+  // the height test keeps a part's top out of its own shadow and puts its flanks in it)
   function upgrade(src, overrides = {}) {
     const k = { ...(src.userData || {}), ...overrides };
     let m = src;
@@ -514,29 +573,22 @@ export function createKit({ micro = {}, brushGrain = createGrainTexture(), keyAn
     // one studio for everything; dielectrics take it dimmer (their key is the shadowed light)
     const metal = m.metalness > 0.4;
     if (env) { m.envMap = env; m.envMapIntensity = (metal ? envGain.metal ?? 1 : envGain.diffuse ?? 1) * (k.env ?? 1.0); }
-    const family = k.micro || microOf(m);
-    const defines = [];
-    if (k.grain && micro[family]) defines.push('KIT_GRAIN');
-    if (k.grain && micro[family] && k.speck) defines.push('KIT_SPECK');
-    if (k.spin) defines.push('KIT_SPIN');
-    if (k.glow) defines.push('KIT_GLOW');
-    if (k.groove) defines.push('KIT_GROOVE');
-    if (k.wind) defines.push('KIT_WIND');
-    if (k.brush) defines.push('KIT_BRUSH');
-    if (k.under) defines.push('KIT_UNDER');
-    if (k.vignette) defines.push('KIT_VIGNETTE');
-    if (k.fade) defines.push('KIT_FADE');
-    if (k.orbs !== false) defines.push('KIT_ORBS');
+    const family = k.micro || microOf(m), grain = !!(k.grain && micro[family]);
     const g = k.groove || k.wind || [0, 1, 0.2], v = k.vignette || [0, 0, 1, 1, 0.1, 0];
     const tilt = k.wind ? k.windTilt : k.grooveTilt, line = k.wind ? k.windLine : k.grooveLine;
     const u = {
       ...shared,
+      ...(k.orbs === false ? { uKitOrbN: OFF.n } : {}),
+      ...(k.orbs === false ? { uKitMovP: OFF.mov } : {}),
+      uKitAlpha: { value: k.live ? 0 : 1 },
       uKitGrain: { value: micro[family] || brushGrain },
+      uKitGrainOn: { value: grain ? 1 : 0 },
       // spun metals keep a tighter key lobe: that is what draws the radial bow-tie streak
       uKitArea: (k.area ?? (k.spin ? 0.30 : 1)) === 1 ? area : { value: area.value * (k.area ?? 0.30) },
-      uKitGrainP: { value: new THREE.Vector4(k.grain || 0, (MICRO_TILES[family] || 3) * (k.microScale ?? 1), k.grainRough || 0, k.mottle || 0) },
-      uKitSpeck: { value: k.speck || 0 },
-      uKitSpinAxis: { value: k.spinAxis || spinAxis },
+      uKitGrainP: { value: new THREE.Vector4(grain ? k.grain : 0, (MICRO_TILES[family] || 3) * (k.microScale ?? 1), grain ? k.grainRough || 0 : 0, grain ? k.mottle || 0 : 0) },
+      uKitSpeck: { value: grain ? k.speck || 0 : 0 },
+      // (a batch of several parts is drawn in the tile's space: its lathe axis then comes with the material)
+      uKitSpinAxis: { value: Array.isArray(k.spinAxis) ? new THREE.Vector3(...k.spinAxis) : k.spinAxis || spinAxis },
       uKitGlow: { value: new THREE.Vector4(0, 0, 1, 0) },
       uKitGlowColor: { value: new THREE.Color(1.0, 0.5, 0.12) },
       uKitOcc: { value: new THREE.Vector4(0, 0, 1, 0) },
@@ -545,21 +597,21 @@ export function createKit({ micro = {}, brushGrain = createGrainTexture(), keyAn
       uKitKeySpec: { value: k.keySpec ?? (metal ? 0.35 : 1.0) },
       // crown (height / pitch of the wire) -> flank tilt and how dark the line between two wires is
       uKitGroove: { value: new THREE.Vector4(g[0], g[1], tilt ?? g[2] * 3.2, line ?? 0.55) },
+      uKitGrooveMode: { value: k.wind ? 2 : k.groove ? 1 : 0 },
       uKitWindAxis: { value: new THREE.Vector3(...(k.windAxis || [1, 0, 0])) },
       uKitBrush: { value: new THREE.Vector4(...(k.brush || [0, 1, 1, 0])) },
-      uKitUnder: { value: new THREE.Vector4(...new THREE.Color(k.under || '#000000').toArray(), k.underAmount ?? 1) },
+      uKitUnder: { value: new THREE.Vector4(...new THREE.Color(k.under || '#000000').toArray(), k.under ? k.underAmount ?? 1 : 0) },
       uKitVigA: { value: new THREE.Vector4(v[0], v[1], v[2], v[3]) },
       uKitVigB: { value: new THREE.Vector2(v[4], v[5]) },
       uKitFade: { value: new THREE.Vector4(0, 0, 1, 1) },
-      uKitFadeW: { value: k.fade || 1 },
+      uKitFadeW: { value: k.fade || 0 },
     };
     m.userData.kit = u;
     m.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, u);
-      const head = defines.map((d) => `#define ${d}\n`).join('');
       let vs = shader.vertexShader, fs = shader.fragmentShader;
       vs = inject(vs, '#include <common>', VERT_PARS);
-      vs = inject(vs, '#include <begin_vertex>', 'vKitPos = position; vKitNrm = normal; vKitWPos = ( modelMatrix * vec4( position, 1.0 ) ).xyz;');
+      vs = inject(vs, '#include <begin_vertex>', VERT_MAIN);
       fs = inject(fs, '#include <common>', FRAG_PARS);
       fs = inject(fs, '#include <map_fragment>', FRAG_GRAIN_SAMPLE);
       fs = inject(fs, '#include <roughnessmap_fragment>', FRAG_GRAIN_ROUGH);
@@ -569,12 +621,13 @@ export function createKit({ micro = {}, brushGrain = createGrainTexture(), keyAn
       fs = inject(fs, '#include <lights_fragment_begin>', FRAG_AREA_END);
       fs = inject(fs, '#include <aomap_fragment>', FRAG_AO, 'replace');
       fs = inject(fs, '#include <emissivemap_fragment>', FRAG_GLOW);
-      shader.vertexShader = head + vs;
-      shader.fragmentShader = head + fs;
+      fs = inject(fs, '#include <dithering_fragment>', 'gl_FragColor.a = uKitAlpha;');
+      shader.vertexShader = vs;
+      shader.fragmentShader = fs;
     };
-    m.customProgramCacheKey = () => 'kit:' + defines.join(',');
+    m.customProgramCacheKey = () => 'kit';
     m.needsUpdate = true;
     return m;
   }
-  return { upgrade, micro, area, ao, warm, orbs };
+  return { upgrade, micro, area, ao, warm, orbs, movers };
 }

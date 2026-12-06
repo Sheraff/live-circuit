@@ -283,27 +283,37 @@
   "clearanceOverBoostedMarble": 0.1181
  },
  "casters": [
-  "Tray",
-  "Rails",
-  "TroughLiner",
-  "ArchLeft",
-  "ArchRight",
-  "ArchLeftCoil",
-  "ArchRightCoil",
-  "CouplerLeft",
-  "CouplerRight",
-  "Bezel",
-  "Lugs",
-  "CoreCoil"
+  "S_ArchLeftWind",
+  "S_ArchRightWind",
+  "S_Brass",
+  "S_Ceramic",
+  "S_CeramicFloor",
+  "S_CeramicFloorCream",
+  "S_CopperRail",
+  "S_CoreCoilWind",
+  "S_CouplerLeftWind",
+  "S_CouplerRightWind",
+  "S_Gunmetal",
+  "S_Steel"
  ],
  "movers": [],
  "emissive": [
-  "ArchLeftLED",
-  "ArchRightLED",
-  "CoreRingLED",
-  "CouplerLeftLED",
-  "CouplerRightLED"
+  "S_ArchLeftGlow_Lit",
+  "S_ArchRightGlow_Lit",
+  "S_CoreRingGlow_Lit",
+  "S_CouplerLeftGlow_Lit",
+  "S_CouplerRightGlow_Lit"
  ],
+ "contact": {
+  "key": "1x3",
+  "quad": [
+   -0.66,
+   0.66,
+   -1.66,
+   1.66
+  ],
+  "z": 0.0012
+ },
  "portCheck": {
   "W@0,-1": {
    "railEnd": 0.5,
@@ -435,72 +445,292 @@
   "Lugs": 264,
   "CoreRingLED": 800,
   "CoreCoil": 1754,
-  "Socket": 2624,
-  "ContactShadow": 2
+  "Socket": 2624
  },
- "trianglesTotal": 27671,
+ "trianglesTotal": 27669,
  "trianglesBeforeCull": 31628,
+ "batches": {
+  "S_ArchLeftGlow_Lit": {
+   "material": "ArchLeftGlow",
+   "triangles": 514,
+   "parts": [
+    "ArchLeftLED"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_ArchLeftWind": {
+   "material": "ArchLeftWind",
+   "triangles": 456,
+   "parts": [
+    "ArchLeftCoil"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_ArchRightGlow_Lit": {
+   "material": "ArchRightGlow",
+   "triangles": 514,
+   "parts": [
+    "ArchRightLED"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_ArchRightWind": {
+   "material": "ArchRightWind",
+   "triangles": 454,
+   "parts": [
+    "ArchRightCoil"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Bore_NoShadow": {
+   "material": "Bore",
+   "triangles": 1168,
+   "parts": [
+    "ArchLeft",
+    "CouplerLeft",
+    "ArchRight",
+    "CouplerRight"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Brass": {
+   "material": "Brass",
+   "triangles": 2024,
+   "parts": [
+    "CouplerLeft",
+    "CouplerRight"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Ceramic": {
+   "material": "Ceramic",
+   "triangles": 3608,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CeramicFloor": {
+   "material": "CeramicFloor",
+   "triangles": 16,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CeramicFloorCream": {
+   "material": "CeramicFloorCream",
+   "triangles": 51,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Champagne_NoShadow": {
+   "material": "Champagne",
+   "triangles": 1984,
+   "parts": [
+    "Socket"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_CopperRail": {
+   "material": "CopperRail",
+   "triangles": 2624,
+   "parts": [
+    "Rails"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CoreCoilWind": {
+   "material": "CoreCoilWind",
+   "triangles": 1728,
+   "parts": [
+    "CoreCoil"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CoreRingGlow_Lit": {
+   "material": "CoreRingGlow",
+   "triangles": 800,
+   "parts": [
+    "CoreRingLED"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_CouplerLeftGlow_Lit": {
+   "material": "CouplerLeftGlow",
+   "triangles": 76,
+   "parts": [
+    "CouplerLeftLED"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_CouplerLeftWind": {
+   "material": "CouplerLeftWind",
+   "triangles": 2312,
+   "parts": [
+    "CouplerLeft"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CouplerRightGlow_Lit": {
+   "material": "CouplerRightGlow",
+   "triangles": 76,
+   "parts": [
+    "CouplerRightLED"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_CouplerRightWind": {
+   "material": "CouplerRightWind",
+   "triangles": 2312,
+   "parts": [
+    "CouplerRight"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Gold_NoShadow": {
+   "material": "Gold",
+   "triangles": 640,
+   "parts": [
+    "Socket"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Gunmetal": {
+   "material": "Gunmetal",
+   "triangles": 1494,
+   "parts": [
+    "CouplerLeft",
+    "CouplerRight",
+    "Bezel"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Slate_NoShadow": {
+   "material": "Slate",
+   "triangles": 97,
+   "parts": [
+    "TroughSlate"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Steel": {
+   "material": "Steel",
+   "triangles": 4721,
+   "parts": [
+    "TroughLiner",
+    "ArchLeft",
+    "CouplerLeft",
+    "ArchRight",
+    "CouplerRight",
+    "Bezel",
+    "Lugs",
+    "CoreCoil"
+   ],
+   "caster": true,
+   "emissive": false
+  }
+ },
+ "materials": [
+  "ArchLeftGlow",
+  "ArchLeftWind",
+  "ArchRightGlow",
+  "ArchRightWind",
+  "Bore",
+  "Brass",
+  "Ceramic",
+  "CeramicFloor",
+  "CeramicFloorCream",
+  "Champagne",
+  "CopperRail",
+  "CoreCoilWind",
+  "CoreRingGlow",
+  "CouplerLeftGlow",
+  "CouplerLeftWind",
+  "CouplerRightGlow",
+  "CouplerRightWind",
+  "Gold",
+  "Gunmetal",
+  "Slate",
+  "Steel"
+ ],
+ "clones": {
+  "ArchLeftGlow": "LEDAmber",
+  "ArchLeftWind": "CopperCoil",
+  "ArchRightGlow": "LEDAmber",
+  "ArchRightWind": "CopperCoil",
+  "CoreCoilWind": "CopperCoil",
+  "CoreRingGlow": "LEDAmber",
+  "CouplerLeftGlow": "LEDAmber",
+  "CouplerLeftWind": "CopperCoil",
+  "CouplerRightGlow": "LEDAmber",
+  "CouplerRightWind": "CopperCoil"
+ },
+ "drawCalls": 21,
  "atlas": {
   "size": 2048,
   "fill": 0.386
  },
  "bytes": {
-  "glb": 1111660,
-  "aoWebp": 835612,
-  "contactPng": 98346
+  "glb": 994944,
+  "aoWebp": 833890
  },
  "glb": {
   "nodes": [
-   "ArchLeft",
-   "ArchLeftCoil",
-   "ArchLeftLED",
-   "ArchRight",
-   "ArchRightCoil",
-   "ArchRightLED",
-   "Bezel",
-   "ContactShadow",
-   "CoreCoil",
-   "CoreRingLED",
-   "CouplerLeft",
-   "CouplerLeftLED",
-   "CouplerRight",
-   "CouplerRightLED",
-   "Lugs",
-   "Rails",
-   "Socket",
-   "Tray",
-   "TroughLiner",
-   "TroughSlate",
+   "S_ArchLeftGlow_Lit",
+   "S_ArchLeftWind",
+   "S_ArchRightGlow_Lit",
+   "S_ArchRightWind",
+   "S_Bore_NoShadow",
+   "S_Brass",
+   "S_Ceramic",
+   "S_CeramicFloor",
+   "S_CeramicFloorCream",
+   "S_Champagne_NoShadow",
+   "S_CopperRail",
+   "S_CoreCoilWind",
+   "S_CoreRingGlow_Lit",
+   "S_CouplerLeftGlow_Lit",
+   "S_CouplerLeftWind",
+   "S_CouplerRightGlow_Lit",
+   "S_CouplerRightWind",
+   "S_Gold_NoShadow",
+   "S_Gunmetal",
+   "S_Slate_NoShadow",
+   "S_Steel",
    "Resonator"
   ],
+  "primitives": 21,
   "materials": [
-   [
-    "ResonSteel",
-    "OPAQUE",
-    true
-   ],
-   [
-    "WallSteel",
-    "OPAQUE",
-    true
-   ],
-   [
-    "Bore",
-    "OPAQUE",
-    true
-   ],
-   [
-    "ArchLeftWind",
-    "OPAQUE",
-    true
-   ],
    [
     "ArchLeftGlow",
     "OPAQUE",
     false
    ],
    [
-    "ArchRightWind",
+    "ArchLeftWind",
     "OPAQUE",
     true
    ],
@@ -510,77 +740,17 @@
     false
    ],
    [
-    "Gunmetal",
+    "ArchRightWind",
     "OPAQUE",
     true
    ],
    [
-    "ResonRim",
+    "Bore",
     "OPAQUE",
     true
    ],
    [
-    "ContactShadow",
-    "BLEND",
-    false
-   ],
-   [
-    "CoreCoilWind",
-    "OPAQUE",
-    true
-   ],
-   [
-    "Steel",
-    "OPAQUE",
-    true
-   ],
-   [
-    "CoreRingGlow",
-    "OPAQUE",
-    false
-   ],
-   [
-    "ResonBrass",
-    "OPAQUE",
-    true
-   ],
-   [
-    "CouplerLeftWind",
-    "OPAQUE",
-    true
-   ],
-   [
-    "AccelGunmetal",
-    "OPAQUE",
-    true
-   ],
-   [
-    "CouplerLeftGlow",
-    "OPAQUE",
-    false
-   ],
-   [
-    "CouplerRightWind",
-    "OPAQUE",
-    true
-   ],
-   [
-    "CouplerRightGlow",
-    "OPAQUE",
-    false
-   ],
-   [
-    "CopperRail",
-    "OPAQUE",
-    true
-   ],
-   [
-    "Gold",
-    "OPAQUE",
-    true
-   ],
-   [
-    "Champagne",
+    "Brass",
     "OPAQUE",
     true
    ],
@@ -590,17 +760,72 @@
     true
    ],
    [
+    "CeramicFloor",
+    "OPAQUE",
+    true
+   ],
+   [
     "CeramicFloorCream",
     "OPAQUE",
     true
    ],
    [
-    "CeramicFloorIvory",
+    "Champagne",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CopperRail",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CoreCoilWind",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CoreRingGlow",
+    "OPAQUE",
+    false
+   ],
+   [
+    "CouplerLeftGlow",
+    "OPAQUE",
+    false
+   ],
+   [
+    "CouplerLeftWind",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CouplerRightGlow",
+    "OPAQUE",
+    false
+   ],
+   [
+    "CouplerRightWind",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Gold",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Gunmetal",
     "OPAQUE",
     true
    ],
    [
     "Slate",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Steel",
     "OPAQUE",
     true
    ]
@@ -609,18 +834,12 @@
    [
     "resonator_ao",
     "image/webp",
-    835612
-   ],
-   [
-    "resonator_contact",
-    "image/png",
-    98346
+    833890
    ]
   ],
   "extensions": [
    "KHR_draco_mesh_compression",
    "KHR_materials_emissive_strength",
-   "KHR_materials_specular",
    "EXT_texture_webp"
   ]
  }

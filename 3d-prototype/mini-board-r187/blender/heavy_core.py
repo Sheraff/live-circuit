@@ -1,7 +1,7 @@
 """Heavy Core tile (concept: heavy-core.jpg): the Pulse Core's armoured, three-tick sibling.
 
-The core itself is the Pulse Core's, part for part and number for number (pulse_core.build_ring /
-build_coil / build_socket, the same exit trough and rails on the same E port). What makes it heavy is
+The core itself is the Pulse Core's, part for part and number for number (pulse_core.build_ring, the
+kit's producer bowl parts.build_core_bowl, the same exit trough and rails on the same E port). What makes it heavy is
 the armour that fills the basin around it.
 
     HeavyCore
@@ -49,6 +49,7 @@ TILE = dict(
     uv_density={"Tray": 0.70, "TroughSlate": 1.2, "TroughLiner": 1.2, "Ring": 1.4, "Coil": 1.4, "Socket": 1.5,
                 "Plunger": 1.6, "Arms": 1.5, "Housing": 1.4, "Rails": 1.5, "Armor": 1.15, "Bumpers": 1.15, "Screws": 1.3},
     casters=["Tray", "Ring", "Housing", "Rails", "Plunger", "Arms", "Marble", "TroughLiner", "Coil", "Armor", "Bumpers"],
+    kit={"Gunmetal": dict(spin=0.60)},      # the ring and the bumpers round it: gunmetal turned / brushed about the tile axis
 )
 
 EXIT_PORT = "E"
@@ -168,7 +169,7 @@ def build_armor(mats, parent):
 
 def build_bumpers(mats, parent):
     """The four steel corners: the same body outside the seams (so: same height, same chamfer, flush)."""
-    blocks = _body("Bumpers", mats["ArmorSteel"], parent)
+    blocks = _body("Bumpers", mats["Gunmetal"], parent)
     P.boolean(blocks, _seam_cutter())
     P.bevel(blocks, EDGE, 1, 30.0)
     _screw_seats(blocks, lambda x, y: not _in_bronze(x, y))
@@ -211,9 +212,9 @@ def build_housing(mats, parent):
     P.bevel(hs, 0.0022, 1, 35.0)
 
     hs.data.materials.append(mats["Bore"])
-    hs.data.materials.append(mats["HeatsinkRib"])                                  # bare machined crests on the anodised block
+    hs.data.materials.append(mats["Steel"])                                  # bare machined crests on the anodised block
     slots = list(hs.data.materials)
-    bore, rib = slots.index(mats["Bore"]), slots.index(mats["HeatsinkRib"])
+    bore, rib = slots.index(mats["Bore"]), slots.index(mats["Steel"])
     for poly in hs.data.polygons:
         c = poly.center
         if abs(c.z - pocket_z) < 1e-4 and poly.normal.z > 0.9:
@@ -234,7 +235,7 @@ def build_housing(mats, parent):
         bm = bmesh.new()
         P.add_prism(bm, P.chamfered_rect(B["x"] - B["len"] / 2, B["x"] + B["len"] / 2, y - B["w"] / 2, y + B["w"] / 2, 0.004),
                     pocket_z - 0.001, pocket_z + B["h"])
-        bar = P.obj_from_bmesh(f"ChargeBar{i}", bm, M.variant(mats, "ChargeAmber", f"ChargeBar{i}"), parent)
+        bar = P.obj_from_bmesh(f"ChargeBar{i}", bm, M.variant(mats, "LEDAmber", f"ChargeBar{i}"), parent)
         P.bevel(bar, 0.0010, 1, 30.0)
         P.finish(bar, 40.0, weighted=False)
         bars.append(bar)
@@ -271,8 +272,7 @@ def build(mats=None, procedural=True, with_marble=True):
                                   well_radius=S.PC_RING_R_OUT - 0.010, parent=root)
     o["TroughLiner"], o["TroughSlate"] = P.build_trough(mats, EXIT_PORT, CHANNEL_START, parent=root)
     o["Ring"] = PC.build_ring(mats, root)
-    o["Coil"] = PC.build_coil(mats, root, windings=procedural)
-    o["Socket"] = PC.build_socket(mats, root)
+    o["Coil"], o["Socket"] = P.build_core_bowl(mats, root, windings=procedural)      # the shared producer bowl
     o["Armor"] = build_armor(mats, root)
     o["Bumpers"] = build_bumpers(mats, root)
     o["Screws"] = build_screws(mats, root)
@@ -290,12 +290,6 @@ def build(mats=None, procedural=True, with_marble=True):
 def path():
     """Tile centre -> E port (the marble is kicked out of the cup, over the coil, onto the rails)."""
     return P.port_path(0.0)
-
-
-def decorate(root, mats):
-    """glTF extras: the analytic windings of the coil + the lathe axis of the spun / brushed metals."""
-    mats["CopperCoil"]["groove"] = list(PC.coil_groove())
-    root["spinAxis"] = [0.0, 0.0]
 
 
 def metadata():

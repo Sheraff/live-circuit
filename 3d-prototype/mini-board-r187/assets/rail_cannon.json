@@ -67,14 +67,16 @@
   "bedRadius": 0.14332
  },
  "casters": [
-  "Tray",
-  "Rails",
-  "TroughLiner",
-  "Bezel",
-  "Bowl",
-  "Cup",
-  "Barrel",
-  "BarrelBase"
+  "S_AnodRed",
+  "S_Ceramic",
+  "S_CeramicFloorBlush",
+  "S_Champagne",
+  "S_CopperRail",
+  "S_Heatsink",
+  "S_ReceiverRing",
+  "S_Steel",
+  "S_SteelFunnel",
+  "Barrel"
  ],
  "movers": [
   "Barrel",
@@ -82,8 +84,18 @@
  ],
  "emissive": [
   "BarrelGlow",
-  "CapacitorLED"
+  "S_CapacitorLED_Lit"
  ],
+ "contact": {
+  "key": "1x1",
+  "quad": [
+   -0.66,
+   0.66,
+   -0.66,
+   0.66
+  ],
+  "z": 0.0012
+ },
  "portCheck": {
   "W": {
    "railEnd": 0.5,
@@ -120,37 +132,171 @@
   "CapacitorLED": 200,
   "BarrelBase": 504,
   "Barrel": 782,
-  "BarrelGlow": 20,
-  "ContactShadow": 2
+  "BarrelGlow": 20
  },
- "trianglesTotal": 11132,
+ "trianglesTotal": 11130,
  "trianglesBeforeCull": 13784,
+ "batches": {
+  "S_AnodRed": {
+   "material": "AnodRed",
+   "triangles": 1116,
+   "parts": [
+    "Bezel"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Brass_NoShadow": {
+   "material": "Brass",
+   "triangles": 320,
+   "parts": [
+    "JewelRing"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_CapacitorLED_Lit": {
+   "material": "CapacitorLED",
+   "triangles": 200,
+   "parts": [
+    "CapacitorLED"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_Ceramic": {
+   "material": "Ceramic",
+   "triangles": 1383,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CeramicFloorBlush": {
+   "material": "CeramicFloorBlush",
+   "triangles": 54,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Champagne": {
+   "material": "Champagne",
+   "triangles": 1344,
+   "parts": [
+    "Cup"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CopperRail": {
+   "material": "CopperRail",
+   "triangles": 936,
+   "parts": [
+    "Rails"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Heatsink": {
+   "material": "Heatsink",
+   "triangles": 24,
+   "parts": [
+    "BarrelBase"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_ReceiverRing": {
+   "material": "ReceiverRing",
+   "triangles": 640,
+   "parts": [
+    "Cup"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Slate_NoShadow": {
+   "material": "Slate",
+   "triangles": 119,
+   "parts": [
+    "TroughSlate"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Steel": {
+   "material": "Steel",
+   "triangles": 647,
+   "parts": [
+    "TroughLiner",
+    "BarrelBase"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_SteelFunnel": {
+   "material": "SteelFunnel",
+   "triangles": 3545,
+   "parts": [
+    "Bowl"
+   ],
+   "caster": true,
+   "emissive": false
+  }
+ },
+ "materials": [
+  "AnodRed",
+  "ArmorBronze",
+  "BarrelGlow",
+  "Bore",
+  "Brass",
+  "CapacitorLED",
+  "Ceramic",
+  "CeramicFloorBlush",
+  "Champagne",
+  "CopperRail",
+  "Heatsink",
+  "ReceiverRing",
+  "Slate",
+  "Steel",
+  "SteelFunnel"
+ ],
+ "clones": {
+  "BarrelGlow": "EnergyGold",
+  "CapacitorLED": "LEDAmber",
+  "ReceiverRing": "Brass"
+ },
+ "drawCalls": 16,
  "atlas": {
   "size": 2048,
   "fill": 0.532
  },
  "bytes": {
-  "glb": 690080,
-  "aoWebp": 572602,
-  "contactPng": 39048
+  "glb": 649852,
+  "aoWebp": 572760
  },
  "glb": {
   "nodes": [
    "Barrel",
-   "BarrelBase",
    "BarrelGlow",
-   "Bezel",
-   "Bowl",
-   "CapacitorLED",
-   "ContactShadow",
-   "Cup",
-   "JewelRing",
-   "Rails",
-   "Tray",
-   "TroughLiner",
-   "TroughSlate",
+   "S_AnodRed",
+   "S_Brass_NoShadow",
+   "S_CapacitorLED_Lit",
+   "S_Ceramic",
+   "S_CeramicFloorBlush",
+   "S_Champagne",
+   "S_CopperRail",
+   "S_Heatsink",
+   "S_ReceiverRing",
+   "S_Slate_NoShadow",
+   "S_Steel",
+   "S_SteelFunnel",
    "RailCannon"
   ],
+  "primitives": 16,
   "materials": [
    [
     "AnodRed",
@@ -163,17 +309,7 @@
     true
    ],
    [
-    "BronzeTarnish",
-    "OPAQUE",
-    true
-   ],
-   [
-    "Heatsink",
-    "OPAQUE",
-    true
-   ],
-   [
-    "Steel",
+    "ArmorBronze",
     "OPAQUE",
     true
    ],
@@ -183,7 +319,7 @@
     false
    ],
    [
-    "SteelFunnel",
+    "Brass",
     "OPAQUE",
     true
    ],
@@ -191,31 +327,6 @@
     "CapacitorLED",
     "OPAQUE",
     false
-   ],
-   [
-    "ContactShadow",
-    "BLEND",
-    false
-   ],
-   [
-    "Brass",
-    "OPAQUE",
-    true
-   ],
-   [
-    "Champagne",
-    "OPAQUE",
-    true
-   ],
-   [
-    "BrassClamp",
-    "OPAQUE",
-    true
-   ],
-   [
-    "CopperRail",
-    "OPAQUE",
-    true
    ],
    [
     "Ceramic",
@@ -228,7 +339,37 @@
     true
    ],
    [
+    "Champagne",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CopperRail",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Heatsink",
+    "OPAQUE",
+    true
+   ],
+   [
+    "ReceiverRing",
+    "OPAQUE",
+    true
+   ],
+   [
     "Slate",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Steel",
+    "OPAQUE",
+    true
+   ],
+   [
+    "SteelFunnel",
     "OPAQUE",
     true
    ]
@@ -237,18 +378,12 @@
    [
     "rail_cannon_ao",
     "image/webp",
-    572602
-   ],
-   [
-    "rail_cannon_contact",
-    "image/png",
-    39048
+    572760
    ]
   ],
   "extensions": [
    "KHR_draco_mesh_compression",
    "KHR_materials_emissive_strength",
-   "KHR_materials_specular",
    "EXT_texture_webp"
   ]
  }

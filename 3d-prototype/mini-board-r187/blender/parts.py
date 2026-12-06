@@ -7,6 +7,12 @@ Sweeps    : Path (lines + arcs), add_loft / add_sweep / arch_rings: everything t
             track (liner, slate, rails) or an arch is one profile skinned along one curve.
 Kit parts : build_board, build_ground, build_base_tray, build_trough(_along),
             build_rails / build_exit_rails, build_marble.
+Hardware  : build_screw / build_socket_screws (socket-head cap screws), capsule / build_led (pill
+            tell-tales): one builder each, whatever tile they are bolted to.
+Bowls     : build_core_bowl (+ build_socket): THE producer bowl, copper windings round the golden dish a
+            marble is born in (Pulse Core, Heavy Core, Resonator);
+            build_sink_bowl + build_receiver_cup (+ trim_sink_trough): THE sink receiver, a lathe-brushed
+            steel funnel round the brass-and-champagne cup a marble drops into (Rail Cannon, Aegis Clamp).
 
 Every track part ends exactly on the port plane (spec.PORT_PLANE), with the same gauge, rail
 radius and rail height, so any two tiles snap together at any 90 deg rotation.
@@ -17,6 +23,7 @@ import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
+import materials as M
 import spec as S
 
 # ------------------------------------------------------------------ scene io
@@ -341,31 +348,73 @@ def add_tapered_prism(bm, outline, z0, z1, chamfer):
     add_loft(bm, rings, cap_start=True, cap_end=True)
 
 
+def build_screw(mats, head_r=0.0115, head_h=0.006, hex_r=None, material="Steel", segments=16,
+                profile=None, hex_depth=None):
+    """ONE socket-head cap screw, in its own frame: seat at the origin, +Z out of the head. Head in
+    `material`, hex socket in Bore. Not finished (the caller joins it into a part first).
+
+    profile    optional (r, z) lathe profile of a special head (a belt lug under the head, say); it must
+               end on the axis at the top of the head. Default: a plain chamfered cap `head_h` high.
+    hex_depth  depth of the hex socket (default: 0.0045, at most 70 % of the head)."""
+    hex_r = hex_r or head_r * 0.50
+    if profile is None:
+        c = min(0.0018, head_h * 0.35)
+        profile = [(head_r, -0.004), (head_r, head_h - c), (head_r - c, head_h), (0.0, head_h)]
+    top = profile[-1][1]
+    if hex_depth is None:
+        hex_depth = min(0.0045, head_h * 0.7)
+    bm = bmesh.new()
+    add_lathe(bm, profile, segments)
+    head = obj_from_bmesh("_screw", bm, mats[material])
+    head.data.materials.append(mats["Bore"])
+    bm = bmesh.new()
+    add_prism(bm, circle(hex_r, 6), top - hex_depth, top + 0.01)
+    boolean(head, cutter_from_bmesh(bm))
+    bore = list(head.data.materials).index(mats["Bore"])
+    for poly in head.data.polygons:
+        if math.hypot(poly.center.x, poly.center.y) < hex_r + 1e-4 and poly.center.z < top - 1e-4:
+            poly.material_index = bore
+    return head
+
+
 def build_socket_screws(mats, placements, head_r=0.0115, head_h=0.006, hex_r=None, name="Screws",
                         material="Steel", parent=None, segments=16):
     """Socket-head cap screws. placements: 4x4 matrices taking the screw's own frame (seat at the
     origin, +Z out of the head) to tile space. Head in `material`, hex socket in Bore."""
-    hex_r = hex_r or head_r * 0.50
-    c = min(0.0018, head_h * 0.35)
     heads = []
     for m in placements:
-        bm = bmesh.new()
-        add_lathe(bm, [(head_r, -0.004), (head_r, head_h - c), (head_r - c, head_h), (0.0, head_h)], segments)
-        head = obj_from_bmesh("_screw", bm, mats[material])
-        head.data.materials.append(mats["Bore"])
-        bm = bmesh.new()
-        add_prism(bm, circle(hex_r, 6), head_h - min(0.0045, head_h * 0.7), head_h + 0.01)
-        boolean(head, cutter_from_bmesh(bm))
-        bore = list(head.data.materials).index(mats["Bore"])
-        for poly in head.data.polygons:
-            if math.hypot(poly.center.x, poly.center.y) < hex_r + 1e-4 and poly.center.z < head_h - 1e-4:
-                poly.material_index = bore
+        head = build_screw(mats, head_r, head_h, hex_r, material, segments)
         head.data.transform(m)
         heads.append(head)
     out = join(heads, name)
     out.parent = parent
     finish(out, 32.0, weighted=False)
     return out
+
+
+def capsule(cx, cy, hl, hw, along_x=True, n=8):
+    """CCW pill outline centred on (cx, cy): half length hl, half width hw, long axis along X (or Y)."""
+    pts = [(hl - hw + hw * math.cos(math.radians(a)), hw * math.sin(math.radians(a))) for a in (-90 + 180 * i / (2 * n) for i in range(2 * n + 1))]
+    pts += [(-(hl - hw) + hw * math.cos(math.radians(a)), hw * math.sin(math.radians(a))) for a in (90 + 180 * i / (2 * n) for i in range(2 * n + 1))]
+    return [((x if along_x else -y) + cx, (y if along_x else x) + cy) for x, y in pts]
+
+
+def build_led(mats, name, glow, outline, z0, z1, base="LEDAmber", parent=None, solid=False, cell=None):
+    """A pill tell-tale: a flat lens over `outline` (see capsule) from z0 to z1.
+
+    It is drawn with `glow`, a runtime clone of the emissive preset `base`: the same material as every
+    other tell-tale of that colour, under a name of its own so the runtime can light this one alone.
+    cell: (cell, mirror) of a multi-cell piece the lens is authored for (see to_cell)."""
+    bm = bmesh.new()
+    if solid:
+        add_solid(bm, lambda t: add_prism(t, outline, z0, z1))
+    else:
+        add_prism(bm, outline, z0, z1)
+    led = obj_from_bmesh(name, bm, M.variant(mats, base, glow), parent)
+    if cell is not None:
+        to_cell(led, *cell)
+    finish(led, 50.0, weighted=False)
+    return led
 
 
 def face_matrix(point, normal):
@@ -763,3 +812,238 @@ def build_marble(mats, location, parent=None, name="Marble"):
         p.use_smooth = True
     ob.location = location
     return ob
+
+
+# ------------------------------------------------- kit: the producer bowl
+# Pulse Core, Heavy Core and Resonator are the three tiles a marble is born in. They share ONE bowl:
+# copper windings on a concave cone (the turns are analytic, see web/kit.js KIT_GROOVE) with a steel
+# skirt, round the two-tier golden dish the marble sits in. Same builder, same four materials:
+#   CoreCoilWind   the windings: a runtime clone of CopperCoil (the coil heats as the core charges)
+#   Steel          the skirt of the cone, seen through the exit gap
+#   Gold           the polished outer tier of the dish
+#   Champagne      the satin inner tier and the cup
+# A tile only chooses the cone it is wound on (the Resonator's is a deeper bowl) and how high the dish sits.
+def core_coil_groove(r_in=None, r_out=None, turns=None, crown=0.20):
+    """(r_in, pitch, crown) of the windings: the runtime draws them analytically."""
+    r_in, r_out, turns = r_in or S.PC_COIL_R_IN, r_out or S.PC_COIL_R_OUT, turns or S.PC_COIL_TURNS
+    return r_in, (r_out - r_in) / turns, crown
+
+
+def core_coil_profile(windings=False):
+    """The standard cone (Pulse Core / Heavy Core): outside -> the lip of the dish.
+
+    windings=True   real round-wire geometry (Cycles reference)
+    windings=False  smooth cone for the real-time asset: the windings are an analytic, band-limited
+                    groove normal in the shader (no moire at any zoom, ~6,000 triangles saved)"""
+    r_in, r_out, n = S.PC_COIL_R_IN, S.PC_COIL_R_OUT, S.PC_COIL_TURNS
+    pitch = (r_out - r_in) / n
+    h = pitch * 0.20                                   # low crown: broad turns, fine grooves
+    slope = (S.PC_COIL_OUT_Z - S.PC_COIL_IN_Z) / (r_out - r_in - pitch)
+
+    def crest(r):
+        return S.PC_COIL_IN_Z + (r - (r_in + pitch / 2)) * slope
+
+    K = 4
+    prof = [(r_out, S.SLATE_TOP_Z - 0.004)]            # steel skirt (seen through the exit gap)
+    if windings:
+        for k in range(n):
+            rc = r_out - (k + 0.5) * pitch
+            for i in range(K):
+                phi = math.pi * i / K
+                r = rc + pitch / 2 * math.cos(phi)
+                prof.append((r, crest(r) - h + h * math.sin(phi) ** 0.55))
+        prof.append((r_in, crest(r_in) - h))
+    else:
+        for i in range(5):                             # mean winding surface
+            r = r_out + (r_in - r_out) * i / 4
+            prof.append((r, crest(r) - h * 0.35))
+    prof.append((r_in, S.PC_SOCKET_RIM_Z - 0.0050))    # short dark drop to the dish
+    prof.append((S.PC_SOCKET_R - 0.0010, S.PC_SOCKET_RIM_Z - 0.0050))
+    return prof
+
+
+def socket_profile(lift=0.0):
+    """(r, z) profile of the golden dish, outside -> centre, raised by `lift`."""
+    R, rz = S.PC_SOCKET_R, S.PC_SOCKET_RIM_Z
+    T, cr, cz, fz = S.PC_SOCKET_TIER_R, S.PC_SOCKET_CUP_R, S.PC_SOCKET_CUP_Z, S.PC_SOCKET_FLOOR_Z
+    prof = [(R, rz - 0.0120), (R, rz - 0.0014), (R - 0.0014, rz),          # rim + edge break
+            ((R + T) / 2, rz - 0.0013), (T + 0.0014, rz - 0.0020),        # tier 1: broad, barely concave
+            (T, rz - 0.0034),                                              # crisp break
+            (T - 0.0006, rz - 0.0056)]                                     # riser
+    # tier 2: concave sweep down to the cup rim
+    a, b = (T - 0.0012, rz - 0.0058), (cr + 0.0014, cz + 0.0012)
+    for i in range(5):
+        t = i / 4
+        sag = 0.0026 * math.sin(math.pi * t)
+        prof.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t - sag))
+    prof.append((cr, cz))                                                  # crisp break
+    # cup: sphere through the rim and the floor (shallower than the marble: it rests on the floor)
+    rc = (cr * cr + (cz - fz) ** 2) / (2 * (cz - fz))
+    zc = fz + rc
+    a0 = math.degrees(math.asin((cz - zc) / rc))
+    prof += arc_profile(0.0, zc, rc, a0, -90.0, 9)[1:]
+    prof[-1] = (0.0, fz)
+    return [(r, z + lift) for r, z in prof] if lift else prof
+
+
+def build_socket(mats, parent, lift=0.0, skirt_z=None, name="Socket"):
+    """The golden marble receptacle: polished Gold outer tier, satin Champagne dish + cup.
+    skirt_z: where its outer skirt ends (default: 12 mm under the rim)."""
+    prof = socket_profile(lift)
+    if skirt_z is not None:
+        prof[0] = (prof[0][0], skirt_z)
+    bm = bmesh.new()
+    add_lathe(bm, prof, 64)
+    sock = obj_from_bmesh(name, bm, mats["Gold"], parent)
+    sock.data.materials.append(mats["Champagne"])
+    for poly in sock.data.polygons:
+        if math.hypot(poly.center.x, poly.center.y) < S.PC_SOCKET_TIER_R - 0.0002:
+            poly.material_index = 1
+    finish(sock, 22.0, weighted=False)
+    return sock
+
+
+def build_core_bowl(mats, parent, profile=None, groove=None, skirt_r=None, close=False, windings=False,
+                    lift=0.0, skirt_z=None, coil_name="Coil", socket_name="Socket"):
+    """The producer bowl: (coil, socket).
+
+    profile   (r, z) cone the copper is wound on, outside -> the lip of the dish (default: the standard
+              cone, core_coil_profile(windings)); close=True for a profile that walks back to its start
+    groove    (r_in, pitch, crown) of its turns (default: core_coil_groove())
+    skirt_r   faces steeper than a wall and farther out than this are the steel skirt
+    lift      how far the dish is raised from the Pulse Core's; skirt_z: see build_socket"""
+    groove = list(groove or core_coil_groove())
+    if skirt_r is None:
+        skirt_r = S.PC_COIL_R_OUT - groove[1] * 0.2
+    bm = bmesh.new()
+    add_lathe(bm, profile or core_coil_profile(windings), 72, close=close)
+    wind = M.variant(mats, "CopperCoil", "CoreCoilWind", groove=groove, spin=0.50)
+    coil = obj_from_bmesh(coil_name, bm, wind, parent)
+    coil.data.materials.append(mats["Steel"])
+    steel = list(coil.data.materials).index(mats["Steel"])
+    for poly in coil.data.polygons:
+        if abs(poly.normal.z) < 0.2 and math.hypot(poly.center.x, poly.center.y) > skirt_r:
+            poly.material_index = steel
+    finish(coil, 50.0, weighted=False)
+    return coil, build_socket(mats, parent, lift, skirt_z, socket_name)
+
+
+# ------------------------------------------------- kit: the sink receiver
+# Rail Cannon and Aegis Clamp are the two tiles a marble ends in. They share ONE receiver, modelled round
+# its own axis and placed at (cx, 0, 0), so the lathe UVs are centred on the object:
+#   SteelFunnel    lathe-brushed steel: the flat land and the funnel the marble rolls down
+#   ReceiverRing   the contact ring the entry rails are welded onto: a runtime clone of Brass (the viewer
+#                  draws the seated orb's caustic and contact shade on the ring and the dish alone)
+#   Champagne      the satin dish the marble drops into
+# A tile chooses where the axis stands, how high the land is, how far out it reaches (to its own bezel /
+# collar) and whether the land grows a boss toward the cup (the cannon's capacitor LED).
+SINK_SEG = 96                                           # lathe resolution (the slate is trimmed on the same polygon)
+_SK_R0, _SK_Z0 = S.RC_BOWL_R_BOTTOM, S.RC_BOWL_BOTTOM_Z
+_SK_R1, _SK_Z1 = S.RC_LAND_R_IN - 0.003, S.RC_TOP_Z - 0.002
+
+
+def sink_bowl_z(r):
+    """Height of the funnel at radius r: a bowl, steeper at the rim."""
+    t = min(max((r - _SK_R0) / (_SK_R1 - _SK_R0), 0.0), 1.0)
+    return _SK_Z0 + (_SK_Z1 - _SK_Z0) * t ** S.RC_BOWL_POWER
+
+
+def sink_bed_radius():
+    """Where the funnel dips below the slate bed: the trough ends on this arc."""
+    t = ((S.SLATE_TOP_Z - _SK_Z0) / (_SK_Z1 - _SK_Z0)) ** (1.0 / S.RC_BOWL_POWER)
+    return _SK_R0 + (_SK_R1 - _SK_R0) * t
+
+
+def sink_bed_end_x():
+    """x (from the receiver axis) where that arc meets the edges of the slate: the channel through the
+    funnel wall, and the cheeks of the liner, end square on this line."""
+    return -math.sqrt(max(sink_bed_radius() ** 2 - (S.PORT_W / 2) ** 2, 0.0))
+
+
+def build_sink_bowl(mats, parent, cx, top, r_out, boss=None, name="Bowl"):
+    """Lathe-brushed steel land + funnel, cut by the entry trough from -X.
+
+    top    height of the flat land;  r_out: its outer radius (a hairline short of the tile's bezel)
+    boss   optional dict(x, r, root, pocket_r, pocket_depth): the land grown in toward the cup as a teardrop
+           round (x, 0) (from the axis), `root` = (x, half width) where it leaves the land, with a round
+           pocket for a recessed LED"""
+    rc = sink_bed_radius()
+    radii = sorted({round(_SK_R0 + (_SK_R1 - _SK_R0) * i / 12, 6) for i in range(1, 12)} | {round(rc, 6)}, reverse=True)
+    prof = [(r_out, 0.030), (r_out, top), (S.RC_LAND_R_IN, top), (_SK_R1, _SK_Z1)]   # skirt, flat land, crisp break
+    prof += [(r, sink_bowl_z(r)) for r in radii]                                     # funnel
+    prof += [(_SK_R0, _SK_Z0), (_SK_R0, 0.030)]
+    bm = bmesh.new()
+    add_lathe(bm, prof, SINK_SEG, close=True)
+    bowl = obj_from_bmesh(name, bm, mats["SteelFunnel"], parent)
+    if boss:
+        # the boss that carries the LED: the land itself, grown in toward the cup at the same height
+        # (a teardrop: wide where it leaves the land, round around the LED)
+        jx, br, (bx, by) = boss["x"], boss["r"], boss["root"]
+        outline = [(bx, -by), (bx, by)]
+        outline += [(jx + br * math.cos(math.radians(a)), br * math.sin(math.radians(a))) for a in range(100, 261, 10)]
+        assert math.hypot(*outline[0]) < r_out - 0.002, "the root of the LED boss must stay on the land"
+        bm = bmesh.new()
+        add_prism(bm, outline, 0.030, top)
+        boolean(bowl, cutter_from_bmesh(bm), "UNION")
+        # ... with a round pocket for the LED and its countersink
+        rp, d = boss["pocket_r"], boss["pocket_depth"]
+        bm = bmesh.new()
+        add_lathe(bm, [(0.0, top - d), (rp, top - d), (rp, top + 0.002), (0.0, top + 0.002)], 40,
+                  matrix=Matrix.Translation((jx, 0.0, 0.0)))
+        boolean(bowl, cutter_from_bmesh(bm))
+    bevel(bowl, 0.0020, 1, 50.0)
+    # the entry trough is cut through the land and the funnel wall, down to the slate bed (after the
+    # edge break: where this cut runs out against the funnel its faces taper to nothing, and a bevel
+    # there turns into slivers)
+    bm = bmesh.new()
+    add_box(bm, -0.6, sink_bed_end_x(), -S.PORT_CUT_W / 2, S.PORT_CUT_W / 2, S.SLATE_TOP_Z - 0.002, 0.3)
+    boolean(bowl, cutter_from_bmesh(bm))
+    finish(bowl, 20.0, weighted=False)
+    bowl.location = (cx, 0.0, 0.0)
+    return bowl
+
+
+def trim_sink_trough(liner, slate, cx):
+    """End the liner and the slate bed on the arc where the funnel takes over."""
+    for ob in (liner, slate):
+        bm = bmesh.new()
+        add_prism(bm, circle(sink_bed_radius(), SINK_SEG, cx, 0.0), 0.0, 0.3)
+        boolean(ob, cutter_from_bmesh(bm))
+        if ob is liner:                                     # (two cuts: one self-overlapping cutter leaves slivers)
+            bm = bmesh.new()
+            add_box(bm, cx + sink_bed_end_x() - 0.0015, 0.5, -0.3, 0.3, 0.0, 0.3)
+            boolean(ob, cutter_from_bmesh(bm))
+        finish(ob)
+
+
+def receiver_cup_profile():
+    """((r, z) profile of the contact ring + dish, outside -> centre; radius inside which it is the dish)."""
+    rf, zf, rd, fz = S.RC_RING_R, S.RC_RING_TOP_Z, S.RC_CUP_R, S.RC_CUP_FLOOR_Z
+    prof = [(rf, S.RC_BOWL_BOTTOM_Z - 0.012), (rf, zf - 0.0110),                 # ring wall
+            (rf - 0.0090, zf - 0.0012), (rf - 0.0110, zf),                       # broad chamfer
+            (rd + 0.0040, zf), (rd + 0.0015, zf - 0.0025),                       # flat flange (rail seat), dish break
+            (rd, zf - 0.0130)]                                                   # steep wall of the dish
+    r0, z0 = rd, zf - 0.0130
+    rc = (r0 * r0 + (z0 - fz) ** 2) / (2 * (z0 - fz))       # sphere through the wall foot and the floor
+    zc = fz + rc
+    a0 = math.degrees(math.asin((z0 - zc) / rc))
+    prof += arc_profile(0.0, zc, rc, a0, -90.0, 10)[1:]
+    prof[-1] = (0.0, fz)
+    return prof, rd + 0.0010
+
+
+def build_receiver_cup(mats, parent, cx, name="Cup"):
+    """Brass contact ring standing in the funnel + the satin champagne dish the marble drops into."""
+    prof, r_dish = receiver_cup_profile()
+    bm = bmesh.new()
+    add_lathe(bm, prof, 64)
+    # brass ring, satin dish (like the producer's socket). The ring is a runtime clone of Brass: the viewer
+    # draws the caustic and the contact shade of a seated orb on the ring and the dish, and on nothing else
+    cup = obj_from_bmesh(name, bm, M.variant(mats, "Brass", "ReceiverRing"), parent)
+    cup.data.materials.append(mats["Champagne"])
+    for poly in cup.data.polygons:
+        if math.hypot(poly.center.x, poly.center.y) < r_dish:
+            poly.material_index = 1
+    finish(cup, 22.0, weighted=False)
+    cup.location = (cx, 0.0, 0.0)
+    return cup
