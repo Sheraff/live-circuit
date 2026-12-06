@@ -24,6 +24,7 @@ import {
 } from "../svgHelpers";
 import type { computeCellForecasts } from "../svgHelpers";
 import type { CellEcho, TickAnimationState } from "../uiTypes";
+import { computeAccumulatorLedState } from "./pcbBoardCompute";
 import { CHAMBER_R, CHASSIS_RIVETS } from "./pcbTypes";
 import type {
   ActiveAltFlipInfo,
@@ -92,25 +93,31 @@ export function PcbMachineBays(props: PcbMachineBaysProps) {
         const isCombineFlash = () => combiningCellKeys().has(k());
 
         const accumCfg = () => getAccumulatorConfig(ref().cellDef);
+        const accumLed = () => computeAccumulatorLedState(ref().state, accumCfg().releaseEvery, frozen());
         const isProducerReady = () =>
           (kind() === "producer" || kind() === "rotary_producer") && ref().state.countdown <= 1 && !frozen();
 
         const cadenceSegments = () => {
+          if (kind() === "accumulator") {
+            const led = accumLed();
+            if (!led.visible || led.total <= 0) return [];
+            return Array.from({ length: led.total }, (_, i) => ({
+              idx: i,
+              filled: i < led.filled,
+              ready: led.ready,
+            }));
+          }
           const total =
             kind() === "producer" || kind() === "rotary_producer"
               ? (ref().cellDef.producer?.cadence ?? 2)
-              : kind() === "accumulator"
-                ? ref().state.storedValue > 0
-                  ? accumCfg().releaseEvery
-                  : 0
-                : 0;
+              : 0;
           if (total <= 0) return [];
           const cd = Math.max(1, Math.min(total, ref().state.countdown || total));
           const filled = total - cd + 1;
           return Array.from({ length: total }, (_, i) => ({
             idx: i,
             filled: i < filled,
-            ready: cd <= 1 && (kind() === "producer" || kind() === "rotary_producer" || ref().state.storedValue > 0),
+            ready: cd <= 1,
           }));
         };
 
@@ -342,9 +349,10 @@ export function PcbMachineBays(props: PcbMachineBaysProps) {
               <Match when={kind() === "accumulator"}>
                 {(() => {
                   const stored = () => ref().state.storedValue;
-                  const lit = () => stored() > 0 || isAccumCharging();
-                  const ready = () => stored() > 0 && ref().state.countdown <= 1 && !frozen();
-                  const cd = () => Math.max(1, Math.min(accumCfg().releaseEvery, ref().state.countdown || accumCfg().releaseEvery));
+                  const led = () => accumLed();
+                  const lit = () => led().lit || isAccumCharging();
+                  const ready = () => led().ready;
+                  const releasingNext = () => stored() > 0 && ref().state.countdown <= 1 && !frozen();
                   return (
                     <g transform={`translate(${c().x.toFixed(1)}, ${c().y.toFixed(1)})`}>
                       <g class={{ "pcb-plunger-armed": ready() && !hasOrbHere() && !animNow() }}>
@@ -400,7 +408,7 @@ export function PcbMachineBays(props: PcbMachineBaysProps) {
                               y={0.8}
                               text-anchor="middle"
                               dominant-baseline="central"
-                              fill={ready() ? PALETTE.orbHot : PALETTE.acc}
+                              fill={releasingNext() ? PALETTE.orbHot : PALETTE.acc}
                               font-family="var(--font-sans)"
                               font-size={stored() >= 10 ? "15.5" : "18.5"}
                               font-weight={800}
@@ -411,33 +419,41 @@ export function PcbMachineBays(props: PcbMachineBaysProps) {
                           </Show>
                         </Show>
                       </g>
-                      {/* TL Corner: Quiet hollow Σ when inert; bold warm amber ΣN stamp while lit */}
+                      {/* TL Corner: Quiet hollow Σ when inert; bold warm amber ΣN (or Σ on release) stamp while lit */}
                       <rect
                         x={-43}
                         y={-43}
                         width={stored() >= 10 ? 31 : stored() > 0 ? 28 : 21}
                         height={15}
                         rx={3.5}
-                        fill={stored() > 0 ? (ready() ? "#D97706" : PALETTE.acc) : PALETTE.slab}
-                        stroke={stored() > 0 ? "none" : PALETTE.acc}
-                        stroke-width={stored() > 0 ? 0 : 1.2}
-                        stroke-opacity={stored() > 0 ? 1 : 0.52}
+                        fill={
+                          stored() > 0
+                            ? releasingNext()
+                              ? "#D97706"
+                              : PALETTE.acc
+                            : ready()
+                              ? "#D97706"
+                              : PALETTE.slab
+                        }
+                        stroke={stored() > 0 || ready() ? "none" : PALETTE.acc}
+                        stroke-width={stored() > 0 || ready() ? 0 : 1.2}
+                        stroke-opacity={stored() > 0 || ready() ? 1 : 0.52}
                       />
                       <text
                         x={stored() >= 10 ? -27.5 : stored() > 0 ? -29 : -32.5}
                         y={-35.2}
                         text-anchor="middle"
                         dominant-baseline="central"
-                        fill={stored() > 0 ? PALETTE.slab : PALETTE.acc}
-                        opacity={stored() > 0 ? 1 : 0.65}
+                        fill={stored() > 0 || ready() ? PALETTE.slab : PALETTE.acc}
+                        opacity={stored() > 0 || ready() ? 1 : 0.65}
                         font-family="var(--font-mono)"
                         font-size="9.5"
                         font-weight={700}
                       >
                         {stored() > 0 ? `Σ${stored()}` : "Σ"}
                       </text>
-                      {/* TR Corner: Lit fuse progress ticks + remaining ticks ONLY while charged (inert = hidden) */}
-                      <Show when={stored() > 0 && !frozen() && !showRotate()}>
+                      {/* TR Corner: Lit fuse progress ticks + remaining ticks/OUT while charged or holding released orb */}
+                      <Show when={led().visible && !showRotate()}>
                         <g>
                           <For each={cadenceSegments()} keyed={(seg) => seg.idx}>
                             {(seg) => {
@@ -466,23 +482,23 @@ export function PcbMachineBays(props: PcbMachineBaysProps) {
                             }}
                           </For>
                           <circle
-                            cx={25.5}
+                            cx={ready() ? 21.5 : 25.5}
                             cy={-31.5}
                             r={2}
-                            fill={ready() ? PALETTE.orbHot : PALETTE.orb}
+                            fill={ready() || releasingNext() ? PALETTE.orbHot : PALETTE.orb}
                           />
                           <text
                             x={42}
                             y={-31.3}
                             text-anchor="end"
                             dominant-baseline="central"
-                            fill={ready() ? PALETTE.orbHot : PALETTE.acc}
+                            fill={ready() || releasingNext() ? PALETTE.orbHot : PALETTE.acc}
                             font-family="var(--font-mono)"
-                            font-size="8.6"
+                            font-size={ready() ? "8.2" : "8.6"}
                             font-weight={800}
-                            transform={counterRotTransform(36, -31.3)}
+                            transform={counterRotTransform(ready() ? 34.5 : 36, -31.3)}
                           >
-                            {`${cd()}t`}
+                            {led().remainingLabel}
                           </text>
                         </g>
                       </Show>

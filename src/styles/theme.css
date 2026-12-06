@@ -390,7 +390,6 @@ button:focus-visible {
   color: var(--slab);
 }
 
-.icon-btn--restart,
 .icon-btn--hint {
   gap: 5px;
   padding: 0 9px;
@@ -404,7 +403,6 @@ button:focus-visible {
   white-space: nowrap;
 }
 
-.icon-btn--restart:hover,
 .icon-btn--hint:hover {
   background: var(--slab);
   border-color: var(--ink);
@@ -418,7 +416,6 @@ button:focus-visible {
   color: var(--slab);
 }
 
-.icon-btn--restart:active,
 .icon-btn--hint:active {
   transform: translateY(1px);
 }
@@ -645,12 +642,6 @@ button:focus-visible {
 
 .hint-done-btn:hover {
   border-color: var(--ink);
-}
-
-.icon-btn-glyph {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 1;
 }
 
 /* ----------------------------------------------------------------------------
@@ -1867,7 +1858,7 @@ button:focus-visible {
 
 .transport-aux {
   display: grid;
-  grid-template-columns: 1fr 1fr auto auto;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
 }
 
@@ -1876,8 +1867,9 @@ button:focus-visible {
   align-items: center;
   justify-content: center;
   gap: 5px;
+  min-width: 0;
   height: 32px;
-  padding: 0 9px;
+  padding: 0 7px;
   border-radius: var(--radius-sm);
   background: var(--slab);
   border: 1.5px solid var(--hairline);
@@ -1886,7 +1878,8 @@ button:focus-visible {
   font-size: 11.5px;
   font-weight: 700;
   color: var(--ink);
-  transition: transform 65ms ease, box-shadow 65ms ease, border-color 110ms ease, opacity 110ms ease;
+  white-space: nowrap;
+  transition: transform 65ms ease, box-shadow 65ms ease, border-color 110ms ease, background-color 110ms ease, opacity 110ms ease;
 }
 
 .aux-btn:hover:not(:disabled) {
@@ -1904,19 +1897,19 @@ button:focus-visible {
   box-shadow: none;
 }
 
-.aux-btn--active,
-.speed-btn--fast {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--slab);
-  box-shadow: 0 2px 0 rgba(29, 28, 26, 0.25);
+.aux-btn--restart {
+  gap: 4px;
 }
 
-.speed-btn {
-  min-width: 44px;
+.aux-btn--restart:hover:not(:disabled) {
+  background: #FFFFFF;
+  border-color: var(--ink);
+}
+
+.aux-btn-glyph {
   font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 12px;
+  line-height: 1;
 }
 
 /* Wave 3B Auto-Run (▶▶) Toggle Button & Optional Side-by-Side Step Row */

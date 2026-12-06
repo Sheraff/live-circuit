@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { soundEngine } from "./audio/soundEngine";
 import type { AudioEventLike } from "./audio/soundEngine";
 import {
@@ -18,18 +18,24 @@ import {
   canRotatePiece,
   canUndo,
   cellKey,
+  clearEncounterState,
   createCombatState,
   flipPiece,
   flipPose,
   getBoardCellMap,
   isPoseEquivalent,
+  loadEncounterState,
+  loadLastEncounterId,
   movePiece,
   placePiece,
   removePiece,
   resetTurn,
   rotatePiece,
+  saveEncounterState,
+  saveLastEncounterId,
   simulateAhead,
   stepTick,
+  suggestSmartPose,
   undoAction,
 } from "./engine";
 import type {
@@ -71,9 +77,7 @@ import type {
 // Tuning
 // ---------------------------------------------------------------------------
 
-type Speed = 1 | 2;
-
-/** Length (ms at 1×) of each engine-order beat; halved at 2×. Beats with no events are skipped. */
+/** Length (ms) of each engine-order beat (1× speed). Beats with no events are skipped. */
 const PHASE_MS: Record<TickAnimationPhase, number> = {
   flow: 250,
   shields: 240,
@@ -136,8 +140,8 @@ function offenseSource(ev: TickEvent): Side | null {
   return null;
 }
 
-/** Engine-order beats this tick actually needs (zero dead air). */
-function includedPhases(events: readonly TickEvent[], staggered: boolean): TickAnimationPhase[] {
+/** Engine-order beats this tick actually needs (zero dead air, always staggered). */
+function includedPhases(events: readonly TickEvent[]): TickAnimationPhase[] {
   let flow = false;
   let shields = false;
   let playerOffense = false;
@@ -156,24 +160,19 @@ function includedPhases(events: readonly TickEvent[], staggered: boolean): TickA
   const out: TickAnimationPhase[] = [];
   if (flow) out.push("flow");
   if (shields) out.push("shields");
-  if (staggered) {
-    if (playerOffense) out.push("offense_player");
-    if (rivalOffense) out.push("offense_rival");
-  } else if (playerOffense || rivalOffense) {
-    out.push("offense_player");
-  }
+  if (playerOffense) out.push("offense_player");
+  if (rivalOffense) out.push("offense_rival");
   if (machine) out.push("machine");
   if (shift) out.push("shift");
   return out;
 }
 
-function buildPhaseTimeline(events: readonly TickEvent[], staggered: boolean, speed: Speed): PhaseTimeline {
-  const scale = speed === 2 ? 0.5 : 1;
-  const phases = includedPhases(events, staggered);
+function buildPhaseTimeline(events: readonly TickEvent[]): PhaseTimeline {
+  const phases = includedPhases(events);
   const beats: Array<{ phase: TickAnimationPhase; ms: number }> =
     phases.length > 0
-      ? phases.map((phase) => ({ phase, ms: PHASE_MS[phase] * scale }))
-      : [{ phase: "flow", ms: EMPTY_TICK_MS * scale }];
+      ? phases.map((phase) => ({ phase, ms: PHASE_MS[phase] }))
+      : [{ phase: "flow", ms: EMPTY_TICK_MS }];
   const durationMs = beats.reduce((sum, b) => sum + b.ms, 0);
   const spans: PhaseSpan[] = [];
   const windows: PhaseTimeline["windows"] = {};
@@ -226,6 +225,7 @@ interface DockGesture {
   defId: string;
   rotation: Rotation;
   flipped: boolean;
+  manualPoseOverride: boolean;
   startX: number;
   startY: number;
   dragging: boolean;
@@ -241,6 +241,7 @@ interface BoardGesture {
   origFlipped: boolean;
   rotation: Rotation;
   flipped: boolean;
+  manualPoseOverride: boolean;
   grabDx: number;
   grabDy: number;
   startX: number;
@@ -255,6 +256,7 @@ interface PickedTray {
   defId: string;
   rotation: Rotation;
   flipped: boolean;
+  manualPoseOverride: boolean;
 }
 
 type HoverTarget =
@@ -550,6 +552,10 @@ function resolveInitialEncounter(): EncounterDefinition {
   } catch {
     // Fallback cleanly outside a browser URL context
   }
+  const lastId = loadLastEncounterId();
+  if (lastId && Object.prototype.hasOwnProperty.call(ENCOUNTERS_BY_ID, lastId)) {
+    return ENCOUNTERS_BY_ID[lastId];
+  }
   return ARC1_ENCOUNTERS[0];
 }
 
@@ -614,6 +620,9 @@ export function App() {
   // Core state
   // -------------------------------------------------------------------------
   const initialEncounter = resolveInitialEncounter();
+  const initialLoaded = loadEncounterState(initialEncounter, PIECE_DEFS);
+  const initialCombatState = initialLoaded?.state ?? createCombatState(initialEncounter, PIECE_DEFS);
+  const initialHintCount = initialLoaded ? Math.max(1, initialLoaded.revealedHintCount) : 1;
   const [encounterId, encounterIdNow, setEncounterId] = createMirror<string>(initialEncounter.id);
   const [lastNonSandboxId, lastNonSandboxIdNow, setLastNonSandboxId] = createMirror<string>(
     initialEncounter.isSandbox ? ARC1_ENCOUNTERS[0].id : initialEncounter.id,
@@ -621,12 +630,9 @@ export function App() {
   const encounter = createMemo<EncounterDefinition>(() => ENCOUNTERS_BY_ID[encounterId()] ?? ARC1_ENCOUNTERS[0]);
   const encounterNav = createMemo<EncounterNav>(() => describeEncounterNav(encounter()));
   const [completedIds, setCompletedIds] = createSignal<ReadonlySet<string>>(loadCompletedIds());
-  const [combatState, stateNow, setState] = createMirror<CombatState>(createCombatState(initialEncounter, PIECE_DEFS));
+  const [combatState, stateNow, setState] = createMirror<CombatState>(initialCombatState);
   const [animation, setAnimation] = createSignal<TickAnimationState | null>(null);
   const [lastTickRecord, lastTickNow, setLastTickRecord] = createMirror<LastTickRecord | null>(null);
-  const [speed, speedNow, setSpeed] = createMirror<Speed>(1);
-  /** Staggered turn choreography (you, then rival) vs. simultaneous `Sync`. */
-  const [staggered, staggeredNow, setStaggered] = createMirror(true);
   /** `▶▶ Auto` clockwork mode: keeps stepping until paused or the combat ends. */
   const [autoRun, autoRunNow, setAutoRun] = createMirror(false);
   /** Opus-Magnum-style victory lap: the finished machine keeps running (`freeRun`) with muffled audio. */
@@ -635,6 +641,10 @@ export function App() {
   const [lapPaused, lapPausedNow, setLapPaused] = createMirror(false);
   let animating = false;
   let finishActiveTick: (() => void) | null = null;
+  /** Target state of a normal (non-replay, non-freeRun) tick currently animating, so leaving mid-tick doesn't drop it. */
+  let pendingTickState: CombatState | null = null;
+  /** Exact deciding-tick state once combat ends, so post-victory/defeat `freeRun` lap ticks never clobber the saved result. */
+  let decidedState: CombatState | null = initialCombatState.outcome !== "ongoing" ? initialCombatState : null;
 
   // Interaction state
   const [gesture, gestureNow, setGesture] = createMirror<Gesture | null>(null);
@@ -663,7 +673,7 @@ export function App() {
   const [helpOpen, helpOpenNow, setHelpOpen] = createMirror(false);
   const [campaignOpen, campaignOpenNow, setCampaignOpen] = createMirror(false);
   const [hintOpen, hintOpenNow, setHintOpen] = createMirror(false);
-  const [revealedHintCount, setRevealedHintCount] = createSignal(1);
+  const [revealedHintCount, revealedHintCountNow, setRevealedHintCount] = createMirror<number>(initialHintCount);
   const [muted, setMuted] = createSignal(soundEngine.isMuted());
   const [toast, setToast] = createSignal<Toast | null>(null);
 
@@ -673,16 +683,6 @@ export function App() {
     encounterHints()
       .slice(0, Math.min(revealedHintCount(), encounterHints().length))
       .map((text, index) => ({ index, text })),
-  );
-
-  // Close and reset progressive hints whenever switching to a different encounter
-  createEffect(
-    () => encounter().id,
-    (_encId, prevEncId) => {
-      if (prevEncId === undefined) return;
-      setHintOpen(false);
-      setRevealedHintCount(1);
-    },
   );
 
   let rafId = 0;
@@ -736,7 +736,7 @@ export function App() {
     return enemyHit ? "enemy" : "none";
   });
 
-  /** On-screen live state: HP strips follow the offense beats (`Sync`: both at once). */
+  /** On-screen live state: HP strips follow the staggered offense beats. */
   const liveState = createMemo<CombatState>(() => {
     const beat = hpBeat();
     const anim = animation();
@@ -1094,12 +1094,73 @@ export function App() {
     return { left: Math.min(a.x, b.x), top: Math.min(a.y, b.y), right: Math.max(a.x, b.x), bottom: Math.max(a.y, b.y) };
   }
 
+  function applySmartPoseForGesture(cell: CellPos) {
+    const g = gestureNow();
+    if (!g || !g.dragging || g.manualPoseOverride) return;
+    if (g.source === "dock") {
+      const suggestion = suggestSmartPose(
+        stateNow(),
+        PIECE_DEFS,
+        g.defId,
+        cell.x,
+        cell.y,
+        g.rotation,
+        g.flipped,
+      );
+      if (suggestion.matched && (suggestion.rotation !== g.rotation || suggestion.flipped !== g.flipped)) {
+        setGesture({ ...g, rotation: suggestion.rotation, flipped: suggestion.flipped });
+      }
+      return;
+    }
+    const toX = cell.x - g.grabDx;
+    const toY = cell.y - g.grabDy;
+    // Lifting and dropping in place must never accidentally rotate the piece.
+    if (toX === g.origX && toY === g.origY) {
+      if (g.rotation !== g.origRotation || g.flipped !== g.origFlipped) {
+        setGesture({ ...g, rotation: g.origRotation, flipped: g.origFlipped });
+      }
+      return;
+    }
+    const suggestion = suggestSmartPose(
+      stateNow(),
+      PIECE_DEFS,
+      g.defId,
+      toX,
+      toY,
+      g.rotation,
+      g.flipped,
+      g.instanceId,
+    );
+    if (suggestion.matched && (suggestion.rotation !== g.rotation || suggestion.flipped !== g.flipped)) {
+      setGesture({ ...g, rotation: suggestion.rotation, flipped: suggestion.flipped });
+    }
+  }
+
+  function applySmartPoseForPicked(x: number, y: number) {
+    if (gestureNow()) return;
+    const pick = pickNow();
+    if (!pick || pick.manualPoseOverride) return;
+    const suggestion = suggestSmartPose(
+      stateNow(),
+      PIECE_DEFS,
+      pick.defId,
+      x,
+      y,
+      pick.rotation,
+      pick.flipped,
+    );
+    if (suggestion.matched && (suggestion.rotation !== pick.rotation || suggestion.flipped !== pick.flipped)) {
+      setPickedTray({ ...pick, rotation: suggestion.rotation, flipped: suggestion.flipped });
+    }
+  }
+
   function updateDragTarget(clientX: number, clientY: number) {
     const cell = clientPointToPlayerCell(clientX, clientY);
     const overBoard = cell !== null || pointOverPlayerBoard(clientX, clientY);
     const cur = dragTargetNow();
     if (cur.overBoard === overBoard && sameCell(cur.cell, cell)) return;
     setDragTarget({ cell, overBoard });
+    if (cell) applySmartPoseForGesture(cell);
   }
 
   const tooltip = createMemo<{ content: TooltipContent; anchor: TooltipAnchor } | null>(() => {
@@ -1232,6 +1293,14 @@ export function App() {
 
   const busy = () => animating || stateNow().outcome !== "ongoing";
 
+  function persistCurrentEncounter() {
+    const cur = ENCOUNTERS_BY_ID[encounterIdNow()];
+    if (!cur) return;
+    const stateToSave = decidedState ?? pendingTickState ?? stateNow();
+    if (stateToSave.outcome === "victory") markCompleted(cur.id);
+    saveEncounterState(cur, stateToSave, { revealedHintCount: revealedHintCountNow() });
+  }
+
   // -------------------------------------------------------------------------
   // Actions
   // -------------------------------------------------------------------------
@@ -1239,6 +1308,7 @@ export function App() {
     stopAuto();
     setState(next);
     afterEdit();
+    persistCurrentEncounter();
   }
 
   function tryPlace(trayId: string, x: number, y: number, rotation: Rotation, flipped = false): boolean {
@@ -1302,13 +1372,13 @@ export function App() {
   function rotateCarried(delta: 1 | 3): boolean {
     const g = gestureNow();
     if (g && (g.dragging || g.source === "dock")) {
-      setGesture({ ...g, rotation: addRotation(g.rotation, delta) });
+      setGesture({ ...g, rotation: addRotation(g.rotation, delta), manualPoseOverride: true });
       soundEngine.playRotate();
       return true;
     }
     const pick = pickNow();
     if (pick && !g) {
-      setPickedTray({ ...pick, rotation: addRotation(pick.rotation, delta) });
+      setPickedTray({ ...pick, rotation: addRotation(pick.rotation, delta), manualPoseOverride: true });
       soundEngine.playRotate();
       return true;
     }
@@ -1325,7 +1395,7 @@ export function App() {
         soundEngine.playHover();
         return true;
       }
-      setGesture({ ...g, rotation: next.rotation, flipped: next.flipped });
+      setGesture({ ...g, rotation: next.rotation, flipped: next.flipped, manualPoseOverride: true });
       soundEngine.playRotate();
       return true;
     }
@@ -1337,7 +1407,7 @@ export function App() {
         soundEngine.playHover();
         return true;
       }
-      setPickedTray({ ...pick, rotation: next.rotation, flipped: next.flipped });
+      setPickedTray({ ...pick, rotation: next.rotation, flipped: next.flipped, manualPoseOverride: true });
       soundEngine.playRotate();
       return true;
     }
@@ -1372,7 +1442,13 @@ export function App() {
     if (piece) tryRemove(piece.instanceId);
   }
 
-  function togglePick(trayId: string, defId: string, rotation: Rotation = 0, flipped = false) {
+  function togglePick(
+    trayId: string,
+    defId: string,
+    rotation: Rotation = 0,
+    flipped = false,
+    manualPoseOverride = false,
+  ) {
     if (busy()) return;
     const cur = pickNow();
     if (cur && cur.trayId === trayId) {
@@ -1388,7 +1464,11 @@ export function App() {
       return;
     }
     exitScrub();
-    setPickedTray({ trayId, defId, rotation, flipped });
+    setPickedTray({ trayId, defId, rotation, flipped, manualPoseOverride });
+    const h = hoverNow();
+    if (!manualPoseOverride && h && h.kind === "cell" && h.side === "player") {
+      applySmartPoseForPicked(h.x, h.y);
+    }
     soundEngine.playPickup();
   }
 
@@ -1428,6 +1508,7 @@ export function App() {
     rafId = 0;
     animating = false;
     finishActiveTick = null;
+    pendingTickState = null;
     setAnimation(null);
   }
 
@@ -1471,13 +1552,24 @@ export function App() {
 
   function revealNextHint() {
     const total = encounterHints().length;
-    setRevealedHintCount((n) => Math.min(total, n + 1));
+    setRevealedHintCount(Math.min(total, revealedHintCountNow() + 1));
+    persistCurrentEncounter();
     soundEngine.playHover();
   }
 
-  function loadEncounter(id: string) {
+  function loadEncounter(id: string, options?: { fresh?: boolean }) {
     const enc = ENCOUNTERS_BY_ID[id];
     if (!enc) return;
+    const fresh = options?.fresh === true;
+    const isSame = enc.id === encounterIdNow();
+    if (isSame && !fresh) return;
+
+    if (!fresh) {
+      persistCurrentEncounter();
+    } else {
+      clearEncounterState(enc.id);
+    }
+
     stopAuto();
     stopVictoryLap();
     stopTickAnimation();
@@ -1487,10 +1579,19 @@ export function App() {
     setLastTickRecord(null);
     setRecentShiftById(new Map());
     setTabPeek(false);
+    setHintOpen(false);
     afterEdit();
+
+    const restored = fresh ? null : loadEncounterState(enc, PIECE_DEFS);
+    const nextState = restored?.state ?? createCombatState(enc, PIECE_DEFS);
+    const nextHintCount = restored ? Math.max(1, restored.revealedHintCount) : 1;
+
+    decidedState = nextState.outcome !== "ongoing" ? nextState : null;
     setEncounterId(enc.id);
     if (!enc.isSandbox) setLastNonSandboxId(enc.id);
-    setState(createCombatState(enc, PIECE_DEFS));
+    setRevealedHintCount(nextHintCount);
+    setState(nextState);
+    saveLastEncounterId(enc.id);
     soundEngine.playUndo();
   }
 
@@ -1552,16 +1653,6 @@ export function App() {
     startVictoryLap(0);
   }
 
-  function toggleSpeed() {
-    setSpeed(speedNow() === 1 ? 2 : 1);
-    soundEngine.playHover();
-  }
-
-  function toggleStagger() {
-    setStaggered(!staggeredNow());
-    soundEngine.playHover();
-  }
-
   // -------------------------------------------------------------------------
   // ▶▶ Auto clockwork mode
   // -------------------------------------------------------------------------
@@ -1615,14 +1706,14 @@ export function App() {
   }
 
   // -------------------------------------------------------------------------
-  // Tick choreography in true engine order: flow → shields → offense (Stag: player, then rival)
+  // Tick choreography in true engine order: flow → shields → player offense → rival offense
   // → machine (→ shift when the tick ends with a scripted rival board change), with a crisp
   // hit-stop at the start of heavy offense impacts.
   // -------------------------------------------------------------------------
-  /** Shake / flash the struck fighters (`Sync`: both at once; staggered: one per impact). */
-  function triggerImpact(delta: TickResult["delta"], struck: Side | "both" = "both") {
-    const enemy = struck !== "player";
-    const player = struck !== "enemy";
+  /** Shake / flash the struck fighter on its staggered offense beat. */
+  function triggerImpact(delta: TickResult["delta"], struck: Side) {
+    const enemy = struck === "enemy";
+    const player = struck === "player";
     setImpactFx({
       enemyShake: enemy && delta.enemyHpDelta <= -HEAVY_HIT,
       playerShake: player && delta.playerHpDelta <= -HEAVY_HIT,
@@ -1637,11 +1728,9 @@ export function App() {
   }
 
   function playTick(tick: TickPlayback, isReplay: boolean, freeRun = false) {
-    const sp = speedNow();
-    const isStaggered = staggeredNow();
     const scriptedChanges = scriptedChangesOf(tick.events);
     // Dynamic engine-order timeline: only beats with something to show (zero dead air).
-    const timeline = buildPhaseTimeline(tick.events, isStaggered, sp);
+    const timeline = buildPhaseTimeline(tick.events);
     const schedule = timeline.spans;
     const durationMs = timeline.durationMs;
     const hasShift = timeline.windows.shift !== undefined;
@@ -1649,7 +1738,8 @@ export function App() {
     // Audio locks onto the exact same millisecond beat starts (shields always before impacts).
     soundEngine.playTickBatch(toAudioEvents(tick.events), {
       durationMs,
-      staggered: isStaggered,
+      staggered: true,
+      timeScale: 1,
       phaseTimingsMs: timeline.startsMs,
     });
     if (!isReplay && !freeRun) {
@@ -1662,23 +1752,15 @@ export function App() {
     // Offense impacts (each fired once, at the start of its offense beat; skipped beats fire nothing).
     const playerOffenseAt = phaseStart(schedule, "offense_player");
     const rivalOffenseAt = phaseStart(schedule, "offense_rival");
-    const impacts: Array<{ at: number; struck: Side | "both" }> = [];
-    if (!isStaggered) {
-      if (playerOffenseAt !== null) impacts.push({ at: playerOffenseAt, struck: "both" });
-    } else {
-      if (playerOffenseAt !== null) impacts.push({ at: playerOffenseAt, struck: "enemy" });
-      if (rivalOffenseAt !== null) impacts.push({ at: rivalOffenseAt, struck: "player" });
-    }
+    const impacts: Array<{ at: number; struck: Side }> = [];
+    if (playerOffenseAt !== null) impacts.push({ at: playerOffenseAt, struck: "enemy" });
+    if (rivalOffenseAt !== null) impacts.push({ at: rivalOffenseAt, struck: "player" });
     // Crisp hit-stop at the start of heavy damage offense impacts.
     const stops: Array<{ at: number; ms: number }> = [];
     const heavyOnEnemy = tick.delta.enemyHpDelta <= -HEAVY_HIT;
     const heavyOnPlayer = tick.delta.playerHpDelta <= -HEAVY_HIT;
-    if (!isStaggered) {
-      if ((heavyOnEnemy || heavyOnPlayer) && playerOffenseAt !== null) stops.push({ at: playerOffenseAt, ms: HIT_STOP_MS });
-    } else {
-      if (heavyOnEnemy && playerOffenseAt !== null) stops.push({ at: playerOffenseAt, ms: HIT_STOP_MS });
-      if (heavyOnPlayer && rivalOffenseAt !== null) stops.push({ at: rivalOffenseAt, ms: HIT_STOP_MS });
-    }
+    if (heavyOnEnemy && playerOffenseAt !== null) stops.push({ at: playerOffenseAt, ms: HIT_STOP_MS });
+    if (heavyOnPlayer && rivalOffenseAt !== null) stops.push({ at: rivalOffenseAt, ms: HIT_STOP_MS });
     const totalMs = durationMs + stops.reduce((sum, st) => sum + st.ms, 0);
     const progressAt = (elapsed: number) => {
       let held = 0;
@@ -1700,7 +1782,7 @@ export function App() {
       delta: tick.delta,
       progress,
       ...phaseAt(schedule, progress),
-      staggered: isStaggered,
+      staggered: true,
       isReplay,
       hasShift,
       scriptedChanges,
@@ -1724,6 +1806,10 @@ export function App() {
         scheduleLapStep();
         return;
       }
+      if (tick.nextState.outcome !== "ongoing") {
+        decidedState = tick.nextState;
+      }
+      persistCurrentEncounter();
       setLastTickRecord({
         turn: tick.prevState.turn,
         prevState: tick.prevState,
@@ -1767,6 +1853,7 @@ export function App() {
 
     animating = true;
     finishActiveTick = finish;
+    pendingTickState = !isReplay && !freeRun ? tick.nextState : null;
     setAnimation(frameState(0));
     rafId = requestAnimationFrame(frame);
   }
@@ -1816,14 +1903,16 @@ export function App() {
     }
     exitScrub();
     const pick = pickNow();
+    const samePicked = pick !== null && pick.trayId === trayId;
     setPointer({ x: e.clientX, y: e.clientY });
     setDragTarget(NO_TARGET);
     setGesture({
       source: "dock",
       trayId,
       defId,
-      rotation: pick && pick.trayId === trayId ? pick.rotation : 0,
-      flipped: pick && pick.trayId === trayId ? pick.flipped : false,
+      rotation: samePicked ? pick.rotation : 0,
+      flipped: samePicked ? pick.flipped : false,
+      manualPoseOverride: samePicked ? pick.manualPoseOverride : false,
       startX: e.clientX,
       startY: e.clientY,
       dragging: false,
@@ -1865,6 +1954,7 @@ export function App() {
       origFlipped: Boolean(piece.flipped),
       rotation: piece.rotation,
       flipped: Boolean(piece.flipped),
+      manualPoseOverride: false,
       grabDx: x - piece.x,
       grabDy: y - piece.y,
       startX: e.clientX,
@@ -1894,7 +1984,7 @@ export function App() {
         const cell = clientPointToPlayerCell(e.clientX, e.clientY);
         if (cell) tryPlace(g.trayId, cell.x, cell.y, g.rotation, g.flipped);
       } else {
-        togglePick(g.trayId, g.defId, g.rotation, g.flipped);
+        togglePick(g.trayId, g.defId, g.rotation, g.flipped, g.manualPoseOverride);
       }
       return;
     }
@@ -2105,6 +2195,9 @@ export function App() {
       setGesture(null);
       setDragTarget(NO_TARGET);
     };
+    const onPageHide = () => {
+      persistCurrentEncounter();
+    };
 
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
@@ -2114,6 +2207,8 @@ export function App() {
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", onBlur);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("beforeunload", onPageHide);
     return () => {
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
@@ -2123,6 +2218,8 @@ export function App() {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("beforeunload", onPageHide);
       if (rafId) cancelAnimationFrame(rafId);
       for (const t of [toastTimer, snapTimer, flipTimer, rotateTimer, impactTimer, autoTimer, lapTimer]) {
         if (t !== undefined) clearTimeout(t);
@@ -2283,16 +2380,6 @@ export function App() {
               <span>Hint</span>
             </button>
           </Show>
-          <button
-            type="button"
-            class="icon-btn icon-btn--restart"
-            title="Restart level"
-            aria-label="Restart level"
-            onClick={() => loadEncounter(encounter().id)}
-          >
-            <span class="icon-btn-glyph" aria-hidden="true">↺</span>
-            <span>Restart</span>
-          </button>
           <button
             type="button"
             class={["icon-btn", { "icon-btn--active": muted() }]}
@@ -2572,7 +2659,10 @@ export function App() {
                   turn={combatState().turn}
                   showRotateAffordance={!locked()}
                   onCellPointerDown={(x, y, e) => onPlayerCellPointerDown(x, y, e)}
-                  onCellPointerEnter={(x, y) => setHover({ kind: "cell", side: "player", x, y })}
+                  onCellPointerEnter={(x, y) => {
+                    setHover({ kind: "cell", side: "player", x, y });
+                    applySmartPoseForPicked(x, y);
+                  }}
                   onCellContextMenu={(x, y, e) => onPlayerCellContextMenu(x, y, e)}
                   onFlipPiece={(instanceId) => {
                     if (!busy()) tryFlip(instanceId);
@@ -2645,22 +2735,13 @@ export function App() {
                   </button>
                   <button
                     type="button"
-                    class={["aux-btn", "speed-btn", { "speed-btn--fast": speed() === 2 }]}
-                    title={speed() === 2 ? "Tick speed 2× · click for 1×" : "Tick speed 1× · click for 2×"}
-                    aria-label={`Tick speed ${speed()}×`}
-                    onClick={() => toggleSpeed()}
+                    class="aux-btn aux-btn--restart"
+                    title="Restart level"
+                    aria-label="Restart level"
+                    onClick={() => loadEncounter(encounter().id, { fresh: true })}
                   >
-                    {speed()}×
-                  </button>
-                  <button
-                    type="button"
-                    class={["aux-btn", "speed-btn", { "aux-btn--active": !staggered() }]}
-                    title={staggered() ? "Staggered: you, then rival · click for Sync" : "Sync: both at once · click for Staggered"}
-                    aria-label={staggered() ? "Staggered turns" : "Synchronized turns"}
-                    aria-pressed={staggered() ? "false" : "true"}
-                    onClick={() => toggleStagger()}
-                  >
-                    {staggered() ? "Stag" : "Sync"}
+                    <span class="aux-btn-glyph" aria-hidden="true">↺</span>
+                    <span>Restart</span>
                   </button>
                 </div>
                 <div class="transport-step-row">
@@ -2716,7 +2797,7 @@ export function App() {
                 <kbd class="outcome-dock-kbd">Space</kbd>
               </button>
               <div class="outcome-dock-actions">
-                <button type="button" class="outcome-dock-btn" onClick={() => loadEncounter(encounter().id)}>
+                <button type="button" class="outcome-dock-btn" onClick={() => loadEncounter(encounter().id, { fresh: true })}>
                   ↺ Restart
                 </button>
                 <Show

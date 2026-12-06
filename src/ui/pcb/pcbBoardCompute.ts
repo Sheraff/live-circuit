@@ -11,7 +11,7 @@ import {
 } from "../../engine/geometry";
 import { getBoardCellMap } from "../../engine/simulation";
 import type { BoardCellRef } from "../../engine/simulation";
-import type { BoardState, Direction, Orb, PieceDefs, PlacedPiece, ScriptedChange, TickEvent } from "../../engine/types";
+import type { BoardState, CellRuntimeState, Direction, Orb, PieceDefs, PlacedPiece, ScriptedChange, TickEvent } from "../../engine/types";
 import {
   buildPolyominoSlabPath,
   CELL_SIZE,
@@ -61,6 +61,78 @@ import type {
   ShiftPortVisual,
   SnapBridge,
 } from "./pcbTypes";
+
+export interface AccumulatorLedState {
+  /** Whether the TR fuse LED bar and countdown/OUT label should be shown. */
+  visible: boolean;
+  /** Whether the capacitor chamber and container should stay visually lit/warm. */
+  lit: boolean;
+  /** Whether a released orb is sitting on the tile ready to exit next tick (full bright LEDs). */
+  ready: boolean;
+  /** Total LED segments (matches `releaseEvery`, at least 1). */
+  total: number;
+  /** Number of lit LED segments: `0` when idle, `1..total-1` while charging, `total` when released orb sits on tile. */
+  filled: number;
+  /** Compact TR corner label: `"2t"` / `"1t"` while charging, `"OUT"` while released orb sits on tile, or `null` when idle. */
+  remainingLabel: string | null;
+}
+
+/**
+ * Pure display projection for a Capacitor's LED bar and warm chamber state.
+ *
+ * Maps the real simulation lifecycle onto N-1 elapsed fuse LEDs plus a full
+ * `total/total` ("OUT") beat while the released orb sits on the tile before exiting:
+ *   - Idle (`storedValue === 0, orb === null`) -> `0/3`, hidden
+ *   - Tick 1 (`storedValue > 0, countdown = 2`) -> `1/3`, `"2t"`
+ *   - Tick 2 (`storedValue > 0, countdown = 1`) -> `2/3`, `"1t"`
+ *   - Tick 3 (`storedValue === 0, orb !== null`) -> `3/3`, `"OUT"`, `ready = true`
+ *   - Tick 4 (`storedValue === 0, orb === null`) -> `0/3`, hidden
+ */
+export function computeAccumulatorLedState(
+  cellState: Pick<CellRuntimeState, "storedValue" | "countdown" | "orb">,
+  releaseEvery: number,
+  frozen = false,
+): AccumulatorLedState {
+  const total = Math.max(1, Math.floor(releaseEvery));
+  const hasOrb = cellState.orb !== null;
+  const hasCharge = cellState.storedValue > 0;
+  const lit = hasCharge || hasOrb;
+  const visible = lit && !frozen;
+  const ready = hasOrb && !frozen;
+
+  if (hasOrb) {
+    return {
+      visible,
+      lit,
+      ready,
+      total,
+      filled: total,
+      remainingLabel: "OUT",
+    };
+  }
+
+  if (hasCharge) {
+    const cd = Math.max(1, Math.min(total, cellState.countdown || total));
+    const filled = Math.max(1, Math.min(total - 1, total - cd));
+    return {
+      visible,
+      lit,
+      ready: false,
+      total,
+      filled,
+      remainingLabel: `${cd}t`,
+    };
+  }
+
+  return {
+    visible: false,
+    lit: false,
+    ready: false,
+    total,
+    filled: 0,
+    remainingLabel: null,
+  };
+}
 
 export function computeNewlyFrozenHitTime(
   anim: TickAnimationState | null,

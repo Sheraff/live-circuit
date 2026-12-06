@@ -186,6 +186,8 @@ export function pieceStats(piece: PlacedPiece, def: PieceDefinition): TooltipSta
         if (st.countdown > 0) {
           stats.push({ label: st.countdown === 1 ? "Releases next tick" : `Fuse ${st.countdown}t`, tone: "charge" });
         }
+      } else if (st.orb !== null) {
+        stats.push({ label: "Released · exits next tick", tone: "charge" });
       } else {
         stats.push({ label: "Idle until charged", tone: "neutral" });
       }
