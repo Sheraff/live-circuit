@@ -510,3 +510,7 @@ there: freezing a column on the beat, and making sure no shield is ever wasted.
 which is even. So, contrary to rev. 1, the Capacitor is **not** a parity re-phaser, and Portal is Arc 3's only one.
 This plan already assumes that (L4's lesson, L8's tuning). If the creator ever *wants* the Capacitor to break parity,
 the only knob is the fuse length, and that is a deliberate non-goal for Arc 3 (Q8).
+
+**Post-build ledger note (Step 4 & Step 7 adjustments).**
+- **`Combiner` placement:** Removed from **L8** and **L10** Bins after Step 4 playtesting uncovered exponential `Resonator + Combiner` (`2X + 2`) doubling and `+6/lap` ring rushes that bypassed period tuning (L8) and Phase 3 Overflow (L10). `Combiner` now returns at **L9 (*Synchromesh*)** (and appears on L8's rival).
+- **L8 rival (*The Regulator*):** Upgraded from an unfed flat ring to a fed period-3 `Heavy Core` ring (`+1.0/tick`) so mistuned period-3/4 player rings (`≤ +0.5/tick`) cannot stall forever via per-tick Clamp↔Cannon swapping. Because the player only receives a cadence-2 `Pulse Core`, copying the rival's period-3 ring still fails; the player must tune period 2.

@@ -29,11 +29,11 @@ const GRAMMAR: GrammarRow[] = [
   { glyph: "socket", title: "Nozzle ▶ into socket ∪", body: "An orb only passes where an output nozzle meets the next tile's input socket." },
   { glyph: "track", title: "Ink track = powered", body: "Solid ink is a live path from a producer. Grey is idle." },
   { glyph: "leak", title: "Vermilion cap = leak", body: "An open output port. Orbs that leave through it are lost." },
-  { glyph: "order", title: "Shields before damage", body: "Each tick: orbs flow → shields lock in → cannons & cryo fire → machines (boosts, fusions, portals, Dynamos) → rival shifts." },
+  { glyph: "order", title: "Shields before damage", body: "Each tick: orbs flow → shields lock in → cannons & cryo fire → machines (boosts, fusions, fuses, latches, portals) → rival shifts." },
   { glyph: "echo", title: "Bottom-left grey = past", body: "What each tile did last tick." },
   { glyph: "forecast", title: "Bottom-right colour = next", body: "What each tile will do on the next tick. Updates as you build." },
-  { glyph: "battery", title: "Ink battery = mana", body: "Refills every tick. Hatched = what the action costs. Teal = Dynamo bonus above the cap, this turn only." },
-  { glyph: "spine", title: "Time Spine", body: "↓ hits you · ↑ hits the rival · ⛨ shield · ❄ freeze · ⊘ unused · +M mana · ⊕ fusion. Hover a chip to trace its cause; hover +1 / +2 / +3 to preview what fires." },
+  { glyph: "battery", title: "Ink battery = mana", body: "Refills every tick. Hatched = what the action costs." },
+  { glyph: "spine", title: "Time Spine", body: "↓ hits you · ↑ hits the rival · ⛨ shield · ❄ freeze · ⊘ unused · ⊕ fusion. Hover a chip to trace its cause; hover +1 / +2 / +3 to preview what fires." },
   { glyph: "lap", title: "Victory lap", body: "Win and your machine keeps running, muffled. ❚❚ Pause / ▶ Watch from the banner." },
 ];
 

@@ -2,12 +2,15 @@ import type { EncounterDefinition, PiecePlacementSpec } from "../engine/types";
 import { ARC1, ARC1_ENCOUNTERS } from "./campaign/arc1";
 import type { CampaignArc } from "./campaign/arc1";
 import { ARC2, ARC2_ENCOUNTERS } from "./campaign/arc2";
+import { ARC3, ARC3_ENCOUNTERS } from "./campaign/arc3";
 import { PROTO_SHUTTLE_LOOP, PROTO_SHUTTLE_PINGPONG, PROTO_WRAPPER, PROTOTYPE_ENCOUNTERS } from "./prototypes";
 export {
   ARC1,
   ARC1_ENCOUNTERS,
   ARC2,
   ARC2_ENCOUNTERS,
+  ARC3,
+  ARC3_ENCOUNTERS,
   PROTO_SHUTTLE_LOOP,
   PROTO_SHUTTLE_PINGPONG,
   PROTO_WRAPPER,
@@ -15,7 +18,7 @@ export {
 };
 export type { CampaignArc };
 
-export const CAMPAIGN_ARCS: readonly CampaignArc[] = [ARC1, ARC2];
+export const CAMPAIGN_ARCS: readonly CampaignArc[] = [ARC1, ARC2, ARC3];
 
 /*
  * Board sizes vary per encounter (both fighters share the same width × height so columns line up).
@@ -536,6 +539,7 @@ export const CAMPAIGN_ENCOUNTERS: readonly EncounterDefinition[] = ENCOUNTERS.fi
 export const ALL_ENCOUNTERS: readonly EncounterDefinition[] = [
   ...ARC1_ENCOUNTERS,
   ...ARC2_ENCOUNTERS,
+  ...ARC3_ENCOUNTERS,
   ...PROTOTYPE_ENCOUNTERS,
   ...LEGACY_TEST_ENCOUNTERS,
   WORKBENCH,
