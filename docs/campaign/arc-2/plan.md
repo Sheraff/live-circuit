@@ -8,7 +8,7 @@
 
 ---
 
-## 1. Campaign Roster Map (all 44 player pieces in `PLAYER_PIECES`)
+## 1. Campaign Roster Map (all 43 pre-Arc-3-weld player pieces; 45 total with Arc 3's `Fuse Cannon` & `Tuning Fork`)
 
 | Arc | Name | Verb | Question the player answers |
 |---|---|---|---|
@@ -20,7 +20,7 @@
 | Piece (`id`) | Arc | Role / why there |
 |---|---|---|
 | `Pulse Core`, `Heavy Core`, `Straight Pipe`, `Elbow Pipe`, `Rail Cannon`, `Aegis Clamp`, `Alternator Gate`, `Booster Coil`, `Splitter` | 1 | Fundamentals (9). `Elbow Pipe` is Arc 2's one-flip valve; `Alternator Gate` is Shuttle's first partner; `Heavy Core` is Echo's lone-replay gear. |
-| `Corner Core`, `Boost Cannon`, `Boost Elbow`, `Shield Switch`, `Split Guard`, `Twin Bus` | 1 (welds) | Arc 1 rewards (6). `Split Guard` returns as L9's star (mega-orb → half attack, half shield). |
+| `Corner Core`, `Boost Cannon`, `Boost Elbow`, `Shield Switch`, `Split Guard` | 1 (welds) | Arc 1 rewards (5). `Split Guard` returns as L9's star (mega-orb → half attack, half shield). |
 | **`Momentum Rail`** (`momentum_straight`) | **2** | Distance → value (`+1, +2, +3…`). |
 | **`Momentum Bend`** (`momentum_elbow`) | **2** | Streak around corners; also Arc 1 L8 *The Switchyard*'s rival hardware. |
 | **`Rail Spur`** (`momentum_bar`) | **2 (weld, L7)** | Instant `+1, +2` (+3 total) streak starter. |
@@ -33,7 +33,7 @@
 | `Cryo Rail`, `Armor Block`, `Retaliation Core`, `Counter Arm`, `Overflow Core`, `Aegis Converter` | 4 | Frost & counter-fire (6). Cryo debuts strictly alongside Armor Block. |
 | `Overclock Arm`, `Doubler`, `Harmonic Resonator`, `Flywheel Base`, `Dynamo`, `Tap Dynamo` | **retired** (Workbench) | Kept in code, Workbench, and Legacy Test Levels; removed from all campaign levels. |
 
-Count check: 15 Arc 1 + 8 Arc 2 + 9 Arc 3 + 6 Arc 4 + 6 retired = **44** ✓.
+Count check: 14 Arc 1 + 8 Arc 2 + 9 Arc 3 + 6 Arc 4 + 6 retired = **43** ✓ (45 total after Arc 3 adds `Fuse Cannon` and `Tuning Fork`).
 
 ---
 
@@ -82,11 +82,7 @@ Count check: 15 Arc 1 + 8 Arc 2 + 9 Arc 3 + 6 Arc 4 + 6 retired = **44** ✓.
 
 ## 4. Arc 1 L8 (*The Switchyard*) Rebalance — Applied ✅
 
-Replaced `enemy_overclock_arm` at `(2,3)` with two chained `enemy_momentum_elbow`s:
-- `l08-sy-bend-1`: `enemy_momentum_elbow` at `(2,3)` rot `3` (`W → S`, `3 → 4`)
-- `l08-sy-bend-2`: `enemy_momentum_elbow` at `(2,4)` rot `0` (`N → W`, `4 → 6`)
-- Feeds existing `enemy_adder` `(1,4)` (`6 → 8`) → `enemy_cannon` `(0,4)`.
-- Exact same hit timing (`3@3, 3@6, 8@12, 8@15, 8@18, 8@21`) — all 40 Switchyard tests pass, zero Overclock Arm anywhere in Arc 1.
+Replaced `enemy_overclock_arm` with two chained `enemy_momentum_elbow`s (`l08-sy-bend-1` at `(1,2)` `N → E`, `3 → 4`; `l08-sy-bend-2` at `(2,2)` `W → S`, `4 → 6`) feeding `enemy_adder` `(2,3)` (`6 → 8`) → `enemy_cannon` `(2,4)`. In the subsequent polish pass (`19 / 44 HP`), the Turn-5 empty `enemy_alternator` shift cleanly alternates plain `3`-hits (`6, 12, 18, 24…`) with `8`-hits (`9, 15, 21, 27…`), making `Shield Switch` (`LINE S`) sync natively to the rival's period-6 rhythm — zero Overclock Arm anywhere in Arc 1.
 
 ---
 
@@ -113,8 +109,8 @@ Replaced `enemy_overclock_arm` at `(2,3)` with two chained `enemy_momentum_elbow
 
 - **L04 · Head Swap:** Locked `Pulse Core` + locked `Shuttle 2×` on an open `5×4` board (eliminates orb-recycling & reset micro cleanly). No Booster/Momentum/Heavy/Straight Pipe. Rival barrier covers every tick from tick 2 at a clean flat `⛨ 2` (100% Arc 1/2 rival hardware, zero Arc 3 leakage).
 - **L05 · Ping-Pong:** Locked `Heavy Core`. Board sized cleanly (e.g. `5×6` or `6×5` — straight `Heavy → Rail → Rail → Skim → Shuttle → Cannon` is 6 cells!) or bent cleanly with `Momentum Bend`. Bin has `Skim`, `Shuttle`, Momentum Rails/Bends, elbow, cannon, clamp (**no Splitter, no Alternator**). Avoid naming collision with legacy *The Metronome* (name rival *Counterweight*). Both doubled attack (`10`) AND doubled shield (`⛨ 4`) are mandatory (pure attack rush dies to rival beats; undoubled `5 + ⛨ 2` loses).
-- **L06 · Encore:** Two-core cadence discovery (`5×5`, locked `Pulse Core` + locked `Heavy Core`, ONE `Echo Frame`). Putting `Echo[Booster]` on the Heavy Core only reaches `7` (solo replay, bounces off `⛨ 7`), while putting it on the *smaller* `Pulse Core` triggers `+IN` merging (`2 → 4 → merge +2 = 6 → 8`), piercing `⛨ 7` using zero Momentum tiles — freeing Momentum for `Heavy → Rail → Bend → Clamp` (`⛨ 6` on the beat) against *Call & Response*'s `enemy_combiner` slams.
-- **L07 · Pit Lane ★:** Keep rival structure (Swarm → Turn-6 `enemy_capacitor` banking a `6`-slam on the heavy beat). Rebuild player Bin: remove `overclock_arm`, add `shuttle_doubler`, `echo_frame`, `alternator_gate`, keep `momentum_bar` (`Rail Spur`), Rails/Bends, `skim_pipe`, `splitter_wedge`, cannon, clamp. No `combiner`. Re-prove both static and adaptive winning lines cleanly against the 6-slam.
+- **L06 · Encore:** Two-core cadence discovery (`5×5`, locked `Pulse Core` + locked `Heavy Core`, ONE `Echo Frame`, **`14 / 4 HP`**). Putting `Echo[Booster]` on the Heavy Core only reaches `7` (solo replay, bounces off `⛨ 7`), while putting it on the *smaller* `Pulse Core` triggers `+IN` merging (`2 → 4 → merge +2 = 6 → 8`), piercing `⛨ 7` using zero Momentum tiles — freeing Momentum for `Heavy → Rail → Bend → Clamp` (`⛨ 6` on the beat) against *Call & Response*'s `enemy_combiner` slams. `14 HP` gives a teaching recovery window if a player tests the Heavy-Echo trap first, while every static alternative still loses cleanly.
+- **L07 · Pit Lane ★:** Keep rival structure (Swarm → Turn-6 `enemy_capacitor` banking a `6`-slam on the heavy beat), tuned to **`20 / 88 HP`** with a crisp **9-card Bin**: `momentum_bar` (`Rail Spur`), `momentum_straight`, `2 × momentum_elbow`, `skim_pipe`, `shuttle_doubler`, `echo_frame`, `rail_cannon`, `aegis_clamp` (`overclock_arm` & `combiner` excluded; `splitter_wedge` & `alternator_gate` trimmed as dead weight here, returning in L09/L10). Restores verified **`Echo Frame`** (`Heavy → Echo[Rail] → Clamp` `⛨ 5`, tick 19 win) and **`Skim Pipe`** (`Heavy → Skim → Shuttle 2× → Clamp` `⛨ 4`, tick 19 win) archetypes alongside Rail Spur shield, Shared Shuttle, Spur offense, and Adaptive re-tune wins.
 - **L08 · Flywheel:** Open M board (`5×6` or `6×6`), ONLY primed core locked. Bin includes `2 combiners`, `skim_pipe`, `shuttle_doubler`, `alternator_gate`, elbows, pipes, cannon. Barrier tuned so **BOTH** the gentler **8-tick 1-Combiner Shuttle loop** (`2→6→14→30→62`) AND the **10/12-tick 2-Combiner Shuttle loop** (`4→12→28→60`) win cleanly via **one `F` flip**, while straight lines and Splitter bleed bounce! Rival *The Spinner* pre-spins its own ring and executes a forecast scripted flip into its own clamp.
 - **L09 · Redline:** Open M/L board (`6×6` or `7×6`), locked primed core for designable parity. Full Arc 2 kit + `Split Guard` + **2 `Echo Frame`s** (enabling `Twin Echo` hands-free reactor!). Rival *Redline* spins a visible Skim-Shuttle reactor and flips it at the player on a forecast tick. Multiple distinct verified wins: reactor-into-clamp, reactor-into-`Split Guard` (remember `Split Guard` halves `v → ⌈v/2⌉` shield + `⌈v/2⌉` cannon!), early-dump race kill, or `Twin Echo` exponential reactor.
 - **L10 · The Governor ☠:** Open L board (`7×6`), 2–3 grace ticks, full Arc 2 kit + **`pingpong_shuttle`** weld + 2 `Echo Frame`s, **ZERO Cryo**. Three phases:

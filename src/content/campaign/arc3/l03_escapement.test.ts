@@ -317,7 +317,7 @@ describe("Arc 3 · L3 Escapement", () => {
     expect([ESCAPEMENT.boardWidth, ESCAPEMENT.boardHeight]).toEqual([5, 5]);
     expect(ESCAPEMENT.playerBlockedCells ?? []).toEqual([]);
     expect(ESCAPEMENT.scriptedEvents).toEqual([]);
-    expect([ESCAPEMENT.playerMaxHp, ESCAPEMENT.enemyMaxHp, ESCAPEMENT.playerMaxMana]).toEqual([4, 14, 4]);
+    expect([ESCAPEMENT.playerMaxHp, ESCAPEMENT.enemyMaxHp, ESCAPEMENT.playerMaxMana]).toEqual([8, 20, 4]);
     expect(ESCAPEMENT.hints).toHaveLength(3);
     for (const hint of ESCAPEMENT.hints ?? []) expect(hint.length).toBeGreaterThan(40);
   });
@@ -423,33 +423,48 @@ describe("Arc 3 · L3 Escapement", () => {
   describe("anti-cheese & losing lines", () => {
     const SANDBOX_HP = { ...ESCAPEMENT, playerMaxHp: 99, enemyMaxHp: 99 };
 
-    it("PASSIVE PLAY loses cleanly to the first Hammer on tick 7 (enemy 14 HP untouched)", () => {
+    it("PASSIVE PLAY loses cleanly to the first Hammer on tick 7 (enemy 20 HP untouched)", () => {
       const r = play([]);
-      expect(r.rivalHits).toEqual([{ tick: 7, raw: 8, blocked: 0, hpLoss: 4 }]);
-      expectDefeat(r, 7, 14);
+      expect(r.rivalHits).toEqual([{ tick: 7, raw: 8, blocked: 0, hpLoss: 8 }]);
+      expectDefeat(r, 7, 20);
     });
 
     it.each([
-      ["single core → Cannon (6 dmg by tick 7)", [Cannon(3, 3, N)], 8],
-      ["two cores → Capacitor → Cannon (8 dmg on tick 7)", [Elbow(0, 2, N), Pipe(1, 3, N), Cap(1, 2, N), Cannon(1, 1, N)], 6],
+      ["single core → Cannon (6 dmg by tick 7)", [Cannon(3, 3, N)], 14],
+      ["two cores → Capacitor → Cannon (8 dmg on tick 7)", [Elbow(0, 2, N), Pipe(1, 3, N), Cap(1, 2, N), Cannon(1, 1, N)], 12],
       [
         "two asymmetric cores → Capacitor → Cannon (6 dmg on tick 6)",
         [Elbow(3, 3, N, true), Pipe(2, 3, W), Cap(1, 3, N, true), Cannon(1, 2, N)],
-        8,
+        14,
       ],
-      [
-        "offensive Capacitor + unbanked Clamp (⛨ 2 on tick 7 still takes 6 ≥ 4 HP)",
-        [Elbow(0, 2, N), Pipe(1, 3, N), Cap(1, 2, N), Cannon(1, 1, N), Clamp(3, 3, N)],
-        6,
-      ],
-    ] as const)("PURE OFFENSE / OFFENSIVE CAPACITOR — %s — loses on tick 7", (_label, machine, enemyHpLeft) => {
+    ] as const)("PURE OFFENSE / OFFENSIVE CAPACITOR (0 shield) — %s — loses on tick 7", (_label, machine, enemyHpLeft) => {
       const r = play([...machine]);
       expectDefeat(r, 7, enemyHpLeft);
     });
 
-    it("MUST LOSE — Astra's Turn-7 Cannon-move pure-offense bypass (2 + 2 + banked 8 = 12 < 14 HP) dies on tick 7", () => {
+    it.each([
+      [
+        "symmetric offensive Capacitor + unbanked Clamp (8 on t7 + 8 on t11 = 16 < 20 HP)",
+        [Elbow(0, 2, N), Pipe(1, 3, N), Cap(1, 2, N), Cannon(1, 1, N), Clamp(3, 3, N)],
+        4,
+      ],
+      [
+        "asymmetric offensive Capacitor + unbanked Clamp (6 on t6 + 8 on t10 = 14 < 20 HP)",
+        [Elbow(3, 3, N, true), Pipe(2, 3, W), Cap(1, 3, N, true), Cannon(1, 2, N), Clamp(0, 2, N)],
+        6,
+      ],
+    ] as const)("STATIC OFFENSIVE CAPACITOR + UNBANKED CLAMP — %s — loses on tick 11", (_label, machine, enemyHpLeft) => {
+      const r = play([...machine]);
+      expect(r.rivalHits).toEqual([
+        { tick: 7, raw: 8, blocked: 2, hpLoss: 6 },
+        { tick: 11, raw: 8, blocked: 2, hpLoss: 2 },
+      ]);
+      expectDefeat(r, 11, enemyHpLeft);
+    });
+
+    it("MUST LOSE — Astra's Turn-7 Cannon-move pure-offense bypass (2 + 2 + banked 8 = 12 < 20 HP) dies on tick 7", () => {
       // Turn 1: Elbow (0,2), Pipe (1,3), Cap (1,2). Turn 2: Cannon (3,3). Turns 3–6: wait (2 dmg on t3, 2 on t5).
-      // Cap releases 8 on tick 6. Turn 7: move Cannon (3,3) → (1,1) to fire the banked 8 (total 12 < 14).
+      // Cap releases 8 on tick 6. Turn 7: move Cannon (3,3) → (1,1) to fire the banked 8 (total 12 < 20).
       const r = play(
         [
           [Elbow(0, 2, N), Pipe(1, 3, N), Cap(1, 2, N)],
@@ -465,25 +480,41 @@ describe("Arc 3 · L3 Escapement", () => {
         { tick: 7, raw: 8, blocked: 0, hpLoss: 8 },
       ]);
       expect(r.playerShields).toEqual([]);
-      expectDefeat(r, 7, 2);
+      expectDefeat(r, 7, 8);
     });
 
-    it("MUST LOSE — Astra's Turn-7 Cannon-move bypass PLUS an unbanked Clamp on (3,3) (⛨ 2 on tick 7) still dies on tick 7", () => {
+    it("MUST LOSE — Astra's 4-move 1-core Cap shuttle + unbanked ⛨ 2 Clamp (2+2+4+2+2+4+2 = 18 < 20 HP) dies on tick 11", () => {
+      // T1: Cannon (0,2) + Cap (1,3). T2: Clamp (3,3).
+      // T6 & T10: move Cannon (0,2) → (1,2) to catch Cap's 4-release; T7 & T11: move Cannon (1,2) → (0,2).
       const r = play(
         [
-          [Elbow(0, 2, N), Pipe(1, 3, N), Cap(1, 2, N)],
-          [Cannon(3, 3, N)],
+          [Cannon(0, 2, N), Cap(1, 3, N)],
+          [Clamp(3, 3, N)],
         ],
         {
-          7: (s) => place(moveTo(s, [3, 3], [1, 1], N), Clamp(3, 3, N)),
+          6: (s) => moveTo(s, [0, 2], [1, 2], N),
+          7: (s) => moveTo(s, [1, 2], [0, 2], N),
+          10: (s) => moveTo(s, [0, 2], [1, 2], N),
+          11: (s) => moveTo(s, [1, 2], [0, 2], N),
         },
       );
-      expect(r.playerShields).toEqual([{ tick: 7, value: 2, x: 3, y: 3 }]);
-      expect(r.rivalHits).toEqual([{ tick: 7, raw: 8, blocked: 2, hpLoss: 4 }]);
-      expectDefeat(r, 7, 2);
+      expect(r.playerHits).toEqual([
+        { tick: 3, raw: 2, blocked: 0, hpLoss: 2 },
+        { tick: 5, raw: 2, blocked: 0, hpLoss: 2 },
+        { tick: 6, raw: 4, blocked: 0, hpLoss: 4 },
+        { tick: 7, raw: 2, blocked: 0, hpLoss: 2 },
+        { tick: 9, raw: 2, blocked: 0, hpLoss: 2 },
+        { tick: 10, raw: 4, blocked: 0, hpLoss: 4 },
+        { tick: 11, raw: 2, blocked: 0, hpLoss: 2 },
+      ]);
+      expect(r.rivalHits).toEqual([
+        { tick: 7, raw: 8, blocked: 2, hpLoss: 6 },
+        { tick: 11, raw: 8, blocked: 2, hpLoss: 2 },
+      ]);
+      expectDefeat(r, 11, 2);
     });
 
-    it("MUST LOSE — live-edit Cannon shuttle with asymmetric Cap (2 on t3 + 2 on t5 + 6 on t6 + 2 on t7 = 12 < 14 HP) dies on tick 7", () => {
+    it("MUST LOSE — live-edit Cannon shuttle with asymmetric Cap (2 on t3 + 2 on t5 + 6 on t6 + 2 on t7 = 12 < 20 HP) dies on tick 7", () => {
       const r = play(
         [
           [Elbow(3, 3, N, true), Pipe(2, 3, W), Cap(1, 3, N, true)],
@@ -500,10 +531,11 @@ describe("Arc 3 · L3 Escapement", () => {
         { tick: 6, raw: 6, blocked: 0, hpLoss: 6 },
         { tick: 7, raw: 2, blocked: 0, hpLoss: 2 },
       ]);
-      expectDefeat(r, 7, 2);
+      expectDefeat(r, 7, 8);
     });
 
-    it("MUST LOSE — single-core banked Clamp (⛨ 4 on tick 7) + attempted Turn-8 offensive pivot dies on tick 7", () => {
+    it("MUST LOSE — single-core banked Clamp (⛨ 4 on tick 7) + Turn-8 Clamp→Cannon offensive pivot dies on tick 11 (14 < 20 HP)", () => {
+      let hpAfterTick7 = -1;
       const r = play(
         [
           [Pipe(1, 3, N), Cap(1, 2, N)],
@@ -511,32 +543,65 @@ describe("Arc 3 · L3 Escapement", () => {
         ],
         {
           7: (s) => place(s, Elbow(0, 2, N)),
-          8: (s) => moveTo(removeAt(s, [1, 1]), [3, 3], [1, 1], N),
+          8: (s) => {
+            hpAfterTick7 = s.player.hp;
+            return moveTo(removeAt(s, [1, 1]), [3, 3], [1, 1], N);
+          },
         },
       );
+      expect(hpAfterTick7).toBe(4);
       expect(r.playerShields).toEqual([{ tick: 7, value: 4, x: 1, y: 1 }]);
-      expectDefeat(r, 7, 8);
+      expectDefeat(r, 11, 6);
+    });
+
+    it("UNBANKED CLAMP (off-beat ⛨ 2 on ticks 4, 6, 8 — 0 on tick 7) loses on tick 7", () => {
+      const r = play([Pipe(1, 3, N), Clamp(1, 2, N), Cannon(3, 3, N)]);
+      expect(r.rivalHits).toEqual([{ tick: 7, raw: 8, blocked: 0, hpLoss: 8 }]);
+      expectDefeat(r, 7, 14);
     });
 
     it.each([
-      ["on-beat unbanked Clamp (⛨ 2 on ticks 3, 5, 7)", [Clamp(1, 3, N), Cannon(3, 3, N)], 2],
-      ["off-beat unbanked Clamp (⛨ 2 on ticks 4, 6, 8 — 0 on tick 7)", [Pipe(1, 3, N), Clamp(1, 2, N), Cannon(3, 3, N)], 0],
-      ["longer on-beat unbanked Clamp (d=3, ⛨ 2 on ticks 5, 7)", [Pipe(1, 3, N), Pipe(1, 2, N), Clamp(1, 1, N), Cannon(3, 3, N)], 2],
-      [
-        "single-core banked Clamp (⛨ 4 on tick 7 — takes 8 − 4 = 4 exact lethal)",
-        [Pipe(1, 3, N), Cap(1, 2, N), Clamp(1, 1, N), Cannon(3, 3, N)],
-        4,
-      ],
-    ] as const)("UNBANKED / UNDER-BANKED CLAMP — %s — loses on tick 7", (_label, machine, blockedOn7) => {
+      ["on-beat unbanked Clamp (⛨ 2 on ticks 3, 5, 7, 9, 11)", [Clamp(1, 3, N), Cannon(3, 3, N)], 10],
+      ["longer on-beat unbanked Clamp (d=3, ⛨ 2 on ticks 5, 7, 9, 11)", [Pipe(1, 3, N), Pipe(1, 2, N), Clamp(1, 1, N), Cannon(3, 3, N)], 10],
+    ] as const)("UNBANKED CLAMP (on-beat ⛨ 2) — %s — takes 6 on tick 7 (2/8 HP) and loses on tick 11 (12 ≥ 8)", (_label, machine, enemyHpLeft) => {
       const r = play([...machine]);
-      expect(r.rivalHits).toEqual([{ tick: 7, raw: 8, blocked: blockedOn7, hpLoss: 4 }]);
-      expectDefeat(r, 7, 8);
+      expect(r.rivalHits).toEqual([
+        { tick: 7, raw: 8, blocked: 2, hpLoss: 6 },
+        { tick: 11, raw: 8, blocked: 2, hpLoss: 2 },
+      ]);
+      expectDefeat(r, 11, enemyHpLeft);
+    });
+
+    it("PARTIAL-CREDIT STEPPING STONE — static 1-core banked Clamp (⛨ 4) survives tick 7 at 4/8 HP, then loses on tick 11 if never upgraded", () => {
+      let hpAfterTick7 = -1;
+      const r = play(
+        [
+          [Pipe(1, 3, N), Cap(1, 2, N)],
+          [Clamp(1, 1, N), Cannon(3, 3, N)],
+        ],
+        {
+          8: (s) => {
+            hpAfterTick7 = s.player.hp;
+            return s;
+          },
+        },
+      );
+      expect(hpAfterTick7).toBe(4);
+      expect(r.playerShields).toEqual([
+        { tick: 7, value: 4, x: 1, y: 1 },
+        { tick: 11, value: 4, x: 1, y: 1 },
+      ]);
+      expect(r.rivalHits).toEqual([
+        { tick: 7, raw: 8, blocked: 4, hpLoss: 4 },
+        { tick: 11, raw: 8, blocked: 4, hpLoss: 4 },
+      ]);
+      expectDefeat(r, 11, 10);
     });
 
     it("OFF-BEAT 2-CORE BANK (1 tick early: ticks 6, 10, 14… or 1 tick late: ticks 8, 12, 16…) loses on tick 7", () => {
       // 1 tick early: Core B (d=1) + Core C (d=3) → Cap (1,3) → Clamp (1,2) raises ⛨ 6 on tick 6, decays before tick 7.
       const early = [Elbow(3, 3, N, true), Pipe(2, 3, W), Cap(1, 3, N, true), Clamp(1, 2, N), Cannon(0, 2, N)];
-      expectDefeat(play(early), 7, 8);
+      expectDefeat(play(early), 7, 14);
       const earlyProbe = play(early, {}, SANDBOX_HP);
       expect(earlyProbe.playerShields.slice(0, 3).map((s) => [s.tick, s.value])).toEqual([
         [6, 6],
@@ -546,7 +611,7 @@ describe("Arc 3 · L3 Escapement", () => {
 
       // 1 tick late: extra pipe between Cap (1,2) and Clamp (1,0) raises ⛨ 8 on ticks 8, 12, 16…
       const late = [Elbow(0, 2, N), Pipe(1, 3, N), Cap(1, 2, N), Pipe(1, 1, N), Clamp(1, 0, N), Cannon(3, 3, N)];
-      expectDefeat(play(late), 7, 8);
+      expectDefeat(play(late), 7, 14);
       const lateProbe = play(late, {}, SANDBOX_HP);
       expect(lateProbe.playerShields.slice(0, 3).map((s) => [s.tick, s.value])).toEqual([
         [8, 8],
@@ -568,7 +633,7 @@ describe("Arc 3 · L3 Escapement", () => {
         } else {
           turns[capTurn - 1].push(Cap(1, 3, N, true));
         }
-        expectDefeat(play(turns), 7, 8);
+        expectDefeat(play(turns), 7, 14);
       }
       // Verify Turn-4 skip specifically shifts 6, 10, 14… by +2 to 8, 12, 16… (still even parity!).
       const skipEarlyTurns: Placement[][] = [
@@ -592,7 +657,7 @@ describe("Arc 3 · L3 Escapement", () => {
         [],
         [Cap(1, 2, N)],
       ];
-      expectDefeat(play(skipCanonicalTurns), 7, 8);
+      expectDefeat(play(skipCanonicalTurns), 7, 14);
       const skipCanonicalProbe = play(skipCanonicalTurns, {}, SANDBOX_HP);
       expect(skipCanonicalProbe.playerShields.slice(0, 3).map((s) => [s.tick, s.value])).toEqual([
         [9, 8],
@@ -608,7 +673,7 @@ describe("Arc 3 · L3 Escapement", () => {
         [],
         [Cap(1, 2, N)],
       ];
-      expectDefeat(play(skipLongOddTurns), 7, 8);
+      expectDefeat(play(skipLongOddTurns), 7, 14);
       const skipLongOddProbe = play(skipLongOddTurns, {}, SANDBOX_HP);
       expect(skipLongOddProbe.playerShields.slice(0, 2).map((s) => [s.tick, s.value])).toEqual([
         [11, 8],
@@ -617,10 +682,10 @@ describe("Arc 3 · L3 Escapement", () => {
     });
   });
 
-  describe("intended defensive-banking wins (10–16 ticks)", () => {
-    it("CANONICAL BUILD: Cap releases 8 on tick T-1 (6, 10, 14) → Clamp raises ⛨ 8 on tick T (7, 11, 15) matching Hammer's 8 → tick 15 at 4/4 HP", () => {
+  describe("intended defensive-banking wins (18–22 ticks)", () => {
+    it("CANONICAL BUILD: Cap releases 8 on tick T-1 (6, 10, 14, 18) → Clamp raises ⛨ 8 on tick T (7, 11, 15, 19) matching Hammer's 8 → tick 21 at 8/8 HP", () => {
       const r = play(CANONICAL_WIN);
-      // Both Capacitors charge in lockstep on ticks 4, 6, 8, 10, 12, 14 and release 8 on ticks 6, 10, 14!
+      // Both Capacitors charge in lockstep on ticks 4, 6, 8, 10, 12, 14 and release 8 on ticks 6, 10, 14, 18!
       expect(r.playerCapCharges.slice(0, 6)).toEqual([
         { tick: 4, x: 1, y: 2, addedValue: 4, storedValue: 4, countdown: 3 },
         { tick: 6, x: 1, y: 2, addedValue: 4, storedValue: 8, countdown: 1 },
@@ -633,23 +698,108 @@ describe("Arc 3 · L3 Escapement", () => {
         { tick: 6, x: 1, y: 2, value: 8 },
         { tick: 10, x: 1, y: 2, value: 8 },
         { tick: 14, x: 1, y: 2, value: 8 },
+        { tick: 18, x: 1, y: 2, value: 8 },
       ]);
-      // Shield arrives ONE tick after Capacitor release — on the exact Hammer strike ticks (7, 11, 15)!
+      // Shield arrives ONE tick after Capacitor release — on the exact Hammer strike ticks (7, 11, 15, 19)!
       expect(r.playerShields).toEqual([
         { tick: 7, value: 8, x: 1, y: 1 },
         { tick: 11, value: 8, x: 1, y: 1 },
         { tick: 15, value: 8, x: 1, y: 1 },
+        { tick: 19, value: 8, x: 1, y: 1 },
       ]);
       expect(r.rivalHits).toEqual([
         { tick: 7, raw: 8, blocked: 8, hpLoss: 0 },
         { tick: 11, raw: 8, blocked: 8, hpLoss: 0 },
         { tick: 15, raw: 8, blocked: 8, hpLoss: 0 },
+        { tick: 19, raw: 8, blocked: 8, hpLoss: 0 },
       ]);
-      // Steady offense lane finishes The Hammer on tick 15 (inside 10–16t target).
-      expect(r.playerHits).toEqual([3, 5, 7, 9, 11, 13, 15].map((tick) => ({ tick, raw: 2, blocked: 0, hpLoss: 2 })));
+      // Steady offense lane finishes The Hammer on tick 21.
+      expect(r.playerHits).toEqual([3, 5, 7, 9, 11, 13, 15, 17, 19, 21].map((tick) => ({ tick, raw: 2, blocked: 0, hpLoss: 2 })));
       expect(r.clashes).toEqual([]);
       expect(r.final.outcome).toBe("victory");
-      expect([r.ticks, r.final.player.hp, r.final.enemy.hp]).toEqual([15, 4, 0]);
+      expect([r.ticks, r.final.player.hp, r.final.enemy.hp]).toEqual([21, 8, 0]);
+    });
+
+    it("PARTIAL-CREDIT RECOVERY (L01-style, Turn 8): 1-core banked ⛨ 4 survives tick 7 at 4/8 HP, adds 2nd core on Turn 8 → ⛨ 6 on tick 11 (2/8 HP) & ⛨ 8 on ticks 15 & 19 → wins tick 21 at 2/8 HP", () => {
+      let hpAfterTick7 = -1;
+      const r = play(
+        [
+          [Pipe(1, 3, N), Cap(1, 2, N)],
+          [Clamp(1, 1, N), Cannon(3, 3, N)],
+        ],
+        {
+          8: (s) => {
+            hpAfterTick7 = s.player.hp;
+            return place(s, Elbow(0, 2, N));
+          },
+        },
+      );
+      expect(hpAfterTick7).toBe(4);
+      expect(r.playerShields).toEqual([
+        { tick: 7, value: 4, x: 1, y: 1 },
+        { tick: 11, value: 6, x: 1, y: 1 },
+        { tick: 15, value: 8, x: 1, y: 1 },
+        { tick: 19, value: 8, x: 1, y: 1 },
+      ]);
+      expect(r.rivalHits).toEqual([
+        { tick: 7, raw: 8, blocked: 4, hpLoss: 4 },
+        { tick: 11, raw: 8, blocked: 6, hpLoss: 2 },
+        { tick: 15, raw: 8, blocked: 8, hpLoss: 0 },
+        { tick: 19, raw: 8, blocked: 8, hpLoss: 0 },
+      ]);
+      expect(r.final.outcome).toBe("victory");
+      expect([r.ticks, r.final.player.hp, r.final.enemy.hp]).toEqual([21, 2, 0]);
+    });
+
+    it("PARTIAL-CREDIT RECOVERY (Turn 7): adding 2nd core on Turn 7 catches Core A's tick-6 orb → ⛨ 8 on ticks 11, 15, 19 → wins tick 21 at 4/8 HP", () => {
+      const r = play(
+        [
+          [Pipe(1, 3, N), Cap(1, 2, N)],
+          [Clamp(1, 1, N), Cannon(3, 3, N)],
+        ],
+        {
+          7: (s) => place(s, Elbow(0, 2, N)),
+        },
+      );
+      expect(r.playerShields).toEqual([
+        { tick: 7, value: 4, x: 1, y: 1 },
+        { tick: 11, value: 8, x: 1, y: 1 },
+        { tick: 15, value: 8, x: 1, y: 1 },
+        { tick: 19, value: 8, x: 1, y: 1 },
+      ]);
+      expect(r.rivalHits).toEqual([
+        { tick: 7, raw: 8, blocked: 4, hpLoss: 4 },
+        { tick: 11, raw: 8, blocked: 8, hpLoss: 0 },
+        { tick: 15, raw: 8, blocked: 8, hpLoss: 0 },
+        { tick: 19, raw: 8, blocked: 8, hpLoss: 0 },
+      ]);
+      expect(r.final.outcome).toBe("victory");
+      expect([r.ticks, r.final.player.hp, r.final.enemy.hp]).toEqual([21, 4, 0]);
+    });
+
+    it("CLEVER LIVE PLAY: Astra's Turn-7 Cannon-move + simultaneous Turn-7 Clamp on (3,3) still requires 2-core Capacitor banking (8 + 8) to tie-win on tick 11", () => {
+      const r = play(
+        [
+          [Elbow(0, 2, N), Pipe(1, 3, N), Cap(1, 2, N)],
+          [Cannon(3, 3, N)],
+        ],
+        {
+          7: (s) => place(moveTo(s, [3, 3], [1, 1], N), Clamp(3, 3, N)),
+        },
+      );
+      expect(r.playerCapReleases).toEqual([
+        { tick: 6, x: 1, y: 2, value: 8 },
+        { tick: 10, x: 1, y: 2, value: 8 },
+      ]);
+      expect(r.playerHits).toEqual([
+        { tick: 3, raw: 2, blocked: 0, hpLoss: 2 },
+        { tick: 5, raw: 2, blocked: 0, hpLoss: 2 },
+        { tick: 7, raw: 8, blocked: 0, hpLoss: 8 },
+        { tick: 11, raw: 8, blocked: 0, hpLoss: 8 },
+      ]);
+      expect(r.final.outcome).toBe("victory");
+      expect(r.ticks).toBe(11);
+      expect(r.final.enemy.hp).toBe(0);
     });
 
     it.each([
@@ -659,8 +809,8 @@ describe("Arc 3 · L3 Escapement", () => {
           [Elbow(0, 2, N), Pipe(1, 3, N), Cap(1, 2, N)],
           [Clamp(1, 1, N), Cannon(3, 3, N)],
         ],
-        15,
-        4,
+        21,
+        8,
       ],
       [
         "attack + Cap T1, conduits + Clamp T2",
@@ -668,8 +818,8 @@ describe("Arc 3 · L3 Escapement", () => {
           [Cannon(3, 3, N), Cap(1, 2, N)],
           [Elbow(0, 2, N), Pipe(1, 3, N), Clamp(1, 1, N)],
         ],
-        15,
-        4,
+        21,
+        8,
       ],
       [
         "sinks first T1, conduits + Cap T2",
@@ -677,8 +827,8 @@ describe("Arc 3 · L3 Escapement", () => {
           [Clamp(1, 1, N), Cannon(3, 3, N)],
           [Elbow(0, 2, N), Pipe(1, 3, N), Cap(1, 2, N)],
         ],
-        15,
-        4,
+        21,
+        8,
       ],
       [
         "3-turn build: conduits T1, Cap T2, Clamp + Cannon T3",
@@ -687,8 +837,8 @@ describe("Arc 3 · L3 Escapement", () => {
           [Cap(1, 2, N)],
           [Clamp(1, 1, N), Cannon(3, 3, N)],
         ],
-        15,
-        4,
+        21,
+        8,
       ],
       [
         "late Cap T4 (still before tick-4 arrival: zero empty-countdown drift!)",
@@ -698,14 +848,14 @@ describe("Arc 3 · L3 Escapement", () => {
           [],
           [Cap(1, 2, N)],
         ],
-        15,
-        4,
+        21,
+        8,
       ],
       [
         "mirrored East-facing Cap (1,2) → Clamp (2,2)",
         [BANK_EAST_EXIT.slice(0, 3), [BANK_EAST_EXIT[3], ...ATTACK_SHORT]],
-        15,
-        4,
+        21,
+        8,
       ],
       [
         "longer attack lane (Core C → Pipe → Cannon, d=2)",
@@ -714,27 +864,27 @@ describe("Arc 3 · L3 Escapement", () => {
           [Clamp(1, 1, N), Pipe(3, 3, N)],
           [Cannon(3, 2, N)],
         ],
-        16,
-        4,
+        22,
+        8,
       ],
       [
-        "asymmetric B+C defensive bank (⛨ 6 on tick 7, ⛨ 8 on tick 11 & 15 → 2/4 HP)",
+        "asymmetric B+C defensive bank (⛨ 6 on tick 7, ⛨ 8 on ticks 11, 15, 19 → 6/8 HP)",
         [ASYMMETRIC_BC_WIN.slice(0, 3), ASYMMETRIC_BC_WIN.slice(3, 5), [ASYMMETRIC_BC_WIN[5]]],
-        15,
-        2,
+        21,
+        6,
       ],
     ] as const)("wins cleanly across natural build orders & variants (%s)", (_label, turns, expectedTick, expectedHp) => {
       const r = play(turns.map((t) => [...t]));
       expect(r.final.outcome).toBe("victory");
-      expect(r.ticks).toBeGreaterThanOrEqual(10);
-      expect(r.ticks).toBeLessThanOrEqual(16);
+      expect(r.ticks).toBeGreaterThanOrEqual(18);
+      expect(r.ticks).toBeLessThanOrEqual(22);
       expect([r.ticks, r.final.player.hp, r.final.enemy.hp]).toEqual([expectedTick, expectedHp, 0]);
       // Every winning line must have released from Capacitor and raised a big banked shield on tick 7!
       expect(r.playerCapReleases.some((rel) => rel.value >= 6)).toBe(true);
       expect(r.playerShields.find((s) => s.tick === 7)?.value).toBeGreaterThanOrEqual(6);
     });
 
-    it("literal Hint 3 replay (T1 Elbow + Pipe + Cap at rot 0, T2 Clamp + Cannon at rot 0) wins on tick 15 at 4/4 HP", () => {
+    it("literal Hint 3 replay (T1 Elbow + Pipe + Cap at rot 0, T2 Clamp + Cannon at rot 0) wins on tick 21 at 8/8 HP", () => {
       let s = freshState();
       // Turn 1 (4 mana): Elbow (0,2), Pipe (1,3), Cap (1,2) — all default rotation 0.
       s = place(s, Elbow(0, 2, N));
@@ -770,19 +920,22 @@ describe("Arc 3 · L3 Escapement", () => {
         { tick: 6, value: 8 },
         { tick: 10, value: 8 },
         { tick: 14, value: 8 },
+        { tick: 18, value: 8 },
       ]);
       expect(shields).toEqual([
         { tick: 7, value: 8 },
         { tick: 11, value: 8 },
         { tick: 15, value: 8 },
+        { tick: 19, value: 8 },
       ]);
       expect(hammerHits).toEqual([
         { tick: 7, raw: 8, blocked: 8, hpLoss: 0 },
         { tick: 11, raw: 8, blocked: 8, hpLoss: 0 },
         { tick: 15, raw: 8, blocked: 8, hpLoss: 0 },
+        { tick: 19, raw: 8, blocked: 8, hpLoss: 0 },
       ]);
       expect(s.outcome).toBe("victory");
-      expect([ticks, s.player.hp, s.enemy.hp]).toEqual([15, 4, 0]);
+      expect([ticks, s.player.hp, s.enemy.hp]).toEqual([21, 8, 0]);
     });
   });
 
@@ -968,15 +1121,15 @@ describe("Arc 3 · L3 Escapement", () => {
       for (const w of winners) {
         // EVERY winning machine puts Capacitor on defense (Aegis Clamp), never offense!
         expect(w.sink, w.sig).toBe("aegis_clamp");
-        expect(w.ticks, w.sig).toBeGreaterThanOrEqual(15);
-        expect(w.ticks, w.sig).toBeLessThanOrEqual(18);
+        expect(w.ticks, w.sig).toBeGreaterThanOrEqual(21);
+        expect(w.ticks, w.sig).toBeLessThanOrEqual(24);
       }
-      // Spotless 4 HP winners are the equal-lane d=2, k=1 defensive banks (tick 15 with d=1 Cannon, tick 16 with d=2 Cannon).
-      expect(winners.some((w) => w.sig === "aegis_clamp:(2,2)+k1|rail_cannon:1" && w.ticks === 15 && w.hp === 4)).toBe(true);
-      expect(winners.some((w) => w.sig === "aegis_clamp:(2,2)+k1|rail_cannon:2" && w.ticks === 16 && w.hp === 4)).toBe(true);
+      // Spotless 8 HP winners are the equal-lane d=2, k=1 defensive banks (tick 21 with d=1 Cannon, tick 22 with d=2 Cannon).
+      expect(winners.some((w) => w.sig === "aegis_clamp:(2,2)+k1|rail_cannon:1" && w.ticks === 21 && w.hp === 8)).toBe(true);
+      expect(winners.some((w) => w.sig === "aegis_clamp:(2,2)+k1|rail_cannon:2" && w.ticks === 22 && w.hp === 8)).toBe(true);
     });
 
-    it("NO 1-core Capacitor static build wins (⛨ 4 dies on tick 7, and 4-dmg offense can't kill 14 HP by tick 7)", () => {
+    it("NO 1-core Capacitor static build wins (⛨ 4 survives tick 7 at 4/8 HP then dies on tick 11, and 4-dmg offense can't kill 20 HP by tick 11)", () => {
       const seen = new Set<string>();
       const winners: string[] = [];
       for (const p1 of allPaths) {

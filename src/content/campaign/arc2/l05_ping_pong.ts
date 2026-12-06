@@ -27,15 +27,17 @@ import type { EncounterDefinition } from "../../../engine/types";
  * beat, never the machine that beats them.
  *
  *        x=0   x=1   x=2   x=3   x=4
- *   y=0   HVY   HVY   HVY    .    FED      x=0  ⛨ 8 on ≡ 0: 3 → Rail 4 → Rail 6 → Adder 8 → Pipe → Barrier.
+ *   y=0   HVY   HVY   HVY   HVY ▶ SPL ▲    x=0  ⛨ 8 on ≡ 0: 3 → Rail 4 → Rail 6 → Adder 8 → Pipe → Barrier.
  *   y=1   MOM   PIPE  PIPE  ELB ◀ SPL ▷   x=1  4-hit on ≡ 0: 3 → Pipe → Pipe → Pipe → Rail 4 → Cannon.
- *   y=2   MOM   PIPE  MOM   PIPE  HVY      x=2  ⛨ 6 on ≡ 2: 3 → Pipe → Rail 4 → Rail 6 → Barrier.
- *   y=3   ADD   PIPE  MOM   DMG   MOM      x=4  ⛨ 6 on ≡ 1: 3 → Rail 4 → Rail 6 → Barrier (core at y=2).
- *   y=4   PIPE  MOM   SHD    .    MOM      x=4 → x=3  1-chip on ≡ 2: Feeder 2 → Splitter 1 + 1 (the East
- *   y=5   SHD   DMG    .     .    SHD          half spills off the edge) → Elbow → Pipe → Cannon.
+ *   y=2   MOM   PIPE  MOM   DMG   HVY      x=2  ⛨ 6 on ≡ 2: 3 → Pipe → Rail 4 → Rail 6 → Barrier.
+ *   y=3   ADD   PIPE  MOM    .    MOM      x=4  ⛨ 6 on ≡ 1: 3 → Rail 4 → Rail 6 → Barrier (core at y=2).
+ *   y=4   PIPE  MOM   SHD    .    MOM      x=3 → x=4 → x=3  1-chip on ≡ 2: Heavy 3 → Splitter 2 + 2 (North
+ *   y=5   SHD   DMG    .     .    SHD          spills off top edge) → Splitter 1 + 1 (East spills off right
+ *                                              edge) → Elbow → Cannon. Zero interior spills.
  *
  * So Counterweight guards EVERY tick from tick 4 (⛨ 6 on 4, 7, 10 …; ⛨ 6 on 5, 8, 11 …; ⛨ 8 on 6, 9,
- * 12 …), hits for 4 on ≡ 0 (6, 9, 12 …) and chips 1 on ≡ 2 (5, 8, 11 …). Every beat is one lane long.
+ * 12 …), hits for 4 on ≡ 0 (6, 9, 12 …) and chips 1 on ≡ 2 (5, 8, 11 …). Every beat is one lane long,
+ * and every single rival piece is an honest 180° twin of player hardware (zero custom rival-only pieces).
  *
  * Intended (Counterweight 16 HP, you 10 HP), live from the very first orb (3 turns of 4 mana):
  *
@@ -56,8 +58,8 @@ import type { EncounterDefinition } from "../../../engine/types";
  * Rail → Rail → Momentum Bend 9 hand-rotated North into the lit Shuttle track on turn 7), and without a
  * ⛨ 4 on tick 9 you die on tick 9. So Counterweight needs > 12 HP; every value 13–16 keeps the intended
  * line at four 4-point beats (tick 17), and 16 leaves the 12-point burst a full beat short (4 HP).
- * You stay at 10 HP: at 11, a Clamp-less rig survives tick 9 and a second hand-rotated 18 on tick 11
- * would win on the shared KO.
+ * You stay at 10 HP: at 11+, a Clamp-less rig survives tick 9 and a cheap 4-click Bend-rotation +
+ * Shuttle re-arm skip would win on tick 11 (faster than intended tick 17, skipping Skim Pipe & Clamp).
  *
  * Why everything else loses (verified in the test file):
  *   - Passive: 1 + 4 + 1 + 4 = 10 → dead on tick 9. ANY machine without ⛨ 4 on tick 9 dies on tick 9.
@@ -138,13 +140,13 @@ export const PING_PONG: EncounterDefinition = {
     { instanceId: "a2l05-cw-rail-g2a", defId: "enemy_momentum_straight", x: 2, y: 2, rotation: 0 },
     { instanceId: "a2l05-cw-rail-g2b", defId: "enemy_momentum_straight", x: 2, y: 3, rotation: 0 },
     { instanceId: "a2l05-cw-barrier-g2", defId: "enemy_barrier", x: 2, y: 4, rotation: 0 },
-    // x=4 → x=3 — the 1-chip on ≡ 2: Feeder 2 → Splitter 1 + 1 (the East half spills off the edge),
-    // the West 1 → Elbow → Pipe → Cannon (5 cells: ticks 5, 8, 11 …).
-    { instanceId: "a2l05-cw-feeder", defId: "enemy_slow_emitter", x: 4, y: 0, rotation: 0 },
-    { instanceId: "a2l05-cw-splitter", defId: "enemy_splitter", x: 4, y: 1, rotation: 0 },
+    // x=3 → x=4 → x=3 — the 1-chip on ≡ 2: Heavy Core 3 (East) → Splitter 2 + 2 (North spills off top
+    // edge) → Splitter 1 + 1 (East spills off right edge) → Elbow → Cannon (5 cells: ticks 5, 8, 11 …).
+    { instanceId: "a2l05-cw-core-chip", defId: "enemy_heavy_emitter", x: 3, y: 0, rotation: 3 },
+    { instanceId: "a2l05-cw-splitter-chip1", defId: "enemy_splitter", x: 4, y: 0, rotation: 3 },
+    { instanceId: "a2l05-cw-splitter-chip2", defId: "enemy_splitter", x: 4, y: 1, rotation: 0 },
     { instanceId: "a2l05-cw-elbow-chip", defId: "enemy_elbow", x: 3, y: 1, rotation: 1, flipped: true },
-    { instanceId: "a2l05-cw-pipe-chip", defId: "enemy_conduit", x: 3, y: 2, rotation: 0 },
-    { instanceId: "a2l05-cw-chip", defId: "enemy_cannon", x: 3, y: 3, rotation: 0 },
+    { instanceId: "a2l05-cw-chip", defId: "enemy_cannon", x: 3, y: 2, rotation: 0 },
     // x=4 — ⛨ 6 on ≡ 1: 3 → Rail 4 → Rail 6 → Barrier (4 cells: ticks 4, 7, 10 …).
     { instanceId: "a2l05-cw-core-g1", defId: "enemy_heavy_emitter", x: 4, y: 2, rotation: 0 },
     { instanceId: "a2l05-cw-rail-g1a", defId: "enemy_momentum_straight", x: 4, y: 3, rotation: 0 },

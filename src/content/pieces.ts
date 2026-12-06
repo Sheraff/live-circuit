@@ -285,25 +285,6 @@ const overclockArm: PieceDefinition = {
   ],
 };
 
-const twinBus: PieceDefinition = {
-  id: "twin_bus",
-  name: "Twin Bus",
-  shortLabel: "BUS",
-  description: "2-tile bar: a slow producer (2 every 3 ticks, out N) welded to a shield sink (in S).",
-  cost: 2,
-  owner: "player",
-  cells: [
-    {
-      dx: 0,
-      dy: 0,
-      kind: "producer",
-      ports: ports({ N: "output" }),
-      producer: { cadence: 3, value: 2, initialCountdown: 3 },
-    },
-    { dx: 1, dy: 0, kind: "shield_sink", ports: ports({ S: "input" }) },
-  ],
-};
-
 const tRegulator: PieceDefinition = {
   id: "t_regulator",
   name: "Shield Switch",
@@ -1049,7 +1030,6 @@ export const PLAYER_PIECES: readonly PieceDefinition[] = [
   straightPipe,
   elbowPipe,
   overclockArm,
-  twinBus,
   capacitor,
   railCannon,
   aegisClamp,

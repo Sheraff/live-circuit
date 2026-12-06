@@ -2034,7 +2034,6 @@ describe("flip geometry", () => {
     "boost_elbow",
     "core_elbow",
     "cap_elbow",
-    "twin_bus",
     "skim_dynamo",
     "forge_junction",
     "retaliation_elbow",

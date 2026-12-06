@@ -1,16 +1,19 @@
 import type { EncounterDefinition } from "../../../engine/types";
 
 /**
- * ARC 3 · LEVEL 3 — ESCAPEMENT (Intro, S 5×5, 10–16 ticks; canonical build wins on tick 15).
+ * ARC 3 · LEVEL 3 — ESCAPEMENT (Intro, S 5×5, 18–22 ticks; canonical build wins on tick 21).
  *
  * Aha: "I can bank my shield on the off-beat and release it on the hit."
  *
  * Flip of L1's Capacitor from offense to defense. Two Capacitors face each other in column 1:
  * *The Hammer* banks two steady Pulse feeds in a real `enemy_fuse_cannon` (previewing L6's
- * `Fuse Cannon` weld three levels early) to slam for 8 every 4 ticks (7, 11, 15 …). Unbanked
- * shields (⛨ 2) — and even a single-core bank (⛨ 4) — are crushed on tick 7. Mirroring the
+ * `Fuse Cannon` weld three levels early) to slam for 8 every 4 ticks (7, 11, 15, 19 …). Unshielded
+ * builds die on tick 7 (8 ≥ 8). An unbanked Aegis Clamp (⛨ 2) takes 6 on tick 7 (2/8 HP) and falls
+ * on tick 11. A single-core bank (⛨ 4) survives the first Hammer at 4/8 HP — giving L1-style
+ * partial-credit feedback — then falls on tick 11 unless upgraded to both left cores (Turn-8
+ * recovery lands ⛨ 6 on tick 11 → 2/8 HP, then ⛨ 8 on ticks 15 & 19 to win!). Mirroring the
  * Hammer on defense with both left Pulse Cores into `Capacitor → Aegis Clamp` raises `⛨ 8` on
- * the exact strike tick (7, 11, 15 …) while the right Pulse Core finishes The Hammer.
+ * the exact strike tick (7, 11, 15, 19 …) while the right Pulse Core finishes The Hammer.
  *
  * Player board (5×5, flows North, y=0 = front row facing the rival). All three locked Pulse
  * Cores share odd Manhattan parity (`(0,3)`: 3, `(1,4)`: 5, `(3,4)`: 7), so any pair of cores
@@ -59,24 +62,42 @@ import type { EncounterDefinition } from "../../../engine/types";
  *   - Tick 6: 2 + 2 = 4 banked → `accumulate_release` of 8 on tick 6 (`T - 1`).
  *   - Tick 7: 8 steps North into `Clamp (1,1)` → **`⛨ 8` on ticks 7, 11, 15 … (`T`)**, blocking
  *     every Hammer strike for 0 HP loss!
- *   - Offense: Core C → `Cannon (3,3)` deals 2 on ticks 3, 5, 7, 9, 11, 13, 15 = 14 → **Victory on
- *     tick 15 with 4/4 HP** (a 2-step Cannon lane wins on tick 16, blocking all three Hammers).
+ *   - Offense: Core C → `Cannon (3,3)` deals 2 on ticks 3, 5, 7, 9, 11, 13, 15, 17, 19, 21 = 20 →
+ *     **Victory on tick 21 with 8/8 HP** (a 2-step Cannon lane wins on tick 22, blocking all four Hammers).
  *
- * Why every cheese / naive / live-edit build loses (player 4 HP, The Hammer 14 HP):
+ * Why every cheese / naive static build loses (player 8 HP, The Hammer 20 HP):
  *   - Passive / pure offense (1 core → Cannon = 6 dmg by tick 7, or 2 cores → Cap → Cannon =
- *     8 dmg on tick 7): enemy survives with 6–8 HP; tick-7 Hammer (8) kills you on tick 7.
- *   - Live-edit pure-offense bypasses (Astra's Turn-7 Cannon-move: `2` on t3 + `2` on t5 +
- *     banked `8` on t7 = `12`; or asymmetric Cap `6` on t6 + Cannon shuttles `2+2+2` = `12`):
- *     by orb conservation (6 orbs from ticks 2 & 4 = 12 max energy, and any tick-7 Cap release
- *     precludes catching a tick-6 orb on tick 7), `12` is the hard upper bound on damage by
- *     tick 7 — leaving The Hammer at 2 HP while the tick-7 Hammer kills you.
- *   - Unbanked Clamp (`⛨ 2` on tick 7, or off-beat `⛨ 2` on tick 6): Hammer deals 6–8 unblocked
- *     on tick 7 → Defeat on tick 7.
- *   - Single-core banked Clamp (`⛨ 4` on tick 7): takes 8 − 4 = 4 → exact Defeat on tick 7
- *     (which also seals any single-core `⛨ 4` + Turn-8 offensive-pivot line).
+ *     8 dmg on tick 7): enemy survives with 12–14 HP; tick-7 Hammer (8) kills you on tick 7 (`8 ≥ 8`).
+ *   - Live-edit pure-offense bypasses without Clamp (Astra's Turn-7 Cannon-move: `2` on t3 + `2`
+ *     on t5 + banked `8` on t7 = `12 < 20`; or asymmetric Cap `6` on t6 + Cannon shuttles
+ *     `2+2+2` = `12 < 20`): by orb conservation, `12` is the hard upper bound by tick 7 — leaving
+ *     The Hammer at 8 HP while the tick-7 Hammer (8) kills you on tick 7.
+ *   - Astra's 4-move 1-core Cap shuttle + unbanked `⛨ 2` Clamp (T1 Cannon `(0,2)` + Cap `(1,3)`,
+ *     T2 Clamp `(3,3)`, T6 & T10 move Cannon `(0,2)→(1,2)`, T7 & T11 move Cannon `(1,2)→(0,2)`):
+ *     deals `2+2+4+2+2+4+2 = 18 < 20` by tick 11 → Defeat on tick 11 (`2 HP` left on The Hammer).
+ *   - Static offensive Capacitor + unbanked Clamp (`⛨ 2` on tick 7 & 11): survives tick 7 at
+ *     `2/8 HP` (`8 − 2 = 6`), then dies on tick 11 (`6 ≥ 2`) with The Hammer still alive (`4 HP`
+ *     left vs symmetric `8 + 8 = 16`, or `6 HP` left vs asymmetric `6 + 8 = 14`).
+ *   - Unbanked Clamp (`⛨ 2` on ticks 3, 5, 7, 9, 11): takes `6` on tick 7 (`2/8 HP`) and `6` on
+ *     tick 11 (`12 ≥ 8`) → Defeat on tick 11 (off-beat `⛨ 2` takes `8` on tick 7 → Defeat on tick 7).
+ *   - Single-core banked Clamp (`⛨ 4` on ticks 7, 11 …): **L1-style partial-credit stepping stone!**
+ *     Survives tick 7 at `4/8 HP` (`8 − 4 = 4`), proving defensive banking cuts the Hammer in half,
+ *     then falls on tick 11 (`4 + 4 = 8 ≥ 8`) if never upgraded to a second core.
+ *   - Partial-credit recovery (L1-style): starting with 1-core banked `⛨ 4`, taking `4` on tick 7
+ *     (`4/8 HP`), and adding the 2nd core (`Elbow` at `(0,2)`) on Turn 8 raises `⛨ 6` on tick 11
+ *     (`2/8 HP` — Core A's tick-6 orb already exited on tick 7, which is why `8 HP` is essential
+ *     so Turn-8 recovery survives tick 11!) and `⛨ 8` on ticks 15 & 19 → **Victory on tick 21 at
+ *     `2/8 HP`**! (Upgrading on Turn 7 catches Core A's tick-6 orb for `⛨ 8` on tick 11 → wins at
+ *     `4/8 HP`.)
+ *   - Single-core banked `⛨ 4` + Turn-8 Clamp→Cannon pivot: blocked cleanly by `20 HP` (`2+2+2` +
+ *     banked `8` = `14 < 20`, dies on tick 11 with 0 shield).
+ *   - Clever live play (Astra's Turn-7 Cannon-move + simultaneous Turn-7 unbanked Clamp on `(3,3)`):
+ *     still requires 2-core Capacitor banking (`8` on t7 + `8` on t11) plus live-moving Cannon on
+ *     Turn 7 (`2 + 2 + 8 + 8 = 20`, surviving tick 7 at `2/8 HP` via the live Clamp to tie-win
+ *     on tick 11).
  *   - Off-beat 2-core bank (`d + k = 4`, e.g. extra pipe between Cap and Clamp → `⛨ 8` on
  *     ticks 8, 12, 16; or `d_B = 1, d_C = 3, k = 1` → `⛨ 6, 8, 8` on ticks 6, 10, 14): shield
- *     decays early or arrives late → Defeat on tick 7.
+ *     decays early or arrives late → Defeat on tick 7 (`8 ≥ 8`).
  *   - Skipped-first-arrival placement: skipping a Pulse Core arrival shifts the 4-tick cycle by
  *     +2 (even), NEVER changing parity — so an even-tick lane (`6, 10, 14…`) stays even
  *     (`8, 12, 16…`) and still misses odd tick 7, while skipping tick 4 on a tick-7 lane pushes
@@ -91,16 +112,16 @@ export const ESCAPEMENT: EncounterDefinition = {
   levelIndex: 3,
   levelKind: "intro",
   hints: [
-    "Watch The Hammer's Fuse Cannon in column 1 and check the Time Spine: two Pulse lanes charge it on tick 4, release 8 on tick 6, and slam you for 8 on ticks 7, 11 and 15. A raw Aegis Clamp (⛨ 2) — or even banking a single core (⛨ 4) — can't survive that hit.",
+    "Watch The Hammer's Fuse Cannon in column 1 and check the Time Spine: two Pulse lanes charge it on tick 4, release 8 on tick 6, and slam you for 8 on ticks 7, 11, 15 and 19. An unshielded board dies on tick 7, and a raw Aegis Clamp (⛨ 2) can't survive those 8-damage blows.",
     "Mirror The Hammer on defense. Route BOTH left Pulse Cores through equal 2-step lanes into your Capacitor's S and W inputs so it charges on tick 4 and releases 8 on tick 6 — landing ⛨ 8 in an adjacent Aegis Clamp one tick later on tick 7. Send your rightmost Pulse Core straight into the Rail Cannon.",
-    "Turn 1 (4 mana): drop an Elbow Pipe (S → E) right above your leftmost Pulse Core, a Straight Pipe (S → N) right above your middle Pulse Core, and the Capacitor (S & W → N) directly above that pipe so both lanes feed it. Turn 2 (4 mana): drop the Aegis Clamp right above the Capacitor and the Rail Cannon right above your rightmost Pulse Core. Your banked ⛨ 8 catches every Hammer on ticks 7 and 11 while your cannon wins on tick 15 at full HP.",
+    "Turn 1 (4 mana): drop an Elbow Pipe (S → E) right above your leftmost Pulse Core, a Straight Pipe (S → N) right above your middle Pulse Core, and the Capacitor (S & W → N) directly above that pipe so both lanes feed it. Turn 2 (4 mana): drop the Aegis Clamp right above the Capacitor and the Rail Cannon right above your rightmost Pulse Core. Your banked ⛨ 8 catches every Hammer on ticks 7, 11, 15 and 19 while your cannon wins on tick 21 at full 8/8 HP.",
   ],
   description:
     "The Hammer charges a welded Fuse Cannon across column 1 and slams for 8 every fourth tick (7, 11, 15 …). A steady Aegis Clamp wastes small shields between beats and shatters on impact. Flip your Capacitor from offense to defense: bank both left Pulse Cores so a single ⛨ 8 lands in your Clamp on the exact strike tick, while your right core chips The Hammer down.",
   boardWidth: 5,
   boardHeight: 5,
-  playerMaxHp: 4,
-  enemyMaxHp: 14,
+  playerMaxHp: 8,
+  enemyMaxHp: 20,
   playerMaxMana: 4,
   playerStarterPieces: [
     { instanceId: "a3l03-core-a", defId: "pulse_core", x: 0, y: 3, rotation: 0, locked: true },

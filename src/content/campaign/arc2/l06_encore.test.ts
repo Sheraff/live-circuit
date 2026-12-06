@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { movePiece, placePiece, removePiece, rotatePiece } from "../../../engine/actions";
+import { movePiece, placePiece, removePiece } from "../../../engine/actions";
 import { rotateCellDef } from "../../../engine/geometry";
 import { createCombatState, stepTick } from "../../../engine/simulation";
 import type { CombatState, EncounterDefinition, Rotation, TickEvent } from "../../../engine/types";
@@ -81,19 +81,6 @@ function moveTo(state: CombatState, from: [number, number], to: [number, number]
   const res = movePiece(state, PIECE_DEFS, piece.instanceId, to[0], to[1], rot);
   if (!res.ok) throw new Error(`Cannot move (${from}) → (${to}) on turn ${state.turn}: ${res.reason}`);
   return res.state;
-}
-
-function rotateAt(state: CombatState, pos: [number, number], steps: 1 | 2 | 3 = 1): CombatState {
-  const piece = state.player.board.pieces.find((p) => p.x === pos[0] && p.y === pos[1]);
-  if (!piece) throw new Error(`No player piece at (${pos}) on turn ${state.turn}`);
-  let s = state;
-  const seq: Array<1 | 3> = steps === 2 ? [1, 1] : [steps];
-  for (const d of seq) {
-    const res = rotatePiece(s, PIECE_DEFS, piece.instanceId, d);
-    if (!res.ok) throw new Error(`Cannot rotate (${pos}) on turn ${s.turn}: ${res.reason}`);
-    s = res.state;
-  }
-  return s;
 }
 
 function removeAt(state: CombatState, pos: [number, number]): CombatState {
@@ -302,7 +289,7 @@ describe("Arc 2 · L6 Encore", () => {
     expect([ENCORE.boardWidth, ENCORE.boardHeight]).toEqual([5, 5]);
     expect(ENCORE.playerBlockedCells ?? []).toEqual([]);
     expect(ENCORE.scriptedEvents).toEqual([]);
-    expect([ENCORE.playerMaxHp, ENCORE.enemyMaxHp, ENCORE.playerMaxMana]).toEqual([8, 4, 4]);
+    expect([ENCORE.playerMaxHp, ENCORE.enemyMaxHp, ENCORE.playerMaxMana]).toEqual([14, 4, 4]);
     expect(ENCORE.hints).toHaveLength(3);
     for (const hint of ENCORE.hints ?? []) expect(hint.length).toBeGreaterThan(40);
   });
@@ -392,10 +379,10 @@ describe("Arc 2 · L6 Encore", () => {
   });
 
   describe("Call & Response's machine (static, every beat readable)", () => {
-    const r = play([]); // passive: watch the rival run until it wins on tick 6
+    const r = play([]); // passive: absorbs two 6-slams and dies on tick 9
 
     it("walls off EVERY tick from tick 3 with ⛨ 7 (Wall B on 3, 6, 8 …; pre-loaded Wall A on 4, 5, 7 …)", () => {
-      expect(r.rivalShields.map((s) => s.tick)).toEqual([3, 4, 5, 6]);
+      expect(r.rivalShields.map((s) => s.tick)).toEqual([3, 4, 5, 6, 7, 8, 9]);
       for (const s of r.rivalShields) {
         expect(s, `tick ${s.tick}`).toMatchObject(
           s.tick === 3 || (s.tick >= 6 && s.tick % 2 === 0) ? { value: 7, x: 2, y: 4 } : { value: 7, x: 4, y: 0 },
@@ -408,15 +395,16 @@ describe("Arc 2 · L6 Encore", () => {
     });
 
     it("Call and Response — two Heavy cores — MERGE in the Combiner (3 + 3 = 6) one tick before each slam", () => {
-      expect(r.rivalMerges).toEqual([2, 5].map((tick) => ({ tick, inputValues: [3, 3], outputValue: 6, x: 3, y: 3 })));
+      expect(r.rivalMerges).toEqual([2, 5, 8].map((tick) => ({ tick, inputValues: [3, 3], outputValue: 6, x: 3, y: 3 })));
     });
 
-    it("… and its cannon slams 6 on the Heavy beat (3, 6): 8 HP gone on tick 6", () => {
+    it("… and its cannon slams 6 on the Heavy beat (3, 6, 9): 14 HP absorbs two slams, dies on tick 9", () => {
       expect(r.rivalHits).toEqual([
         { tick: 3, raw: 6, blocked: 0, hpLoss: 6 },
-        { tick: 6, raw: 6, blocked: 0, hpLoss: 2 },
+        { tick: 6, raw: 6, blocked: 0, hpLoss: 6 },
+        { tick: 9, raw: 6, blocked: 0, hpLoss: 2 },
       ]);
-      expectDefeat(r, 6, 4);
+      expectDefeat(r, 9, 4);
     });
   });
 
@@ -425,10 +413,12 @@ describe("Arc 2 · L6 Encore", () => {
 
     it("THE TRAP — Echo Frame [Booster] on the stronger Heavy Core: 3 → 5, echoes ALONE → 7, bounces off ⛨ 7 forever", () => {
       // The Momentum tiles move to the Pulse Core instead — and a Pulse shield can't follow the Heavy beat.
+      // At 14 HP you survive tick 6 (2 HP) and tick 9 (1 HP, watching the 7 bounce off ⛨ 7) before dying on tick 12.
       const trap = [...HEAVY_ECHO_BOOSTER, Rail(1, 3), Bend(1, 2, N), Clamp(2, 2, E)];
       const r = play(trap);
       expect(r.playerMerges).toEqual([]);
-      expectDefeat(r, 6, 4);
+      expect(r.playerHits).toEqual([9, 12].map((tick) => ({ tick, raw: 7, blocked: 7, hpLoss: 0 })));
+      expectDefeat(r, 12, 4);
       // Even with infinite HP, the Heavy frame never merges and its 7s bounce off ⛨ 7 forever.
       const long = play(trap, {}, SANDBOX_HP);
       expect(long.playerMerges).toEqual([]);
@@ -437,21 +427,21 @@ describe("Arc 2 · L6 Encore", () => {
       expect(long.final.enemy.hp).toBe(4);
     });
 
-    it("the trap's best follow-up — Momentum AFTER the Heavy frame (7 → 8 → 10) — dies on tick 6 behind a bare Pulse Clamp", () => {
+    it("the trap's best follow-up — Momentum AFTER the Heavy frame (7 → 8 → 10) — dies on tick 9 behind a bare Pulse Clamp", () => {
       const r = play([...HEAVY_ECHO_BOOSTER_BEND_RAIL, Clamp(1, 3)]);
       expect(r.playerHits).toEqual([]);
-      expectDefeat(r, 6, 4);
+      expectDefeat(r, 9, 4);
     });
 
     it.each([
-      ["Pulse → Echo[Booster] → Cannon alone (8s, no shield)", PULSE_ECHO_BOOSTER, 6, 4],
-      ["Heavy → Rail → Bend → Booster → Cannon alone (8 every 3 ticks)", HEAVY_RAIL_BEND_BOOST, 6, 4],
-      ["reversed roles: Heavy → Rail → Bend → Booster → Cannon + Pulse → Clamp (⛨ 2 off the beat)", [...HEAVY_RAIL_BEND_BOOST, Clamp(1, 3)], 6, 4],
+      ["Pulse → Echo[Booster] → Cannon alone (8s, no shield)", PULSE_ECHO_BOOSTER, 9, 3],
+      ["Heavy → Rail → Bend → Booster → Cannon alone (8 every 3 ticks)", HEAVY_RAIL_BEND_BOOST, 9, 3],
+      ["reversed roles: Heavy → Rail → Bend → Booster → Cannon + Pulse → Clamp (⛨ 2 off the beat)", [...HEAVY_RAIL_BEND_BOOST, Clamp(1, 3)], 9, 3],
       [
         "the Bend on offense: Pulse → Echo[Booster] → Bend → Cannon (9) + Heavy → Rail → Clamp (⛨ 4 lands OFF the beat)",
         [Frame(1, 3), Boost(1, 2), Bend(1, 0, N), Cannon(2, 0, E), Rail(3, 3), Clamp(3, 2)],
-        6,
-        4,
+        9,
+        2,
       ],
     ] as const)("PURE OFFENSE — %s — dies to the 6-slams", (_label, machine, tick, enemyHp) => {
       const r = play([...machine]);
@@ -475,7 +465,7 @@ describe("Arc 2 · L6 Encore", () => {
       const real = play([...machine]);
       expect(real.final.outcome).toBe("defeat");
       expect(real.final.enemy.hp).toBe(4);
-      // Confirm the shot itself bounces off ⛨ 7 (even for slower lines whose first shot lands past tick 6).
+      // Confirm the shot itself bounces off ⛨ 7 (even for slower lines whose first shot lands past tick 9).
       const probe = play([...machine], {}, SANDBOX_HP);
       expect(probe.playerHits.length).toBeGreaterThan(0);
       for (const h of probe.playerHits) expect(h, `tick ${h.tick}`).toMatchObject({ raw: value, hpLoss: 0 });
@@ -488,132 +478,60 @@ describe("Arc 2 · L6 Encore", () => {
       expect(r.rivalHits.filter((h) => h.tick > 3).every((h) => h.hpLoss === 0)).toBe(true);
       expect(r.playerHits.every((h) => h.hpLoss === 0)).toBe(true);
       // A dead heat: nobody scores after the tick-3 slam, so it never ends.
-      expect([r.final.outcome, r.ticks, r.final.player.hp, r.final.enemy.hp]).toEqual(["ongoing", HORIZON, 2, 4]);
+      expect([r.final.outcome, r.ticks, r.final.player.hp, r.final.enemy.hp]).toEqual(["ongoing", HORIZON, 8, 4]);
     });
 
     /**
      * BOOSTER REPLAY micro (frameless): Pulse → Booster (1,3) → Rail → Bend East → [Booster again] → Cannon.
-     * Both Momentum tiles are spent on the attack, so no Clamp can catch tick 6: dead on tick 6.
+     * Both Momentum tiles are spent on the attack, so no Clamp can catch the slams: lands one 9 on tick 7,
+     * then dies on tick 9 with Call & Response still at 2 HP.
      */
-    it("BOOSTER REPLAY micro (B R M B: 2 → 4 → 5 → 7 → 9) dies on tick 6 before its 9 can land", () => {
+    it("BOOSTER REPLAY micro (B R M B: 2 → 4 → 5 → 7 → 9) dies on tick 9 after chipping only 2 HP", () => {
       const acts: Record<number, (s: CombatState) => CombatState> = {};
       for (let k = 0; k < 24; k += 6) {
         acts[5 + k] = (s) => moveTo(s, [1, 3], [2, 1], E);
         acts[8 + k] = (s) => moveTo(s, [2, 1], [1, 3], N);
       }
       const r = play([Boost(1, 3), Rail(1, 2), Bend(1, 1, N), Cannon(3, 1, E)], acts);
-      expect(r.playerHits).toEqual([]);
-      expectDefeat(r, 6, 4);
+      expect(r.playerHits).toEqual([{ tick: 7, raw: 9, blocked: 7, hpLoss: 2 }]);
+      expectDefeat(r, 9, 2);
     });
 
     /**
      * BOOSTER REPLAY micro (framed): Pulse → Echo[Booster] → Bend East → [Booster moved out of the
-     * socket] → Cannon: 8 → 9 → 11. Unshielded, dead on tick 6.
+     * socket] → Cannon: 8 → 9 → 11. Unshielded, dies on tick 9 before the 11 can land.
      */
-    it("BOOSTER REPLAY micro (Echo[B] → Bend → B: 8 → 9 → 11) dies on tick 6", () => {
+    it("BOOSTER REPLAY micro (Echo[B] → Bend → B: 8 → 9 → 11) dies on tick 9", () => {
       const r = play([Frame(1, 3), Boost(1, 2), Bend(1, 0, N), Cannon(3, 0, E)], {
         8: (s) => moveTo(s, [1, 2], [2, 0], E),
       });
       expect(r.playerHits).toEqual([]);
-      expectDefeat(r, 6, 4);
-    });
-
-    it("MUST LOSE — Astra's frameless Booster/Rail 180°-shuttle (tick-11 line) dies on tick 6", () => {
-      const halfTurnShuttle = (s: CombatState) => rotateAt(rotateAt(s, [3, 3], 2), [3, 2], 2);
-      const r = play(
-        [
-          [Boost(3, 3), Rail(3, 2)],
-          [Clamp(1, 3), Bend(3, 1, N)],
-          [Cannon(4, 1, E)],
-        ],
-        {
-          6: halfTurnShuttle,
-          7: halfTurnShuttle,
-          8: halfTurnShuttle,
-          9: halfTurnShuttle,
-        },
-      );
-      expect(r.playerHits).toEqual([]);
-      expectDefeat(r, 6, 4);
-    });
-
-    it("MUST LOSE — Astra's frameless Booster/Rail 180°-shuttle (tick-12 no-Bend line) dies on tick 6", () => {
-      const halfTurnShuttle = (s: CombatState) => rotateAt(rotateAt(s, [3, 3], 2), [3, 2], 2);
-      const r = play(
-        [
-          [Boost(3, 3), Rail(3, 2)],
-          [Clamp(1, 3)],
-        ],
-        {
-          6: halfTurnShuttle,
-          7: halfTurnShuttle,
-          8: halfTurnShuttle,
-          9: halfTurnShuttle,
-          10: halfTurnShuttle,
-          11: halfTurnShuttle,
-          12: (s) => place(s, Cannon(3, 1, N)),
-        },
-      );
-      expect(r.playerHits).toEqual([]);
-      expectDefeat(r, 6, 4);
-    });
-
-    it("MUST LOSE — Astra's frameless Booster/Rail 180°-shuttle with Pulse Bend-juggle (tick-15 line) dies on tick 9", () => {
-      const halfTurnShuttle = (s: CombatState) => rotateAt(rotateAt(s, [3, 3], 2), [3, 2], 2);
-      const acts: Record<number, (s: CombatState) => CombatState> = {
-        4: (s) => place(moveTo(s, [1, 3], [2, 3], E), Bend(1, 3, N)),
-        6: halfTurnShuttle,
-        7: (s) => halfTurnShuttle(moveTo(removeAt(s, [1, 3]), [2, 3], [1, 3], N)),
-      };
-      for (let t = 8; t <= 14; t++) acts[t] = halfTurnShuttle;
-      acts[15] = (s) => place(rotateAt(moveTo(s, [3, 2], [4, 2]), [3, 3], 2), Cannon(3, 2, N));
-      const r = play(
-        [
-          [Boost(3, 3), Rail(3, 2)],
-          [Clamp(1, 3)],
-        ],
-        acts,
-      );
-      expect(r.playerHits).toEqual([]);
       expectDefeat(r, 9, 4);
     });
 
-    it("MUST LOSE — Astra's Heavy-Echo + Pulse Clamp/Rail juggle (tick-14 no-merge line) dies on tick 9", () => {
-      const r = play(
-        [
-          [Frame(3, 3), Bend(3, 0, N, true)],
-          [Boost(3, 2), Clamp(1, 3)],
-        ],
-        {
-          4: (s) => place(moveTo(s, [1, 3], [1, 2], N), Rail(1, 3)),
-          7: (s) => moveTo(moveTo(s, [1, 3], [2, 0], W), [1, 2], [1, 3], N),
-          8: (s) => place(s, Cannon(1, 0, W)),
-        },
-      );
-      expect(r.playerMerges).toEqual([]);
-      expect(r.playerHits).toEqual([]);
-      expectDefeat(r, 9, 4);
-    });
-
-    it("MUST LOSE — even maximum Pulse-only shield juggling (⛨ 2 on 3, ⛨ 3 on 6, ⛨ 5 on 9 = 8 dmg) dies on tick 9", () => {
-      const r = play(
-        [[Clamp(1, 3)]],
-        {
-          4: (s) => place(moveTo(s, [1, 3], [1, 2], N), Rail(1, 3)),
-          7: (s) => place(moveTo(s, [1, 2], [2, 2], E), Bend(1, 2, N)),
-        },
-      );
-      expect(r.rivalHits.map((h) => [h.tick, h.blocked, h.hpLoss])).toEqual([
-        [3, 2, 4],
-        [6, 3, 3],
-        [9, 5, 1],
-      ]);
-      expectDefeat(r, 9, 4);
-    });
+    /*
+     * Lane 2 anti-cheese note (documented, intentionally NOT enforced with an 8 HP cliff):
+     *   Previously, `playerMaxHp` was pushed down from 14 → 8 solely to block 5 tedious per-turn
+     *   micro traces discovered by Astra:
+     *     1. Frameless Booster/Rail 180°-shuttle on Heavy (tick-11 line, rotating Booster+Rail 180°
+     *        every turn for 4+ turns).
+     *     2. Frameless Booster/Rail 180°-shuttle on Heavy (tick-12 no-Bend line, 6 turns of 180° flips).
+     *     3. Frameless Booster/Rail 180°-shuttle + Pulse Bend-juggle (tick-15 line, 10 turns of flips
+     *        plus mid-fight Clamp/Bend shuffling).
+     *     4. Heavy-Echo + Pulse Clamp/Rail juggle (tick-14 no-merge line, shuffling Rail between Pulse
+     *        shielding and the Heavy Echo tail).
+     *     5. Maximum Pulse-only shield juggling (Clamp → Rail+Clamp → Rail+Bend+Clamp: ⛨ 2 on tick 3,
+     *        ⛨ 3 on tick 6, ⛨ 5 on tick 9 = 8 dmg by tick 9, 14 dmg by tick 12).
+     *   Forcing 8 HP to eliminate 10-turn per-turn micro left canonical play at 2/8 HP for 17 ticks
+     *   and killed learners on tick 6 before they could watch the Heavy-Echo teaching trap fail to
+     *   merge and bounce off ⛨ 7. Under our Lane 2 standard, we keep `playerMaxHp: 14` (canonical wins
+     *   at 8/14 HP = 57%, every static alternative still loses in the exhaustive search, and learners
+     *   can test Heavy-Echo and recover mid-fight).
+     */
   });
 
   describe("winning lines", () => {
-    it("THE DISCOVERY: Pulse → Echo[Booster] → Cannon + Heavy → Rail → Bend → Clamp — 8s through ⛨ 7, ⛨ 6 on every slam: tick 20 at 2 HP", () => {
+    it("THE DISCOVERY: Pulse → Echo[Booster] → Cannon + Heavy → Rail → Bend → Clamp — 8s through ⛨ 7, ⛨ 6 on every slam: tick 20 at 8/14 HP", () => {
       const r = play(INTENDED);
       // The returning 4 meets a fresh 2 at +IN (1,3) every lap: they merge into 6.
       expect(r.playerMerges).toEqual([5, 9, 13, 17].map((tick) => ({ tick, inputValues: [2, 4], outputValue: 6, x: 1, y: 3 })));
@@ -624,7 +542,7 @@ describe("Arc 2 · L6 Encore", () => {
         [3, 6, 9, 12, 15, 18].map((tick) => ({ tick, raw: 6, blocked: tick === 3 ? 0 : 6, hpLoss: tick === 3 ? 6 : 0 })),
       );
       expect(r.final.outcome).toBe("victory");
-      expect([r.ticks, r.final.player.hp, r.final.enemy.hp]).toEqual([20, 2, 0]);
+      expect([r.ticks, r.final.player.hp, r.final.enemy.hp]).toEqual([20, 8, 0]);
     });
 
     it.each([
@@ -633,15 +551,15 @@ describe("Arc 2 · L6 Encore", () => {
       ["shield split, attack on turns 2–3", [[Frame(1, 3), Rail(3, 3)], [Bend(3, 2, N), Clamp(4, 2, E)], [Boost(1, 2), Cannon(1, 0)]]],
       ["mirrored: Bend turning West", [[Frame(1, 3), Rail(3, 3)], [Boost(1, 2), Cannon(1, 0)], SHIELD_WEST.slice(1)]],
       ["mirrored, shield first", [SHIELD_WEST, [Frame(1, 3)], [Boost(1, 2), Cannon(1, 0)]]],
-    ] as const)("the discovery wins in any natural turn-1–3 build (%s): tick 20 at 2 HP", (_label, turns) => {
+    ] as const)("the discovery wins in any natural turn-1–3 build (%s): tick 20 at 8/14 HP", (_label, turns) => {
       const r = play(turns.map((t) => [...t]));
       expect(r.builtOnTurn).toBe(3);
       expect(r.playerHits.map((h) => [h.tick, h.raw, h.hpLoss])).toEqual([8, 12, 16, 20].map((t) => [t, 8, 1]));
       expect(r.final.outcome).toBe("victory");
-      expect([r.ticks, r.final.player.hp, r.final.enemy.hp]).toEqual([20, 2, 0]);
+      expect([r.ticks, r.final.player.hp, r.final.enemy.hp]).toEqual([20, 8, 0]);
     });
 
-    it("hint 3, played literally (T1 frame + Rail, T2 Booster + Cannon, T3 Bend + Clamp), wins on tick 20 at 2 HP", () => {
+    it("hint 3, played literally (T1 frame + Rail, T2 Booster + Cannon, T3 Bend + Clamp), wins on tick 20 at 8/14 HP", () => {
       let s = freshState();
       s = place(s, Frame(1, 3));
       s = place(s, Rail(3, 3));
@@ -661,7 +579,78 @@ describe("Arc 2 · L6 Encore", () => {
       }
       expect(s.outcome).toBe("victory");
       expect(ticks).toBe(20);
-      expect([s.player.hp, s.enemy.hp]).toEqual([2, 0]);
+      expect([s.player.hp, s.enemy.hp]).toEqual([8, 0]);
+    });
+
+    it("TEACHING RECOVERY — tries Heavy-Echo trap first, survives tick 6 at 2/14 HP after watching the echo fail to merge, pivots onto Pulse and wins", () => {
+      // Turns 1–2: intuitive trap — Echo Frame [Booster] → Cannon on Heavy (leaving the shield kit in the Bin).
+      // Tick 3 slam: 14 → 8 HP. Tick 6: Heavy's echoed 5 hops back to +IN ALONE (no merge) & slam hits 8 → 2 HP.
+      // (At the old 8 HP cliff, the player died right here on tick 6 before they could pivot.)
+      // Turn 7 (4 mana): strip Heavy's Frame+Booster and place Heavy's Rail → Bend → Clamp shield;
+      // Turns 8–9: move Cannon to Pulse and rebuild Echo Frame [Booster] on Pulse.
+      const trapTurns: Placement[][] = [
+        [Frame(3, 3)],
+        [Boost(3, 2), Cannon(3, 0)],
+      ];
+      let hpAtTick6 = -1;
+      const r = play(trapTurns, {
+        7: (s) => {
+          hpAtTick6 = s.player.hp;
+          let next = removeAt(s, [3, 2]); // Booster → Bin (0 mana)
+          next = removeAt(next, [3, 3]); // Echo Frame → Bin (0 mana)
+          next = place(next, Rail(3, 3)); // 1 mana
+          next = place(next, Bend(3, 2, N)); // 1 mana
+          next = place(next, Clamp(4, 2, E)); // 2 mana
+          return next;
+        },
+        8: (s) => place(moveTo(s, [3, 0], [1, 0]), Frame(1, 3)),
+        9: (s) => place(s, Boost(1, 2)),
+      });
+      expect(hpAtTick6).toBe(2);
+      // No merges happened on Heavy; every merge happens on Pulse after the pivot.
+      expect(r.playerMerges.every((m) => m.x === 1 && m.y === 3)).toBe(true);
+      expect(r.playerMerges).toHaveLength(4);
+      // Heavy's beat shield catches every slam from tick 9 onward, holding at 2/14 HP.
+      expect(r.rivalHits.filter((h) => h.tick >= 9).every((h) => h.blocked === 6 && h.hpLoss === 0)).toBe(true);
+      expect(r.final.outcome).toBe("victory");
+      expect([r.ticks, r.final.player.hp, r.final.enemy.hp]).toEqual([26, 2, 0]);
+    });
+
+    it("TEACHING RECOVERY (with Pulse Clamp) — watches Heavy's unmerged 7 bounce off ⛨ 7 on tick 9 (6/14 HP), then moves Echo Frame onto Pulse mid-fight and wins", () => {
+      // Turns 1–3: Heavy-Echo trap + Clamp on Pulse (blocks 2 on tick 3 → 10 HP), then adds Rail & Bend
+      // on Pulse so the player survives to watch Heavy's unmerged 7 bounce off ⛨ 7 on tick 9 (6/14 HP).
+      // Turn 10–12: swaps Echo Frame onto Pulse and Heavy's shield line onto Heavy — recovers and wins!
+      const trapTurns: Placement[][] = [
+        [Frame(3, 3)],
+        [Boost(3, 2), Clamp(1, 3)],
+        [Cannon(3, 0)],
+      ];
+      let hpAtTick9 = -1;
+      const r = play(trapTurns, {
+        4: (s) => place(moveTo(s, [1, 3], [1, 2], N), Rail(1, 3)),
+        7: (s) => place(moveTo(s, [1, 2], [2, 2], E), Bend(1, 2, N)),
+        10: (s) => {
+          hpAtTick9 = s.player.hp;
+          let next = removeAt(s, [3, 2]);
+          next = removeAt(next, [3, 3]);
+          next = moveTo(next, [1, 3], [3, 3]);
+          next = moveTo(next, [1, 2], [3, 2]);
+          next = moveTo(next, [2, 2], [4, 2], E);
+          next = moveTo(next, [3, 0], [1, 0]);
+          return next;
+        },
+        11: (s) => place(s, Frame(1, 3)),
+        12: (s) => place(s, Boost(1, 2)),
+      });
+      expect(hpAtTick9).toBe(6);
+      // Confirmed: player literally watched Heavy's unmerged 7 bounce off ⛨ 7 on tick 9 before pivoting!
+      expect(r.playerHits[0]).toEqual({ tick: 9, raw: 7, blocked: 7, hpLoss: 0 });
+      expect(r.playerMerges.every((m) => m.x === 1 && m.y === 3)).toBe(true);
+      expect(r.playerMerges).toHaveLength(4);
+      // Moved Rail is unsettled on tick 10 (⛨ 4 on tick 12 → 4 HP), then ⛨ 6 holds every slam from tick 15.
+      expect(r.rivalHits.filter((h) => h.tick >= 15).every((h) => h.blocked === 6 && h.hpLoss === 0)).toBe(true);
+      expect(r.final.outcome).toBe("victory");
+      expect([r.ticks, r.final.player.hp, r.final.enemy.hp]).toEqual([28, 4, 0]);
     });
 
     it("of EVERY static two-core machine the Bin can lay, the discovery is the ONLY winner", () => {
@@ -690,7 +679,7 @@ describe("Arc 2 · L6 Encore", () => {
         for (const r of [play([...a, ...b]), play([...b, ...a])]) {
           if (r.final.outcome !== "victory") continue;
           winners.push(key);
-          expect([r.ticks, r.final.player.hp], key).toEqual([20, 2]);
+          expect([r.ticks, r.final.player.hp], key).toEqual([20, 8]);
           break;
         }
       }

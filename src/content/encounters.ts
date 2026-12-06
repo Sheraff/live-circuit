@@ -502,7 +502,6 @@ export const WORKBENCH: EncounterDefinition = {
     "capacitor",
     "pulse_core",
     "heavy_core",
-    "twin_bus",
     "alternator_gate",
     "splitter_wedge",
     "booster_coil",

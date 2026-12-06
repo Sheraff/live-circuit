@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { movePiece, placePiece, removePiece } from "../../../engine/actions";
+import { movePiece, placePiece } from "../../../engine/actions";
 import { getPieceCells, rotateCellDef } from "../../../engine/geometry";
 import { createCombatState, simulateAhead, stepTick } from "../../../engine/simulation";
-import type { CombatState, Rotation, TickEvent } from "../../../engine/types";
+import type { CombatState, EncounterDefinition, Rotation, TickEvent } from "../../../engine/types";
 import { ENEMY_PIECES, PIECE_DEFS, PLAYER_PIECES } from "../../pieces";
 import { PIT_LANE, PIT_LANE_SHIFT_TURN } from "./l07_pit_lane";
 
@@ -19,9 +19,12 @@ type Act = (s: CombatState) => CombatState;
 type Part = [cost: number, act: Act];
 type ScriptEvent = Extract<TickEvent, { type: "script_event" }>;
 type ShuttleSlide = Extract<TickEvent, { type: "shuttle_slide" }>;
+type WrapperEcho = Extract<TickEvent, { type: "wrapper_echo" }>;
+type SkimEvent = Extract<TickEvent, { type: "skim" }>;
+type SpillEvent = Extract<TickEvent, { type: "orb_spill" }>;
 
-function freshState(): CombatState {
-  return createCombatState(PIT_LANE, PIECE_DEFS);
+function freshState(encounter: EncounterDefinition = PIT_LANE): CombatState {
+  return createCombatState(encounter, PIECE_DEFS);
 }
 
 /** Places the first Bin card of `defId` (throws if illegal, so every line is proven legal). */
@@ -47,15 +50,6 @@ const moveTo =
   (s) => {
     const res = movePiece(s, PIECE_DEFS, pieceAt(s, fx, fy).instanceId, tx, ty, rotation, flipped);
     if (!res.ok) throw new Error(`Turn ${s.turn}: move (${fx}, ${fy}) → (${tx}, ${ty}) refused: ${res.reason}`);
-    return res.state;
-  };
-
-/** Removes the player piece anchored at (x, y) back to the Bin (free). */
-const removeAt =
-  (x: number, y: number): Act =>
-  (s) => {
-    const res = removePiece(s, PIECE_DEFS, pieceAt(s, x, y).instanceId);
-    if (!res.ok) throw new Error(`Turn ${s.turn}: removing (${x}, ${y}) refused: ${res.reason}`);
     return res.state;
   };
 
@@ -86,13 +80,16 @@ interface RunLog {
   rivalHits: Array<[tick: number, raw: number, blocked: number]>;
   playerTransforms: Array<Extract<TickEvent, { type: "transform" }> & { tick: number }>;
   shuttleSlides: Array<ShuttleSlide & { tick: number }>;
+  echoEvents: Array<WrapperEcho & { tick: number }>;
+  skims: Array<SkimEvent & { tick: number }>;
+  playerSpills: Array<SpillEvent & { tick: number }>;
   echoes: number;
   scriptEvents: ScriptEvent[];
 }
 
 /** Runs the fight; `actions[turn]` is applied during that turn's action phase (turn `n` → tick `n`). */
-function play(actions: Record<number, Act> = {}): RunLog {
-  let state = freshState();
+function play(actions: Record<number, Act> = {}, encounter: EncounterDefinition = PIT_LANE): RunLog {
+  let state = freshState(encounter);
   const log: RunLog = {
     final: state,
     ticks: 0,
@@ -102,13 +99,16 @@ function play(actions: Record<number, Act> = {}): RunLog {
     rivalHits: [],
     playerTransforms: [],
     shuttleSlides: [],
+    echoEvents: [],
+    skims: [],
+    playerSpills: [],
     echoes: 0,
     scriptEvents: [],
   };
   while (state.outcome === "ongoing" && log.ticks < HORIZON) {
     const act = actions[state.turn];
     if (act) state = act(state);
-    const r = stepTick(state, PIECE_DEFS, PIT_LANE);
+    const r = stepTick(state, PIECE_DEFS, encounter);
     const t = ++log.ticks;
     for (const e of r.events) {
       if (e.type === "damage") {
@@ -122,7 +122,12 @@ function play(actions: Record<number, Act> = {}): RunLog {
       }
       if (e.type === "transform" && e.side === "player") log.playerTransforms.push({ ...e, tick: t });
       if (e.type === "shuttle_slide" && e.side === "player") log.shuttleSlides.push({ ...e, tick: t });
-      if (e.type === "wrapper_echo" && e.side === "player") log.echoes++;
+      if (e.type === "wrapper_echo" && e.side === "player") {
+        log.echoEvents.push({ ...e, tick: t });
+        log.echoes++;
+      }
+      if (e.type === "skim" && e.side === "player") log.skims.push({ ...e, tick: t });
+      if (e.type === "orb_spill" && e.side === "player") log.playerSpills.push({ ...e, tick: t });
       if (e.type === "script_event") log.scriptEvents.push(e);
     }
     state = r.nextState;
@@ -225,7 +230,8 @@ const RAIL_BEND_SHIELD_PARTS: Part[] = [
   [2, place("aegis_clamp", 4, 2, 1)],
 ];
 /**
- * Echo[Rail] shield (under decaying momentum: 3 → 4, hop −1 → 0, 4 → 5): only ⛨ 5, bleeds 1 per slam.
+ * Echo[Rail] shield (under decaying momentum: 3 → 4, hop −1 → 0, 4 → 5): ⛨ 5 on every slam from
+ * tick 9, freeing Rail Spur + both Momentum Bends for 12-dmg Pulse offense.
  */
 const ECHO_SHIELD_PARTS: Part[] = [
   [3, place("echo_frame", 3, 3)],
@@ -235,7 +241,29 @@ const ECHO_SHIELD_PARTS: Part[] = [
 
 /** LINE E — Spur offense (8s) + Rail-Bend beat shield (static). */
 const LINE_E = timedBuild([...SPUR_OFFENSE_PARTS, ...RAIL_BEND_SHIELD_PARTS]);
-const GREEDY_ECHO_RAIL = timedBuild([...SPUR_COUNT_PARTS, ...ECHO_SHIELD_PARTS]);
+
+/**
+ * LINE D — Echo Frame ("Replay Shield, Stacked Sword", static):
+ *   Offense: Pulse (1,4) → Rail Spur (1,3)/(1,2) → Bend (1,1) → Bend (2,1) → Rail Cannon (2,0) (12s).
+ *   Shield:  Heavy (3,4) → Echo Frame[Momentum Rail (3,2)] → Aegis Clamp (3,0) (⛨ 5 on every slam).
+ */
+const LINE_D = timedBuild([...SPUR_COUNT_PARTS, ...ECHO_SHIELD_PARTS]);
+const LINE_D_SHIELD_FIRST = timedBuild([...ECHO_SHIELD_PARTS, ...SPUR_COUNT_PARTS]);
+
+/** Ablation for LINE D: remove Echo Frame (plain Heavy → Momentum Rail → Clamp, un-replayed ⛨ 4 off the beat). */
+const ECHO_ABLATION_NO_FRAME = timedBuild([
+  ...SPUR_COUNT_PARTS,
+  [1, place("momentum_straight", 3, 3)],
+  [2, place("aegis_clamp", 3, 2)],
+]);
+
+/** Hypothetical plain-pipe ablation for LINE D: swaps Echo Frame for a plain straight_pipe (⛨ 4 on the beat, no replay). */
+const ECHO_ABLATION_PLAIN_PIPE = timedBuild([
+  ...SPUR_COUNT_PARTS,
+  [1, place("straight_pipe", 3, 3)],
+  [1, place("momentum_straight", 3, 2)],
+  [2, place("aegis_clamp", 3, 1)],
+]);
 
 /** The count line plus the Arc 1 reflex: Heavy → Aegis Clamp (3,3) — 3 on ticks 4, 7, 10… (off the beat). */
 const REFLEX = timedBuild([...COUNT_PARTS, [2, place("aegis_clamp", 3, 3)]]);
@@ -269,64 +297,87 @@ const GREEDY_PARTS: Part[] = [
 const GREEDY = timedBuild(GREEDY_PARTS);
 
 /**
- * Greediest line (zero shield): the 17-line skimmed into a Shuttle 2×, an Alternator Gate feeding the
- * skim 1-orbs back onto the other track. Pulse → … → Bend (2,0, W → S) → Skim (2,1, in N, main S,
- * skim E) → Shuttle 2× (2,2)/(3,2) flowing South → Rail Cannon (2,3, in N): 16 → 32.
+ * Greediest Shuttle line (zero shield, 9-card Bin): Pulse moved to (0,4) → Rail Spur (0,3)/(0,2) →
+ * Rail (0,1) → Bend (0,0, S → E) → Skim (1,0, rot 1: in W, main E = 11, skim S = 1) →
+ * Bend (1,1, N → E) → Shuttle 2× (2,0)/(2,1) flowing East → Rail Cannon (3,0, in W): 11 → 22.
  */
 const GREEDY_SHUTTLE = timedBuild([
-  ...GREEDY_PARTS.slice(0, 4),
-  [2, place("skim_pipe", 2, 1, 2, true)],
-  [3, place("shuttle_doubler", 2, 2, 2, true)],
-  [2, place("alternator_gate", 3, 1, 1)],
-  [2, place("rail_cannon", 2, 3, 2)],
+  [1, moveTo(1, 4, 0, 4)],
+  [2, place("momentum_bar", 0, 3)],
+  [1, place("momentum_straight", 0, 1)],
+  [1, place("momentum_elbow", 0, 0)],
+  [2, place("skim_pipe", 1, 0, 1)],
+  [1, place("momentum_elbow", 1, 1, 2, true)],
+  [3, place("shuttle_doubler", 2, 0, 1)],
+  [2, place("rail_cannon", 3, 0, 1)],
 ]);
 
 /** Greedy line + the Arc 1 reflex Heavy → Aegis Clamp (3,3): a flat 3-shield off the beat. */
 const GREEDY_FLAT = merge(GREEDY, { 3: place("aegis_clamp", 3, 3) });
 
-/** Greedy line + a cheap 3-shield RE-TIMED onto the beat (remove + re-place the Heavy on turn `rephaseTurn`). */
-const greedyRetimed = (rephaseTurn: number) =>
-  merge(GREEDY, { 3: place("aegis_clamp", 3, 3) }, { [rephaseTurn]: seq(removeAt(3, 4), place("heavy_core", 3, 4)) });
-
 /**
- * Greedy line + an Echo Frame wrapped around a lone Shuttle 2× (Heavy → Frame[Shuttle] → Clamp):
- * the first Heavy orb is doubled (⛨ 6 on tick 9), but the head is then parked on the empty track.
+ * LINE F — Skim Pipe Ping-Pong off Heavy (static):
+ *   Offense: Pulse (1,4) → Rail Spur (1,3)/(1,2) → Momentum Rail (1,1) → Bend (1,0, S → E) →
+ *            Rail Cannon (2,0, in W): 12s from tick 5.
+ *   Shield:  Heavy (3,4) → Skim Pipe (3,3) (N = 2, E = 1):
+ *            • N branch: Shuttle 2× left track (3,2) (2 → 4, slides head right) → Aegis Clamp (3,1) (⛨ 4 on the beat).
+ *            • E branch: Bend (4,3, W → N) (1 → 2) → Shuttle 2× right track (4,2) (2 → 4, slides head back left!).
  */
-const GREEDY_ECHO_SHUTTLE = timedBuild([
-  ...GREEDY_PARTS,
-  [3, place("echo_frame", 3, 3)],
-  [3, place("shuttle_doubler", 3, 2)],
-  [2, place("aegis_clamp", 3, 0)],
-]);
-
-/**
- * Ping-Pong ⛨ 4: Heavy (3,4) → Skim (3,3) → Shuttle 2× (3,2)/(4,2) → Aegis Clamp (3,1), the skim
- * 1-orb climbing a Bend (4,3, W → N) onto the right track to swing the head home (2 → 4 on the beat).
- * The remaining momentum feeds the Pulse: Spur → Rail → Bend (1,0, S → E) → Rail Cannon (2,0): 12s.
- */
-const PING_PONG_4 = timedBuild([
-  [2, place("skim_pipe", 3, 3)],
-  [3, place("shuttle_doubler", 3, 2)],
-  [1, place("momentum_elbow", 4, 3, 1, true)],
-  [2, place("aegis_clamp", 3, 1)],
+const PING_PONG_OFFENSE_PARTS: Part[] = [
   [2, place("momentum_bar", 1, 3)],
   [1, place("momentum_straight", 1, 1)],
   [1, place("momentum_elbow", 1, 0)],
   [2, place("rail_cannon", 2, 0, 1)],
+];
+const PING_PONG_SHIELD_PARTS: Part[] = [
+  [2, place("skim_pipe", 3, 3)],
+  [3, place("shuttle_doubler", 3, 2)],
+  [1, place("momentum_elbow", 4, 3, 1, true)],
+  [2, place("aegis_clamp", 3, 1)],
+];
+const LINE_F = timedBuild([...PING_PONG_OFFENSE_PARTS, ...PING_PONG_SHIELD_PARTS]);
+const LINE_F_SHIELD_FIRST = timedBuild([...PING_PONG_SHIELD_PARTS, ...PING_PONG_OFFENSE_PARTS]);
+
+/** Ablation 1 for LINE F: swap Skim Pipe (3,3) for a plain straight_pipe (Shuttle doubles once, then sticks on right track). */
+const PING_PONG_ABL_PLAIN_PIPE = timedBuild([
+  ...PING_PONG_OFFENSE_PARTS,
+  [1, place("straight_pipe", 3, 3)],
+  [3, place("shuttle_doubler", 3, 2)],
+  [1, place("momentum_elbow", 4, 3, 1, true)],
+  [2, place("aegis_clamp", 3, 1)],
 ]);
 
-/** One-step shield Heavy → Rail (3,3) → Aegis Clamp (3,2) (⛨ 4), re-timed onto the beat on turn 5, + the Spur count line. */
-const RAIL_4_RETIMED = merge(
-  timedBuild([...SPUR_COUNT_PARTS, [1, place("momentum_straight", 3, 3)], [2, place("aegis_clamp", 3, 2)]]),
-  { 5: seq(removeAt(3, 4), place("heavy_core", 3, 4)) },
-);
+/** Ablation 2 for LINE F (100% legal Bin cards): swap Skim Pipe for the Bin's Momentum Rail (pulled from Pulse lane). */
+const PING_PONG_ABL_RAIL = timedBuild([
+  [2, place("momentum_bar", 1, 3)],
+  [1, place("momentum_elbow", 1, 1)],
+  [2, place("rail_cannon", 2, 1, 1)],
+  [1, place("momentum_straight", 3, 3)],
+  [3, place("shuttle_doubler", 3, 2)],
+  [1, place("momentum_elbow", 4, 3, 1, true)],
+  [2, place("aegis_clamp", 3, 1)],
+]);
+
+/** Ablation 3 for LINE F: remove the skim return Bend (4,3) so Skim Pipe's E branch never swings the Shuttle head back. */
+const PING_PONG_ABL_NO_RETURN = timedBuild([
+  ...PING_PONG_OFFENSE_PARTS,
+  [2, place("skim_pipe", 3, 3)],
+  [3, place("shuttle_doubler", 3, 2)],
+  [2, place("aegis_clamp", 3, 1)],
+]);
+
+/** Test-only encounter variant with a plain `straight_pipe` added to the Bin for plain-pipe ablations. */
+const PIT_LANE_WITH_PLAIN_PIPE: EncounterDefinition = {
+  ...PIT_LANE,
+  playerTrayDefIds: [...PIT_LANE.playerTrayDefIds, "straight_pipe"],
+};
 
 function expectCleanWin(r: RunLog) {
   expect(r.final.outcome).toBe("victory");
   expect(r.ticks).toBeGreaterThanOrEqual(18);
   expect(r.ticks).toBeLessThanOrEqual(26);
   expect(r.final.player.hp).toBeGreaterThanOrEqual(3);
-  expect(r.final.player.hp).toBeLessThanOrEqual(8);
+  expect(r.final.player.hp).toBeLessThanOrEqual(12);
   expect(r.final.enemy.hp).toBe(0);
 }
 
@@ -352,7 +403,7 @@ describe("Arc 2 · L7 Pit Lane ★", () => {
   });
 
   describe("legality", () => {
-    it("builds both boards: two UNLOCKED seeds (a primed Pulse Core, a Heavy Core), 4 mana, 15 vs 88 HP", () => {
+    it("builds both boards: two UNLOCKED seeds (a primed Pulse Core, a Heavy Core), 4 mana, 20 vs 88 HP", () => {
       const s = freshState();
       const seeds = s.player.board.pieces;
       expect(seeds).toHaveLength(2);
@@ -363,13 +414,13 @@ describe("Arc 2 · L7 Pit Lane ★", () => {
       expect(s.player.board.blockedCells ?? []).toEqual([]);
       expect(s.enemy.board.pieces).toHaveLength(PIT_LANE.enemyInitialPieces.length);
       expect(s.player.mana).toBe(4);
-      expect(s.player.hp).toBe(15);
+      expect(s.player.hp).toBe(20);
       expect(s.enemy.hp).toBe(88);
     });
 
-    it("offers a curated 11-card Arc 2 v2 Bin: Rail Spur debut, Shuttle 2×, Echo Frame, Alternator — ZERO Overclock / Combiner / Cryo", () => {
+    it("offers a curated 9-card Arc 2 v2 Bin: Rail Spur debut, Shuttle 2×, Echo Frame, Skim Pipe — ZERO Overclock / Combiner / Cryo / Splitter / Alternator", () => {
       const bin = PIT_LANE.playerTrayDefIds;
-      expect(bin).toHaveLength(11);
+      expect(bin).toHaveLength(9);
       expect(PIECE_DEFS["momentum_bar"].name).toBe("Rail Spur");
       for (const id of [
         "momentum_bar",
@@ -378,23 +429,32 @@ describe("Arc 2 · L7 Pit Lane ★", () => {
         "skim_pipe",
         "shuttle_doubler",
         "echo_frame",
-        "alternator_gate",
-        "splitter_wedge",
         "rail_cannon",
         "aegis_clamp",
       ]) {
         expect(bin).toContain(id);
       }
       expect(bin.filter((id) => id === "momentum_elbow")).toHaveLength(2);
-      // One cannon, one clamp, one Shuttle, one Frame: every momentum tile goes into offense OR the beat shield.
-      for (const id of ["rail_cannon", "aegis_clamp", "shuttle_doubler", "echo_frame", "momentum_bar", "momentum_straight"]) {
+      // One cannon, one clamp, one Shuttle, one Frame, one Skim: every momentum tile goes into offense OR the beat shield.
+      for (const id of [
+        "rail_cannon",
+        "aegis_clamp",
+        "shuttle_doubler",
+        "echo_frame",
+        "skim_pipe",
+        "momentum_bar",
+        "momentum_straight",
+      ]) {
         expect(bin.filter((b) => b === id), id).toHaveLength(1);
       }
       // Held back: the Overclock Arm (its 34-line erased the choice), the Combiner (the Heavy would ride
-      // the Pulse's momentum line), Cryo, later-arc kit, extra cores.
+      // the Pulse's momentum line), Splitter & Alternator (no role with 2 cores and 1 cannon + 1 clamp;
+      // they return in L09/L10), Cryo, later-arc kit, extra cores.
       for (const held of [
         "overclock_arm",
         "combiner",
+        "splitter_wedge",
+        "alternator_gate",
         "cryo_rail",
         "doubler",
         "flywheel_base",
@@ -574,109 +634,78 @@ describe("Arc 2 · L7 Pit Lane ★", () => {
   });
 
   describe("losing lines (anti-cheese)", () => {
-    it("passive play dies on tick 9 (12 swarm + the first 6-slam) without scratching the Pit Boss", () => {
+    it("passive play dies on tick 12 (12 swarm + two 6-slams = 24) without scratching the Pit Boss", () => {
       const r = play();
       expect(r.final.outcome).toBe("defeat");
-      expect(r.ticks).toBe(9);
+      expect(r.ticks).toBe(12);
       expect(r.final.enemy.hp).toBe(88);
     });
 
-    it("zero-shield greed: ANY clampless board dies on tick 9 — the Pit Boss's damage ignores your machine", () => {
+    it("zero-shield greed: ANY clampless board dies on tick 12 — the Pit Boss's damage ignores your machine", () => {
       for (const acts of [GREEDY, GREEDY_SHUTTLE, timedBuild(COUNT_PARTS), timedBuild(SHUTTLE_ENGINE_PARTS)]) {
         const r = play(acts);
         expect(r.playerShields).toEqual([]);
         expect(r.final.outcome).toBe("defeat");
-        expect(r.ticks).toBe(9);
+        expect(r.ticks).toBe(12);
       }
     });
 
-    it("the greedy lines are far short on tick 9: all momentum (17s) has dealt 34, the skimmed Shuttle (32) only 32", () => {
+    it("the greedy lines are still short on tick 12: all momentum (17s) has dealt 68, the skimmed Shuttle (22s) only 44", () => {
       const r = play(GREEDY);
       expect(r.playerHits).toEqual([
         [6, 17],
         [8, 17],
+        [10, 17],
+        [12, 17],
       ]);
-      expect(r.final.enemy.hp).toBe(54);
+      expect(r.final.enemy.hp).toBe(20);
       const big = r.playerTransforms.find((e) => e.toValue === 17)!;
       expect(r.playerTransforms.filter((e) => e.orbId === big.orbId).map((e) => e.toValue)).toEqual([3, 5, 8, 12, 17]);
       const s = play(GREEDY_SHUTTLE);
-      expect(s.playerHits).toEqual([[8, 32]]);
-      expect(s.shuttleSlides.map((e) => [e.fromValue, e.toValue])).toContainEqual([16, 32]);
-      expect(s.final.enemy.hp).toBe(56);
+      expect(s.playerHits).toEqual([
+        [9, 22],
+        [11, 22],
+      ]);
+      expect(s.shuttleSlides.map((e) => [e.fromValue, e.toValue])).toContainEqual([11, 22]);
+      expect(s.final.enemy.hp).toBe(44);
     });
 
-    it("flat weak defense: greed + the Arc 1 reflex (Heavy → Aegis Clamp, ⛨ 3 on ticks 4, 7…) misses the beat and dies on tick 9", () => {
+    it("flat weak defense: greed + the Arc 1 reflex (Heavy → Aegis Clamp, ⛨ 3 on ticks 4, 7, 10) misses every slam and dies on tick 12", () => {
       const r = play(GREEDY_FLAT);
-      expect(shieldTicks(r)).toEqual([4, 7]);
+      expect(shieldTicks(r)).toEqual([4, 7, 10]);
       expect(r.playerShields.every(([, v]) => v === 3)).toBe(true);
       expect(r.rivalHits.find(([t]) => t === 9)).toEqual([9, 6, 0]);
-      expect(r.final.outcome).toBe("defeat");
-      expect(r.ticks).toBe(9);
-    });
-
-    it.each([3, 6])(
-      "greed + an un-upgraded ⛨ 3 RE-TIMED onto the beat (Heavy re-placed on turn %i) dies on tick 12, the Pit Boss standing",
-      (rephaseTurn) => {
-        const r = play(greedyRetimed(rephaseTurn));
-        const late = r.playerShields.filter(([t]) => t >= 9);
-        expect(late.length).toBeGreaterThan(0);
-        expect(late.every(([t, v]) => t % 3 === 0 && v === 3)).toBe(true);
-        expect(r.final.outcome).toBe("defeat");
-        expect(r.ticks).toBe(12);
-        expect(r.final.enemy.hp).toBe(20);
-      },
-    );
-
-    it("a lone Shuttle 2× in an Echo Frame only catches ONE slam (⛨ 6 on tick 9, then ⛨ 3): greed dies on tick 12", () => {
-      const r = play(GREEDY_ECHO_SHUTTLE);
-      expect(r.playerShields).toEqual([
-        [9, 6],
-        [12, 3],
-      ]);
+      expect(r.rivalHits.find(([t]) => t === 12)).toEqual([12, 6, 0]);
       expect(r.final.outcome).toBe("defeat");
       expect(r.ticks).toBe(12);
       expect(r.final.enemy.hp).toBe(20);
     });
 
-    it("Ping-Pong ⛨ 4 on the beat (Heavy → Skim → Shuttle 2× → Clamp) is not enough: it bleeds 2 a slam and dies on tick 15", () => {
-      const r = play(PING_PONG_4);
-      expect(shieldTicks(r)).toEqual([6, 9, 12, 15]);
-      expect(r.playerShields.every(([, v]) => v === 4)).toBe(true);
-      expect(r.rivalHits.filter(([t]) => t >= 9).map(([, raw, blocked]) => raw - blocked)).toEqual([2, 2, 2]);
-      expect(r.final.outcome).toBe("defeat");
-      expect(r.ticks).toBe(15);
-      expect(r.final.enemy.hp).toBe(28);
-    });
-
-    it("a one-step ⛨ 4 (Heavy → Rail → Clamp) re-timed onto the beat dies on tick 15 too", () => {
-      const r = play(RAIL_4_RETIMED);
-      expect(lateShieldsOnBeat(r, 4)).toBe(true);
-      expect(r.final.outcome).toBe("defeat");
-      expect(r.ticks).toBe(15);
-      expect(r.final.enemy.hp).toBe(16);
-    });
-
-    it("the reflex builds WITHOUT their clutch turn (engine + off-beat ⛨ 3) die on tick 9", () => {
+    it("the reflex builds WITHOUT their clutch turn (engine + off-beat ⛨ 3) die on tick 12", () => {
       for (const acts of [REFLEX, SHUTTLE_REFLEX]) {
         const r = play(acts);
         expect(r.final.outcome).toBe("defeat");
-        expect(r.ticks).toBe(9);
+        expect(r.ticks).toBe(12);
       }
     });
 
-    it.each([8, 9])("re-tuning a turn too late (turn %i) misses the first slam and dies on tick 9", (turn) => {
+    it.each([11, 12])("re-tuning too late (turn %i) misses both tick-9 and tick-12 slams and dies on tick 12", (turn) => {
       for (const acts of [lineC(turn), lineC2(turn)]) {
         const r = play(acts);
         expect(r.final.outcome).toBe("defeat");
-        expect(r.ticks).toBe(9);
+        expect(r.ticks).toBe(12);
       }
     });
 
-    it("the Echo shield is slow to come online: a Frame laid on turn 5 (after the Spur count line) misses the tick-9 slam", () => {
+    it("the Echo shield is slow to come online: a Frame laid on turn 5 (after the Spur count line) misses the tick-9 slam and dies on tick 15", () => {
       const r = play(merge(timedBuild(SPUR_COUNT_PARTS), timedBuild(ECHO_SHIELD_PARTS, 5)));
-      expect(r.playerShields).toEqual([]);
+      expect(r.playerShields).toEqual([
+        [12, 5],
+        [15, 5],
+      ]);
       expect(r.final.outcome).toBe("defeat");
-      expect(r.ticks).toBe(9);
+      expect(r.ticks).toBe(15);
+      expect(r.final.enemy.hp).toBe(16);
     });
   });
 
@@ -685,7 +714,7 @@ describe("Arc 2 · L7 Pit Lane ★", () => {
       const r = play(LINE_A);
       expectCleanWin(r);
       expect(r.ticks).toBe(24);
-      expect(r.final.player.hp).toBe(6);
+      expect(r.final.player.hp).toBe(11);
       expect(Math.max(...Object.keys(LINE_A).map(Number))).toBeLessThanOrEqual(3);
       // Rail → Bend → Bend on the Pulse: 8s from tick 4.
       expect(r.playerHits[0]).toEqual([4, 8]);
@@ -700,7 +729,7 @@ describe("Arc 2 · L7 Pit Lane ★", () => {
       const r = play(LINE_B);
       expectCleanWin(r);
       expect(r.ticks).toBe(24);
-      expect(r.final.player.hp).toBe(6);
+      expect(r.final.player.hp).toBe(11);
       // Every Heavy orb is doubled on the right track (4 → 8) and shields 8 on the beat.
       expect(r.playerShields.every(([t, v]) => t % 3 === 0 && v === 8)).toBe(true);
       const heavySlides = r.shuttleSlides.filter((e) => e.fromX === 3);
@@ -712,18 +741,144 @@ describe("Arc 2 · L7 Pit Lane ★", () => {
       expect(everySlamBlocked(r)).toBe(true);
     });
 
-    it("under decaying momentum, Heavy → Echo Frame[Rail] → Clamp only raises ⛨ 5 and dies on tick 15", () => {
-      const r = play(GREEDY_ECHO_RAIL);
-      expect(r.playerShields.every(([t, v]) => t % 3 === 0 && v === 5)).toBe(true);
-      expect(r.final.outcome).toBe("defeat");
-      expect(r.ticks).toBe(15);
+    it("LINE D — Archetype Echo Frame ('Replay Shield, Stacked Sword') wins cleanly on tick 19 with 4 HP", () => {
+      const r = play(LINE_D);
+      expectCleanWin(r);
+      expect(r.ticks).toBe(19);
+      expect(r.final.player.hp).toBe(4);
+      expect(r.playerSpills).toEqual([]);
+      // ≥ 3 momentum cards dedicated to Pulse offense: Rail Spur + both Momentum Bends → 12s from tick 5.
+      const offenseMomentum = r.final.player.board.pieces.filter(
+        (p) => p.x <= 2 && (p.defId === "momentum_bar" || p.defId === "momentum_elbow"),
+      );
+      expect(offenseMomentum).toHaveLength(3);
+      expect(r.playerHits[0]).toEqual([5, 12]);
+      expect(r.playerHits.every(([, raw]) => raw === 12)).toBe(true);
+      // Heavy → Echo Frame[Momentum Rail] → Clamp raises ⛨ 5 on every slam from tick 9 (ticks 9, 12, 15, 18).
+      expect(r.playerShields).toEqual([
+        [9, 5],
+        [12, 5],
+        [15, 5],
+        [18, 5],
+      ]);
+      expect(r.rivalHits.filter(([t]) => t >= 9)).toEqual([
+        [9, 6, 5],
+        [12, 6, 5],
+        [15, 6, 5],
+        [18, 6, 5],
+      ]);
+      // Real engine-state proof: every Heavy orb re-enters +IN at (3,3) from ⟲×2 at (3,1) on its second pass!
+      expect(r.echoEvents.map((e) => [e.tick, e.fromX, e.fromY, e.toX, e.toY, e.value])).toEqual([
+        [6, 3, 1, 3, 3, 4],
+        [9, 3, 1, 3, 3, 4],
+        [12, 3, 1, 3, 3, 4],
+        [15, 3, 1, 3, 3, 4],
+        [18, 3, 1, 3, 3, 4],
+      ]);
+      // Shield-first build order also wins cleanly with ≥ 3 HP.
+      const sf = play(LINE_D_SHIELD_FIRST);
+      expectCleanWin(sf);
+      expect(sf.ticks).toBe(21);
+      expect(sf.final.player.hp).toBe(3);
+    });
+
+    it("LINE D ablation: removing Echo Frame (plain Heavy → Momentum Rail → Clamp) loses on tick 12; even a hypothetical plain-pipe ⛨ 4 degrades HP", () => {
+      const noFrame = play(ECHO_ABLATION_NO_FRAME);
+      expect(noFrame.echoes).toBe(0);
+      expect(noFrame.playerShields).toEqual([
+        [5, 4],
+        [8, 4],
+        [11, 4],
+      ]);
+      expect(noFrame.final.outcome).toBe("defeat");
+      expect(noFrame.ticks).toBe(12);
+      expect(noFrame.final.enemy.hp).toBe(40);
+      // Even with a hypothetical plain pipe keeping the single Rail on the beat without Echo replay,
+      // ⛨ 4 leaks twice as much per slam as Echo Frame's ⛨ 5 and finishes strictly worse.
+      const plainPipe = play(ECHO_ABLATION_PLAIN_PIPE, PIT_LANE_WITH_PLAIN_PIPE);
+      expect(plainPipe.echoes).toBe(0);
+      expect(lateShieldsOnBeat(plainPipe, 4)).toBe(true);
+      expect(plainPipe.final.player.hp).toBeLessThan(play(LINE_D).final.player.hp);
+    });
+
+    it("LINE F — Archetype Skim Pipe ('Ping-Pong off Heavy') wins cleanly on tick 19 with 3 HP", () => {
+      const r = play(LINE_F);
+      expectCleanWin(r);
+      expect(r.ticks).toBe(19);
+      expect(r.final.player.hp).toBe(3);
+      // Skim Pipe (3,3) emits both N (main=2) and E (skim=1) on every Heavy cycle with zero spills at Skim Pipe.
+      expect(r.skims.map((e) => [e.tick, e.x, e.y, e.mainDir, e.mainValue, e.skimDir, e.skimValue])).toEqual([
+        [5, 3, 3, "N", 2, "E", 1],
+        [8, 3, 3, "N", 2, "E", 1],
+        [11, 3, 3, "N", 2, "E", 1],
+        [14, 3, 3, "N", 2, "E", 1],
+        [17, 3, 3, "N", 2, "E", 1],
+      ]);
+      expect(r.playerSpills.filter((e) => e.fromX === 3 && e.fromY === 3)).toEqual([]);
+      // Shuttle 2× ping-pongs back and forth every Heavy cycle: left (3,2) doubles 2 → 4 into Clamp,
+      // right (4,2) takes the bent skim orb (1 → 2 → 4) to slide the 2× head home!
+      expect(r.shuttleSlides.map((e) => [e.tick, e.fromX, e.toLane, e.fromValue, e.toValue])).toEqual([
+        [5, 3, 1, 2, 4],
+        [6, 4, 0, 2, 4],
+        [8, 3, 1, 2, 4],
+        [9, 4, 0, 2, 4],
+        [11, 3, 1, 2, 4],
+        [12, 4, 0, 2, 4],
+        [14, 3, 1, 2, 4],
+        [15, 4, 0, 2, 4],
+        [17, 3, 1, 2, 4],
+        [18, 4, 0, 2, 4],
+      ]);
+      // N branch reaches Clamp on the beat (⛨ 4 on ticks 6, 9, 12, 15, 18); Pulse keeps Rail Spur + Rail + Bend (12s).
+      expect(r.playerShields).toEqual([
+        [6, 4],
+        [9, 4],
+        [12, 4],
+        [15, 4],
+        [18, 4],
+      ]);
+      expect(r.playerHits[0]).toEqual([5, 12]);
+      expect(r.playerHits.every(([, raw]) => raw === 12)).toBe(true);
+      // Shield-first build order also wins cleanly.
+      const sf = play(LINE_F_SHIELD_FIRST);
+      expect(sf.final.outcome).toBe("victory");
+      expect(sf.ticks).toBe(21);
+      expect(sf.final.player.hp).toBe(1);
+    });
+
+    it("LINE F ablation: swapping Skim Pipe for a plain pipe loses on tick 18 (and removing the skim return dies on tick 15)", () => {
+      // Plain straight_pipe at (3,3): Shuttle doubles once (⛨ 6 on tick 6), then sticks on empty (4,2) → ⛨ 3 → dies tick 18.
+      const plainPipe = play(PING_PONG_ABL_PLAIN_PIPE, PIT_LANE_WITH_PLAIN_PIPE);
+      expect(plainPipe.skims).toEqual([]);
+      expect(plainPipe.shuttleSlides).toHaveLength(1);
+      expect(plainPipe.playerShields).toEqual([
+        [6, 6],
+        [9, 3],
+        [12, 3],
+        [15, 3],
+        [18, 3],
+      ]);
+      expect(plainPipe.final.outcome).toBe("defeat");
+      expect(plainPipe.ticks).toBe(18);
+      expect(plainPipe.final.enemy.hp).toBe(4);
+      // Legal Bin swap (pulling Momentum Rail off Pulse to replace Skim Pipe): Pulse drops to 8s and Shuttle sticks → 0 HP on tick 24.
+      const railSwap = play(PING_PONG_ABL_RAIL);
+      expect(railSwap.skims).toEqual([]);
+      expect(railSwap.shuttleSlides).toHaveLength(1);
+      expect(railSwap.ticks).toBe(24);
+      expect(railSwap.final.player.hp).toBe(0);
+      // Breaking the skim return Bend (4,3): Skim Pipe spills East and Shuttle never resets (⛨ 2) → dies tick 15.
+      const noReturn = play(PING_PONG_ABL_NO_RETURN);
+      expect(noReturn.playerSpills.filter((e) => e.fromX === 3 && e.fromY === 3).length).toBeGreaterThan(0);
+      expect(noReturn.final.outcome).toBe("defeat");
+      expect(noReturn.ticks).toBe(15);
     });
 
     it("LINE E (Spur offense + Rail-Bend beat shield) wins untouched", () => {
       const r = play(LINE_E);
       expectCleanWin(r);
       expect(r.ticks).toBe(24);
-      expect(r.final.player.hp).toBe(6);
+      expect(r.final.player.hp).toBe(11);
       expect(r.playerHits[0]).toEqual([4, 8]);
       expect(r.playerHits.every(([, raw]) => raw === 8)).toBe(true);
       expect(shieldTicks(r)[0]).toBe(6);
@@ -731,16 +886,25 @@ describe("Arc 2 · L7 Pit Lane ★", () => {
       expect(everySlamBlocked(r)).toBe(true);
     });
 
-    it.each([3, 4, 5, 6, 7])("LINE C (adaptive re-tune) with its ONE clutch turn on turn %i wins", (turn) => {
+    it.each([3, 4, 5, 6, 7])("LINE C (adaptive re-tune) with its ONE clutch turn on turn %i wins with 11 HP", (turn) => {
       const r = play(lineC(turn));
       expectCleanWin(r);
       expect(r.ticks).toBe(24);
-      expect(r.final.player.hp).toBe(6);
+      expect(r.final.player.hp).toBe(11);
       // Off the beat before the clutch (from turn 5 the reflex has already soaked the tick-4 swarm hit),
       // on the beat after it.
       expect(r.playerShields[0]).toEqual(turn >= 5 ? [4, 3] : [6, 6]);
       expect(lateShieldsOnBeat(r, 6)).toBe(true);
       expect(everySlamBlocked(r)).toBe(true);
+    });
+
+    it.each([8, 9, 10])("LINE C late clutch on turn %i eats the tick-9 slam but still recovers with 5 HP", (turn) => {
+      const r = play(lineC(turn));
+      expectCleanWin(r);
+      expect(r.ticks).toBe(24);
+      expect(r.final.player.hp).toBe(5);
+      expect(r.rivalHits.find(([t]) => t === 9)).toEqual([9, 6, 0]);
+      expect(r.rivalHits.filter(([t]) => t >= 12).every(([, raw, blocked]) => raw === 6 && blocked === 6)).toBe(true);
     });
 
     it.each([
@@ -752,7 +916,7 @@ describe("Arc 2 · L7 Pit Lane ★", () => {
       const r = play(lineC2(turn));
       expectCleanWin(r);
       expect(r.ticks).toBe(ticks);
-      expect(r.final.player.hp).toBe(6);
+      expect(r.final.player.hp).toBe(11);
       expect(lateShieldsOnBeat(r, 8)).toBe(true);
       expect(everySlamBlocked(r)).toBe(true);
     });
@@ -780,30 +944,43 @@ describe("Arc 2 · L7 Pit Lane ★", () => {
           earliest = Math.min(earliest, r.ticks);
           latest = Math.max(latest, r.ticks);
         }
-        expect(worstHp).toBe(6);
+        expect(worstHp).toBe(11);
         expect(earliest).toBeGreaterThanOrEqual(18);
         expect(latest).toBeLessThanOrEqual(start === 1 ? 26 : 28);
       }
     }, 20_000);
 
-    it("the winning machines are genuinely distinct: where the momentum goes and when the beat shield arrives", () => {
+    it("the six winning machines are genuinely distinct: Rail Spur shield, Shared Shuttle, Echo Frame, Spur offense, Skim Ping-Pong, Adaptive", () => {
       const a = play(LINE_A);
       const b = play(LINE_B);
+      const d = play(LINE_D);
       const e = play(LINE_E);
+      const f = play(LINE_F);
       const c = play(lineC(6));
-      // A spends the Spur on the shield, E spends it on the offense; B doubles both lanes with one Shuttle.
+      // Distinct mechanics: Echo Frame only on D, Skim Pipe only on F, Shuttle 2× on B and F.
+      expect(d.echoes).toBeGreaterThan(0);
+      expect([a.echoes, b.echoes, e.echoes, f.echoes, c.echoes]).toEqual([0, 0, 0, 0, 0]);
+      expect(f.skims.length).toBeGreaterThan(0);
+      expect([a.skims.length, b.skims.length, d.skims.length, e.skims.length, c.skims.length]).toEqual([0, 0, 0, 0, 0]);
       expect(a.shuttleSlides).toEqual([]);
+      expect(d.shuttleSlides).toEqual([]);
       expect(e.shuttleSlides).toEqual([]);
       expect(b.shuttleSlides.length).toBeGreaterThan(0);
+      expect(f.shuttleSlides.length).toBeGreaterThan(0);
+      // Distinct offense & shield tiers: 8s/⛨6 (A, E), 10s/⛨8 (B), 12s/⛨5 (D), 12s/⛨4 (F).
       expect(Math.max(...a.playerHits.map(([, raw]) => raw))).toBe(8);
       expect(Math.max(...b.playerHits.map(([, raw]) => raw))).toBe(10);
+      expect(Math.max(...d.playerHits.map(([, raw]) => raw))).toBe(12);
       expect(Math.max(...e.playerHits.map(([, raw]) => raw))).toBe(8);
-      // A, B and E shield on the beat from tick 6; C shields off the beat first (tick 4), then re-tunes.
+      expect(Math.max(...f.playerHits.map(([, raw]) => raw))).toBe(12);
+      // A, B, E, F shield on the beat from tick 6; D from tick 9; C shields off the beat first (tick 4), then re-tunes.
       expect(shieldTicks(a)[0]).toBe(6);
       expect(shieldTicks(b)[0]).toBe(6);
+      expect(shieldTicks(d)[0]).toBe(9);
       expect(shieldTicks(e)[0]).toBe(6);
+      expect(shieldTicks(f)[0]).toBe(6);
       expect(shieldTicks(c)[0]).toBe(4);
-      // Distinct boards: A puts Rail Spur on column 3 (Heavy), E puts Rail Spur on column 1 (Pulse).
+      // Distinct boards: A puts Rail Spur on column 3 (Heavy), E/D/F put Rail Spur on column 1 (Pulse).
       expect(a.final.player.board.pieces.find((p) => p.defId === "momentum_bar")?.x).toBe(3);
       expect(e.final.player.board.pieces.find((p) => p.defId === "momentum_bar")?.x).toBe(1);
     });
@@ -812,11 +989,11 @@ describe("Arc 2 · L7 Pit Lane ★", () => {
       const hints = PIT_LANE.hints ?? [];
       expect(hints).toHaveLength(3);
       expect(hints[2]).toMatch(/tick 24/);
-      expect(hints[2]).toMatch(/6 HP/);
+      expect(hints[2]).toMatch(/11 HP/);
       expect(hints.join(" ")).not.toMatch(/Overclock|Combiner|Cryo/);
       expect(Object.keys(LINE_A).map(Number)).toEqual([1, 2, 3]);
       const r = play(LINE_A);
-      expect([r.final.outcome, r.ticks, r.final.player.hp]).toEqual(["victory", 24, 6]);
+      expect([r.final.outcome, r.ticks, r.final.player.hp]).toEqual(["victory", 24, 11]);
     });
   });
 });

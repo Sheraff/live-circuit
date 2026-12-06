@@ -79,7 +79,7 @@ power check (§7).
 - **Still retired:** `Dynamo`, `Tap Dynamo`, `Harmonic Resonator`, `Overclock Arm`, `Doubler`, `Flywheel Base`.
 
 **Roster update** (amends the Arc 2 plan §1). Arc 3 owns 6 primitives + 2 new welds = **8**.
-Count: 15 Arc 1 + 8 Arc 2 + 8 Arc 3 + 6 Arc 4 + 6 retired + 3 benched = **46** (44 existing + 2 new welds) ✓.
+Count: 14 Arc 1 + 8 Arc 2 + 8 Arc 3 + 6 Arc 4 + 6 retired + 3 benched = **45** (43 existing + 2 new welds) ✓.
 
 ---
 
@@ -457,7 +457,7 @@ and twins.
       notes the gap).
 
 **Simulation spikes** (numbers that builders then rely on)
-- [ ] **Capacitor:** release tables for `Pulse`, `Heavy`, `Twin Bus` streams, a lone orb (confirm the `+2` delay), and
+- [ ] **Capacitor:** release tables for `Pulse` and `Heavy` streams, a lone orb (confirm the `+2` delay), and
       two-input feeds.
 - [ ] **Portal:** the same-tick landing / next-tick departure contract; which endpoint pairs flip parity; funnel clash
       behaviour; momentum decay through a warp (`coastOrb`).
@@ -511,6 +511,12 @@ which is even. So, contrary to rev. 1, the Capacitor is **not** a parity re-phas
 This plan already assumes that (L4's lesson, L8's tuning). If the creator ever *wants* the Capacitor to break parity,
 the only knob is the fuse length, and that is a deliberate non-goal for Arc 3 (Q8).
 
-**Post-build ledger note (Step 4 & Step 7 adjustments).**
+**Post-build ledger note (Step 4, Step 7 & 2-Lane Polish adjustments).**
 - **`Combiner` placement:** Removed from **L8** and **L10** Bins after Step 4 playtesting uncovered exponential `Resonator + Combiner` (`2X + 2`) doubling and `+6/lap` ring rushes that bypassed period tuning (L8) and Phase 3 Overflow (L10). `Combiner` now returns at **L9 (*Synchromesh*)** (and appears on L8's rival).
-- **L8 rival (*The Regulator*):** Upgraded from an unfed flat ring to a fed period-3 `Heavy Core` ring (`+1.0/tick`) so mistuned period-3/4 player rings (`≤ +0.5/tick`) cannot stall forever via per-tick Clamp↔Cannon swapping. Because the player only receives a cadence-2 `Pulse Core`, copying the rival's period-3 ring still fails; the player must tune period 2.
+- **L3 (*Escapement*):** Tuned to **`8 vs 20 HP`** (canonical win on **tick 21** at `8/8 HP`). `8 HP` turns a single-core banked `⛨ 4` into an L01-style partial-credit stepping stone (`4/8 HP` after tick 7) with a verified Turn-8 recovery (`⛨ 6` on tick 11 → `2/8 HP`, then `⛨ 8` on ticks 15 & 19 to win on tick 21).
+- **L5 (*Switchboard*):** Replaced pegboard caging with a clean **5-pylon V-chevron bulkhead** (`1` pylon per column, symmetric West/East stagger bays) and **`18 HP`** (`6/18 HP` win on tick 15).
+- **L6 (*The Clocktower ★*):** Relaxed to **`10 vs 20 HP`** on a 100% open 5×5 yard (`6/10 HP` win on tick 23). Trimmed `sync_gate` (all three cores share cadence 2; it shines in L9/L10 instead) and tuned a crisp **14-card Bin** (`3 × Straight Pipe`, `2 × Elbow Pipe`, `Fuse Cannon`, `2 × Capacitor`, `Portal In/Out`, `Crossover`, `Pulse Core`, `Rail Cannon`, `Aegis Clamp`).
+- **L7 (*Sympathy*):** Opened to **0 pylons** on 5×5 with **`2 × Heavy Core`** starters (`3`-orbs every 3 ticks) vs. *Bellringer*'s flat **`⛨ 5` Wall (`21 HP`)** — unsynced solo wings chip `1` (`3 + 3 = 6` vs `⛨ 5`), while a `+2` detour (East or West) rings `6` (`3 + 6 + 3 = 12` vs `⛨ 5 = 7` on ticks 9, 12, 15).
+- **L8 (*Mainspring*):** Rival (*The Regulator*) upgraded to a fed period-3 `Heavy Core` ring (`+1.0/tick`) so mistuned period-3/4 player rings (`≤ +0.5/tick`) cannot stall forever via per-tick Clamp↔Cannon swapping. Player tuned to **`84 HP`** with a **13-card Bin** (`crossover_bridge` trimmed as structurally dead on the open 6×5 single-core board).
+- **L9 (*Synchromesh ★*):** Tuned to **`4 HP`** (single 2-damage slip buffer while still killing persistent `⛨ 8` / `⛨ 10` shortfalls) and a trimmed **22-card Bin** (`crossover_bridge` ×2, `alternator_gate`, and 2nd `portal_in` removed).
+- **L10 (*The Clockmaker ☠*):** Tuned to **`22 vs 136 HP`** with a **staggered east `Heavy Core` at `(5, 4)`** (1 row closer than `(3, 5)` so `Tuning Fork` and `Sync Gate` visibly hold every cycle) and a trimmed **24-card Bin** (`fuse_cannon`, `crossover_bridge` ×2, `alternator_gate`, `splitter_wedge`, 2nd `capacitor`, and 2nd `portal_in` removed; every non-pipe card earns its slot). Verified across **5 distinct winning archetypes**: `Tuning Fork` Wall-Breaker (tick 48), `Resonator` Mainspring Ring (tick 36), Live Re-Phase (tick 49), `Sync Gate` Fork-less Wall-Breaker (tick 34), and **`Capacitor` Overflow-Dodge** (tick 35).

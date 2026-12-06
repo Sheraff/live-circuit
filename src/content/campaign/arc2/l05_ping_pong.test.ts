@@ -91,6 +91,7 @@ interface RunLog {
   playerSlides: Array<[number, number, number, 0 | 1]>;
   rivalSlides: Array<[number, number, number, 0 | 1]>;
   skims: Array<{ tick: number; side: string; input: number; main: number; skimmed: number }>;
+  rivalSpills: Array<{ tick: number; fromX: number; fromY: number; dir: Direction; reason: string }>;
 }
 
 /**
@@ -117,6 +118,7 @@ function play(
     playerSlides: [],
     rivalSlides: [],
     skims: [],
+    rivalSpills: [],
   };
   while (state.outcome === "ongoing" && log.ticks < HORIZON) {
     while (state.turn >= startTurn && queue.length > 0 && state.player.mana >= PIECE_DEFS[queue[0].defId].cost) {
@@ -138,6 +140,9 @@ function play(
       }
       if (e.type === "skim") {
         log.skims.push({ tick, side: e.side, input: e.inputValue, main: e.mainValue, skimmed: e.skimValue });
+      }
+      if (e.type === "orb_spill" && e.side === "enemy") {
+        log.rivalSpills.push({ tick, fromX: e.fromX, fromY: e.fromY, dir: e.dir, reason: e.reason });
       }
     }
     state = r.nextState;
@@ -282,8 +287,6 @@ const TWIN_OF: Record<string, string> = {
   enemy_cannon: "rail_cannon",
   enemy_barrier: "aegis_clamp",
 };
-/** The one rival producer with no player twin: Arc 1's Feeder Core (2 every 3 ticks), feeding the 1-chip. */
-const FEEDER = "enemy_slow_emitter";
 
 // ---------------------------------------------------------------------------
 // Exhaustive static machines
@@ -657,19 +660,22 @@ describe("Arc 2 · L5 Ping-Pong", () => {
       }
     });
 
-    it("builds Counterweight from honest Arc 1 + Momentum rival hardware: NO Skim Pipe, NO Shuttle 2× (zero blueprint spoiler)", () => {
+    it("builds Counterweight from 100% honest Arc 1 + Momentum rivalTwin hardware: NO Skim Pipe, NO Shuttle 2×, NO enemy_slow_emitter (zero blueprint spoiler)", () => {
       const rivalIds = new Set(ENEMY_PIECES.map((d) => d.id));
       const used = PING_PONG.enemyInitialPieces.map((p) => p.defId);
-      for (const spoiler of ["enemy_skim_pipe", "enemy_shuttle_doubler", "enemy_pingpong_shuttle", "enemy_echo_frame"]) {
-        expect(used, spoiler).not.toContain(spoiler);
+      for (const banned of [
+        "enemy_slow_emitter",
+        "enemy_skim_pipe",
+        "enemy_shuttle_doubler",
+        "enemy_pingpong_shuttle",
+        "enemy_echo_frame",
+      ]) {
+        expect(used, banned).not.toContain(banned);
       }
-      expect(used.filter((id) => id === FEEDER)).toHaveLength(1);
-      expect(PIECE_DEFS[FEEDER].cells[0].producer).toMatchObject({ cadence: 3, value: 2 });
       for (const defId of new Set(used)) {
         expect(rivalIds.has(defId), defId).toBe(true);
         const def = PIECE_DEFS[defId];
         expect(def.owner).toBe("enemy");
-        if (defId === FEEDER) continue;
         const twin = PIECE_DEFS[TWIN_OF[defId]];
         expect(twin, `${defId} has a player twin`).toBeDefined();
         expect(def.name).toBe(twin.name);
@@ -710,11 +716,14 @@ describe("Arc 2 · L5 Ping-Pong", () => {
       expect(new Set(r.rivalShields.map((s) => s.tick)).size).toBe(r.rivalShields.length); // one guard per tick
     });
 
-    it("runs five plain lanes, one beat each: no Skim, no Shuttle — every number is a Rail, an Adder or a Splitter", () => {
+    it("runs five plain lanes, one beat each: no Skim, no Shuttle, zero interior spills — every number is a Rail, an Adder or a Splitter", () => {
       expect(r.rivalSlides).toEqual([]);
       expect(r.skims.filter((s) => s.side === "enemy")).toEqual([]);
+      // Every rival Splitter discard exits off the board edge (top edge from (4,0), right edge from (4,1)) — zero interior spills.
+      expect(r.rivalSpills.length).toBeGreaterThan(0);
+      expect(r.rivalSpills.every((s) => s.reason === "bounds")).toBe(true);
       // Raw lane values: Rail → Rail is 3 → 4 → 6, the Adder lifts that 6 to 8, one Rail lifts the hit 3 → 4,
-      // and the Splitter halves the Feeder's 2 into the 1-chip.
+      // and two edge-spilling Splitters halve a Heavy Core's 3 → 2 → 1 for the 1-chip.
       const values = new Set([...r.rivalShields.map((g) => g.value), ...r.rivalHits.map((h) => h.raw)]);
       expect([...values].sort((a, b) => a - b)).toEqual([1, 4, 6, 8]);
     });

@@ -10,7 +10,7 @@ import type { EncounterDefinition } from "../../../engine/types";
  * out continuously climbing shots (`2, 4, 6, 8, 10, 12, 14, 16 …`) while the core keeps circulating,
  * and the feed wing simultaneously raises your `Aegis Clamp` on the even strike ticks.
  *
- * Player board (open 6×5 yard, flows North, y=0 = front row; 5 mana/turn; 82 HP vs 56 HP):
+ * Player board (open 6×5 yard, flows North, y=0 = front row; 5 mana/turn; 84 HP vs 56 HP):
  *   Only ONE locked `Pulse Core` at `(1, 4)` (cadence 2, value 2 → `+1.00 / tick` total feed rate;
  *   fires on even ticks 2, 4, 6 …).
  *
@@ -21,11 +21,11 @@ import type { EncounterDefinition } from "../../../engine/types";
  *   y=3   .     .     .     .     .     .
  *   y=4   .    PLS    .     .     .     .      PLS = locked Pulse Core (rot 0, out N)
  *
- * Bin (14 cards; 1 `resonator`, 1 `portal_in`, EXACTLY 1 `portal_out`, 1 `crossover_bridge`,
- * 1 `rail_cannon`, 1 `aegis_clamp`, 4 `straight_pipe`, 4 `elbow_pipe`; ZERO `combiner` — excluded
- * because merging a Resonator's core and wing back into `Portal In` creates an exponential `2X + 2`
- * doubler — ZERO extra cores, ZERO 2nd `rail_cannon`, ZERO Arc 2 compounding engines, boosters,
- * capacitors, welds, Cryo, or Armor).
+ * Bin (13 cards; 1 `resonator`, 1 `portal_in`, EXACTLY 1 `portal_out`, 1 `rail_cannon`,
+ * 1 `aegis_clamp`, 4 `straight_pipe`, 4 `elbow_pipe`; ZERO `crossover_bridge` — structurally dead
+ * on this open 6×5 single-core board — ZERO `combiner` — excluded because merging a Resonator's
+ * core and wing back into `Portal In` creates an exponential `2X + 2` doubler — ZERO extra cores,
+ * ZERO 2nd `rail_cannon`, ZERO Arc 2 compounding engines, boosters, capacitors, welds, Cryo, or Armor).
  *
  * Rival — *The Regulator* (static 6×5, flows South, y=4 = front row; 100% honest `rivalTwin` hardware):
  *
@@ -47,25 +47,31 @@ import type { EncounterDefinition } from "../../../engine/types";
  * - Player total feed rate `F = 1.00 / tick` (one cadence-2 `Pulse Core`).
  * - **Tuned `P = 2` ring** concentrates 100% of `F` onto 1 climbing beat (`+1.00 / tick` → breaks `⛨ 8` on
  *   tick 14 and kills 56 HP on **tick 26**).
+ * - **Aegis Clamp earns its slot:** *The Regulator* deals `3+6+9+12+15+18+21 = 84` damage through **tick 25**,
+ *   so an **unshielded tuned `P = 2` ring** dies cleanly on tick 25 (`84 ≥ 84`) one tick before lethal; placing
+ *   `Aegis Clamp` on the feed wing brings Hint 3 home at **6/84 HP**, phase-shifted rings to **8/84 HP**, and
+ *   active right-wing guarding to **10/84 HP**.
  * - **Mistuned rings** split `F` across multiple beats (`P = 3`: `+0.33 / tick`, `P = 4`: `+0.50 / tick`,
- *   `P = 7` orthogonal: `+0.14 / tick`). Because *The Regulator*'s fed ring climbs at **`+1.00 / tick`** on
- *   alternating odd & even ticks (`7, 10, 13, 16, 19, 22, 25, 28, 31 …`), every mistuned ring is strictly
- *   outgrown even under optimal per-tick `Clamp ↔ Cannon` sink-swapping and dies by tick 31 with `≥ 44/56` HP
- *   left on *The Regulator*.
- * - **Unshielded tuned `P = 2` ring** takes `3+6+9+12+15+18+21 = 84 ≥ 82` on **tick 25** (before its tick-26
- *   kill) and loses; **early single-cannon core dumps** (Turns 20/22/24) destroy the ring and fall short.
+ *   orthogonal pipe-only `P = 7` / `P = 9`: `≤ +0.14 / tick`). Because *The Regulator*'s fed ring climbs at
+ *   **`+1.00 / tick`** on alternating odd & even ticks (`7, 10, 13, 16, 19, 22, 25, 28, 31 …`), every mistuned
+ *   ring is strictly outgrown even under optimal per-tick `Clamp ↔ Cannon` sink-swapping or `Portal In → Rail Cannon`
+ *   cash-out dumps, dying by tick 31 with `≥ 46/56` HP left on *The Regulator*.
+ * - **Clever late cash-out on a tuned `P = 2` ring** (e.g. swapping `P-IN → Cannon` on Turn 25 to fire the
+ *   `24`-orb straight from the core on tick 26) is an allowed live play and wins cleanly at **6/84 HP**.
  *
  * Verified tuned ring wins (all within 20–36 ticks, zero clashes):
  * - **A · Hint 3 (Tuned `P = 2` Portal Ring + Left-Wing Clamp, 2 turns / 10 mana, static after Turn 2):**
- *     `Resonator (2,3)`, `P-IN (2,2)`, `P-OUT (3,4)`, `Clamp (1,2)`, `Cannon (3,2)` → **victory tick 26 (4/82 HP)**.
- * - **B · `Crossover`-Assisted Tuned `P = 2` Ring + Crossing Shield Lane:**
- *     Right wing `(3,3) → Pipe (3,2) → Crossover (3,1) [S→N] → Cannon (3,0)` crossed by Left wing
- *     `(1,3) → Pipe (1,2) → Elbow (1,1) → Pipe (2,1) → Crossover (3,1) [W→E] → Clamp (4,1, E)`
- *     → **victory tick 28** static (or **tick 30 at 4/82 HP** guarding t16+t22).
+ *     `Resonator (2,3)`, `P-IN (2,2)`, `P-OUT (3,4)`, `Clamp (1,2)`, `Cannon (3,2)` → **victory tick 26 (6/84 HP)**;
+ *     tolerates 1–2 turns of opening hesitation at full **6/84 HP**.
+ * - **B · East-Facing Horizontal / Shifted-North Tuned `P = 2` Rings (3 turns / 11 mana, static):**
+ *     `Pulse (1,4) → Elbow (1,3, N) → south wing (2,3)` of `Resonator (2,2, E) → Clamp (3,3, E)`;
+ *     `core (2,2, E) → P-IN (3,2, E) ⟹ P-OUT (1,1, E) → north wing (2,1) → Cannon (3,1, E)` (or `Pipe (1,3)` into
+ *     `Resonator (2,2)`) — phase-shifts the Clamp onto all 4 odd strikes (`t7, t13, t19, t25`) → **victory tick 27 (8/84 HP)**.
  * - **C · Tuned `P = 2` Ring + Active Right-Wing Clamp Guard (Turns 16 & 22):**
- *     Block tick-16's `12` and tick-22's `18` with the climbing orbs → **victory tick 28 (8/82 HP)**.
+ *     Block tick-16's `12` and tick-22's `18` with the climbing orbs → **victory tick 28 (10/84 HP)**.
  * - **Live Retune:** starting mistuned (`P = 3` extra pipe), removing the pipe + sliding `P-IN` down on Turn 3
- *     → **victory tick 26 (4/82 HP)**.
+ *     (or Turn 4) → **victory tick 26 (6/84 HP)**.
+ * - **Late Core Cash-Out (Tuned `P = 2`):** swapping `P-IN (2,2) → Cannon (2,2)` on Turn 25 → **victory tick 26 (6/84 HP)**.
  */
 export const MAINSPRING: EncounterDefinition = {
   id: "arc3-08-mainspring",
@@ -76,15 +82,15 @@ export const MAINSPRING: EncounterDefinition = {
   levelIndex: 8,
   levelKind: "intro",
   hints: [
-    "The Regulator holds a solid ⛨ 8 Wall on every single tick, so no straight-line (non-looping) build can break through — while the fed Resonator ring on its right climbs +3 every 3 ticks (3, 6, 9, 12, 15 … starting on tick 7). Loop your own Resonator's core back into one of its wings so every lap adds fresh charge from your Pulse Core and climbs past ⛨ 8, while your other wing feeds an Aegis Clamp on the even strikes.",
-    "Matching the ring's period to your Pulse Core's 2-tick beat is everything. A tight Portal loop (Core → Portal In ⟹ Portal Out → right wing) has exact period 2 and concentrates all +1.0/tick onto one climbing beat, breaking through ⛨ 8 before The Regulator's +1.0/tick Heavy ring overwhelms you. Adding extra pipes (period 3 or 4) or looping orthogonally with pipes (period 7) splits your growth across multiple beats (+0.50/tick or less), so The Regulator's growing strikes strictly outpace you even if you swap your Aegis Clamp in on strike ticks.",
-    "Turn 1 (5 mana): place the Resonator directly above your locked Pulse Core (left wing at column 2, row 4; core at column 3, row 4; right wing at column 4, row 4), and Portal In directly above the core (column 3, row 3). Turn 2 (5 mana): place Portal Out directly below the right wing (column 4, row 5), Aegis Clamp above the left wing (column 2, row 3), and Rail Cannon above the right wing (column 4, row 3). Hands-free from there — the loop climbs +2 every 2 ticks and wins on tick 26.",
+    "The Regulator holds a solid ⛨ 8 Wall on every single tick, so no straight-line (non-looping) build can break through — while the fed Resonator ring on its right climbs +3 every 3 ticks (3, 6, 9, 12, 15 … starting on tick 7). Loop your own Resonator's core back into one of its wings so every lap adds fresh charge from your Pulse Core and climbs past ⛨ 8, while your other wing feeds an Aegis Clamp to survive tick 25.",
+    "Matching the ring's period to your Pulse Core's 2-tick beat is everything. A tight Portal loop (Core → Portal In ⟹ Portal Out → right wing) has exact period 2 and concentrates all +1.0/tick onto one climbing beat, breaking through ⛨ 8 before The Regulator's +1.0/tick Heavy ring overwhelms you. Adding extra pipes (period 3 or 4) or looping orthogonally with pipes alone (period 7+) splits your growth across multiple beats (+0.50/tick or less), so The Regulator's growing strikes strictly outpace you even if you swap your Aegis Clamp in on strike ticks.",
+    "Turn 1 (5 mana): place the Resonator directly above your locked Pulse Core (left wing at column 2, row 4; core at column 3, row 4; right wing at column 4, row 4), and Portal In directly above the core (column 3, row 3). Turn 2 (5 mana): place Portal Out directly below the right wing (column 4, row 5), Aegis Clamp above the left wing (column 2, row 3), and Rail Cannon above the right wing (column 4, row 3). Hands-free from there — the loop climbs +2 every 2 ticks and wins on tick 26 with 6 HP to spare.",
   ],
   description:
-    "The Regulator holds a ⛨ 8 Wall on every tick and runs a fed Heavy Resonator ring on its right flank that climbs +3 every 3 ticks (3, 6, 9, 12, 15 … from tick 7). Straight-line builds bounce off ⛨ 8 forever. Build a Resonator feedback loop on your open yard and tune its period to your Pulse Core's 2-tick cadence so every lap concentrates onto one climbing beat — while shielding the strikes before The Regulator's ring outgrows you.",
+    "The Regulator holds a ⛨ 8 Wall on every tick and runs a fed Heavy Resonator ring on its right flank that climbs +3 every 3 ticks (3, 6, 9, 12, 15 … from tick 7). Straight-line builds bounce off ⛨ 8 forever. Build a Resonator feedback loop on your open yard and tune its period to your Pulse Core's 2-tick cadence so every lap concentrates onto one climbing beat — while clamping the strikes before The Regulator's ring outgrows you.",
   boardWidth: 6,
   boardHeight: 5,
-  playerMaxHp: 82,
+  playerMaxHp: 84,
   enemyMaxHp: 56,
   playerMaxMana: 5,
   playerStarterPieces: [
@@ -94,7 +100,6 @@ export const MAINSPRING: EncounterDefinition = {
     "resonator",
     "portal_in",
     "portal_out",
-    "crossover_bridge",
     "rail_cannon",
     "aegis_clamp",
     "straight_pipe",

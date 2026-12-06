@@ -25,7 +25,7 @@ fellow tinkerer whose machine is fully visible and built from the same hardware 
 
 **Player kit (final):** `Pulse Core`, `Heavy Core`, `Straight Pipe`, `Elbow Pipe`, `Rail Cannon`, `Aegis Clamp`,
 `Alternator Gate`, `Booster Coil`, `Splitter`, plus fundamentals-only welds as rewards/shortcuts: `Corner Core`,
-`Twin Bus`, `Shield Switch`, `Boost Cannon`, `Boost Elbow`, `Split Guard`.
+`Shield Switch`, `Boost Cannon`, `Boost Elbow`, `Split Guard`.
 
 **Deferred to Arc 2+** (none in the player's Bin in Arc 1): `Crossover`, `Capacitor`/`Banked Elbow`, `Combiner`,
 `Sync Gate`, `Forge Junction`, `Cryo Rail`/`Armor Block`, `Momentum Rail`/`Momentum Bend`/`Rail Spur`,
@@ -51,9 +51,9 @@ Sizes: **XS** ≈ 3×3–4×3 · **S** ≈ 4×4 · **M** ≈ 5×5 · **L** ≈ 6
 | 5 | **Live Wire** | Intro | S | 8–14t | One clutch live flip (`1M`, Shape (a)) | *Quickdraw* — **First scripted shift**: the same clutch flip |
 | 6 | **Tick-Tock** | Intro | S | 8–15t | `Alternator Gate` (automate L5) | *The Relay* — runs its own `Shield Switch` |
 | 7 | **Overcharge** | Intro | S | 8–15t | `Booster Coil` (`+2`) | *Ironclad* — barrier covering every reachable attack beat |
-| 8 | **The Switchyard ★** | **Mid-Arc** | M | 16–24t | Open synthesis + `Heavy Core`, `Corner Core`, `Shield Switch`, `Boost Cannon` | *The Switchyard* — beat shift; chained `Momentum Bend`s |
+| 8 | **The Switchyard ★** | **Mid-Arc** | M | 16–26t | Open synthesis + `Heavy Core`, `Corner Core`, `Shield Switch`, `Boost Cannon` | *The Switchyard* — Turn-5 `enemy_alternator` shift (`3` / `8` rhythm); chained `Momentum Bend`s |
 | 9 | **Fork** | Pre-Boss Intro | S/M | 10–16t | `Splitter` (+ odd-value splits with `Heavy Core` / `Booster Coil`) | *Twin-Split* — runs its own `Split Guard` |
-| 10 | **The Foreman ☠** | **Boss** | L | 22–34t | Synthesis of everything + `Twin Bus`, `Boost Elbow`, `Split Guard` | *The Foreman* — 3 phases, clutch edits; real `Resonator` |
+| 10 | **The Foreman ☠** | **Boss** | L | 25–33t | Synthesis on `2 × Heavy Core` seeds + `Boost Elbow`, `Split Guard` (8-card Bin) | *The Foreman* — 3 phases, twin rival Shield Switches; permanent `Resonator` |
 
 **Curve:** 1→3 finish all orientation controls in snappy 30–60s puzzles before timing pressure exists. 4→7 add one combat idea each. 8 is the first "breathe and build" open level (curated to ~8–9 Bin cards). 9 is an S/M Pre-Boss Gauntlet pairing `Splitter` with higher-value payloads (symmetric round-up: `3 → 2/2`, `4 → 2/2`). 10 is long, open and multi-phase.
 
@@ -108,12 +108,14 @@ per-tick pool**, so this intro uses **one locked player source** against *Ironcl
 Accounting for the `+1` tile of travel `Booster Coil` adds, an unboosted `2` bounces off `2` shield while a boosted
 `4` punches through for `2`. `Heavy Core` and boost welds stay out of the Bin (saved for L8/L10).
 
-**8 · The Switchyard ★ (Mid-Arc, Open, M, 16–24t).** *Aha: "I can design my own machine."* First open level: bigger
-board, 2–3 rival grace ticks for build-up, and a crisp curated Bin (~8–9 cards) combining L1–L7 basics with **`Heavy Core`**,
-**`Corner Core`**, **`Shield Switch`**, and **`Boost Cannon`** (holding `Twin Bus`, `Boost Elbow`, and `Split Guard` for
-L10 so the dock doesn't overflow!). The rival executes **one clear beat shift** mid-fight and showcases two chained
-`Momentum Bend`s (`enemy_momentum_elbow`), delivering one visibly scary hit that a well-timed shield absorbs. Both a
-**clever static build anticipating both phases** and a simpler build with **1–2 clutch re-tunes** must win.
+**8 · The Switchyard ★ (Mid-Arc, Open, M, 16–26t, 19 / 44 HP).** *Aha: "I can design my own machine."* First open level: bigger
+board, 5 rival grace ticks for build-up, and a crisp curated 9-card Bin combining L1–L7 basics with **`Heavy Core`**,
+**`Corner Core`**, **`Shield Switch`**, and **`Boost Cannon`** (holding `Boost Elbow` and `Split Guard` for
+L10 so the dock doesn't overflow!). On Turn 5 (while its switch cell is empty), the rival bolts on a real `enemy_alternator`
+routing every second heavy orb through two chained `Momentum Bend`s (`enemy_momentum_elbow`) and a `Booster Coil`,
+alternating plain `3`-hits (`6, 12, 18, 24…`) with `8`-damage surges (`9, 15, 21, 27…`). That period-6 surge rhythm
+makes **`Shield Switch`** (`LINE S` showcase: `Heavy Core → Booster Coil → Shield Switch → Rail Cannon`) sync natively
+to clamp every `8`-hit while firing the in-between beats — alongside static twin-rail builds and 1–2 clutch re-tunes.
 
 **9 · Fork (Pre-Boss Intro, S/M, 10–16t).** *Aha: "one orb can do two jobs on the same tick."* Upgraded to an S/M
 board (`5×4` or `5×5`) pairing the base **`Splitter`** (`in S`, out **W** and **E**) with L8's higher-value kit
@@ -124,12 +126,14 @@ under `F`) and odd-value `Heavy Core` / boosted splits are *rewarded* with a fre
 hits/shields loses over the fight. *Twin-Split* runs its own `Split Guard` (`in S`, `⌈v/2⌉` out **N** and **E** into the
 welded clamp — still chiral thanks to that clamp, noting the T-shape vs L-branch contrast!).
 
-**10 · The Foreman ☠ (Boss, Open, L, 22–34t).** *Aha: "I can read a machine, outbuild it, and outplay it live."*
-A long, three-phase synthesis fight with 2–3 rival grace ticks for opening construction and the full Arc 1 toolkit
-(introducing the remaining welds: **`Twin Bus`**, **`Boost Elbow`**, and **`Split Guard`**). Every shift (including clutch rival edits) is forecast on the Spine and
-answerable by either a robust adaptive machine or 1–2 clutch live rewires. **Single spectacle:** a real rival
-`Resonator` (`enemy_resonator`) whose extra shot reads cleanly from ordinary damage forecasts. Simultaneous lethal KO
-(`0–0`) is a valid dramatic finish.
+**10 · The Foreman ☠ (Boss, Open, L, 25–33t, 24 / 70 HP).** *Aha: "I can read a machine, outbuild it, and outplay it live."*
+A long, three-phase synthesis fight with 5 rival grace ticks, **`2 × Heavy Core`** unlocked starter seeds, and a curated
+8-card Bin introducing the remaining Arc 1 welds (**`Boost Elbow`** and **`Split Guard`**; `t_regulator` and
+`alternator_gate` are held out of the player Bin as strictly dominated against the every-beat storm, while The Foreman
+still runs two rival `Shield Switch` wings). Every shift (Spin-Up Turn 2, Phase 2 Turn 5, permanent Phase 3 `Resonator`
+storm Turn 10) is forecast on the Spine and answerable by either a robust adaptive machine or 1–2 clutch live rewires.
+**Single spectacle:** a real rival `Resonator` (`enemy_resonator`) bridged across both wings whose extra shot reads
+cleanly from ordinary damage forecasts. Simultaneous lethal KO (`0–0`) is a valid dramatic finish.
 
 ---
 
@@ -180,7 +184,7 @@ it fires, with lead time covering orb travel. Spectacle is something you **read 
    state survives rotate/flip and resets on move.
 5. **Primitive-first intro Bins:** Intro levels put ONLY the base primitive in the player's Bin (`Elbow Pipe` in L2/L3,
    `Alternator Gate` in L6, `Splitter` in L9); welded shortcuts (`Corner Core`, `Shield Switch`, `Boost Cannon` in L8;
-   `Twin Bus`, `Boost Elbow`, `Split Guard` in L10) appear in open levels while rivals may preview them earlier.
+   `Boost Elbow`, `Split Guard` in L10) appear in open levels while rivals may preview them earlier.
 6. **Warm-up convention:** Intros (L1–L7, L9) place locked starter core(s) (and starter attack lane where appropriate)
    on the player board; Open levels (L8, L10) give 2–3 rival grace ticks for construction.
 7. **Test contract per level:** Every level ships automated Vitest checks proving legality, passive loss, naive/cheese

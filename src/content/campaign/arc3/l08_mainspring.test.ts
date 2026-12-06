@@ -34,7 +34,6 @@ const at = (defId: string, x: number, y: number, rot: Rotation = N, flip = false
 const Res = (x: number, y: number, rot: Rotation = N) => at("resonator", x, y, rot);
 const PIn = (x: number, y: number, rot: Rotation = N) => at("portal_in", x, y, rot);
 const POut = (x: number, y: number, rot: Rotation = N) => at("portal_out", x, y, rot);
-const Cross = (x: number, y: number, rot: Rotation = N, flip = false) => at("crossover_bridge", x, y, rot, flip);
 const Cannon = (x: number, y: number, rot: Rotation = N) => at("rail_cannon", x, y, rot);
 const Clamp = (x: number, y: number, rot: Rotation = N) => at("aegis_clamp", x, y, rot);
 const Pipe = (x: number, y: number, rot: Rotation = N) => at("straight_pipe", x, y, rot);
@@ -56,14 +55,24 @@ const HINT3_TURNS: Placement[][] = [
 const HINT3_FLAT: Placement[] = HINT3_TURNS.flat();
 
 /**
- * Win B — Crossover-Assisted Tuned P=2 Ring + Crossing Left-Wing Shield Lane.
- * Right wing (3,3) → Pipe (3,2) → Crossover (3,1) [S→N] → Cannon (3,0), crossed by
- * Left wing (1,3) → Pipe (1,2) → Elbow (1,1, S→E) → Pipe (2,1, E) → Crossover (3,1) [W→E] → Clamp (4,1, E).
+ * Win B — East-Facing Horizontal Tuned P=2 Ring (3 turns, 11 mana, static after Turn 3).
+ * Pulse (1,4) → Elbow (1,3, S→E) → south wing (2,3) of Res (2,2, E) → Clamp (3,3, E) [⛨ 2 on ODD ticks!];
+ * core (2,2, E) → P-IN (3,2, E) ⟹ P-OUT (1,1, E) → north wing (2,1) → Cannon (3,1, E).
+ * The 1-tile feed bend shifts the Clamp onto all 4 odd strikes (t7, t13, t19, t25 = 8 dmg blocked).
  */
-const CROSSOVER_RING_TURNS: Placement[][] = [
+const EAST_RING_TURNS: Placement[][] = [
+  [Res(2, 2, E), Elbow(1, 3, N)],
+  [PIn(3, 2, E), POut(1, 1, E), Cannon(3, 1, E)],
+  [Clamp(3, 3, E)],
+];
+
+/**
+ * Unshielded Tuned P=2 Rush (2 turns, 8 mana, NO Aegis Clamp).
+ * Proves Aegis Clamp earns its slot: dies cleanly on tick 25 (84 ≥ 84) one tick before lethal.
+ */
+const UNSHIELDED_RING_TURNS: Placement[][] = [
   [Res(2, 3), PIn(2, 2)],
-  [POut(3, 4), Pipe(3, 2), Cross(3, 1), Pipe(1, 2), Elbow(1, 1, N)],
-  [Pipe(2, 1, E), Clamp(4, 1, E), Cannon(3, 0)],
+  [POut(3, 4), Cannon(3, 2)],
 ];
 
 // ---------------------------------------------------------------------------
@@ -261,7 +270,7 @@ describe("Arc 3 · L8 Mainspring", () => {
     expect(MAINSPRING.levelIndex).toBe(8);
     expect(MAINSPRING.levelKind).toBe("intro");
     expect([MAINSPRING.boardWidth, MAINSPRING.boardHeight]).toEqual([6, 5]);
-    expect([MAINSPRING.playerMaxHp, MAINSPRING.enemyMaxHp, MAINSPRING.playerMaxMana]).toEqual([82, 56, 5]);
+    expect([MAINSPRING.playerMaxHp, MAINSPRING.enemyMaxHp, MAINSPRING.playerMaxMana]).toEqual([84, 56, 5]);
     expect(MAINSPRING.scriptedEvents).toEqual([]);
     expect(MAINSPRING.playerBlockedCells ?? []).toEqual([]);
     expect(MAINSPRING.hints).toHaveLength(3);
@@ -271,7 +280,7 @@ describe("Arc 3 · L8 Mainspring", () => {
   });
 
   describe("legality, Bin hygiene & 100% honest rivalTwin hardware", () => {
-    it("starts with 1 locked Pulse Core at (1,4) on an open yard and enforces strict Bin hygiene", () => {
+    it("starts with 1 locked Pulse Core at (1,4) on an open yard and enforces strict 13-card Bin hygiene", () => {
       const s = freshState();
       expect(s.player.board.pieces).toEqual([
         expect.objectContaining({ defId: "pulse_core", x: 1, y: 4, rotation: N, locked: true }),
@@ -281,15 +290,17 @@ describe("Arc 3 · L8 Mainspring", () => {
       expect(count("resonator")).toBe(1);
       expect(count("portal_in")).toBe(1);
       expect(count("portal_out")).toBe(1); // EXACTLY 1 portal_out
-      expect(count("crossover_bridge")).toBe(1);
       expect(count("rail_cannon")).toBe(1);
       expect(count("aegis_clamp")).toBe(1);
       expect(count("straight_pipe")).toBe(4);
       expect(count("elbow_pipe")).toBe(4);
-      expect(tray).toHaveLength(14);
+      expect(tray).toHaveLength(13);
 
-      // Zero combiner (blocks exponential Resonator+Combiner 2X+2 doubler), zero extra cores, zero Arc 2 engines/boosters/capacitors/welds/Arc 4 hardware.
+      // Zero crossover_bridge (trimmed — structurally dead on this open 6×5 single-core board),
+      // zero combiner (blocks exponential Resonator+Combiner 2X+2 doubler), zero extra cores,
+      // zero Arc 2 engines/boosters/capacitors/welds/Arc 4 hardware.
       for (const banned of [
+        "crossover_bridge",
         "combiner",
         "pulse_core",
         "heavy_core",
@@ -390,14 +401,36 @@ describe("Arc 3 · L8 Mainspring", () => {
     });
   });
 
-  describe("losing lines (passive, straight-line, ALL mistuned rings static & sink-swapped, unshielded, early cash-out)", () => {
-    it("PASSIVE LOSS: doing nothing dies on tick 25 with The Regulator untouched at 56 HP", () => {
+  describe("losing lines & ablations (passive, no-Resonator, no-Portal pipe rings, no-Clamp rush, ALL mistuned rings static, swapped & dumped)", () => {
+    it("PASSIVE LOSS: doing nothing dies on tick 25 (84 ≥ 84) with The Regulator untouched at 56 HP", () => {
       const r = play([]);
       expect(r.playerHits).toEqual([]);
       expect(r.final.outcome).toBe("defeat");
       expect(r.ticks).toBe(25);
       expect(r.final.player.hp).toBe(0);
       expect(r.final.enemy.hp).toBe(56);
+    });
+
+    it("RESONATOR ABLATION (NO Resonator): straight-line Pulse → Cannon, Portal-relayed Pulse → Cannon, and Pulse → Clamp all deal 0 dmg and lose", () => {
+      const direct = play([[Cannon(1, 3)]]);
+      expect(direct.playerHits.length).toBeGreaterThan(0);
+      expect(direct.playerHits.every((h) => h.hpLoss === 0)).toBe(true);
+      expect(direct.final.outcome).toBe("defeat");
+      expect(direct.ticks).toBe(25);
+      expect(direct.final.enemy.hp).toBe(56);
+
+      const portalRelayed = play([[PIn(1, 3), POut(3, 3), Cannon(3, 2)]]);
+      expect(portalRelayed.playerHits.length).toBeGreaterThan(0);
+      expect(portalRelayed.playerHits.every((h) => h.hpLoss === 0)).toBe(true);
+      expect(portalRelayed.final.outcome).toBe("defeat");
+      expect(portalRelayed.ticks).toBe(25);
+      expect(portalRelayed.final.enemy.hp).toBe(56);
+
+      const clampOnly = play([[Clamp(1, 3)]]);
+      expect(clampOnly.playerHits).toEqual([]);
+      expect(clampOnly.final.outcome).toBe("defeat");
+      expect(clampOnly.ticks).toBe(28);
+      expect(clampOnly.final.enemy.hp).toBe(56);
     });
 
     it("STRAIGHT-LINE NON-RING BUILD (Pulse → Resonator → Cannon + Clamp): bounces off ⛨ 8 (0 damage) and loses on tick 28", () => {
@@ -415,6 +448,70 @@ describe("Arc 3 · L8 Mainspring", () => {
       expect(r.final.enemy.hp).toBe(56);
     });
 
+    it("AEGIS CLAMP ABLATION — UNSHIELDED TUNED P=2 RUSH: dies cleanly on tick 25 (84 ≥ 84) one tick before lethal, proving Aegis Clamp earns its slot", () => {
+      const r = play(UNSHIELDED_RING_TURNS);
+      expect(r.playerClashes).toEqual([]);
+      expect(r.final.outcome).toBe("defeat");
+      expect(r.ticks).toBe(25);
+      expect(r.final.player.hp).toBe(0);
+      expect(r.final.enemy.hp).toBe(14);
+    });
+
+    it("PORTAL ABLATION (NO Portal — orthogonal pipe-only rings from the 13-card Bin): P=9 continuous AND P=7 charge+dump deal 0 dmg and die on tick 28", () => {
+      // Continuous orthogonal pipe-only ring wrapping Cannon (3,2) with all 4 straight + 4 elbow pipes (exact P=9):
+      // core (2,3) → Pipe(2,2) → Elbow(2,1) → Pipe(3,1,E) → Elbow(4,1,E) → Pipe(4,2,S) → Pipe(4,3,S) → Elbow(4,4,S) → Elbow(3,4,W) → right wing (3,3) → Cannon(3,2).
+      const staticP9 = play([
+        [Res(2, 3), Pipe(2, 2)],
+        [Elbow(2, 1, N), Pipe(3, 1, E), Elbow(4, 1, E), Pipe(4, 2, S), Pipe(4, 3, S)],
+        [Elbow(4, 4, S), Elbow(3, 4, W), Cannon(3, 2)],
+        [Clamp(1, 2)],
+      ]);
+      expect(staticP9.playerClashes).toEqual([]);
+      expect(staticP9.playerHits.length).toBeGreaterThan(0);
+      expect(staticP9.playerHits.every((h) => h.hpLoss === 0)).toBe(true);
+      expect(staticP9.final.outcome).toBe("defeat");
+      expect(staticP9.ticks).toBe(28);
+      expect(staticP9.final.player.hp).toBe(0);
+      expect(staticP9.final.enemy.hp).toBe(56);
+
+      const rivalStrikeTicks = new Set([7, 10, 13, 16, 19, 22, 25, 28, 31]);
+      const swappedP9 = play(
+        [
+          [Res(2, 3), Pipe(2, 2)],
+          [Elbow(2, 1, N), Pipe(3, 1, E), Elbow(4, 1, E), Pipe(4, 2, S), Pipe(4, 3, S)],
+          [Elbow(4, 4, S), Elbow(3, 4, W), Cannon(3, 2)],
+        ],
+        MAINSPRING,
+        HORIZON,
+        {},
+        (turn, s) => {
+          if (turn < 6) return s;
+          return ensureSinkAt(s, 3, 2, rivalStrikeTicks.has(turn) ? "aegis_clamp" : "rail_cannon");
+        },
+      );
+      expect(swappedP9.playerClashes).toEqual([]);
+      expect(swappedP9.final.outcome).toBe("defeat");
+      expect(swappedP9.ticks).toBe(28);
+      expect(swappedP9.final.enemy.hp).toBe(56);
+
+      // Tightest possible orthogonal pipe-only ring (P=7, 4 elbows + 2 straights, no Crossover, no Portal)
+      // plus core cash-out dump at (2,2) swept across Turns 18..28: reaches at most value 4 ≤ ⛨ 8 → 0 dmg!
+      const p7Base: Placement[][] = [
+        [Res(2, 3), Elbow(2, 2, N)],
+        [Pipe(3, 2, E), Elbow(4, 2, E), Pipe(4, 3, S), Elbow(4, 4, S), Elbow(3, 4, W)],
+        [Clamp(1, 2)],
+      ];
+      for (let dumpTurn = 18; dumpTurn <= 28; dumpTurn++) {
+        const r = play(p7Base, MAINSPRING, HORIZON, {
+          [dumpTurn]: (s) => place(removeAt(s, [2, 2]), Cannon(2, 2)),
+        });
+        expect(r.playerClashes, `P=7 dump turn ${dumpTurn}`).toEqual([]);
+        expect(r.final.outcome, `P=7 dump turn ${dumpTurn}`).toBe("defeat");
+        expect(r.ticks, `P=7 dump turn ${dumpTurn}`).toBe(28);
+        expect(r.final.enemy.hp, `P=7 dump turn ${dumpTurn}`).toBe(56);
+      }
+    });
+
     it("MISTUNED P=3 RING (static, 1 extra Straight Pipe): spreads growth across 3 beats (+0.33/t) and dies on tick 28 at 56/56 HP", () => {
       const r = play([
         [Res(2, 3), Pipe(2, 2)],
@@ -428,7 +525,7 @@ describe("Arc 3 · L8 Mainspring", () => {
       expect(r.final.enemy.hp).toBe(56);
     });
 
-    it("ASTRA BYPASS REGRESSION — MISTUNED P=3 RING WITH PER-TICK CLAMP/CANNON SWAPPING: Rival's +1.0/t ring strictly outgrows +0.33/t and kills on tick 31", () => {
+    it("ASTRA BYPASS REGRESSION — MISTUNED P=3 RING WITH PER-TICK CLAMP/CANNON SWAPPING: Rival's +1.0/t ring strictly outgrows +0.33/t (56/56 HP left)", () => {
       // Exact Astra stall tactic: build mistuned P=3 ring (extra Straight Pipe at (2,2)), then from Turn 6
       // onward swap the sink at (3,2) to Aegis Clamp on EVERY rival strike tick (7, 10, 13, 16, 19, 22, 25, 28, 31…)
       // and Rail Cannon on every non-strike tick!
@@ -452,8 +549,7 @@ describe("Arc 3 · L8 Mainspring", () => {
       expect(strikeSwap.final.player.hp).toBe(0);
       expect(strikeSwap.final.enemy.hp).toBe(56);
 
-      // Also test Astra's exact even/odd alternating swap (Clamp on even ticks, Cannon on odd ticks)
-      // on the same mistuned P=3 ring: dies on tick 28 with Regulator untouched at 56/56 HP!
+      // Even/odd alternating swap on the same mistuned P=3 ring: dies on tick 28 with Regulator untouched at 56/56 HP!
       const evenOddSwap = play(
         [
           [Res(2, 3), Pipe(2, 2)],
@@ -474,7 +570,7 @@ describe("Arc 3 · L8 Mainspring", () => {
       expect(evenOddSwap.final.enemy.hp).toBe(56);
     });
 
-    it("MISTUNED P=4 RING (2 extra Straight Pipes, static AND per-tick sink-swapped): +0.50/t is strictly outgrown by Rival's +1.0/t ring", () => {
+    it("MISTUNED P=4 RING (2 extra Straight Pipes — static, strike-swapped, AND active-guarded): +0.50/t is strictly outgrown with ≥ 48/56 HP left", () => {
       const baseBuild: Placement[][] = [
         [Res(2, 3), Pipe(2, 2)],
         [Pipe(2, 1), PIn(2, 0), POut(3, 4), Clamp(1, 2)],
@@ -505,72 +601,29 @@ describe("Arc 3 · L8 Mainspring", () => {
       expect(swappedP4.final.outcome).toBe("defeat");
       expect(swappedP4.ticks).toBe(31);
       expect(swappedP4.final.player.hp).toBe(0);
-      expect(swappedP4.final.enemy.hp).toBeGreaterThan(30);
+      expect(swappedP4.final.enemy.hp).toBe(48);
+
+      // Active right-wing guard on P=4's aligned strike ticks (t10 & t22) + left-wing Clamp on other even ticks:
+      const activeGuardedP4 = play(baseBuild, MAINSPRING, HORIZON, {
+        10: (s) => ensureSinkAt(s, 3, 2, "aegis_clamp"),
+        11: (s) => place(ensureSinkAt(s, 3, 2, "rail_cannon"), Clamp(1, 2)),
+        22: (s) => ensureSinkAt(s, 3, 2, "aegis_clamp"),
+        23: (s) => place(ensureSinkAt(s, 3, 2, "rail_cannon"), Clamp(1, 2)),
+      });
+      expect(activeGuardedP4.playerClashes).toEqual([]);
+      expect(activeGuardedP4.final.outcome).toBe("defeat");
+      expect(activeGuardedP4.ticks).toBe(28);
+      expect(activeGuardedP4.final.player.hp).toBe(0);
+      expect(activeGuardedP4.final.enemy.hp).toBe(48);
     });
 
-    it("MISTUNED P=7 ORTHOGONAL PIPE-ONLY RING (with Crossover, NO Portal, static & sink-swapped): 0 dmg and dies on tick 28", () => {
-      const staticP7 = play([
-        [Res(2, 3), Elbow(2, 2, N)],
-        [Cross(3, 2), Elbow(4, 2, E), Pipe(4, 3, S), Clamp(1, 2)],
-        [Elbow(4, 4, S), Elbow(3, 4, W), Cannon(3, 1)],
-      ]);
-      expect(staticP7.playerClashes).toEqual([]);
-      expect(staticP7.playerHits.length).toBeGreaterThan(0);
-      expect(staticP7.playerHits.every((h) => h.hpLoss === 0)).toBe(true);
-      expect(staticP7.final.outcome).toBe("defeat");
-      expect(staticP7.ticks).toBe(28);
-      expect(staticP7.final.player.hp).toBe(0);
-      expect(staticP7.final.enemy.hp).toBe(56);
-
-      const rivalStrikeTicks = new Set([7, 10, 13, 16, 19, 22, 25, 28, 31]);
-      const swappedP7 = play(
-        [
-          [Res(2, 3), Elbow(2, 2, N)],
-          [Cross(3, 2), Elbow(4, 2, E), Pipe(4, 3, S), Elbow(4, 4, S), Elbow(3, 4, W)],
-          [Cannon(3, 1)],
-        ],
-        MAINSPRING,
-        HORIZON,
-        {},
-        (turn, s) => {
-          if (turn < 6) return s;
-          return ensureSinkAt(s, 3, 1, rivalStrikeTicks.has(turn) ? "aegis_clamp" : "rail_cannon");
-        },
-      );
-      expect(swappedP7.final.outcome).toBe("defeat");
-      expect(swappedP7.ticks).toBe(28);
-      expect(swappedP7.final.enemy.hp).toBe(56);
-    });
-
-    it("UNSHIELDED TUNED P=2 RING: dies on tick 25 (84 ≥ 82) one tick before breaking through", () => {
-      const r = play([
-        [Res(2, 3), PIn(2, 2)],
-        [POut(3, 4), Cannon(3, 2)],
-      ]);
-      expect(r.playerClashes).toEqual([]);
-      expect(r.final.outcome).toBe("defeat");
-      expect(r.ticks).toBe(25);
-      expect(r.final.player.hp).toBe(0);
-      expect(r.final.enemy.hp).toBe(14);
-    });
-
-    it("EARLY CORE CASH-OUT GUARD: moving/replacing Portal In with Rail Cannon on tuned OR mistuned (P=3 / P=4) rings ALWAYS loses", () => {
-      // Tuned P=2 ring early dumps (Turns 20, 22, 24)
-      for (const dumpTurn of [20, 22, 24]) {
-        const r = play(HINT3_TURNS, MAINSPRING, HORIZON, {
-          [dumpTurn]: (s) => moveAt(removeAt(s, [2, 2]), [3, 2], [2, 2]),
-        });
-        expect(r.final.outcome, `tuned dump on turn ${dumpTurn}`).toBe("defeat");
-        expect(r.final.player.hp).toBe(0);
-        expect(r.final.enemy.hp).toBeGreaterThan(0);
-      }
-
-      // Mistuned P=3 ring Portal In → Rail Cannon dumps (Turns 19, 21, 23, 25)
+    it("MISTUNED CORE CASH-OUT GUARD: replacing Portal In with Rail Cannon on mistuned (P=3 / P=4) rings ALWAYS loses with ≥ 46/56 HP left", () => {
+      // Mistuned P=3 ring Portal In → Rail Cannon dumps (Turns 19, 21, 23, 25, 27)
       const p3Build: Placement[][] = [
         [Res(2, 3), Pipe(2, 2)],
         [PIn(2, 1), POut(3, 4), Clamp(1, 2)],
       ];
-      for (const dumpTurn of [19, 21, 23, 25]) {
+      for (const dumpTurn of [19, 21, 23, 25, 27]) {
         const r = play(p3Build, MAINSPRING, HORIZON, {
           [dumpTurn]: (s) => place(removeAt(s, [2, 1]), Cannon(2, 1)),
         });
@@ -579,24 +632,39 @@ describe("Arc 3 · L8 Mainspring", () => {
         expect(r.final.enemy.hp).toBe(56);
       }
 
-      // Mistuned P=4 ring Portal In → Rail Cannon dumps (Turns 19, 21, 23, 25)
+      // Mistuned P=4 ring standalone Portal In → Rail Cannon dumps (Turns 19, 21, 23, 25, 27)
       const p4Build: Placement[][] = [
         [Res(2, 3), Pipe(2, 2)],
         [Pipe(2, 1), PIn(2, 0), POut(3, 4), Clamp(1, 2)],
       ];
-      for (const dumpTurn of [19, 21, 23, 25]) {
+      for (const dumpTurn of [19, 21, 23, 25, 27]) {
         const r = play(p4Build, MAINSPRING, HORIZON, {
           [dumpTurn]: (s) => place(removeAt(s, [2, 0]), Cannon(2, 0)),
         });
         expect(r.final.outcome, `mistuned P=4 dump on turn ${dumpTurn}`).toBe("defeat");
         expect(r.final.player.hp).toBe(0);
-        expect(r.final.enemy.hp).toBeGreaterThan(40);
+        expect(r.final.enemy.hp).toBeGreaterThanOrEqual(48);
+      }
+
+      // Mistuned P=4 ring firing continuously AND swapping Cannon onto Portal In (2,0) on Turns 19..27:
+      const p4ContBuild: Placement[][] = [
+        [Res(2, 3), Pipe(2, 2)],
+        [Pipe(2, 1), PIn(2, 0), POut(3, 4), Clamp(1, 2)],
+        [Cannon(3, 2)],
+      ];
+      for (const dumpTurn of [19, 21, 23, 25, 27]) {
+        const r = play(p4ContBuild, MAINSPRING, HORIZON, {
+          [dumpTurn]: (s) => moveAt(removeAt(s, [2, 0]), [3, 2], [2, 0]),
+        });
+        expect(r.final.outcome, `mistuned P=4 continuous+dump on turn ${dumpTurn}`).toBe("defeat");
+        expect(r.final.player.hp).toBe(0);
+        expect(r.final.enemy.hp).toBeGreaterThanOrEqual(46);
       }
     });
   });
 
   describe("winning lines (all within 20–36 ticks, zero clashes)", () => {
-    it("WIN A (LITERAL HINT 3 REPLAY): Tuned P=2 Portal Ring + Left-Wing Clamp (static after Turn 2) wins on tick 26 at 4/82 HP", () => {
+    it("WIN A (LITERAL HINT 3 REPLAY): Tuned P=2 Portal Ring + Left-Wing Clamp (static after Turn 2) wins on tick 26 at 6/84 HP", () => {
       const r = play(HINT3_TURNS);
       expect(r.playerClashes).toEqual([]);
       expect(r.builtOnTurn).toBe(2);
@@ -630,15 +698,15 @@ describe("Arc 3 · L8 Mainspring", () => {
 
       expect(r.final.outcome).toBe("victory");
       expect(r.ticks).toBe(26);
-      expect(r.final.player.hp).toBe(4);
+      expect(r.final.player.hp).toBe(6);
       expect(r.final.enemy.hp).toBe(0);
     });
 
-    it("NATURAL BUILD ORDERS: Hint 3 machine built greedy, shield-first, or late-clamp all win on tick 26 at 4/82 HP", () => {
+    it("NATURAL BUILD ORDERS & HESITATION TOLERANCE: greedy, shield-first, late-clamp, AND 1–2 turn opening hesitation all win on tick 26 at 6/84 HP", () => {
       const greedy = play(HINT3_FLAT);
       expect(greedy.final.outcome).toBe("victory");
       expect(greedy.ticks).toBe(26);
-      expect(greedy.final.player.hp).toBe(4);
+      expect(greedy.final.player.hp).toBe(6);
 
       const shieldFirst = play([
         [Clamp(1, 2), PIn(2, 2), POut(3, 4)],
@@ -648,7 +716,7 @@ describe("Arc 3 · L8 Mainspring", () => {
       expect(shieldFirst.playerClashes).toEqual([]);
       expect(shieldFirst.final.outcome).toBe("victory");
       expect(shieldFirst.ticks).toBe(26);
-      expect(shieldFirst.final.player.hp).toBe(4);
+      expect(shieldFirst.final.player.hp).toBe(6);
 
       // First even strike is tick 10, so placing Clamp on Turn 3 or Turn 4 still blocks all even strikes!
       const lateClamp = play([
@@ -659,32 +727,40 @@ describe("Arc 3 · L8 Mainspring", () => {
       expect(lateClamp.playerClashes).toEqual([]);
       expect(lateClamp.final.outcome).toBe("victory");
       expect(lateClamp.ticks).toBe(26);
-      expect(lateClamp.final.player.hp).toBe(4);
+      expect(lateClamp.final.player.hp).toBe(6);
+
+      // 1-turn and 2-turn opening hesitation (passing Turn 1, or Turns 1–2, before placing Hint 3) still catch the first Pulse orb!
+      for (const delay of [1, 2]) {
+        const delayed = play([...Array.from({ length: delay }, () => [] as Placement[]), ...HINT3_TURNS]);
+        expect(delayed.playerClashes, `${delay}-turn delay`).toEqual([]);
+        expect(delayed.final.outcome, `${delay}-turn delay`).toBe("victory");
+        expect(delayed.ticks, `${delay}-turn delay`).toBe(26);
+        expect(delayed.final.player.hp, `${delay}-turn delay`).toBe(6);
+      }
     });
 
-    it("WIN B (CROSSOVER-ASSISTED): Tuned P=2 Ring + Crossing Left-Wing Shield Lane wins statically on tick 28 (or tick 30 at 4/82 HP guarding t16+t22)", () => {
-      // Static after Turn 3: wins on tick 28 (0-0 PvE tie-win).
-      const staticXov = play(CROSSOVER_RING_TURNS);
-      expect(staticXov.playerClashes).toEqual([]);
-      expect(staticXov.final.outcome).toBe("victory");
-      expect(staticXov.ticks).toBe(28);
-      expect(staticXov.final.enemy.hp).toBe(0);
+    it("WIN B (ALTERNATIVE TUNED P=2 RINGS — EAST-FACING & SHIFTED-NORTH): 1-tile feed shift aligns Clamp with all 4 odd strikes and wins on tick 27 at 8/84 HP", () => {
+      const east = play(EAST_RING_TURNS);
+      expect(east.playerClashes).toEqual([]);
+      expect(east.final.outcome).toBe("victory");
+      expect(east.ticks).toBe(27);
+      expect(east.final.player.hp).toBe(8);
+      expect(east.final.enemy.hp).toBe(0);
 
-      // With active Clamp guard on t16 (blocking 10 of 12) + t22 (blocking 16 of 18): wins on tick 30 at 4/82 HP!
-      const guardedXov = play(CROSSOVER_RING_TURNS, MAINSPRING, HORIZON, {
-        16: (s) => ensureSinkAt(s, 3, 0, "aegis_clamp"),
-        17: (s) => place(ensureSinkAt(s, 3, 0, "rail_cannon"), Clamp(4, 1, E)),
-        22: (s) => ensureSinkAt(s, 3, 0, "aegis_clamp"),
-        23: (s) => place(ensureSinkAt(s, 3, 0, "rail_cannon"), Clamp(4, 1, E)),
-      });
-      expect(guardedXov.playerClashes).toEqual([]);
-      expect(guardedXov.final.outcome).toBe("victory");
-      expect(guardedXov.ticks).toBe(30);
-      expect(guardedXov.final.player.hp).toBe(4);
-      expect(guardedXov.final.enemy.hp).toBe(0);
+      // Shifted-North vertical variant (Pulse → Straight Pipe → Res(2,2)) achieves the same odd-strike phase win:
+      const shiftedNorth = play([
+        [Res(2, 2), Pipe(1, 3)],
+        [PIn(2, 1), POut(3, 3), Cannon(3, 1)],
+        [Clamp(1, 1)],
+      ]);
+      expect(shiftedNorth.playerClashes).toEqual([]);
+      expect(shiftedNorth.final.outcome).toBe("victory");
+      expect(shiftedNorth.ticks).toBe(27);
+      expect(shiftedNorth.final.player.hp).toBe(8);
+      expect(shiftedNorth.final.enemy.hp).toBe(0);
     });
 
-    it("WIN C (ACTIVE RIGHT-WING GUARD): Tuned P=2 Ring blocking t16 (12) + t22 (18) with its climbing orbs wins on tick 28 at 8/82 HP", () => {
+    it("WIN C (ACTIVE RIGHT-WING GUARD): Tuned P=2 Ring blocking t16 (12) + t22 (18) with its climbing orbs wins on tick 28 at 10/84 HP", () => {
       const r = play(HINT3_TURNS, MAINSPRING, HORIZON, {
         16: (s) => ensureSinkAt(s, 3, 2, "aegis_clamp"),
         17: (s) => place(ensureSinkAt(s, 3, 2, "rail_cannon"), Clamp(1, 2)),
@@ -694,27 +770,40 @@ describe("Arc 3 · L8 Mainspring", () => {
       expect(r.playerClashes).toEqual([]);
       expect(r.final.outcome).toBe("victory");
       expect(r.ticks).toBe(28);
-      expect(r.final.player.hp).toBe(8);
+      expect(r.final.player.hp).toBe(10);
       expect(r.final.enemy.hp).toBe(0);
     });
 
-    it("LIVE RETUNE: starting mistuned (P=3 extra pipe), then removing the pipe and sliding Portal In down on Turn 3 snaps into tune and wins on tick 26", () => {
-      const r = play(
-        [
-          [Res(2, 3), Pipe(2, 2)],
-          [PIn(2, 1), POut(3, 4), Clamp(1, 2)],
-          [Cannon(3, 2)],
-        ],
-        MAINSPRING,
-        HORIZON,
-        {
-          3: (s) => moveAt(removeAt(s, [2, 2]), [2, 1], [2, 2]),
-        },
-      );
+    it("LIVE RETUNE: starting mistuned (P=3 extra pipe), then removing the pipe and sliding Portal In down on Turn 3 or Turn 4 snaps into tune and wins on tick 26 at 6/84 HP", () => {
+      for (const retuneTurn of [3, 4]) {
+        const r = play(
+          [
+            [Res(2, 3), Pipe(2, 2)],
+            [PIn(2, 1), POut(3, 4), Clamp(1, 2)],
+            [Cannon(3, 2)],
+          ],
+          MAINSPRING,
+          HORIZON,
+          {
+            [retuneTurn]: (s) => moveAt(removeAt(s, [2, 2]), [2, 1], [2, 2]),
+          },
+        );
+        expect(r.playerClashes, `retune turn ${retuneTurn}`).toEqual([]);
+        expect(r.final.outcome, `retune turn ${retuneTurn}`).toBe("victory");
+        expect(r.ticks, `retune turn ${retuneTurn}`).toBe(26);
+        expect(r.final.player.hp, `retune turn ${retuneTurn}`).toBe(6);
+        expect(r.final.enemy.hp, `retune turn ${retuneTurn}`).toBe(0);
+      }
+    });
+
+    it("ALLOWED CLEVER LIVE PLAY — LATE CORE CASH-OUT ON TUNED P=2 RING: swapping Portal In → Rail Cannon on Turn 25 fires the 24-orb straight from the core and wins on tick 26 at 6/84 HP", () => {
+      const r = play(HINT3_TURNS, MAINSPRING, HORIZON, {
+        25: (s) => moveAt(removeAt(s, [2, 2]), [3, 2], [2, 2]),
+      });
       expect(r.playerClashes).toEqual([]);
       expect(r.final.outcome).toBe("victory");
       expect(r.ticks).toBe(26);
-      expect(r.final.player.hp).toBe(4);
+      expect(r.final.player.hp).toBe(6);
       expect(r.final.enemy.hp).toBe(0);
     });
   });

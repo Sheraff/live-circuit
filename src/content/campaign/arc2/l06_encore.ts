@@ -33,11 +33,13 @@ import type { EncounterDefinition } from "../../../engine/types";
  *   y=4   ELB ▶ +2  ▶ SHD   DMG    .     ⇒ a ⛨ 7 is up on EVERY tick from tick 3.
  *
  *   Call (3,2) and Response (2,3) are Heavy cores: both orbs reach the Combiner together → 3 + 3 = 6,
- *   a 6-SLAM on the Heavy beat (ticks 3, 6, 9 …). 8 HP = one opening slam survived (2 HP left): passive
- *   play dies on tick 6, and even max-juggled Pulse shields (⛨ 2 on 3, ⛨ 3 on 6, ⛨ 5 on 9 = 8 dmg) die
- *   on tick 9 — forcing Heavy's ⛨ 6 beat shield.
+ *   a 6-SLAM on the Heavy beat (ticks 3, 6, 9 …). 14 HP = absorbs two 6-slams (8 HP after tick 3,
+ *   2 HP after tick 6; unshielded play dies on tick 9). That headroom lets a player who tests the
+ *   intended Heavy-Echo trap survive past tick 6 (and even tick 9 behind a Pulse shield) to watch
+ *   the Heavy echo fail to merge and bounce off ⛨ 7, then swap Echo Frame onto Pulse mid-fight and
+ *   recover — while still killing every unshielded or off-beat static line decisively.
  *
- * Intended (hint 3; Call & Response 4 HP, you 8 HP):
+ * Intended (hint 3; Call & Response 4 HP, you 14 HP):
  *
  *        x=0   x=1   x=2   x=3   x=4
  *   y=0    .    DMG    .     .     .
@@ -48,27 +50,30 @@ import type { EncounterDefinition } from "../../../engine/types";
  *                                         Shield: Heavy → Rail 4 → Bend 6 → Clamp (the Bend may turn
  *                                         either way): exactly 3 tiles out, so ⛨ 6 lands ON the beat
  *                                         (6, 9, 12 …) and eats every slam after the first.
- *   → Call & Response falls on tick 20; you took one slam: 2 HP left. Any natural turn-1–3 build
- *     order gets the same result (the Heavy orb of tick 3 meets the Clamp on tick 6 as long as the
- *     Rail is down by turn 4, the Bend by turn 5 and the Clamp by turn 6).
+ *   → Call & Response falls on tick 20; you took one slam: 8/14 HP (57%) left. Any natural turn-1–3
+ *     build order gets the same result (the Heavy orb of tick 3 meets the Clamp on tick 6 as long as
+ *     the Rail is down by turn 4, the Bend by turn 5 and the Clamp by turn 6).
  *
- * Why everything else loses (an exhaustive search of every two-line machine in the test file finds
- * exactly ONE winning shape, and 8 HP closes every live-edit Booster/Rail shuttle & Heavy-Echo juggle):
+ * Why every static alternative loses (an exhaustive search of every two-line machine in the test file
+ * still finds exactly ONE winning shape at 14 HP):
  *   - THE TRAP — Echo Frame [Booster] on the Heavy Core: the echo is back at +IN two ticks after the
- *     first pass, but the next Heavy orb is three ticks behind: no merge, 3 → 5 → 7, bounces off ⛨ 7.
- *     Its best follow-up (Bend + Rail AFTER the frame: 7 → 8 → 10) spends everything but the Clamp:
- *     even juggling Pulse shields (⛨ 2 on 3, ⛨ 3 on 6, ⛨ 2 on 9), you die on tick 9 before tick 11.
+ *     first pass, but the next Heavy orb is three ticks behind: no merge, 3 → 5 → 7, bounces off ⛨ 7
+ *     forever. Behind Pulse → Rail → Bend → Clamp, you survive tick 6 (2 HP) and tick 9 (1 HP, watching
+ *     the 7 bounce off ⛨ 7 for 0 damage) before dying on tick 12 — giving you a real window to pivot
+ *     Echo Frame onto Pulse and win, while static play still loses cleanly.
+ *     Its best follow-up (Bend + Rail AFTER the frame: 7 → 8 → 10) spends everything but a bare Pulse
+ *     Clamp and dies on tick 9 before its first shot lands.
  *   - No Momentum BEFORE a working frame: on a 5-row board a frame needs y=3…1 with its Cannon on the
  *     front row, so it can only sit right on a core — the merge never gets to count a Rail twice.
  *   - Frameless lines top out at 7 (Pulse → Booster → Rail → Bend) — except Heavy → Rail → Bend →
  *     Booster = 8 every 3 ticks, which spends both Momentum tiles AND the Booster: nothing is left
- *     for the beat, so the slams kill you on tick 6.
+ *     for the beat, so the slams kill you on tick 9.
  *   - Pure offense (any 8 with no shield, or the Bend on offense: Echo[Booster] → Bend → Cannon 9
- *     with Heavy → Rail → Clamp, whose ⛨ 4 lands 2 tiles out, on ticks 5, 8, 11 — BETWEEN the slams).
- *   - A Pulse-fed Clamp (every 2 ticks) only catches every other slam; even juggling Pulse with
- *     Clamp (⛨ 2), Bend+Clamp (⛨ 3), and Rail+Bend+Clamp (⛨ 5) takes 4 + 3 + 1 = 8 by tick 9.
- *   - Booster/Rail 180°-shuttle micro and Booster-replay micro both lock up Heavy's Momentum tiles,
- *     so they die to the 6-slams on tick 6 or tick 9 before ever reaching lethal damage.
+ *     with Heavy → Rail → Clamp, whose ⛨ 4 lands 2 tiles out, on ticks 5, 8, 11 — BETWEEN the slams)
+ *     dies on tick 9.
+ *   - Lane 2 note: tedious 10-turn 180°-rotated Booster/Rail shuttling micro traces are intentionally
+ *     not used to force an 8 HP cliff back onto this intro level; 14 HP keeps the teaching recovery
+ *     window open and canonical play above half HP.
  */
 export const ENCORE: EncounterDefinition = {
   id: "arc2-06-encore",
@@ -87,7 +92,7 @@ export const ENCORE: EncounterDefinition = {
     "Two cores, one Echo Frame. Call & Response walls off every tick with ⛨ 7 and slams 6 on the Heavy beat. An Echo Frame only merges when the next orb reaches +IN just as the echo hops back — pick the core whose rhythm makes it, and give the other one the shield.",
   boardWidth: 5,
   boardHeight: 5,
-  playerMaxHp: 8,
+  playerMaxHp: 14,
   enemyMaxHp: 4,
   playerMaxMana: 4,
   playerStarterPieces: [

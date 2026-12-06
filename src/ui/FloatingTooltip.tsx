@@ -81,7 +81,6 @@ const BRIEF_DESC: Record<string, string> = {
   pingpong_shuttle: "Skim + Shuttle 2×: doubled main & side lanes",
   // Player kit — multi-tile modules
   overclock_arm: "2× multiplier, elbow & Armor counterweight",
-  twin_bus: "Slow core welded to shield",
   t_regulator: "Every second orb shields you",
   boost_elbow: "+2, then shifts one column east",
   boost_cannon: "+2 boost straight into cannon",

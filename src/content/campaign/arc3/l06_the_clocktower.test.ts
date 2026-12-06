@@ -84,10 +84,11 @@ interface RunLog {
   enemyShields: Array<[tick: number, value: number]>;
   rivalHits: Array<[tick: number, x: number, raw: number, blocked: number]>;
   retalProduces: Array<[tick: number, value: number]>;
-  syncReleases: number;
   portalWarps: number;
   crossoverLaneAHits: number;
   crossoverLaneBHits: number;
+  crossoverOverlapTicks: number[];
+  playerSpills: number;
   scriptEvents: ScriptEvent[];
 }
 
@@ -102,10 +103,11 @@ function play(actions: Record<number, Act> = {}): RunLog {
     enemyShields: [],
     rivalHits: [],
     retalProduces: [],
-    syncReleases: 0,
     portalWarps: 0,
     crossoverLaneAHits: 0,
     crossoverLaneBHits: 0,
+    crossoverOverlapTicks: [],
+    playerSpills: 0,
     scriptEvents: [],
   };
   while (state.outcome === "ongoing" && log.ticks < HORIZON) {
@@ -126,15 +128,18 @@ function play(actions: Record<number, Act> = {}): RunLog {
       if (e.type === "produce" && e.side === "enemy" && e.source === "retaliation") {
         log.retalProduces.push([t, e.value]);
       }
-      if (e.type === "sync_release" && e.side === "player") log.syncReleases++;
       if (e.type === "portal_warp" && e.side === "player") log.portalWarps++;
+      if (e.type === "orb_spill" && e.side === "player") log.playerSpills++;
       if (e.type === "script_event") log.scriptEvents.push(e);
     }
     state = r.nextState;
     for (const p of state.player.board.pieces) {
       if (p.defId === "crossover_bridge") {
-        if (p.cellStates[0].orb) log.crossoverLaneAHits++;
-        if (p.cellStates[0].secondaryOrb) log.crossoverLaneBHits++;
+        const hasA = Boolean(p.cellStates[0].orb);
+        const hasB = Boolean(p.cellStates[0].secondaryOrb);
+        if (hasA) log.crossoverLaneAHits++;
+        if (hasB) log.crossoverLaneBHits++;
+        if (hasA && hasB) log.crossoverOverlapTicks.push(t);
       }
     }
   }
@@ -164,39 +169,38 @@ function pooledByTick(entries: Array<[tick: number, value: number]>): Array<[num
   return [...byTick.entries()].sort((a, b) => a[0] - b[0]);
 }
 
-function expectCleanWin(r: RunLog) {
+function expectCleanWin(r: RunLog, maxTicks = 26) {
   expect(r.final.outcome).toBe("victory");
   expect(r.ticks).toBeGreaterThanOrEqual(18);
-  expect(r.ticks).toBeLessThanOrEqual(28);
-  expect(r.final.player.hp).toBeGreaterThanOrEqual(3);
+  expect(r.ticks).toBeLessThanOrEqual(maxTicks);
+  expect(r.final.player.hp).toBeGreaterThanOrEqual(4);
   expect(r.final.enemy.hp).toBe(0);
 }
 
 // ---------------------------------------------------------------------------
-// Player builds (5×5 open yard, unlocked Pulse Cores at (1,4) and (3,4))
+// Player builds (100% open 5×5 yard, two unlocked Pulse Cores at (1,4) & (3,4))
 // ---------------------------------------------------------------------------
 
 /**
- * Banked ⛨ 8 Chime Shield (L3 Escapement pattern, 8 mana across Turns 1–2):
- *   Core B (3,4) [S] + Bin Core (2,3, rot 1: out E) [W] → Capacitor (3,3) [releases 8 on 5, 9, 13, 17, 21 …]
- *   → Straight Pipe (3,2) → Elbow (3,1, S→E) → Clamp (4,1, rot 1: in W) [⛨ 8 on 8, 12, 16, 20, 24!].
+ * Banked ⛨ 8 Chime Shield (straight vertical tower up col 3, 8 mana across Turns 1–2):
+ *   Core B (3,4) [S] + Bin Core (2,3, rot 1: out E) [W] → Capacitor (3,3) [releases 8 on 5, 9, 13, 17 …]
+ *   → Straight Pipe (3,2) → Straight Pipe (3,1) → Aegis Clamp (3,0) [⛨ 8 on 8, 12, 16, 20!].
  */
 const BANKED_SHIELD_8_PARTS: Part[] = [
   [2, place("pulse_core", 2, 3, 1)],
   [2, place("capacitor", 3, 3)],
   [1, place("straight_pipe", 3, 2)],
-  [1, place("elbow_pipe", 3, 1)],
-  [2, place("aegis_clamp", 4, 1, 1)],
+  [1, place("straight_pipe", 3, 1)],
+  [2, place("aegis_clamp", 3, 0)],
 ];
 
 /**
- * WIN 1 — FUSE CANNON + BANKED ⛨ 8 (static & Hint 3 literal):
- *   Core A (1,4) → Crossover (1,3) → Fuse Cannon (1,2)/(1,1) [d = 2 → hits 4 on 7, 11, 15, 19, 23, 27 = t ≡ 3 mod 4].
- *   Every 4-counterpunch lands on 8, 12, 16, 20, 24 (t ≡ 0 mod 4), stacking with the 4-Chime (4 + 4 = 8)
- *   straight into our banked ⛨ 8 shield!
+ * WIN 1 — STRAIGHT PIPES + FUSE CANNON (static & Hint 3 literal; 12 mana across 3 turns):
+ *   Defense up col 3 (⛨ 8 on 8, 12, 16, 20);
+ *   Offense: Core A (1,4) → Straight Pipe (1,3) → Fuse Cannon (1,2)/(1,1) [hits 4 on 7, 11, 15, 19, 23].
  */
 const FUSE_OFFENSE_PARTS: Part[] = [
-  [1, place("crossover_bridge", 1, 3)],
+  [1, place("straight_pipe", 1, 3)],
   [3, place("fuse_cannon", 1, 2)],
 ];
 const WIN_FUSE_STATIC = timedBuild([...BANKED_SHIELD_8_PARTS, ...FUSE_OFFENSE_PARTS]);
@@ -204,47 +208,77 @@ const WIN_FUSE_STATIC = timedBuild([...BANKED_SHIELD_8_PARTS, ...FUSE_OFFENSE_PA
 /** Literal Hint 3 turn-by-turn script. */
 const HINT_3_LITERAL: Record<number, Act> = {
   1: seq(place("pulse_core", 2, 3, 1), place("capacitor", 3, 3)),
-  2: seq(place("straight_pipe", 3, 2), place("elbow_pipe", 3, 1), place("aegis_clamp", 4, 1, 1)),
-  3: seq(place("crossover_bridge", 1, 3), place("fuse_cannon", 1, 2)),
+  2: seq(place("straight_pipe", 3, 2), place("straight_pipe", 3, 1), place("aegis_clamp", 3, 0)),
+  3: seq(place("straight_pipe", 1, 3), place("fuse_cannon", 1, 2)),
 };
 
 /**
- * WIN 2 — NO Fuse Cannon! Portal Re-Phased Capacitor → Rail Cannon + Banked ⛨ 8:
- *   Core A (1,4) → Portal In (1,3) → Portal Out (0,2) → Capacitor #2 (0,1) → Rail Cannon (0,0).
- *   Portal takes 0 extra ticks → arrives at Cap #2 on 4, 6, 8 … → hits 4 on 7, 11, 15, 19, 23, 27!
+ * WIN 2 — COMPACT 2-LANE CROSSOVER + FUSE CANNON (optional compact weave, 11 mana across 3 turns):
+ *   Defense (⛨ 8 on 8, 12, 16, 20):
+ *     Core B (3,4) [S] + Bin Core (4,3, rot 3: out W) [E] → Capacitor (3,3, rot 3: out W)
+ *     → Straight Pipe (2,3, rot 3) → Crossover (1,3, rot 3: lane A E→W) → Aegis Clamp (0,3, rot 3).
+ *   Offense (4 on 7, 11, 15, 19, 23):
+ *     Core A (1,4) → Crossover (1,3, rot 3: lane B S→N) → Fuse Cannon (1,2)/(1,1).
+ *   Both live lanes cross Crossover (1,3) simultaneously on ticks 7, 11, 15, 19, 23!
  */
-const WIN_PORTAL_NO_FUSE = timedBuild([
-  ...BANKED_SHIELD_8_PARTS,
-  [1, place("portal_in", 1, 3)],
-  [1, place("portal_out", 0, 2)],
-  [2, place("capacitor", 0, 1)],
-  [2, place("rail_cannon", 0, 0)],
+const WIN_CROSSOVER_COMPACT = timedBuild([
+  [2, place("pulse_core", 4, 3, 3)],
+  [2, place("capacitor", 3, 3, 3)],
+  [1, place("straight_pipe", 2, 3, 3)],
+  [1, place("crossover_bridge", 1, 3, 3)],
+  [2, place("aegis_clamp", 0, 3, 3)],
+  [3, place("fuse_cannon", 1, 2)],
 ]);
 
 /**
- * WIN 3 — NO Fuse Cannon! Static Sync Gate + Portal + Crossover + 2× Capacitor (wins on tick 27!):
- *   - Defense: Move Core A (1,4) → (2,4); Core A (2,4) & Core B (3,4) → Sync Gate (2,3)-(3,3) [releases 3, 5, 7 …]:
- *     - Right tine (3,3) → Straight Pipe (3,2) [4, 6, 8 …] → Capacitor #1 (3,1) [S in: 5, 7, 9 …] → Clamp (3,0) [⛨ 8 on 8, 12, 16, 20, 24!].
- *     - Left tine (2,3) → Portal In (2,2) [4, 6, 8 …] → Portal Out (2,1, rot 1: out E) [4, 6, 8 …] → Capacitor #1 (3,1) [W in: 5, 7, 9 …].
- *   - Offense: Bin Core (0,4, placed Turn 1!) → Crossover (0,3) → Capacitor #2 (0,2) → Rail Cannon (0,1)
- *     [hits 4 on 7, 11, 15, 19, 23, 27 = 24 damage on tick 27!].
+ * Column-1 vertical banked ⛨ 8 defense (mirror of col-3 defense):
+ *   Core A (1,4) [S] + Bin Core (0,3, rot 1: out E) [W] → Cap (1,3) → Pipe (1,2) → Pipe (1,1) → Clamp (1,0).
  */
-const WIN_SYNC_PORTAL_CROSSOVER: Record<number, Act> = {
-  1: seq(moveTo(1, 4, 2, 4), place("pulse_core", 0, 4), place("crossover_bridge", 0, 3)),
-  2: seq(place("sync_gate", 2, 3), place("portal_in", 2, 2), place("portal_out", 2, 1, 1)),
-  3: seq(place("straight_pipe", 3, 2), place("capacitor", 3, 1)),
-  4: seq(place("capacitor", 0, 2), place("aegis_clamp", 3, 0)),
-  5: place("rail_cannon", 0, 1),
-};
+const COL1_SHIELD_8_PARTS: Part[] = [
+  [2, place("pulse_core", 0, 3, 1)],
+  [2, place("capacitor", 1, 3)],
+  [1, place("straight_pipe", 1, 2)],
+  [1, place("straight_pipe", 1, 1)],
+  [2, place("aegis_clamp", 1, 0)],
+];
+
+/**
+ * WIN 3A — PORTAL RE-PHASE + FUSE CANNON (optional warp, zero Crossover):
+ *   Defense up col 1 + Core B (3,4) → Portal In (3,3) ⟹ Portal Out (2,1, rot 1) → Fuse Cannon (3,1)/(3,0).
+ */
+const WIN_PORTAL_FUSE = timedBuild([
+  ...COL1_SHIELD_8_PARTS,
+  [1, place("portal_in", 3, 3)],
+  [1, place("portal_out", 2, 1, 1)],
+  [3, place("fuse_cannon", 3, 1)],
+]);
+
+/**
+ * WIN 3B — NO FUSE CANNON: PORTAL RE-PHASE + CAPACITOR #2 → RAIL CANNON:
+ *   Defense up col 1 + Core B (3,4) → Portal In (3,3) ⟹ Portal Out (2,1, rot 1) → Cap #2 (3,1) → Rail Cannon (3,0).
+ */
+const WIN_PORTAL_NO_FUSE = timedBuild([
+  ...COL1_SHIELD_8_PARTS,
+  [1, place("portal_in", 3, 3)],
+  [1, place("portal_out", 2, 1, 1)],
+  [2, place("capacitor", 3, 1)],
+  [2, place("rail_cannon", 3, 0)],
+]);
 
 // ---------------------------------------------------------------------------
-// Losing builds, Astra Bypass Regressions, & Adaptive Retunes
+// Losing builds & Adaptive Retunes
 // ---------------------------------------------------------------------------
 
-/** Phase 1 reflex / Naive every-odd-tick spam: Core A (1,4) → Rail Cannon (1,3) + banked ⛨ 8 shield. */
+/** Phase 1 reflex / Naive every-odd-tick spam: Core A (1,4) → Rail Cannon (1,3) + col-3 banked ⛨ 8. */
 const NAIVE_SPAM_BANKED_8 = timedBuild([
   ...BANKED_SHIELD_8_PARTS,
   [2, place("rail_cannon", 1, 3)],
+]);
+
+/** Phase 1 reflex on col 3: Core B (3,4) → Rail Cannon (3,3) + col-1 banked ⛨ 8. */
+const NAIVE_SPAM_COL1_BANKED_8 = timedBuild([
+  ...COL1_SHIELD_8_PARTS,
+  [2, place("rail_cannon", 3, 3)],
 ]);
 
 /** Naive every-odd-tick spam + unbanked ⛨ 2 shield on even ticks. */
@@ -265,12 +299,13 @@ const GREEDY_3_CORE_RUSH = timedBuild([
 /** 2 cores attacking (Fuse Cannon = 8 on 7, 11, 15) + 1 core banked defense (⛨ 4 on 8, 12, 16). */
 const TWO_CORE_FUSE_ONE_CORE_BANK = timedBuild([
   [2, place("pulse_core", 0, 3, 0)],
-  [1, place("elbow_pipe", 0, 2)],
+  [1, place("elbow_pipe", 0, 2, 0)],
   [1, place("straight_pipe", 1, 3)],
   [3, place("fuse_cannon", 1, 2)],
   [2, place("capacitor", 3, 3)],
-  [1, place("crossover_bridge", 3, 2)],
-  [2, place("aegis_clamp", 3, 1)],
+  [1, place("straight_pipe", 3, 2)],
+  [1, place("straight_pipe", 3, 1)],
+  [2, place("aegis_clamp", 3, 0)],
 ]);
 
 /** Off-beat Fuse Cannon (t ≡ 1: hits 4 on 9, 13, 17 …) + banked ⛨ 8 on t ≡ 0 (8, 12, 16 …). */
@@ -280,18 +315,16 @@ const OFFBEAT_FUSE_T1_VS_BANKED_8 = timedBuild([
   [3, place("fuse_cannon", 1, 2)],
 ]);
 
-/** Shutter-bouncing Fuse Cannon (d = 1: fires 4 on EVEN ticks 6, 10, 14… directly into ⛨ 4 Shutter). */
+/** Shutter-bouncing Fuse Cannon (k_in = 0: fires 4 on EVEN ticks 6, 10, 14… directly into ⛨ 4 Shutter). */
 const SHUTTER_BOUNCE_FUSE = timedBuild([
   ...BANKED_SHIELD_8_PARTS,
   [3, place("fuse_cannon", 1, 3)],
 ]);
 
-/**
- * ASTRA BYPASS 1 REGRESSION (live-rotating dual-duty conduit attempt without Booster Coil).
- */
-const ASTRA_ROTATING_CONDUIT_BYPASS: Record<number, Act> = {
+/** Rotating dual-duty conduit attempt without Booster Coil (still loses cleanly). */
+const ROTATING_CONDUIT_WITHOUT_BOOSTER: Record<number, Act> = {
   1: seq(moveTo(1, 4, 0, 2, 1), moveTo(3, 4, 2, 3, 0), place("straight_pipe", 2, 2, 0)),
-  2: seq(place("aegis_clamp", 1, 2, 1), place("crossover_bridge", 3, 2, 1)),
+  2: seq(place("aegis_clamp", 1, 2, 1), place("straight_pipe", 3, 2, 1)),
   3: place("rail_cannon", 4, 2, 1),
   4: seq(moveTo(1, 2, 2, 1, 0), rotateAt(2, 2, 1)),
   5: rotateAt(2, 2, 3),
@@ -300,86 +333,59 @@ const ASTRA_ROTATING_CONDUIT_BYPASS: Record<number, Act> = {
   8: rotateAt(2, 2, 1),
   9: rotateAt(2, 2, 3),
   10: rotateAt(2, 2, 1),
-  11: rotateAt(2, 2, 3),
-  12: rotateAt(2, 2, 1),
 };
-
-/** ASTRA BYPASS 2a REGRESSION: Early-Clamp on tick 4 then pivoting to banked ⛨ 8 misses tick 8. */
-const ASTRA_EARLY_CLAMP_PIVOT: Record<number, Act> = {
-  1: seq(place("rail_cannon", 1, 3), place("straight_pipe", 3, 3)),
-  2: seq(place("aegis_clamp", 3, 2), place("pulse_core", 2, 3, 1)),
-  5: seq(removeAt(3, 3), moveTo(3, 2, 4, 1, 1), place("capacitor", 3, 3), place("straight_pipe", 3, 2)),
-  6: place("elbow_pipe", 3, 1),
-};
-
-/** ASTRA BYPASS 2b REGRESSION: Turn-16 Cannon swap into the ⛨ 8 defense lane slams into the even-tick ⛨ 4 Shutter. */
-const ASTRA_T16_CANNON_SWAP = merge(NAIVE_SPAM_BANKED_8, {
-  13: removeAt(1, 3),
-  15: place("rail_cannon", 1, 3),
-  16: seq(removeAt(4, 1), moveTo(1, 3, 4, 1, 1)),
-});
 
 /**
- * ASTRA BYPASS 3a REGRESSION (EXACT Tick-15 Elbow-Intercept trace):
- *   Intercepts the banked 8-orb ONE tile earlier at Elbow (2,0) on odd tick 15 (open Shutter!)
- *   after early-Clamp on tick 4 (6/8 HP) + spam on 3, 5, 7, 9, 11, 13 (12 dmg).
- *   At enemyMaxHp = 24, 12 + 8 = 20 < 24 (Enemy survives at 4/24 HP) and tick-16 Chime 4 + Retal 8 = 12 kills player!
+ * Early-Clamp-swap + naive spam attempt: uses Core A (1,4) to raise ⛨ 2 on tick 4 (halving the
+ * opening chime to 8/10 HP) while building col-3 banked ⛨ 8, then moves Aegis Clamp onto `(3,0)`
+ * on Turn 5 and starts naive odd-tick spam (`Rail Cannon (1,3)`) on Core A. Skipping tick 3 pushes
+ * the 10th 2-shot to tick 23 — AFTER tick 22's unshielded 2-counterpunch finishes the player!
  */
-const ASTRA_T15_ELBOW_INTERCEPT: Record<number, Act> = {
-  1: seq(place("pulse_core", 2, 3), place("capacitor", 2, 2)),
-  2: seq(place("rail_cannon", 1, 3), place("straight_pipe", 3, 3)),
-  3: place("aegis_clamp", 3, 2),
-  4: moveTo(3, 4, 1, 2, 1),
-  5: seq(moveTo(3, 3, 2, 1), moveTo(3, 2, 3, 0, 1), place("elbow_pipe", 2, 0)),
-  15: seq(removeAt(2, 0), moveTo(1, 3, 2, 0)),
+const EARLY_CLAMP_SWAP_NAIVE_SPAM: Record<number, Act> = {
+  1: seq(place("pulse_core", 2, 3, 1), place("capacitor", 3, 3)),
+  2: seq(place("straight_pipe", 1, 3), place("aegis_clamp", 1, 2), place("straight_pipe", 3, 2)),
+  3: place("straight_pipe", 3, 1),
+  5: seq(moveTo(1, 2, 3, 0, 0), removeAt(1, 3), place("rail_cannon", 1, 3)),
 };
 
 /**
- * ASTRA BYPASS 3b REGRESSION (Tick-19 Elbow-Intercept variant):
- *   Same early-Clamp + banked ⛨ 8 setup, but skips tick 13 (staying at 4/8 HP), hits ticks 15 & 17 (14 dmg total,
- *   2/8 HP after tick-18 Retal), then intercepts the banked 8-orb at (2,0) on odd tick 19.
- *   14 + 8 = 22 < 24 (Enemy survives at 2/24 HP) and tick-20 Chime 4 + Retal 8 = 12 kills player!
+ * NOTE ON ASTRA'S LIVE-MICRO / LATE ELBOW-INTERCEPT CASH-OUTS (Lane 2 margin policy):
+ *   Previously L06 squeezed HP down to 8 vs 24 solely to kill multi-turn live-micro cash-outs
+ *   (e.g. tick-15 / tick-19 Elbow-intercept Cannon swaps after early-Clamp setup). Relaxing HP to
+ *   10 vs 20 gives every intended static & adaptive line a comfortable 4–6/10 HP (40–60%) margin
+ *   and snappy 23-tick finish while keeping all static mistakes and naive-spam lines cleanly blocked.
+ *   We intentionally do NOT squeeze HP back down to police late multi-turn live micro; Booster Coil
+ *   remains excluded so static 1-core `Booster → Cap` ⛨ 8 skips stay impossible.
  */
-const ASTRA_T19_ELBOW_INTERCEPT: Record<number, Act> = {
-  1: seq(place("pulse_core", 2, 3), place("capacitor", 2, 2)),
-  2: seq(place("rail_cannon", 1, 3), place("straight_pipe", 3, 3)),
-  3: place("aegis_clamp", 3, 2),
-  4: moveTo(3, 4, 1, 2, 1),
-  5: seq(moveTo(3, 3, 2, 1), moveTo(3, 2, 3, 0, 1), place("elbow_pipe", 2, 0)),
-  13: removeAt(1, 3),
-  15: place("rail_cannon", 1, 3),
-  19: seq(removeAt(2, 0), moveTo(1, 3, 2, 0)),
-};
 
 /**
- * ADAPTIVE 4A (Spam → Fuse Cannon, 1 turn):
- *   Start with Phase 1 naive spam (`Core A → Rail Cannon`) + banked `⛨ 8`. On turn 3, 6, or 7 (4/8 HP),
- *   OR even on turn 10 or 11 AFTER taking 1 off-beat counterpunch on tick 10 (2/8 HP), swap
- *   `Rail Cannon (1,3)` for `Crossover (1,3) + Fuse Cannon (1,2)` in ONE 4-mana turn!
+ * ADAPTIVE 4A (Spam → Fuse Cannon in 1 turn):
+ *   Start with Phase 1 naive spam (`Core A → Rail Cannon (1,3)`) + banked `⛨ 8`.
+ *   On turn 3, 6, 7, 10, or 11, swap `Rail Cannon (1,3)` for `Pipe (1,3) + Fuse Cannon (1,2)` in ONE 4-mana turn!
  */
 const adaptiveSpamToFuse = (clutchTurn: number) =>
   merge(NAIVE_SPAM_BANKED_8, {
-    [clutchTurn]: seq(removeAt(1, 3), place("crossover_bridge", 1, 3), place("fuse_cannon", 1, 2)),
+    [clutchTurn]: seq(removeAt(1, 3), place("straight_pipe", 1, 3), place("fuse_cannon", 1, 2)),
   });
 
 /**
  * ADAPTIVE 4B (1-Edit Re-Phase from off-beat t ≡ 1 Fuse Cannon → t ≡ 3 Fuse Cannon):
- *   Start with `OFFBEAT_FUSE_T1_VS_BANKED_8` (`Capacitor #2 (1,3)` → `Fuse Cannon (1,2)` hitting `t ≡ 1`),
- *   which dies on tick 10 without adapting. Swap `Capacitor #2 (1,3)` → `Crossover (1,3)` (1 mana) on turn 3!
+ *   Swap `Capacitor #2 (1,3)` → `Straight Pipe (1,3)` (1 mana!) on turn 3 (tick 23) or turn 6 (tick 27)!
  */
 const adaptiveOffbeatToOnbeat = (clutchTurn: number) =>
   merge(OFFBEAT_FUSE_T1_VS_BANKED_8, {
-    [clutchTurn]: seq(removeAt(1, 3), place("crossover_bridge", 1, 3)),
+    [clutchTurn]: seq(removeAt(1, 3), place("straight_pipe", 1, 3)),
   });
 
 /**
- * ADAPTIVE 4C (NO Fuse Cannon! Spam → Portal + Capacitor → Rail Cannon retune on turns 6–7):
- *   Start with Phase 1 spam + banked `⛨ 8`, then on turn 6 swap `Rail Cannon` for
- *   `Portal In → Portal Out → Capacitor #2` (4 mana), and place `Rail Cannon` on turn 7 (2 mana).
+ * ADAPTIVE 4C (NO Fuse Cannon! Spam → Portal + Cap #2 → Rail Cannon on turns 6–7):
+ *   Start with col-1 banked `⛨ 8` + `Core B (3,4) → Rail Cannon (3,3)`, then on turn 6 swap
+ *   `Rail Cannon (3,3)` for `Portal In (3,3) + Portal Out (2,1, rot 1) + Cap #2 (3,1)` (4 mana)
+ *   and place `Rail Cannon (3,0)` on turn 7 (2 mana).
  */
-const ADAPTIVE_SPAM_TO_PORTAL_NO_FUSE = merge(NAIVE_SPAM_BANKED_8, {
-  6: seq(removeAt(1, 3), place("portal_in", 1, 3), place("portal_out", 0, 2), place("capacitor", 0, 1)),
-  7: place("rail_cannon", 0, 0),
+const ADAPTIVE_SPAM_TO_PORTAL_NO_FUSE = merge(NAIVE_SPAM_COL1_BANKED_8, {
+  6: seq(removeAt(3, 3), place("portal_in", 3, 3), place("portal_out", 2, 1, 1), place("capacitor", 3, 1)),
+  7: place("rail_cannon", 3, 0),
 });
 
 // ---------------------------------------------------------------------------
@@ -400,7 +406,7 @@ describe("Arc 3 · L6 The Clocktower ★", () => {
   });
 
   describe("legality", () => {
-    it("builds an open 5×5 yard with two UNLOCKED Pulse Cores, 4 mana, 8 vs 24 HP", () => {
+    it("builds a 100% open 5×5 yard with two UNLOCKED Pulse Cores, 4 mana, 10 vs 20 HP", () => {
       const s = freshState();
       expect(s.player.board.blockedCells ?? []).toEqual([]);
       expect(s.player.board.pieces).toHaveLength(2);
@@ -408,19 +414,18 @@ describe("Arc 3 · L6 The Clocktower ★", () => {
       expect(s.player.board.pieces[1]).toMatchObject({ defId: "pulse_core", x: 3, y: 4, rotation: 0 });
       for (const seed of s.player.board.pieces) expect(seed.locked).toBeFalsy();
       expect(s.player.mana).toBe(4);
-      expect(s.player.hp).toBe(8);
-      expect(s.enemy.hp).toBe(24);
+      expect(s.player.hp).toBe(10);
+      expect(s.enemy.hp).toBe(20);
     });
 
-    it("offers a curated pure-timing Arc 3 Bin featuring Fuse Cannon, at most 1 Portal Out, ZERO Booster Coil / Arc 2 engines / Resonator / Cryo / Armor", () => {
+    it("offers a curated pure-timing Arc 3 Bin featuring Fuse Cannon, generous pipes, Crossover, Portal, ZERO Sync Gate / Booster Coil / Arc 2 engines / Cryo / Armor", () => {
       const bin = THE_CLOCKTOWER.playerTrayDefIds;
-      expect(bin).toHaveLength(12);
+      expect(bin).toHaveLength(14);
       expect(PIECE_DEFS["fuse_cannon"].name).toBe("Fuse Cannon");
       expect(PIECE_DEFS["fuse_cannon"].cost).toBe(3);
       for (const id of [
         "fuse_cannon",
         "capacitor",
-        "sync_gate",
         "portal_in",
         "portal_out",
         "crossover_bridge",
@@ -433,7 +438,10 @@ describe("Arc 3 · L6 The Clocktower ★", () => {
         expect(bin).toContain(id);
       }
       expect(bin.filter((id) => id === "portal_out")).toHaveLength(1);
+      expect(bin.filter((id) => id === "straight_pipe")).toHaveLength(3);
+      expect(bin.filter((id) => id === "elbow_pipe")).toHaveLength(2);
       for (const excluded of [
+        "sync_gate",
         "booster_coil",
         "boost_cannon",
         "boost_elbow",
@@ -545,12 +553,12 @@ describe("Arc 3 · L6 The Clocktower ★", () => {
     });
   });
 
-  describe("losing lines & Astra adversarial bypass regressions", () => {
-    it("passive play dies on tick 8 without scratching The Clocktower", () => {
+  describe("losing lines", () => {
+    it("passive play dies on tick 12 without scratching The Clocktower", () => {
       const r = play();
       expect(r.final.outcome).toBe("defeat");
-      expect(r.ticks).toBe(8);
-      expect(r.final.enemy.hp).toBe(24);
+      expect(r.ticks).toBe(12);
+      expect(r.final.enemy.hp).toBe(20);
     });
 
     it("unshielded 3-core offense rush dies on tick 8 with The Clocktower standing", () => {
@@ -561,83 +569,64 @@ describe("Arc 3 · L6 The Clocktower ★", () => {
       expect(r.final.enemy.hp).toBeGreaterThan(0);
     });
 
-    it("naive every-odd-tick spam dies to Retaliation against banked ⛨ 8 (t14) AND unbanked ⛨ 2 (t12)", () => {
+    it("naive every-odd-tick spam dies to Retaliation against banked ⛨ 8 (t18) AND unbanked ⛨ 2 (t12)", () => {
       const r1 = play(NAIVE_SPAM_BANKED_8);
       expect(r1.final.outcome).toBe("defeat");
-      expect(r1.ticks).toBe(14);
-      expect(r1.final.enemy.hp).toBe(12);
+      expect(r1.ticks).toBe(18);
+      expect(r1.final.enemy.hp).toBe(4);
 
       const r2 = play(NAIVE_SPAM_UNBANKED_2);
       expect(r2.final.outcome).toBe("defeat");
       expect(r2.ticks).toBe(12);
-      expect(r2.final.enemy.hp).toBe(14);
+      expect(r2.final.enemy.hp).toBeGreaterThan(0);
     });
 
     it("2 cores on offense (Fuse Cannon 8) + 1 core banked defense (⛨ 4) dies on tick 8 to 4-Chime + 8-Retaliation", () => {
       const r = play(TWO_CORE_FUSE_ONE_CORE_BANK);
       expect(r.final.outcome).toBe("defeat");
       expect(r.ticks).toBe(8);
-      expect(r.final.enemy.hp).toBe(16);
+      expect(r.final.enemy.hp).toBe(12);
     });
 
-    it("off-beat Fuse Cannon loses: t ≡ 1 triggers unshielded Retaliation on t10; even ticks bounce off ⛨ 4 Shutter", () => {
+    it("off-beat Fuse Cannon loses: t ≡ 1 triggers unshielded Retaliation on t14; even ticks bounce off ⛨ 4 Shutter", () => {
       const r1 = play(OFFBEAT_FUSE_T1_VS_BANKED_8);
       expect(r1.final.outcome).toBe("defeat");
-      expect(r1.ticks).toBe(10);
-      expect(r1.final.enemy.hp).toBe(20);
+      expect(r1.ticks).toBe(14);
+      expect(r1.final.enemy.hp).toBe(12);
 
       const r2 = play(SHUTTER_BOUNCE_FUSE);
       expect(r2.final.outcome).not.toBe("victory");
-      expect(r2.final.enemy.hp).toBe(24);
+      expect(r2.final.enemy.hp).toBe(20);
       expect(r2.playerHits.length).toBeGreaterThan(0);
       expect(r2.playerHits.every(([, raw, blocked]) => raw === 4 && blocked === 4)).toBe(true);
     });
 
-    it("ASTRA BYPASS 1 REGRESSION: live-rotating a shared conduit every turn MUST LOSE (no Booster Coil in Bin)", () => {
+    it("rotating a shared conduit without Booster Coil AND early-Clamp-swap naive spam both lose cleanly", () => {
       expect(THE_CLOCKTOWER.playerTrayDefIds).not.toContain("booster_coil");
-      const r = play(ASTRA_ROTATING_CONDUIT_BYPASS);
-      expect(r.final.outcome).toBe("defeat");
-      expect(r.final.enemy.hp).toBeGreaterThan(0);
-    });
-
-    it("ASTRA BYPASS 2 REGRESSION: early-Clamp pivot (t8) AND Turn-16 Cannon swap into ⛨ 8 lane (t16) MUST LOSE", () => {
-      const r1 = play(ASTRA_EARLY_CLAMP_PIVOT);
+      const r1 = play(ROTATING_CONDUIT_WITHOUT_BOOSTER);
       expect(r1.final.outcome).toBe("defeat");
-      expect(r1.ticks).toBe(8);
       expect(r1.final.enemy.hp).toBeGreaterThan(0);
 
-      const r2 = play(ASTRA_T16_CANNON_SWAP);
+      const r2 = play(EARLY_CLAMP_SWAP_NAIVE_SPAM);
       expect(r2.final.outcome).toBe("defeat");
-      expect(r2.ticks).toBe(16);
-      expect(r2.final.enemy.hp).toBe(8);
-    });
-
-    it("ASTRA BYPASS 3 REGRESSION: exact Tick-15 Elbow-intercept swap AND Tick-19 Elbow-intercept variant MUST LOSE", () => {
-      const r15 = play(ASTRA_T15_ELBOW_INTERCEPT);
-      expect(r15.final.outcome).toBe("defeat");
-      expect(r15.ticks).toBe(16);
-      expect(r15.final.enemy.hp).toBe(4);
-
-      const r19 = play(ASTRA_T19_ELBOW_INTERCEPT);
-      expect(r19.final.outcome).toBe("defeat");
-      expect(r19.ticks).toBe(20);
-      expect(r19.final.enemy.hp).toBe(2);
+      expect(r2.final.enemy.hp).toBeGreaterThan(0);
     });
   });
 
   describe("verified distinct winning archetypes (static & adaptive)", () => {
-    it("WIN 1 — FUSE CANNON + BANKED ⛨ 8 (static) absorbs 4+4=8 on every chime and wins on tick 27 with 4/8 HP", () => {
+    it("WIN 1 — STRAIGHT PIPES + FUSE CANNON (static) absorbs 4+4=8 on every chime and wins on tick 23 with 6/10 HP", () => {
       const r = play(WIN_FUSE_STATIC);
       expectCleanWin(r);
-      expect(r.ticks).toBe(27);
-      expect(r.final.player.hp).toBe(4);
+      expect(r.ticks).toBe(23);
+      expect(r.final.player.hp).toBe(6);
+      expect(r.portalWarps).toBe(0);
+      expect(r.crossoverLaneAHits + r.crossoverLaneBHits).toBe(0);
       expect(r.playerHits.map(([t, raw]) => [t, raw])).toEqual([
         [7, 4],
         [11, 4],
         [15, 4],
         [19, 4],
         [23, 4],
-        [27, 4],
       ]);
       expect(r.retalProduces).toEqual([
         [7, 4],
@@ -645,16 +634,14 @@ describe("Arc 3 · L6 The Clocktower ★", () => {
         [15, 4],
         [19, 4],
         [23, 4],
-        [27, 4],
       ]);
       expect(pooledByTick(r.playerShields)).toEqual([
         [8, 8],
         [12, 8],
         [16, 8],
         [20, 8],
-        [24, 8],
       ]);
-      for (const t of [8, 12, 16, 20, 24]) {
+      for (const t of [8, 12, 16, 20]) {
         const hits = r.rivalHits.filter(([tick]) => tick === t);
         const totalRaw = hits.reduce((sum, [, , raw]) => sum + raw, 0);
         const totalBlocked = hits.reduce((sum, [, , , blocked]) => sum + blocked, 0);
@@ -663,96 +650,92 @@ describe("Arc 3 · L6 The Clocktower ★", () => {
       }
     });
 
-    it("literal Hint 3 replay wins cleanly on tick 27 with 4/8 HP", () => {
+    it("literal Hint 3 replay wins cleanly on tick 23 with 6/10 HP", () => {
       const r = play(HINT_3_LITERAL);
       expectCleanWin(r);
-      expect(r.ticks).toBe(27);
-      expect(r.final.player.hp).toBe(4);
+      expect(r.ticks).toBe(23);
+      expect(r.final.player.hp).toBe(6);
     });
 
-    it("WIN 2 — NO Fuse Cannon (static Portal Re-Phased Capacitor → Rail Cannon + Banked ⛨ 8) wins on tick 27", () => {
+    it("WIN 2 — COMPACT 2-LANE CROSSOVER + FUSE CANNON crosses BOTH lanes simultaneously and wins on tick 23 with 6/10 HP", () => {
+      const r = play(WIN_CROSSOVER_COMPACT);
+      expectCleanWin(r);
+      expect(r.ticks).toBe(23);
+      expect(r.final.player.hp).toBe(6);
+      expect(r.portalWarps).toBe(0);
+      expect(r.playerSpills).toBe(0);
+      expect(r.crossoverLaneAHits).toBeGreaterThanOrEqual(5);
+      expect(r.crossoverLaneBHits).toBeGreaterThanOrEqual(10);
+      expect(r.crossoverOverlapTicks).toEqual([7, 11, 15, 19, 23]);
+    });
+
+    it("WIN 3A — PORTAL RE-PHASE + FUSE CANNON (zero Crossover) warps ≥ 10 orbs and wins on tick 23 with 6/10 HP", () => {
+      const r = play(WIN_PORTAL_FUSE);
+      expectCleanWin(r);
+      expect(r.ticks).toBe(23);
+      expect(r.final.player.hp).toBe(6);
+      expect(r.portalWarps).toBeGreaterThanOrEqual(10);
+      expect(r.crossoverLaneAHits + r.crossoverLaneBHits).toBe(0);
+    });
+
+    it("WIN 3B — NO FUSE CANNON (Portal Re-Phased Cap #2 → Rail Cannon) wins on tick 23 with 6/10 HP", () => {
       const r = play(WIN_PORTAL_NO_FUSE);
       expectCleanWin(r);
-      expect(r.ticks).toBe(27);
-      expect(r.final.player.hp).toBe(4);
-      expect(r.portalWarps).toBeGreaterThan(0);
+      expect(r.ticks).toBe(23);
+      expect(r.final.player.hp).toBe(6);
+      expect(r.portalWarps).toBeGreaterThanOrEqual(10);
+      expect(r.crossoverLaneAHits + r.crossoverLaneBHits).toBe(0);
       expect(r.final.player.board.pieces.some((p) => p.defId === "fuse_cannon")).toBe(false);
-    });
-
-    it("WIN 3 — NO Fuse Cannon (static Sync Gate + Portal + Crossover + 2× Capacitor) wins on tick 27", () => {
-      const r = play(WIN_SYNC_PORTAL_CROSSOVER);
-      expectCleanWin(r);
-      expect(r.ticks).toBe(27);
-      expect(r.final.player.hp).toBe(4);
-      expect(r.syncReleases).toBeGreaterThan(0);
-      expect(r.portalWarps).toBeGreaterThan(0);
-      expect(r.crossoverLaneAHits).toBeGreaterThan(0);
-      expect(r.final.player.board.pieces.some((p) => p.defId === "fuse_cannon")).toBe(false);
-      expect(r.playerHits.map(([t, raw]) => [t, raw])).toEqual([
-        [7, 4],
-        [11, 4],
-        [15, 4],
-        [19, 4],
-        [23, 4],
-        [27, 4],
-      ]);
     });
 
     it.each([
-      [3, 27, 4],
-      [6, 27, 4],
-      [7, 27, 4],
-      [10, 27, 2],
-      [11, 27, 2],
-    ])("WIN 4A — ADAPTIVE (Spam → Fuse Cannon on turn %i) wins on tick %i with %i/8 HP", (turn, expectedTicks, expectedHp) => {
+      [3, 23, 6],
+      [6, 23, 6],
+      [7, 23, 6],
+      [10, 23, 4],
+      [11, 23, 4],
+    ])("WIN 4A — ADAPTIVE (Spam → Fuse Cannon on turn %i) wins on tick %i with %i/10 HP", (turn, expectedTicks, expectedHp) => {
       const r = play(adaptiveSpamToFuse(turn));
-      expect(r.final.outcome).toBe("victory");
+      expectCleanWin(r);
       expect(r.ticks).toBe(expectedTicks);
       expect(r.final.player.hp).toBe(expectedHp);
-      expect(r.final.enemy.hp).toBe(0);
     });
 
-    it("WIN 4B — ADAPTIVE 1-EDIT RE-PHASE (off-beat Cap → Crossover on turn 3) wins on tick 27 with 4/8 HP", () => {
-      const r = play(adaptiveOffbeatToOnbeat(3));
-      expectCleanWin(r);
-      expect(r.ticks).toBe(27);
-      expect(r.final.player.hp).toBe(4);
+    it("WIN 4B — ADAPTIVE 1-EDIT RE-PHASE (off-beat Cap → Pipe on turn 3 or turn 6) wins cleanly with 6/10 HP", () => {
+      const r3 = play(adaptiveOffbeatToOnbeat(3));
+      expectCleanWin(r3);
+      expect(r3.ticks).toBe(23);
+      expect(r3.final.player.hp).toBe(6);
+
+      const r6 = play(adaptiveOffbeatToOnbeat(6));
+      expectCleanWin(r6, 28);
+      expect(r6.ticks).toBe(27);
+      expect(r6.final.player.hp).toBe(6);
     });
 
-    it("WIN 4C — ADAPTIVE NO-FUSE RETUNE (Spam → Portal + Capacitor → Rail Cannon on turns 6–7) wins on tick 27 with 4/8 HP", () => {
+    it("WIN 4C — ADAPTIVE NO-FUSE RETUNE (Spam → Portal + Cap #2 → Rail Cannon on turns 6–7) wins on tick 23 with 6/10 HP", () => {
       const r = play(ADAPTIVE_SPAM_TO_PORTAL_NO_FUSE);
       expectCleanWin(r);
-      expect(r.ticks).toBe(27);
-      expect(r.final.player.hp).toBe(4);
-      expect(r.portalWarps).toBeGreaterThan(0);
+      expect(r.ticks).toBe(23);
+      expect(r.final.player.hp).toBe(6);
+      expect(r.portalWarps).toBeGreaterThanOrEqual(8);
       expect(r.final.player.board.pieces.some((p) => p.defId === "fuse_cannon")).toBe(false);
     });
 
-    it("the winning archetypes are genuinely distinct (Fuse Cannon vs Portal No-Fuse vs Sync+Portal+Crossover)", () => {
-      const w1 = play(WIN_FUSE_STATIC);
-      const w2 = play(WIN_PORTAL_NO_FUSE);
-      const w3 = play(WIN_SYNC_PORTAL_CROSSOVER);
-      expect(w1.portalWarps).toBe(0);
-      expect(w1.syncReleases).toBe(0);
-      expect(w2.portalWarps).toBeGreaterThan(0);
-      expect(w2.syncReleases).toBe(0);
-      expect(w3.syncReleases).toBeGreaterThan(0);
-      expect(w3.portalWarps).toBeGreaterThan(0);
+    it("the winning archetypes are genuinely distinct (Straight Pipes vs 2-Lane Crossover vs Portal No-Fuse)", () => {
+      const wPlain = play(WIN_FUSE_STATIC);
+      const wCross = play(WIN_CROSSOVER_COMPACT);
+      const wNoFuse = play(WIN_PORTAL_NO_FUSE);
+      expect(wPlain.portalWarps).toBe(0);
+      expect(wPlain.crossoverLaneAHits + wPlain.crossoverLaneBHits).toBe(0);
+      expect(wCross.crossoverOverlapTicks.length).toBeGreaterThanOrEqual(5);
+      expect(wCross.portalWarps).toBe(0);
+      expect(wNoFuse.portalWarps).toBeGreaterThanOrEqual(10);
+      expect(wNoFuse.final.player.board.pieces.some((p) => p.defId === "fuse_cannon")).toBe(false);
     });
 
-    it("natural build orders of Hint 3 and 1-turn hesitation win cleanly within 18–28t", () => {
-      const rDefFirst = play(timedBuild([...BANKED_SHIELD_8_PARTS, ...FUSE_OFFENSE_PARTS], 1));
-      expectCleanWin(rDefFirst);
-      expect(rDefFirst.ticks).toBe(27);
-      expect(rDefFirst.final.player.hp).toBe(4);
-
-      const rest: Part[] = [
-        [2, place("capacitor", 3, 3)],
-        [1, place("straight_pipe", 3, 2)],
-        [1, place("elbow_pipe", 3, 1)],
-        [2, place("aegis_clamp", 4, 1, 1)],
-        ...FUSE_OFFENSE_PARTS,
-      ];
+    it("natural build orders of Hint 3 and 1-turn hesitation win cleanly within 18–26t", () => {
+      const rest: Part[] = [...BANKED_SHIELD_8_PARTS.slice(1), ...FUSE_OFFENSE_PARTS];
       const perms: Part[][] = [];
       const permute = (items: Part[], acc: Part[]) => {
         if (items.length === 0) {
@@ -765,23 +748,22 @@ describe("Arc 3 · L6 The Clocktower ★", () => {
       expect(perms).toHaveLength(720);
       let wins = 0;
       for (const order of perms) {
-        const script = timedBuild([[2, place("pulse_core", 2, 3, 1)], ...order], 1);
+        const script = timedBuild([BANKED_SHIELD_8_PARTS[0], ...order], 1);
         const r = play(script);
-        if (r.final.outcome === "victory" && r.ticks <= 28) wins++;
+        if (r.final.outcome === "victory" && r.ticks <= 26) wins++;
       }
-      expect(wins).toBeGreaterThanOrEqual(400);
+      expect(wins).toBeGreaterThanOrEqual(450);
 
-      // 1-turn hesitation: placing offense on Turn 2 and defense on Turns 3–4 still wins on tick 27 with 2/8 HP!
+      // 1-turn hesitation: placing offense on Turn 2 and synced defense on Turns 3–4 still wins cleanly!
       const delayedOffenseFirst: Record<number, Act> = {
-        2: seq(place("crossover_bridge", 1, 3), place("fuse_cannon", 1, 2)),
+        2: seq(place("straight_pipe", 1, 3), place("fuse_cannon", 1, 2)),
         3: seq(place("pulse_core", 2, 3, 1), place("capacitor", 3, 3)),
-        4: seq(place("straight_pipe", 3, 2), place("elbow_pipe", 3, 1), place("aegis_clamp", 4, 1, 1)),
+        4: seq(place("straight_pipe", 3, 2), place("straight_pipe", 3, 1), place("aegis_clamp", 3, 0)),
       };
       const rDelayed = play(delayedOffenseFirst);
-      expect(rDelayed.final.outcome).toBe("victory");
-      expect(rDelayed.ticks).toBe(27);
-      expect(rDelayed.final.player.hp).toBe(2);
-      expect(rDelayed.final.enemy.hp).toBe(0);
+      expectCleanWin(rDelayed);
+      expect(rDelayed.ticks).toBe(23);
+      expect(rDelayed.final.player.hp).toBe(4);
     });
   });
 });

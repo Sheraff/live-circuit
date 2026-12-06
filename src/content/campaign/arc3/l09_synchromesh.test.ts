@@ -102,6 +102,7 @@ interface RunLog {
   clashes: Array<{ tick: number; side: "player" | "enemy"; x: number; y: number }>;
   spills: Array<{ tick: number; side: "player" | "enemy"; x: number; y: number; reason: string }>;
   events: TickEvent[][];
+  states: CombatState[];
 }
 
 function recordEvents(log: RunLog, tick: number, events: TickEvent[]): void {
@@ -138,6 +139,7 @@ function play(
     clashes: [],
     spills: [],
     events: [],
+    states: [],
   };
   while (state.outcome === "ongoing" && log.ticks < (opts.horizon ?? HORIZON)) {
     const act = opts.actions?.[state.turn];
@@ -149,6 +151,7 @@ function play(
     const r = stepTick(state, PIECE_DEFS, encounter);
     recordEvents(log, ++log.ticks, r.events);
     state = r.nextState;
+    log.states.push(state);
   }
   log.final = state;
   return log;
@@ -171,6 +174,7 @@ function playScriptedTurns(
     clashes: [],
     spills: [],
     events: [],
+    states: [],
   };
   while (state.outcome === "ongoing" && log.ticks < (opts.horizon ?? HORIZON)) {
     const act = opts.actions?.[state.turn];
@@ -182,6 +186,7 @@ function playScriptedTurns(
     const r = stepTick(state, PIECE_DEFS, encounter);
     recordEvents(log, ++log.ticks, r.events);
     state = r.nextState;
+    log.states.push(state);
   }
   log.final = state;
   return log;
@@ -211,6 +216,7 @@ describe("Arc 3 · L9 — Synchromesh: metadata & legality", () => {
     expect(SYNCHROMESH.levelKind).toBe("mid");
     expect(SYNCHROMESH.boardWidth).toBe(6);
     expect(SYNCHROMESH.boardHeight).toBe(6);
+    expect(SYNCHROMESH.playerMaxHp).toBe(4);
     expect(SYNCHROMESH.hints?.length).toBe(3);
 
     expect(SYNCHROMESH.playerStarterPieces.length).toBe(4);
@@ -218,7 +224,12 @@ describe("Arc 3 · L9 — Synchromesh: metadata & legality", () => {
       expect(s.locked).toBeFalsy();
     }
 
-    // At most 1 portal_out, ZERO booster_coil, ZERO tuning_fork, ZERO Arc 2 engines, ZERO Cryo/Armor
+    // Trimmed 22-card Bin: single portal_in + portal_out pair, ZERO booster_coil, ZERO tuning_fork,
+    // ZERO Arc 2 engines, ZERO Cryo/Armor, and dead bloat (crossover_bridge, alternator_gate) trimmed out.
+    expect(SYNCHROMESH.playerTrayDefIds.length).toBe(22);
+    expect(SYNCHROMESH.playerTrayDefIds).not.toContain("crossover_bridge");
+    expect(SYNCHROMESH.playerTrayDefIds).not.toContain("alternator_gate");
+    expect(SYNCHROMESH.playerTrayDefIds.filter((id) => id === "portal_in").length).toBe(1);
     expect(SYNCHROMESH.playerTrayDefIds.filter((id) => id === "portal_out").length).toBe(1);
     const forbidden = new Set([
       "booster_coil",
@@ -259,7 +270,6 @@ describe("Arc 3 · L9 — Synchromesh: metadata & legality", () => {
       "resonator",
       "portal_in",
       "portal_out",
-      "crossover_bridge",
       "fuse_cannon",
       "combiner",
     ]) {
@@ -371,7 +381,7 @@ describe("Arc 3 · L9 — Synchromesh: verified defensive-sync wins", () => {
     });
     expect(hint3.final.outcome).toBe("victory");
     expect(hint3.ticks).toBe(31);
-    expect(hint3.final.player.hp).toBe(2);
+    expect(hint3.final.player.hp).toBe(4);
     expect(hint3.clashes).toEqual([]);
     expect(rivalRawDamageOnTick(hint3, 16)).toBe(12);
     expect(rivalRawDamageOnTick(hint3, 28)).toBe(12);
@@ -398,7 +408,7 @@ describe("Arc 3 · L9 — Synchromesh: verified defensive-sync wins", () => {
     expect(defenseFirst.final.outcome).toBe("victory");
     expect(defenseFirst.ticks).toBeGreaterThanOrEqual(24);
     expect(defenseFirst.ticks).toBeLessThanOrEqual(36);
-    expect(defenseFirst.final.player.hp).toBe(2);
+    expect(defenseFirst.final.player.hp).toBe(4);
 
     // Natural build order B: offense-first queued greedily at 5 mana/turn
     const offenseFirst = play([
@@ -419,7 +429,7 @@ describe("Arc 3 · L9 — Synchromesh: verified defensive-sync wins", () => {
     expect(offenseFirst.final.outcome).toBe("victory");
     expect(offenseFirst.ticks).toBeGreaterThanOrEqual(24);
     expect(offenseFirst.ticks).toBeLessThanOrEqual(36);
-    expect(offenseFirst.final.player.hp).toBe(2);
+    expect(offenseFirst.final.player.hp).toBe(4);
   });
 
   it("Archetype 2 (Synced-Clamp Wall): Sync Gate → 2 Capacitors → 2 Clamps (⛨ 12) + Portal-Resonator ring wins on tick 31 at full HP", () => {
@@ -438,7 +448,7 @@ describe("Arc 3 · L9 — Synchromesh: verified defensive-sync wins", () => {
     );
     expect(log.final.outcome).toBe("victory");
     expect(log.ticks).toBe(31);
-    expect(log.final.player.hp).toBe(2);
+    expect(log.final.player.hp).toBe(4);
     expect(log.clashes).toEqual([]);
     expect(rivalRawDamageOnTick(log, 16)).toBe(12);
     expect(rivalRawDamageOnTick(log, 28)).toBe(12);
@@ -455,7 +465,7 @@ describe("Arc 3 · L9 — Synchromesh: verified defensive-sync wins", () => {
     // Offense (12/gap!):
     //   Core B moved to (4,4) rot 1 (E) + Core D (5,5) → Combiner (5,4) [4 on 3,5,7…] → Fuse Cannon (5,3) S [4 on 4,6,8…]
     //   Right wing (2,3) → Portal In (2,2) [2 on 4,6,8…] → Portal Out (3,3) E → Pipe (4,3) W→E → Fuse Cannon (5,3) W [2 on 6,8,10…]
-    //   Fuse Cannon (5,3) fires 10 on tick 7, then 12 on 11, 15, 19, 23, 27, 31, 35, 39, 43 = 118 dmg → Victory tick 43 at 2/2 HP!
+    //   Fuse Cannon (5,3) fires 10 on tick 7, then 12 on 11, 15, 19, 23, 27, 31, 35, 39, 43 = 118 dmg → Victory tick 43 at 4/4 HP!
     const log = playScriptedTurns(
       {
         1: [pose("combiner", 5, 4, ["S", "W"], ["N"]), sink("portal_in", 2, 2, "S"), pose("portal_out", 3, 3, [], ["E"])],
@@ -469,7 +479,7 @@ describe("Arc 3 · L9 — Synchromesh: verified defensive-sync wins", () => {
     );
     expect(log.final.outcome).toBe("victory");
     expect(log.ticks).toBe(43);
-    expect(log.final.player.hp).toBe(2);
+    expect(log.final.player.hp).toBe(4);
     expect(log.clashes).toEqual([]);
     expect(rivalRawDamageOnTick(log, 16)).toBe(12);
     for (const t of [8, 12, 16, 20, 24, 28, 32]) {
@@ -477,41 +487,56 @@ describe("Arc 3 · L9 — Synchromesh: verified defensive-sync wins", () => {
     }
   });
 
-  it("Archetype 4 (Portal Funnel → Capacitor): 3 cores funneled via Alternator + 2× Portal In → Portal Out → Cap (⛨ 12) + Resonator-Fuse offense wins at full HP", () => {
-    // Left (x=0..2): Core B (1,5) + Core C (2,4) rot 3 → Combiner (1,4) → Alternator (1,3) flipped [N→Portal In #1 (1,2) odd, W→Cap (0,3) E]
-    // Core A moved to (2,3) N → Pipe (2,2) → Portal In #2 (2,1) even → Portal Out (0,4) → Cap (0,3) S → Clamp (0,2) = ⛨ 12 on 8,12,16,20…
-    // Right (x=4..5): Core D (5,5) → Resonator (4,4) → Fuse Cannon (5,3) + Cap (4,3) → Rail Cannon (4,2) = 8/gap!
-    const log = playScriptedTurns(
-      {
-        1: [pose("combiner", 1, 4, ["S", "E"], ["N"]), tile("straight_pipe", 2, 2, "S", "N")],
-        2: [
-          { defId: "alternator_gate", x: 1, y: 3, rotation: 0, flipped: true },
-          sink("portal_in", 1, 2, "S"),
-          sink("portal_in", 2, 1, "S"),
-          pose("portal_out", 0, 4, [], ["N"]),
-        ],
-        3: [pose("capacitor", 0, 3, ["S", "E"], ["N"]), sink("aegis_clamp", 0, 2, "S")],
-        4: [multi("resonator", 4, 4, 0)],
-        7: [multi("fuse_cannon", 5, 3, 0), pose("capacitor", 4, 3, ["S", "W"], ["N"])],
-        8: [sink("rail_cannon", 4, 2, "S")],
+  it("Archetype 4 (Resonance Mainspring Shield): 1-core even Portal-Resonator shield ring (⛨ 6→10→14→18→26) + 3-core banked offense wins statically (tick 43) or via Turn-30 Mainspring cash-out (tick 31)", () => {
+    // Left (x=0..2) — 1-core Resonance Mainspring Shield (uses single portal_in + portal_out!):
+    //   Core C (2,4) → Resonator (1,3) right wing (2,3) [odd 3,5,7…] → Clamp (2,2) [even 4,6,8… = +⛨ 2]
+    //   Center (1,3) → Portal In (1,2) → Portal Out (0,4) → left wing (0,3) → Clamp (0,2) [even 6,8,10… = ⛨ 2,4,6,8,10,12…]
+    //   Total shield on volleys: t8 = ⛨ 6 (1 survivable 2-dmg slip → 2/4 HP!), t12 = ⛨ 10, t16 = ⛨ 14, t20 = ⛨ 18, t24 = ⛨ 22, t28 = ⛨ 26!
+    // Right (x=3..5) — 3-core Banked Offense (12/gap on 7, 11, 15, 19, 23, 27, 31…):
+    //   Core B moved to (4,4) E + Core D (5,5) → Combiner (5,4) → Fuse Cannon (5,3)/(5,2) = 8/gap
+    //   Core A moved to (3,5) → Pipe (3,4) → Capacitor (3,3) → Rail Cannon (3,2) = 4/gap
+    const mainspringTurns: Record<number, Placement[]> = {
+      1: [multi("resonator", 1, 3, 0)],
+      2: [sink("portal_in", 1, 2, "S"), pose("portal_out", 0, 4, [], ["N"]), pose("combiner", 5, 4, ["S", "W"], ["N"])],
+      3: [multi("fuse_cannon", 5, 3, 0), tile("straight_pipe", 3, 4, "S", "N")],
+      4: [pose("capacitor", 3, 3, ["S", "W"], ["N"]), sink("rail_cannon", 3, 2, "S")],
+      5: [sink("aegis_clamp", 0, 2, "S"), sink("aegis_clamp", 2, 2, "S")],
+    };
+    const setupActions: Record<number, Act> = {
+      1: moveFromTo(0, 4, 3, 5, 0),
+      2: moveFromTo(1, 5, 4, 4, 1),
+    };
+
+    // 4a. Static Resonance Mainspring Shield (zero mid-combat edits): wins cleanly on tick 43 at 2/4 HP!
+    const staticRun = playScriptedTurns(mainspringTurns, { actions: setupActions });
+    expect(staticRun.final.outcome).toBe("victory");
+    expect(staticRun.ticks).toBe(43);
+    expect(staticRun.final.player.hp).toBe(2);
+    expect(staticRun.clashes).toEqual([]);
+    expect(rivalRawDamageOnTick(staticRun, 16)).toBe(12);
+    expect(playerShieldOnTick(staticRun, 8)).toBe(6);
+    expect(playerShieldOnTick(staticRun, 12)).toBe(10);
+    expect(playerShieldOnTick(staticRun, 16)).toBe(14);
+    expect(playerShieldOnTick(staticRun, 20)).toBe(18);
+    expect(playerShieldOnTick(staticRun, 24)).toBe(22);
+    expect(playerShieldOnTick(staticRun, 28)).toBe(26);
+
+    // 4b. Mainspring Cash-Out (within the 24–36 target window!): after absorbing tick 28 with ⛨ 26,
+    //     unclip Portal In (1,2) → Pipe (1,2) + Rail Cannon (1,1) on Turn 30 to fire the wound-up 28-charge
+    //     plus 12 banked right-side damage (= 40) into tick 31's open gap → exact 112/112 victory on tick 31!
+    const cashOut = playScriptedTurns(mainspringTurns, {
+      actions: {
+        ...setupActions,
+        30: (s) => place(place(removeAt(1, 2)(s), tile("straight_pipe", 1, 2, "S", "N")), sink("rail_cannon", 1, 1, "S")),
       },
-      {
-        actions: {
-          1: (s) => moveFromTo(2, 4, 2, 4, 3)(moveFromTo(0, 4, 2, 3)(s)),
-        },
-        horizon: 70,
-      },
-    );
-    expect(log.final.outcome).toBe("victory");
-    expect(log.final.player.hp).toBe(2);
-    expect(log.clashes).toEqual([]);
-    expect(rivalRawDamageOnTick(log, 16)).toBe(12);
-    for (const t of [8, 12, 16, 20, 24, 28, 32]) {
-      expect(playerShieldOnTick(log, t)).toBe(12);
-    }
+    });
+    expect(cashOut.final.outcome).toBe("victory");
+    expect(cashOut.ticks).toBe(31);
+    expect(cashOut.final.player.hp).toBe(2);
+    expect(cashOut.clashes).toEqual([]);
   });
 
-  it("Archetype 5 (Adaptive 2-piece Turn 12 response): unadapted ⛨ 8 Banked Cap dies on tick 16; adding Cap+Clamp on Turn 12 wins tick 31 at full HP!", () => {
+  it("Archetype 5 (Adaptive 2-piece Turn 12 response + Late Adapt): unadapted ⛨ 8 dies on tick 16; Turn 12 wins at 4/4 HP; Late Adapt survives one 2-dmg slip at 2/4 HP!", () => {
     // Phase 1 defense: 2-Core Banked Cap (Core A (0,4) + Core B (1,5) → Cap (1,3) → Pipe (1,2) → Clamp (1,1) = ⛨ 8 on 8,12,16,20…)
     // Offense: Core D (5,5) → Portal-Resonator ring
     const base: Placement[] = [
@@ -544,10 +569,27 @@ describe("Arc 3 · L9 — Synchromesh: verified defensive-sync wins", () => {
     });
     expect(adapted.final.outcome).toBe("victory");
     expect(adapted.ticks).toBe(31);
-    expect(adapted.final.player.hp).toBe(2);
+    expect(adapted.final.player.hp).toBe(4);
     expect(adapted.clashes).toEqual([]);
     expect(playerShieldOnTick(adapted, 16)).toBe(12);
     expect(playerShieldOnTick(adapted, 28)).toBe(12);
+
+    // Late Adapt (proves the 4 HP buffer): player scrambles an unbanked Pipe+Clamp (⛨ 10) on Turn 14,
+    // eats ONE survivable 2-damage slip on tick 16 (4 HP → 2 HP), then swaps Pipe → Capacitor on Turn 17
+    // to lock in ⛨ 12 from tick 20 onward — surviving at 2/4 HP and winning on tick 31!
+    const lateAdapt = play(base, {
+      actions: {
+        14: (s) => place(place(s, tile("straight_pipe", 2, 3, "S", "N")), sink("aegis_clamp", 2, 2, "S")),
+        17: swapAt(2, 3, pose("capacitor", 2, 3, ["S", "W"], ["N"])),
+      },
+    });
+    expect(lateAdapt.final.outcome).toBe("victory");
+    expect(lateAdapt.ticks).toBe(31);
+    expect(lateAdapt.final.player.hp).toBe(2);
+    expect(lateAdapt.clashes).toEqual([]);
+    expect(playerShieldOnTick(lateAdapt, 16)).toBe(10);
+    expect(playerShieldOnTick(lateAdapt, 20)).toBe(12);
+    expect(playerShieldOnTick(lateAdapt, 28)).toBe(12);
   });
 });
 
@@ -602,7 +644,7 @@ describe("Arc 3 · L9 — Synchromesh: Astra bypass regressions & anti-cheese", 
     expect(playerShieldOnTick(oddRingShield, 8)).toBe(0);
   });
 
-  it("Regression — Astra Bypass 2 (unbanked Combiner defense + Shutter-ignoring even-tick ring) MUST LOSE on tick 8", () => {
+  it("Regression — Astra Bypass 2 (unbanked 3-core Combiner ⛨ 6 defense) MUST LOSE on tick 12 (2 + 2 = 4 HP)", () => {
     // 2a. Zero-booster 3-core unbanked 2× Combiner → Clamp (⛨ 6, max possible unbanked!) + even-tick ring blasting ⛨ 16 Shutter
     const bypass2Even = playScriptedTurns(
       {
@@ -614,11 +656,12 @@ describe("Arc 3 · L9 — Synchromesh: Astra bypass regressions & anti-cheese", 
       },
     );
     expect(bypass2Even.final.outcome).toBe("defeat");
-    expect(bypass2Even.ticks).toBe(8);
+    expect(bypass2Even.ticks).toBe(12);
     expect(bypass2Even.final.enemy.hp).toBe(112); // 0 damage dealt through ⛨ 16 even Shutter!
     expect(playerShieldOnTick(bypass2Even, 8)).toBe(6);
+    expect(playerShieldOnTick(bypass2Even, 12)).toBe(6);
 
-    // 2b. Even if that 3-core unbanked ⛨ 6 clamp pairs with an ODD-tick gap-hitting Resonator ring, it STILL dies on tick 8!
+    // 2b. Even if that 3-core unbanked ⛨ 6 clamp pairs with an ODD-tick gap-hitting Resonator ring, it STILL dies on tick 12!
     const bypass2Odd = playScriptedTurns({
       1: [tile("straight_pipe", 5, 4, "S", "N"), multi("resonator", 4, 3, 0)],
       2: [sink("portal_in", 4, 2, "S"), pose("portal_out", 3, 4, [], ["N"]), sink("rail_cannon", 3, 2, "S")],
@@ -627,11 +670,11 @@ describe("Arc 3 · L9 — Synchromesh: Astra bypass regressions & anti-cheese", 
       5: [sink("aegis_clamp", 1, 1, "S"), sink("rail_cannon", 5, 2, "S")],
     });
     expect(bypass2Odd.final.outcome).toBe("defeat");
-    expect(bypass2Odd.ticks).toBe(8);
-    expect(bypass2Odd.final.enemy.hp).toBeGreaterThanOrEqual(100);
+    expect(bypass2Odd.ticks).toBe(12);
+    expect(bypass2Odd.final.enemy.hp).toBeGreaterThanOrEqual(80);
   });
 
-  it("Regression — Astra re-checks #2, #3 & #4 (partialCap8 dumps, Turn-14 ⛨ 10 pivot, and Turn-15 double-Combiner burst) MUST LOSE on tick 16", () => {
+  it("Regression — Astra re-checks: partialCap8 dumps & double-Combiner burst die on tick 16; persistent static ⛨ 10 dies on tick 20; Turn-14 ⛨ 10 pivot + Turn-19 cash-out is an allowed high-skill live play", () => {
     const partialCap8Turns = {
       1: [pose("combiner", 5, 4, ["S", "W"], ["N"]), tile("elbow_pipe", 0, 3, "S", "E"), tile("straight_pipe", 1, 4, "S", "N")],
       2: [pose("capacitor", 1, 3, ["S", "W"], ["N"]), tile("straight_pipe", 1, 2, "S", "N"), sink("aegis_clamp", 1, 1, "S")],
@@ -639,7 +682,7 @@ describe("Arc 3 · L9 — Synchromesh: Astra bypass regressions & anti-cheese", 
       4: [pose("portal_out", 3, 4, [], ["N"]), sink("rail_cannon", 3, 2, "S"), sink("rail_cannon", 5, 2, "S")],
     };
 
-    // 1. Astra re-check #2: partialCap8 + Turn-19 (4,2) dump → dies on tick 16 (12 - 8 = 4 ≥ 2)!
+    // 1. Astra re-check #2: partialCap8 + Turn-19 (4,2) dump → dies on tick 16 (12 - 8 = 4 lethal)!
     const partialCap8Turn19Dump = playScriptedTurns(partialCap8Turns, {
       actions: {
         1: moveFromTo(2, 4, 4, 4, 1),
@@ -650,7 +693,7 @@ describe("Arc 3 · L9 — Synchromesh: Astra bypass regressions & anti-cheese", 
     expect(partialCap8Turn19Dump.ticks).toBe(16);
     expect(playerShieldOnTick(partialCap8Turn19Dump, 8)).toBe(8);
 
-    // 2. Pre-shift Turn-15 dump: partialCap8 dumping (4,2) on Turn 15 (BEFORE tick 16!) leaves ≥ 40 enemy HP and dies on tick 16!
+    // 2. Pre-shift Turn-15 dump: partialCap8 dumping (4,2) on Turn 15 (BEFORE tick 16!) leaves ≥ 30 enemy HP and dies on tick 16!
     const partialCap8Turn15Dump = playScriptedTurns(partialCap8Turns, {
       actions: {
         1: moveFromTo(2, 4, 4, 4, 1),
@@ -661,8 +704,9 @@ describe("Arc 3 · L9 — Synchromesh: Astra bypass regressions & anti-cheese", 
     expect(partialCap8Turn15Dump.ticks).toBe(16);
     expect(partialCap8Turn15Dump.final.enemy.hp).toBeGreaterThanOrEqual(30);
 
-    // 3. Astra re-check #3: partialCap8 pivoting on Turn 14 (move Pulse Core (4,4) → (2,4) + Pipe (2,3) + Clamp (2,2) = ⛨ 10 on tick 16)
-    //    + Turn-19 (4,2) dump. With playerMaxHp = 2, tick 16's 12 vs ⛨ 10 = -2 is INSTANT DEFEAT ON TICK 16!
+    // 3. Astra re-check #3 (documented allowed high-skill live play under Lane 2 4-HP buffer):
+    //    Surviving Phase 1 with banked ⛨ 8, actively pivoting on Turn 14 to ⛨ 10 (taking 12 - 10 = 2 dmg
+    //    on tick 16 → 2/4 HP), and cashing out the ring on Turn 19 kills Synchromesh on tick 19.
     const turn14Pivot10Dump = playScriptedTurns(partialCap8Turns, {
       actions: {
         1: moveFromTo(2, 4, 4, 4, 1),
@@ -674,13 +718,13 @@ describe("Arc 3 · L9 — Synchromesh: Astra bypass regressions & anti-cheese", 
         19: (s) => moveFromTo(5, 2, 4, 2)(removeAt(4, 2)(s)),
       },
     });
-    expect(turn14Pivot10Dump.final.outcome).toBe("defeat");
-    expect(turn14Pivot10Dump.ticks).toBe(16);
+    expect(turn14Pivot10Dump.final.outcome).toBe("victory");
+    expect(turn14Pivot10Dump.ticks).toBe(19);
+    expect(turn14Pivot10Dump.final.player.hp).toBe(2);
     expect(playerShieldOnTick(turn14Pivot10Dump, 16)).toBe(10);
-    expect(turn14Pivot10Dump.final.enemy.hp).toBeGreaterThanOrEqual(40);
 
     // 4. Astra re-check #4: exact Turn-15 double-Combiner-seeded Resonator burst while holding ⛨ 8 on ticks 8 & 12.
-    //    Against enemyMaxHp = 112 it leaves 12 HP standing on tick 15 → DEFEAT ON TICK 16!
+    //    Against enemyMaxHp = 112 it leaves 12 HP standing on tick 15 → DEFEAT ON TICK 16 (12 - 8 = 4 lethal)!
     const doubleCombinerBurst = playScriptedTurns(
       {
         1: [pose("combiner", 2, 3, ["S", "W"], ["N"])],
@@ -705,7 +749,8 @@ describe("Arc 3 · L9 — Synchromesh: Astra bypass regressions & anti-cheese", 
     expect(playerShieldOnTick(doubleCombinerBurst, 12)).toBe(8);
     expect(doubleCombinerBurst.final.enemy.hp).toBe(12);
 
-    // 5. Static ⛨ 10 (2-core Banked Cap ⛨ 8 + 1-core unbanked Clamp ⛨ 2) + offense-first 1-core ring + Turn-19 dump → dies on tick 16!
+    // 5. Persistent static ⛨ 10 (2-core Banked Cap ⛨ 8 + 1-core unbanked Clamp ⛨ 2) + offense-first 1-core ring
+    //    (even with a Turn-19 dump!) takes 2 on tick 16 and 2 on tick 20 → DEFEAT ON TICK 20!
     const partialCap10Dump = playScriptedTurns(
       {
         1: [tile("straight_pipe", 5, 4, "S", "N"), multi("resonator", 4, 3, 0)],
@@ -721,8 +766,9 @@ describe("Arc 3 · L9 — Synchromesh: Astra bypass regressions & anti-cheese", 
       },
     );
     expect(partialCap10Dump.final.outcome).toBe("defeat");
-    expect(partialCap10Dump.ticks).toBe(16);
+    expect(partialCap10Dump.ticks).toBe(20);
     expect(playerShieldOnTick(partialCap10Dump, 16)).toBe(10);
+    expect(playerShieldOnTick(partialCap10Dump, 20)).toBe(10);
   });
 
   it("passive play and pure-offense races die on tick 8 long before Synchromesh falls", () => {
@@ -748,7 +794,7 @@ describe("Arc 3 · L9 — Synchromesh: Astra bypass regressions & anti-cheese", 
     expect(pure4.final.enemy.hp).toBeGreaterThanOrEqual(90);
   });
 
-  it("single raw clamp (⛨ 2), 2-core unbanked Combiner clamp (⛨ 4), unbanked Portal funnel, and off-beat Capacitor all lose on tick 8", () => {
+  it("single raw clamp (⛨ 2), 2-core unbanked Combiner clamp (⛨ 4), unbanked Portal hop, and off-beat Capacitor all lose on tick 8", () => {
     // 1. Single raw clamp (⛨ 2) + offense
     const rawClamp = play([
       tile("straight_pipe", 0, 3, "S", "N"),
@@ -777,20 +823,18 @@ describe("Arc 3 · L9 — Synchromesh: Astra bypass regressions & anti-cheese", 
     expect(unbanked4.ticks).toBe(8);
     expect(playerShieldOnTick(unbanked4, 8)).toBe(4);
 
-    // 3. Unbanked Portal funnel alone (Portal Out → Clamp = ⛨ 2 per tick)
-    const funnelOnly = play([
+    // 3. Unbanked single Portal hop alone (Portal Out → Clamp = ⛨ 2 per even tick)
+    const portalHopOnly = play([
       sink("portal_in", 0, 3, "S"),
-      tile("straight_pipe", 1, 4, "S", "N"),
-      sink("portal_in", 1, 3, "S"),
       pose("portal_out", 2, 3, [], ["N"]),
       sink("aegis_clamp", 2, 2, "S"),
       tile("straight_pipe", 5, 4, "S", "N"),
       multi("fuse_cannon", 5, 3, 0),
     ]);
-    expect(funnelOnly.final.outcome).toBe("defeat");
-    expect(funnelOnly.ticks).toBe(8);
-    expect(funnelOnly.clashes).toEqual([]);
-    expect(playerShieldOnTick(funnelOnly, 8)).toBe(2);
+    expect(portalHopOnly.final.outcome).toBe("defeat");
+    expect(portalHopOnly.ticks).toBe(8);
+    expect(portalHopOnly.clashes).toEqual([]);
+    expect(playerShieldOnTick(portalHopOnly, 8)).toBe(2);
 
     // 4. Off-beat 3-core banked Capacitor (⛨ 12 on tick 9 instead of tick 8)
     const offBeat = play([
@@ -806,5 +850,139 @@ describe("Arc 3 · L9 — Synchromesh: Astra bypass regressions & anti-cheese", 
     expect(offBeat.final.outcome).toBe("defeat");
     expect(offBeat.ticks).toBe(8);
     expect(playerShieldOnTick(offBeat, 8)).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 5. Ablation & Engine-State Verification (Sync Gate, Capacitor, Mainspring Portal)
+// ---------------------------------------------------------------------------
+
+describe("Arc 3 · L9 — Synchromesh: ablation & engine-state verification", () => {
+  it("Sync Gate in Archetype 2 genuinely holds for ≥ 1 tick, fires sync_release, and ablating it breaks the ⛨ 12 beat", () => {
+    const withSync = playScriptedTurns(
+      {
+        1: [pose("combiner", 1, 4, ["S", "E"], ["N"]), multi("sync_gate", 0, 3, 0)],
+        2: [pose("capacitor", 0, 2, ["S", "W"], ["N"]), pose("capacitor", 1, 2, ["S", "W"], ["N"])],
+        3: [sink("aegis_clamp", 0, 1, "S"), sink("aegis_clamp", 1, 1, "S"), tile("straight_pipe", 5, 4, "S", "N")],
+        4: [multi("resonator", 4, 3, 0), sink("portal_in", 4, 2, "S")],
+        5: [pose("portal_out", 3, 4, [], ["N"]), sink("rail_cannon", 3, 2, "S"), sink("rail_cannon", 5, 2, "S")],
+      },
+      { actions: { 1: moveFromTo(2, 4, 2, 4, 3) } },
+    );
+    expect(withSync.final.outcome).toBe("victory");
+
+    // 1. Player sync_release fires repeatedly across the combat
+    const syncReleaseTicks = withSync.events
+      .map((evs, idx) => (evs.some((e) => e.type === "sync_release" && e.side === "player") ? idx + 1 : -1))
+      .filter((t) => t > 0);
+    expect(syncReleaseTicks.length).toBeGreaterThanOrEqual(10);
+
+    // 2. Sync Gate genuinely holds Core A's orb for ≥ 1 tick while waiting for Core B+C's Combiner orb
+    const holdTicks = withSync.states
+      .map((st, idx) => {
+        const sg = st.player.board.pieces.find((p) => p.defId === "sync_gate");
+        if (!sg) return -1;
+        const leftLoaded = sg.cellStates[0].orb !== null;
+        const rightLoaded = sg.cellStates[1].orb !== null;
+        return leftLoaded !== rightLoaded ? idx + 1 : -1;
+      })
+      .filter((t) => t > 0);
+    expect(holdTicks.length).toBeGreaterThanOrEqual(10);
+    expect(holdTicks).toContain(3);
+
+    // 3. Ablation: replace Sync Gate (0,3)-(1,3) with two plain Straight Pipes → breaks ⛨ 12 sync!
+    const ablated = playScriptedTurns(
+      {
+        1: [pose("combiner", 1, 4, ["S", "E"], ["N"]), tile("straight_pipe", 0, 3, "S", "N"), tile("straight_pipe", 1, 3, "S", "N")],
+        2: [pose("capacitor", 0, 2, ["S", "W"], ["N"]), pose("capacitor", 1, 2, ["S", "W"], ["N"])],
+        3: [sink("aegis_clamp", 0, 1, "S"), sink("aegis_clamp", 1, 1, "S"), tile("straight_pipe", 5, 4, "S", "N")],
+        4: [multi("resonator", 4, 3, 0), sink("portal_in", 4, 2, "S")],
+        5: [pose("portal_out", 3, 4, [], ["N"]), sink("rail_cannon", 3, 2, "S"), sink("rail_cannon", 5, 2, "S")],
+      },
+      { actions: { 1: moveFromTo(2, 4, 2, 4, 3) } },
+    );
+    expect(playerShieldOnTick(ablated, 8)).toBeLessThan(12);
+    expect(playerShieldOnTick(ablated, 16)).toBeLessThan(12);
+    expect(ablated.final.outcome).toBe("defeat");
+    expect(ablated.ticks).toBe(16);
+  });
+
+  it("Capacitor in Archetype 1 ends ≥ 1 tick per cycle with storedValue > 0 before releasing ⛨ 12", () => {
+    const hint3 = playScriptedTurns({
+      1: [tile("elbow_pipe", 0, 3, "S", "E"), tile("straight_pipe", 1, 4, "S", "N"), pose("combiner", 1, 3, ["S", "W"], ["N"])],
+      2: [tile("straight_pipe", 2, 3, "S", "N"), tile("elbow_pipe", 2, 2, "S", "W"), pose("capacitor", 1, 2, ["S", "E"], ["N"])],
+      3: [sink("aegis_clamp", 1, 1, "S"), tile("straight_pipe", 5, 4, "S", "N")],
+      4: [multi("resonator", 4, 3, 0), sink("portal_in", 4, 2, "S")],
+      5: [pose("portal_out", 3, 4, [], ["N"]), sink("rail_cannon", 3, 2, "S"), sink("rail_cannon", 5, 2, "S")],
+    });
+    expect(hint3.final.outcome).toBe("victory");
+
+    // Check every 4-tick banking cycle (ticks 5..7, 9..11, 13..15, 17..19, 21..23, 25..27)
+    for (const cycleStart of [5, 9, 13, 17, 21, 25]) {
+      const storedTicks = [cycleStart, cycleStart + 1, cycleStart + 2].filter((t) => {
+        const cap = hint3.states[t - 1].player.board.pieces.find((p) => p.defId === "capacitor");
+        return cap !== undefined && cap.cellStates[0].storedValue > 0;
+      });
+      expect(storedTicks.length, `cycle starting tick ${cycleStart} must bank storedValue > 0`).toBeGreaterThanOrEqual(1);
+
+      // Capacitor holds through tick cycleStart+1 (index cycleStart) and releases 12 on tick cycleStart+2 (index cycleStart+1)
+      const beforeRelease = hint3.events[cycleStart].find(
+        (e) => e.type === "accumulate_release" && e.side === "player",
+      );
+      expect(beforeRelease).toBeUndefined();
+      const onThirdTick = hint3.events[cycleStart + 1].find(
+        (e) => e.type === "accumulate_release" && e.side === "player" && e.value === 12,
+      );
+      expect(onThirdTick, `cycle starting tick ${cycleStart} must release 12 on tick ${cycleStart + 2}`).toBeDefined();
+    }
+  });
+
+  it("Portal In / Portal Out in Archetype 4 winds the Resonance Mainspring Shield ring without clashes, and ablating it collapses defense on tick 8", () => {
+    const setupActions: Record<number, Act> = {
+      1: moveFromTo(0, 4, 3, 5, 0),
+      2: moveFromTo(1, 5, 4, 4, 1),
+    };
+    const withPortal = playScriptedTurns(
+      {
+        1: [multi("resonator", 1, 3, 0)],
+        2: [sink("portal_in", 1, 2, "S"), pose("portal_out", 0, 4, [], ["N"]), pose("combiner", 5, 4, ["S", "W"], ["N"])],
+        3: [multi("fuse_cannon", 5, 3, 0), tile("straight_pipe", 3, 4, "S", "N")],
+        4: [pose("capacitor", 3, 3, ["S", "W"], ["N"]), sink("rail_cannon", 3, 2, "S")],
+        5: [sink("aegis_clamp", 0, 2, "S"), sink("aegis_clamp", 2, 2, "S")],
+      },
+      { actions: setupActions },
+    );
+    expect(withPortal.final.outcome).toBe("victory");
+    expect(withPortal.clashes).toEqual([]);
+
+    // Verify escalating portal_warp values (2, 4, 6, 8, 10…) from (1,2) → (0,4)
+    const warpValues: number[] = [];
+    for (const evs of withPortal.events) {
+      for (const e of evs) {
+        if (e.type === "portal_warp" && e.side === "player") {
+          expect(e.fromX).toBe(1);
+          expect(e.fromY).toBe(2);
+          expect(e.toX).toBe(0);
+          expect(e.toY).toBe(4);
+          warpValues.push(e.value);
+        }
+      }
+    }
+    expect(warpValues.slice(0, 6)).toEqual([2, 4, 6, 8, 10, 12]);
+
+    // Ablation: remove portal_in / portal_out (clamp center directly) → no feedback loop, flat ⛨ 4 on tick 8 → defeat on tick 8!
+    const ablated = playScriptedTurns(
+      {
+        1: [multi("resonator", 1, 3, 0)],
+        2: [sink("aegis_clamp", 1, 2, "S"), pose("combiner", 5, 4, ["S", "W"], ["N"])],
+        3: [multi("fuse_cannon", 5, 3, 0), tile("straight_pipe", 3, 4, "S", "N")],
+        4: [pose("capacitor", 3, 3, ["S", "W"], ["N"]), sink("rail_cannon", 3, 2, "S")],
+        5: [sink("aegis_clamp", 0, 2, "S"), sink("aegis_clamp", 2, 2, "S")],
+      },
+      { actions: setupActions },
+    );
+    expect(playerShieldOnTick(ablated, 8)).toBe(4);
+    expect(ablated.final.outcome).toBe("defeat");
+    expect(ablated.ticks).toBe(8);
   });
 });
