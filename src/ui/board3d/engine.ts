@@ -18,6 +18,7 @@ import { BloomPyramid } from "./bloom";
 import { cellToWorld, dualBoardHalfExtents, normalizeQuarterTurns, tileFootprintCells, worldToCell } from "./boardCoords";
 import { createFinalMaterial } from "./composite";
 import type { FinalUniforms } from "./composite";
+import { CombatFxLayer } from "./combatFx";
 import { createController, createStreakTexture } from "./controllers";
 import type { ControllerContext, TileController } from "./controllers";
 import { GhostLayer } from "./ghost";
@@ -34,7 +35,7 @@ import { QuadDrawer } from "./quad";
 import { StaticBatcher, TileLibrary } from "./tileLibrary";
 import type { TileInstance } from "./tileLibrary";
 import type {
-  Board3DEngine, Board3DOptions, Board3DSpec, Board3DStats, BoardSide, BoardSize, CameraPresetId, CameraReadout, Ghost3D, Orb3D, PickedCell, PlacedTile3D, ScreenPoint,
+  Board3DEngine, Board3DOptions, Board3DSpec, Board3DStats, BoardSide, BoardSize, CameraPresetId, CameraReadout, CombatFx3D, Ghost3D, Orb3D, PickedCell, PlacedTile3D, ScreenPoint,
   TileAssetId, TileMechanismState, TileMeta, ViewInsets,
 } from "./types";
 
@@ -115,6 +116,7 @@ class Engine implements Board3DEngine {
   private readonly batcher: StaticBatcher;
   private readonly bolts: LockBolts;
   private readonly marbles: MarblePool;
+  private readonly combatFx: CombatFxLayer;
   private readonly ghost: GhostLayer;
   private readonly controllerContext: ControllerContext;
   /** Never in the shadow map nor in the buffer the GTAO is traced in (GtaoBaker). */
@@ -255,6 +257,11 @@ class Engine implements Board3DEngine {
 
     this.controllerContext = { spec: this.spec, camera, viewDir: this.viewDir, keyXZ: new THREE.Vector2(keyDir.x, keyDir.z).normalize(), glowTexture: this.glowTexture, streakTexture: this.streakTexture };
 
+    // ---- combat fx (board shield barriers + cross-lane elevated laser lances) ---------------------------
+    this.combatFx = new CombatFxLayer(this.glowTexture, this.streakTexture);
+    scene.add(this.combatFx.group);
+    for (const o of this.combatFx.excluded) this.excluded.add(o);
+
     // ---- ghost ------------------------------------------------------------------------------------------
     this.ghost = new GhostLayer(this.library, keyDir);
     scene.add(this.ghost.group);
@@ -317,6 +324,7 @@ class Engine implements Board3DEngine {
     for (const o of this.boards.lines) this.excluded.add(o);
     const { halfX, halfZ } = dualBoardHalfExtents(size);
     this.ground.setRect(halfX, halfZ);
+    this.combatFx.setBoardSize(size);
     this.marbles.decals.setArea(0, 0, Math.max(halfX, halfZ) + 0.3); // the grid in which metals find the marbles near them
 
     // The shadow frustum follows the boards. Texel density is kept that of the prototype's views (or what a
@@ -452,6 +460,12 @@ class Engine implements Board3DEngine {
 
   syncOrbs(orbs: readonly Orb3D[]): void {
     this.marbles.sync(orbs, this.size);
+    this.invalidate();
+  }
+
+  syncCombatFx(fx: CombatFx3D): void {
+    this.camera.getWorldDirection(this.viewDir).negate();
+    this.combatFx.sync(fx, this.viewDir);
     this.invalidate();
   }
 
@@ -858,6 +872,7 @@ class Engine implements Board3DEngine {
 
     camera.getWorldDirection(this.viewDir).negate();
     if (this.mechDirty || camMoved) this.applyMechanisms(this.mechDirty);
+    if (camMoved) this.combatFx.updateView(this.viewDir);
     this.mechDirty = false;
     marbles.setViewDir(this.viewDir);
     renderer.info.reset();
@@ -867,7 +882,7 @@ class Engine implements Board3DEngine {
 
     // what moved: the parts' own shadow map, if one of them is somewhere else than when it was last drawn
     this.movers.draw(renderer, scene, this.moverParts, this.quad);
-    this.ground.probe(renderer, scene, camera, [marbles.decals.shade, marbles.decals.pool, this.ghost.group]); // (only when the camera has turned)
+    this.ground.probe(renderer, scene, camera, [marbles.decals.shade, marbles.decals.pool, this.combatFx.group, this.ghost.group]); // (only when the camera has turned)
     {
       // the marbles' decals read the static depth + normals of the GTAO bake, when it is of this very picture
       const u = marbles.decals.uniforms;
@@ -914,7 +929,7 @@ class Engine implements Board3DEngine {
     this.canvas.style.touchAction = this.touchAction;
     this.batcher.release();
     for (const p of [...this.placements.values()]) this.removePlacement(p);
-    this.ghost.dispose(); this.marbles.dispose(); this.bolts.dispose(); this.library.dispose(); this.boards.dispose(); this.ground.dispose();
+    this.ghost.dispose(); this.combatFx.dispose(); this.marbles.dispose(); this.bolts.dispose(); this.library.dispose(); this.boards.dispose(); this.ground.dispose();
     this.movers.dispose(); this.bloom.dispose(); this.gtao.dispose(); this.finish.material.dispose(); this.quad.dispose();
     this.sceneRT.dispose(); this.tiny.dispose(); this.nullMaterial.dispose();
     this.key.shadow.dispose(); this.key.dispose(); this.fxLight.dispose(); this.shuttleLight.dispose();

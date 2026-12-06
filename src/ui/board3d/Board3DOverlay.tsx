@@ -48,9 +48,35 @@ export function Board3DOverlay(props: Board3DOverlayProps) {
     props.viewVersion;
     const e = props.engine, out: OrbTag[] = [];
     for (const b of props.frame.orbBadges) {
-      const p = e.projectWorldToScreen(b.x, b.y + 0.05, b.z);
+      const p = e.projectWorldToScreen(b.x, b.y, b.z);
       if (!p.visible) continue;
       out.push({ key: b.key, x: p.x, y: p.y, value: b.value, streak: b.streak, opacity: b.opacity, tone: toneOf(b.value) });
+    }
+    return out;
+  });
+
+  const shieldTags = createMemo<Array<Placed & { side: BoardSide; strength: number; opacity: number }>>(() => {
+    props.viewVersion;
+    const e = props.engine, size = e.getBoardSize(), out: Array<Placed & { side: BoardSide; strength: number; opacity: number }> = [];
+    const edgeZ = DUEL_GAP / 2 - 0.032;
+    const anchorX = Math.max(0.4, size.width / 2 - 0.14);
+    for (const side of ["enemy", "player"] as const) {
+      const s = props.frame.combatFx.shields[side];
+      if (s.level <= 0.15 || s.strength <= 0) continue;
+      const z = side === "player" ? edgeZ : -edgeZ;
+      const x = side === "player" ? -anchorX : anchorX;
+      const p = e.projectWorldToScreen(x, 0.28, z);
+      if (p.visible) out.push({ key: `shd:${side}`, side, x: p.x, y: p.y, strength: s.strength, opacity: Math.min(1, s.level) });
+    }
+    return out;
+  });
+
+  const mismatchTags = createMemo<Array<Placed & { kind: "out_out" | "in_in"; preview: boolean }>>(() => {
+    props.viewVersion;
+    const e = props.engine, out: Array<Placed & { kind: "out_out" | "in_in"; preview: boolean }> = [];
+    for (const m of props.frame.mismatchSeams) {
+      const p = e.projectWorldToScreen(m.x, m.y, m.z);
+      if (p.visible) out.push({ key: m.key, kind: m.kind, x: p.x, y: p.y, preview: m.preview });
     }
     return out;
   });
@@ -65,12 +91,15 @@ export function Board3DOverlay(props: Board3DOverlayProps) {
     return out;
   });
 
-  /** Lane centre and the two lane edges on screen (for transient beat callouts). */
+  /** Open engagement-lane anchors (strictly in the open corridor between boards so callouts never obscure front-row tiles). */
   const lane = createMemo(() => {
     props.viewVersion;
-    const e = props.engine, edge = DUEL_GAP / 2;
-    const c = e.projectWorldToScreen(0, 0, 0), up = e.projectWorldToScreen(0, 0, -edge), down = e.projectWorldToScreen(0, 0, edge);
-    return { x: c.x, y: c.y, enemy: { x: up.x, y: up.y }, player: { x: down.x, y: down.y } };
+    const e = props.engine, size = e.getBoardSize();
+    const flank = Math.min(1.4, size.width * 0.24);
+    const c = e.projectWorldToScreen(0, 0.22, 0);
+    const enemy = e.projectWorldToScreen(flank, 0.24, -0.05);
+    const player = e.projectWorldToScreen(-flank, 0.24, 0.05);
+    return { x: c.x, y: c.y, enemy: { x: enemy.x, y: enemy.y }, player: { x: player.x, y: player.y } };
   });
 
   /** The callouts of the beat playing now (same objects for the whole beat: their CSS pop runs once). */
@@ -167,6 +196,29 @@ export function Board3DOverlay(props: Board3DOverlayProps) {
         {(t) => (
           <div class={["b3d-tile-tag", `b3d-tile-tag--${t().side}`]} style={{ transform: `translate(${t().x}px, ${t().y}px)` }}>
             {t().label}
+          </div>
+        )}
+      </For>
+
+      <For each={mismatchTags()} keyed={(m) => m.key}>
+        {(m) => (
+          <div
+            class={["b3d-mismatch", { "b3d-mismatch--preview": m().preview }]}
+            style={{ transform: `translate(${m().x}px, ${m().y}px)` }}
+            title={m().kind === "out_out" ? "Mismatched seam: two outputs facing each other" : "Mismatched seam: two inputs facing each other"}
+          >
+            ✕
+          </div>
+        )}
+      </For>
+
+      <For each={shieldTags()} keyed={(s) => s.key}>
+        {(s) => (
+          <div
+            class={["b3d-shield-pill", `b3d-shield-pill--${s().side}`]}
+            style={{ transform: `translate(${s().x}px, ${s().y}px)`, opacity: String(s().opacity) }}
+          >
+            🛡 {s().strength}
           </div>
         )}
       </For>

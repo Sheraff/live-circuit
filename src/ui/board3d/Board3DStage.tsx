@@ -98,6 +98,7 @@ export default function Board3DStage(props: Board3DStageProps) {
       shields: props.shields,
       anim,
       hiddenInstanceId: props.hiddenInstanceId,
+      ghost: props.ghost,
       lastTickEvents: props.lastTickEvents ?? null,
       settled: forecast,
       time,
@@ -133,6 +134,7 @@ export default function Board3DStage(props: Board3DStageProps) {
       }
       e.syncMechanisms(f.mechanisms);
       e.syncOrbs(f.orbs);
+      e.syncCombatFx(f.combatFx);
       // Keep advancing wall-clock post-tick settle tails (recoil, plunger, shield dissolve, streaks) until settled, then drop to 0 fps.
       if (f.animating && !props.animation && !props.forecast) {
         if (!settleRaf) {

@@ -407,4 +407,88 @@ describe("SceneAdapter", () => {
       }
     }
   });
+
+  it("drives 3D board shield barriers, elevated crimson laser lances, and intercept ripples cleanly to 0 fps idle", () => {
+    const enc = ALL_ENCOUNTERS.find((e) => e.id === "arc1-05-live-wire")!;
+    let state = createCombatState(enc, PIECE_DEFS);
+    const adapter = new SceneAdapter();
+    let clock = 0;
+    let sawEnemyShieldUp = false;
+    let sawBlockedBeam = false;
+    let sawShieldRipple = false;
+
+    for (let n = 0; n < 4 && state.outcome === "ongoing"; n++) {
+      const tick = stepTick(state, PIECE_DEFS, enc);
+      const a0 = animAt(tick, state, 0, n + 1);
+      const steps = Math.max(24, Math.round(a0.durationMs / 16.67));
+      for (let i = 0; i <= steps; i++) {
+        const p = i / steps;
+        const anim = animAt(tick, state, p, n + 1);
+        clock += (a0.durationMs / 1000) / steps;
+        const f = adapter.frame({
+          size: { width: enc.boardWidth, height: enc.boardHeight }, pieceDefs: PIECE_DEFS,
+          boards: { player: state.player.board, enemy: state.enemy.board },
+          shields: { player: state.player.shield, enemy: state.enemy.shield },
+          anim, time: clock,
+        });
+        if (f.combatFx.shields.enemy.level > 0.9 && f.combatFx.shields.enemy.strength > 0) sawEnemyShieldUp = true;
+        if (f.combatFx.beams.some((b) => b.blocked && b.from[1] > 0.30)) sawBlockedBeam = true;
+        if (f.combatFx.shields.player.hit && f.combatFx.shields.player.hit.intensity > 0) sawShieldRipple = true;
+      }
+      state = tick.nextState;
+      let idle = adapter.frame({
+        size: { width: enc.boardWidth, height: enc.boardHeight }, pieceDefs: PIECE_DEFS,
+        boards: { player: state.player.board, enemy: state.enemy.board },
+        shields: { player: state.player.shield, enemy: state.enemy.shield },
+        anim: null, lastTickEvents: tick.events, time: clock,
+      });
+      for (let s = 0; s < 80 && idle.animating; s++) {
+        clock += 1 / 60;
+        idle = adapter.frame({
+          size: { width: enc.boardWidth, height: enc.boardHeight }, pieceDefs: PIECE_DEFS,
+          boards: { player: state.player.board, enemy: state.enemy.board },
+          shields: { player: state.player.shield, enemy: state.enemy.shield },
+          anim: null, lastTickEvents: tick.events, time: clock,
+        });
+      }
+      expect(idle.animating, `t${n + 1} combat fx settles to 0 fps`).toBe(false);
+    }
+    expect(sawEnemyShieldUp).toBe(true);
+    expect(sawBlockedBeam).toBe(true);
+    expect(sawShieldRipple).toBe(true);
+  });
+
+  it("flags ONLY opposing touching port seams (out_out / in_in) and zero open or valid seams", () => {
+    const enc = ALL_ENCOUNTERS.find((e) => e.id === "arc1-01-first-light")!;
+    const state = createCombatState(enc, PIECE_DEFS);
+    const adapter = new SceneAdapter();
+    // Initial valid board (with open ports!) must have ZERO mismatch indicators.
+    const clean = adapter.frame({
+      size: { width: enc.boardWidth, height: enc.boardHeight }, pieceDefs: PIECE_DEFS,
+      boards: { player: state.player.board, enemy: state.enemy.board },
+      shields: { player: 0, enemy: 0 }, anim: null, time: 0,
+    });
+    expect(clean.mismatchSeams).toHaveLength(0);
+
+    // Placing a straight_pipe rotated 180° (in N, out S) right above the player's pulse_core (out N) creates an out_out mismatch.
+    const core = state.player.board.pieces.find((p) => p.defId === "pulse_core")!;
+    const backwardsGhost = adapter.frame({
+      size: { width: enc.boardWidth, height: enc.boardHeight }, pieceDefs: PIECE_DEFS,
+      boards: { player: state.player.board, enemy: state.enemy.board },
+      shields: { player: 0, enemy: 0 }, anim: null,
+      ghost: { defId: "straight_pipe", x: core.x, y: core.y - 1, rotation: 2, flipped: false, valid: true, mode: "place" },
+      time: 0,
+    });
+    expect(backwardsGhost.mismatchSeams.some((m) => m.kind === "out_out" && m.preview)).toBe(true);
+
+    // Same cell oriented properly (rotation 0: in S, out N) produces ZERO mismatches (even if its N output is open!).
+    const validGhost = adapter.frame({
+      size: { width: enc.boardWidth, height: enc.boardHeight }, pieceDefs: PIECE_DEFS,
+      boards: { player: state.player.board, enemy: state.enemy.board },
+      shields: { player: 0, enemy: 0 }, anim: null,
+      ghost: { defId: "straight_pipe", x: core.x, y: core.y - 1, rotation: 0, flipped: false, valid: true, mode: "place" },
+      time: 0,
+    });
+    expect(validGhost.mismatchSeams).toHaveLength(0);
+  });
 });

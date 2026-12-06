@@ -219,38 +219,113 @@
   font-family: var(--font-mono);
 }
 
-/* Orb value badges ----------------------------------------------------------- */
+/* Orb value numerals (crisp bare numerals centered directly on each marble: zero dark pill clutter) */
 .b3d-orb-tag {
   position: absolute;
   left: 0;
   top: 0;
-  translate: -50% -135%;
+  translate: -50% -50%;
   display: inline-flex;
   align-items: baseline;
-  gap: 2px;
-  padding: 1px 5px;
-  border-radius: 999px;
-  background: rgba(29, 28, 26, 0.84);
-  color: #fff6df;
-  font-size: 10.5px;
-  font-weight: 800;
-  line-height: 1.35;
+  gap: 1px;
+  padding: 0;
+  background: transparent;
+  color: #fffdf7;
+  font-size: 12px;
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -0.02em;
   white-space: nowrap;
-  box-shadow: 0 1px 3px rgba(29, 28, 26, 0.25);
+  text-shadow:
+    0 1px 2px rgba(24, 14, 5, 0.95),
+    0 -1px 2px rgba(24, 14, 5, 0.85),
+    1px 0 2px rgba(24, 14, 5, 0.85),
+    -1px 0 2px rgba(24, 14, 5, 0.85),
+    0 0 5px rgba(24, 14, 5, 0.72);
   will-change: transform;
 }
 
 .b3d-orb-tag--hot {
-  background: rgba(232, 93, 4, 0.92);
+  font-size: 12.5px;
+  color: #fff7d6;
+  text-shadow:
+    0 1px 2px rgba(66, 18, 2, 0.96),
+    0 -1px 2px rgba(66, 18, 2, 0.88),
+    1px 0 2px rgba(66, 18, 2, 0.88),
+    -1px 0 2px rgba(66, 18, 2, 0.88),
+    0 0 6px rgba(155, 42, 4, 0.8);
 }
 
 .b3d-orb-tag--crit {
-  background: rgba(217, 45, 32, 0.95);
+  font-size: 13.5px;
+  color: #ffffff;
+  text-shadow:
+    0 1px 2px rgba(84, 10, 6, 0.98),
+    0 -1px 2px rgba(84, 10, 6, 0.9),
+    1px 0 2px rgba(84, 10, 6, 0.9),
+    -1px 0 2px rgba(84, 10, 6, 0.9),
+    0 0 7px rgba(196, 28, 16, 0.9);
 }
 
 .b3d-orb-tag-streak {
   font-size: 8.5px;
-  color: #ffd27a;
+  color: #ffe08a;
+  margin-left: 1px;
+}
+
+/* Holographic 3D board shield strength readout (anchored cleanly at outer barrier tip) */
+.b3d-shield-pill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  translate: -50% -50%;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(16, 72, 168, 0.82);
+  border: 1px solid rgba(114, 224, 255, 0.85);
+  color: #eaf9ff;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  box-shadow: 0 2px 10px rgba(20, 128, 232, 0.35);
+  backdrop-filter: blur(4px);
+}
+
+/* Mismatched port seam indicator (ONLY where two opposing ports touch in the wrong direction) */
+.b3d-mismatch {
+  position: absolute;
+  left: 0;
+  top: 0;
+  translate: -50% -50%;
+  width: 17px;
+  height: 17px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(217, 45, 32, 0.94);
+  border: 1.5px solid #fff5f3;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 900;
+  line-height: 1;
+  box-shadow: 0 2px 8px rgba(185, 28, 28, 0.45);
+}
+
+.b3d-mismatch--preview {
+  animation: b3dMismatchPulse 700ms ease-in-out infinite alternate;
+}
+
+@keyframes b3dMismatchPulse {
+  from {
+    scale: 0.94;
+    box-shadow: 0 0 0 0 rgba(217, 45, 32, 0.65);
+  }
+  to {
+    scale: 1.1;
+    box-shadow: 0 0 0 5px rgba(217, 45, 32, 0);
+  }
 }
 
 /* Stand-in tile labels ------------------------------------------------------ */
@@ -338,28 +413,28 @@
   color: rgba(255, 255, 255, 0.6);
 }
 
-/* Beat callouts ---------------------------------------------------------- */
+/* Beat callouts (compact, floating cleanly in the open engagement lane corridor off all tiles) */
 .b3d-callout {
   position: absolute;
   translate: -50% -50%;
-  padding: 2px 9px;
-  border-radius: var(--radius-sm);
-  font-size: 15px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 13px;
   font-weight: 900;
   letter-spacing: 0.02em;
   white-space: nowrap;
   color: #fff;
-  background: var(--ink);
-  box-shadow: 0 4px 14px rgba(29, 28, 26, 0.25);
+  background: rgba(29, 28, 26, 0.9);
+  box-shadow: 0 3px 12px rgba(29, 28, 26, 0.22);
   animation: b3dCallout 620ms cubic-bezier(0.2, 0.9, 0.25, 1.15) both;
 }
 
 .b3d-callout--enemy {
-  margin-top: -18px;
+  margin-top: -8px;
 }
 
 .b3d-callout--player {
-  margin-top: 18px;
+  margin-top: 8px;
 }
 
 .b3d-callout--dmg {

@@ -532,6 +532,53 @@ export interface Ghost3D {
 }
 
 // ---------------------------------------------------------------------------------------------
+// combat fx: board-edge holographic shield barriers + cross-lane elevated laser lances
+// ---------------------------------------------------------------------------------------------
+
+export interface BoardShield3D {
+  /** Total shield strength held (0 = hidden). */
+  readonly strength: number;
+  /** Fizzle / visibility progress 0..1 (smoothly fizzles in on raise and out on decay/break). */
+  readonly level: number;
+  /** Recent impact ripple on this barrier when blocking a cannon lance. */
+  readonly hit?: {
+    /** World X of the impact along the barrier width. */
+    readonly x: number;
+    /** Seconds since impact (0..0.48). */
+    readonly age: number;
+    /** Normalized intensity 0..1 (scaled by damage blocked). */
+    readonly intensity: number;
+  } | null;
+}
+
+export interface LaserBeam3D {
+  readonly from: Vec3;
+  readonly to: Vec3;
+  /** Seconds since firing (0..0.44). */
+  readonly age: number;
+  /** Raw damage value (scales lance thickness & impact flash). */
+  readonly damage: number;
+  /** True if intercepted by the opposing shield barrier (cobalt ripple); false = HP hit (crimson flash). */
+  readonly blocked: boolean;
+}
+
+export interface BoardHitFlash3D {
+  /** World X of an unblocked strike on the board front edge. */
+  readonly x: number;
+  /** Seconds since impact (0..0.42). */
+  readonly age: number;
+  /** Normalized intensity 0..1. */
+  readonly intensity: number;
+}
+
+export interface CombatFx3D {
+  readonly shields: Readonly<Record<BoardSide, BoardShield3D>>;
+  readonly beams: readonly LaserBeam3D[];
+  readonly edgeHits?: Readonly<Partial<Record<BoardSide, BoardHitFlash3D | null>>>;
+  readonly time: number;
+}
+
+// ---------------------------------------------------------------------------------------------
 // engine
 // ---------------------------------------------------------------------------------------------
 
@@ -646,6 +693,9 @@ export interface Board3DEngine {
 
   /** Up to 64 orbs (the rest are dropped): meshes, pooled shadow / light decals, the metals' gleam grid. */
   syncOrbs(orbs: readonly Orb3D[]): void;
+
+  /** Board-edge holographic shield barriers and cross-lane crimson laser lances. Never rebuilds static bake. */
+  syncCombatFx(fx: CombatFx3D): void;
 
   /** The placement ghost and / or the hovered-cell frame. Never rebuilds the static bake. */
   setGhost(ghost: Ghost3D | null): void;

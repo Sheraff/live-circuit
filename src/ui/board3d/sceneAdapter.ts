@@ -12,20 +12,20 @@
 //   shift           (scripted rival changes: the rival board swaps to its new layout)
 // The adapter keeps a little memory between frames (orb spin, the Alternator cam's turn count, which orbs
 // the Shuttle grew), so motion carries over from one tick to the next without a snap.
-import { DIR_DELTA, OPPOSITE, getCrossoverConfig, transformDir } from "../../engine/geometry";
-import type { BoardState, Direction, Orb, PieceDefs, TickEvent } from "../../engine/types";
+import { DIR_DELTA, OPPOSITE, getCrossoverConfig, getPieceCells, transformDir } from "../../engine/geometry";
+import type { BoardState, Direction, Orb, PieceCellDef, PieceDefs, TickEvent } from "../../engine/types";
 import { buildPreShiftEnemyBoard } from "../pcb/pcbTypes";
 import { offensePhaseFor, phaseIndex, phasePassed, phaseReached } from "../uiTypes";
-import type { TickAnimationPhase, TickAnimationState } from "../uiTypes";
+import type { GhostFootprint, TickAnimationPhase, TickAnimationState } from "../uiTypes";
 import { KIT_SPEC, tileMeta } from "./assetMeta";
-import { advanceRoll, cellToWorld } from "./boardCoords";
+import { DUEL_GAP, advanceRoll, cellToWorld } from "./boardCoords";
 import type { Quat } from "./boardCoords";
 import { alternatorActiveDir, mapBoard, worldSide } from "./pieceMapping";
 import type { BoardMapping, CellMapping } from "./pieceMapping";
 import { cellRoute, flowMove, moveAt, restPoint } from "./tileStations";
 import type { CellRoute, FlowLeg, FlowMove, MovePoint } from "./tileStations";
 import { clamp01, easeOutBack, easeOutCubic, lerp, proximityPulse, rideZ, rollRadius, smooth } from "./trackMath";
-import type { BoardSide, BoardSize, Orb3D, PlacedTile3D, TileMechanismState } from "./types";
+import type { BoardHitFlash3D, BoardShield3D, BoardSide, BoardSize, CombatFx3D, LaserBeam3D, Orb3D, PlacedTile3D, TileMechanismState } from "./types";
 
 // ---------------------------------------------------------------------------------------------
 // inputs / outputs
@@ -41,12 +41,25 @@ export interface SceneInput {
   readonly anim: TickAnimationState | null;
   /** A player piece lifted by a drag (not drawn). */
   readonly hiddenInstanceId?: string | null;
+  /** Optional placement ghost on the player board (checked live for mismatched seams). */
+  readonly ghost?: GhostFootprint | null;
   /** Events of the last resolved tick (which clamps hold a barrier while idle). */
   readonly lastTickEvents?: readonly TickEvent[] | null;
   /** Snap transient post-tick settle tails immediately (e.g. Time Spine forecast scrub). */
   readonly settled?: boolean;
   /** Seconds, any monotonic clock: ripples and shimmers. */
   readonly time: number;
+}
+
+/** A mismatched port seam where two adjacent ports face each other in the wrong direction (`out_out` or `in_in`). */
+export interface MismatchBadge {
+  readonly key: string;
+  readonly kind: "out_out" | "in_in";
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  /** True when previewing a hovered/dragged ghost placement. */
+  readonly preview: boolean;
 }
 
 /** A value badge of the HUD, anchored to an orb (world space). */
@@ -78,6 +91,10 @@ export interface SceneFrame {
   readonly orbs: readonly Orb3D[];
   readonly orbBadges: readonly OrbBadge[];
   readonly tileBadges: readonly TileBadge[];
+  /** Board-edge holographic shield barriers + cross-lane elevated crimson laser lances. */
+  readonly combatFx: CombatFx3D;
+  /** Mismatched port seams (ONLY where two adjacent ports touch in the wrong direction; zero open-end clutter). */
+  readonly mismatchSeams: readonly MismatchBadge[];
   /** Anything in the frame moves on its own (the host keeps drawing frames while true). */
   readonly animating: boolean;
 }
@@ -103,15 +120,23 @@ const AEGIS_RELEASE_DUR = 0.26;
 const AEGIS_RENEW_DUR = 0.22;
 const AEGIS_SETTLE_FLARE = 0.85;
 const COIL_COOL_TAU = 0.14;
+const BEAM_TAIL = 0.46;
+const BEAM_HIT_DELAY = 0.06;
+const SHIELD_BARRIER_Z = DUEL_GAP / 2 - 0.032;
+const BOARD_SHIELD_SINK_DUR = 0.46;
 
-/** Size class of an orb from its value (the kit marble is a 2-orb). */
+/** Size class of an orb from its value (the kit marble is a 2-orb; punchier scaling for visual value clarity). */
 export function valueScale(value: number): number {
-  return Math.min(1.15, Math.max(0.9, 0.92 + 0.07 * Math.log2(Math.max(1, value))));
+  return Math.min(1.20, Math.max(0.88, 0.88 + 0.095 * Math.log2(Math.max(1, value))));
 }
 
 /** Charge emission of an orb from its value. */
 function valueGlow(value: number): number {
-  return Math.min(0.55, 0.14 + 0.06 * Math.log2(Math.max(1, value)));
+  return Math.min(0.68, 0.14 + 0.10 * Math.log2(Math.max(1, value)));
+}
+
+function valueHot(value: number): number {
+  return clamp01((Math.log2(Math.max(1, value)) - 0.5) / 3.2);
 }
 
 function hashQuat(id: number): Quat {
@@ -206,6 +231,28 @@ interface Ctx {
   hasTail: boolean;
 }
 
+interface BoardShieldRecord {
+  level: number;
+  strength: number;
+  fade: { startAt: number; fromLevel: number; dur: number } | null;
+  raiseTickId: number;
+  breakTickId: number;
+  expireTickId: number;
+}
+
+interface ActiveLaser {
+  readonly key: string;
+  readonly tickId: number;
+  readonly at: number;
+  readonly from: readonly [number, number, number];
+  readonly to: readonly [number, number, number];
+  readonly damage: number;
+  readonly blocked: boolean;
+  readonly hpHit: boolean;
+  readonly targetSide: BoardSide;
+  readonly hitX: number;
+}
+
 export class SceneAdapter {
   private readonly mapCache = new WeakMap<BoardState, { hidden: string | null; mapping: BoardMapping }>();
   private preShift: { tickId: number; board: BoardState } | null = null;
@@ -227,6 +274,11 @@ export class SceneAdapter {
   private readonly aegisState = new Map<string, AegisAnimRecord>();
   private readonly coilSmooth = new Map<string, number[]>();
   private readonly shuttleFlare = new Map<string, number>();
+  private readonly boardShields: Record<BoardSide, BoardShieldRecord> = {
+    enemy: { level: 0, strength: 0, fade: null, raiseTickId: -1, breakTickId: -1, expireTickId: -1 },
+    player: { level: 0, strength: 0, fade: null, raiseTickId: -1, breakTickId: -1, expireTickId: -1 },
+  };
+  private readonly activeLasers = new Map<string, ActiveLaser>();
   private lastTime: number | null = null;
   private lastTilesKey = "";
   private lastTiles: readonly PlacedTile3D[] = [];
@@ -267,8 +319,11 @@ export class SceneAdapter {
       if (ctx.hasTail) anyTail = true;
       for (const m of mappings[side].cells.values()) if (m.badge) tileBadges.push({ key: `${side}:${m.x},${m.y}`, side, x: m.x, y: m.y, label: m.badge });
     }
+    const { fx: combatFx, activeTail: fxTail } = this.computeCombatFx(input, t);
+    if (fxTail) anyTail = true;
+    const mismatchSeams = anim ? [] : findMismatchedSeams(this.displayBoard("player", input), input.pieceDefs, input.size, input.hiddenInstanceId ?? null, input.ghost ?? null);
     if (!anim) this.settleSpins();
-    return { tiles: this.lastTiles, tilesKey, mechanisms, orbs, orbBadges: badges, tileBadges, animating: !settled && (!!anim || anyTail) };
+    return { tiles: this.lastTiles, tilesKey, mechanisms, orbs, orbBadges: badges, tileBadges, combatFx, mismatchSeams, animating: !settled && (!!anim || anyTail) };
   }
 
   private clearTransientTails(): void {
@@ -278,6 +333,14 @@ export class SceneAdapter {
     this.bendExit.clear();
     this.coilSmooth.clear();
     this.shuttleFlare.clear();
+    this.activeLasers.clear();
+    for (const rec of Object.values(this.boardShields)) {
+      if (rec.fade) {
+        rec.fade = null;
+        rec.level = 0;
+        rec.strength = 0;
+      }
+    }
     for (const rec of this.aegisState.values()) {
       if (rec.fade) {
         rec.fade = null;
@@ -394,13 +457,14 @@ export class SceneAdapter {
       radiusScale: o.scale,
       opacity: o.opacity,
       glow: o.glow ?? valueGlow(o.value),
-      hot: o.hot ?? clamp01((Math.log2(Math.max(1, o.value)) - 1) / 4),
+      hot: o.hot ?? valueHot(o.value),
       below,
       seated,
       seatKind: seat === "cup" ? "cup" : "dish",
       quaternion: o.q,
     });
-    if (o.opacity > 0.05) ctx.badges.push({ key: o.key, side: ctx.side, x: w.x, y: w.y + SPEC.marbleR * o.scale, z: w.z, value: o.value, streak: o.streak ?? 0, opacity: clamp01(o.opacity) });
+    // Anchor numeral dead-center on the marble sphere (uncluttered bare numeral overlay, zero opaque floating box).
+    if (o.opacity > 0.05) ctx.badges.push({ key: o.key, side: ctx.side, x: w.x, y: w.y, z: w.z, value: o.value, streak: o.streak ?? 0, opacity: clamp01(o.opacity) });
   }
 
   private note(ctx: Ctx, m: CellMapping, entry: OrbOnTile): void {
@@ -963,7 +1027,8 @@ export class SceneAdapter {
             const fireProg = phWin ? phWin.start + 0.08 * (phWin.end - phWin.start) : 0.5;
             const chargeStart = flowWin ? flowWin.start + 0.45 * (flowWin.end - flowWin.start) : 0;
             const rawShot = since(t, ph, 0.08);
-            const reach = boltReachOf(m, input.size, side);
+            // Elevated cross-lane crimson laser lance is drawn by CombatFxLayer; keep Rail Cannon recoil, jewel & muzzle flash crisp.
+            const reach = 0;
             if (rawShot !== undefined && rawShot >= 0) {
               const existing = this.cannonShot.get(id);
               if (!existing || existing.tickId !== t.anim.tickId) {
@@ -1279,6 +1344,246 @@ export class SceneAdapter {
       }
     }
   }
+
+  // ---- combat fx (3D board-edge shield barriers + cross-lane elevated crimson laser lances) ----
+
+  private computeCombatFx(input: SceneInput, t: Timing | null): { fx: CombatFx3D; activeTail: boolean } {
+    const anim = t?.anim ?? null;
+    const time = input.time;
+    const settled = !!input.settled;
+    let activeTail = false;
+
+    // 1. Spawn elevated crimson laser lances on offense damage events (wall-clock tracked so tails settle smoothly)
+    if (t && anim) {
+      for (let i = 0; i < anim.events.length; i++) {
+        const ev = anim.events[i];
+        if (ev.type !== "damage") continue;
+        const ph = offensePhaseFor(anim, ev.sourceSide);
+        const rawShot = since(t, ph, 0.08);
+        if (rawShot === undefined || rawShot < 0) continue;
+        const key = `${anim.tickId}:${ev.sourceSide}:${ev.x},${ev.y}:${i}`;
+        if (!this.activeLasers.has(key)) {
+          const targetZSign = ev.targetSide === "player" ? 1 : -1;
+          const origin = cellToWorld(input.size, ev.sourceSide, ev.x, ev.y, 0, targetZSign * 0.26, 0.32);
+          const targetZ = targetZSign * SHIELD_BARRIER_Z;
+          this.activeLasers.set(key, {
+            key,
+            tickId: anim.tickId,
+            at: time - rawShot,
+            from: [origin.x, origin.y, origin.z],
+            to: [origin.x, 0.19, targetZ],
+            damage: ev.raw,
+            blocked: ev.blocked > 0,
+            hpHit: ev.hpLoss > 0,
+            targetSide: ev.targetSide,
+            hitX: origin.x,
+          });
+        }
+      }
+    }
+
+    // Collect active beams, shield impact ripples, and unblocked edge hit flashes
+    const beams: LaserBeam3D[] = [];
+    const shieldHit: Record<BoardSide, BoardShield3D["hit"]> = { enemy: null, player: null };
+    const edgeHits: Record<BoardSide, BoardHitFlash3D | null> = { enemy: null, player: null };
+
+    for (const [key, bm] of [...this.activeLasers]) {
+      const age = time - bm.at;
+      if (age < 0 || age >= BEAM_TAIL) {
+        this.activeLasers.delete(key);
+        continue;
+      }
+      if (!anim) activeTail = true;
+      beams.push({ from: bm.from, to: bm.to, age, damage: bm.damage, blocked: bm.blocked });
+      const hitAge = age - BEAM_HIT_DELAY;
+      if (hitAge >= 0) {
+        const intensity = clamp01(0.55 + 0.15 * Math.log2(Math.max(1, bm.damage)));
+        if (bm.blocked) {
+          const prev = shieldHit[bm.targetSide];
+          if (!prev || hitAge < prev.age) shieldHit[bm.targetSide] = { x: bm.hitX, age: hitAge, intensity };
+        }
+        if (bm.hpHit) {
+          const prev = edgeHits[bm.targetSide];
+          if (!prev || hitAge < prev.age) edgeHits[bm.targetSide] = { x: bm.hitX, age: hitAge, intensity };
+        }
+      }
+    }
+
+    // 2. Front-edge holographic cobalt shield barriers (one per board, never covering any tile)
+    const shields = {} as Record<BoardSide, BoardShield3D>;
+    for (const side of SIDES) {
+      const rec = this.boardShields[side];
+      const evalBarrierFade = (): number => {
+        if (!rec.fade) return 0;
+        const elapsed = Math.max(0, time - rec.fade.startAt);
+        const lvl = rec.fade.fromLevel * (1 - smooth(elapsed / rec.fade.dur));
+        if (elapsed >= rec.fade.dur) {
+          rec.fade = null;
+          rec.level = 0;
+          rec.strength = 0;
+          return 0;
+        }
+        if (!anim) activeTail = true;
+        rec.level = lvl;
+        return lvl;
+      };
+
+      if (t && anim) {
+        const shieldEvs = anim.events.filter((e): e is Extract<TickEvent, { type: "shield" }> => e.type === "shield" && e.side === side);
+        const gained = shieldEvs.reduce((s, e) => s + e.value, 0);
+        const prevShield = anim.prevState[side].shield;
+        const nextShield = anim.nextState[side].shield;
+
+        if (gained > 0) {
+          if (!phaseReached(anim, "shields")) {
+            // During `flow`, keep any existing barrier up seamlessly until `shields` refreshes it.
+            if (prevShield > 0 && rec.level > 0.01) {
+              rec.strength = prevShield;
+            } else {
+              rec.level = 0;
+              rec.strength = 0;
+            }
+          } else {
+            if (rec.raiseTickId !== anim.tickId) {
+              rec.raiseTickId = anim.tickId;
+              rec.fade = null;
+            }
+            // If incoming offense breaks this shield on the same tick, start a full 0.46s fizzle-out
+            // right after the cobalt impact ripple lands (continuing smoothly into the settle tail).
+            if (nextShield <= 0 && rec.breakTickId !== anim.tickId) {
+              const oppSide: BoardSide = side === "player" ? "enemy" : "player";
+              const oppWin = anim.phaseWindows[offensePhaseFor(anim, oppSide)];
+              const breakProg = oppWin ? oppWin.start + 0.34 * (oppWin.end - oppWin.start) : 0.72;
+              if (anim.progress >= breakProg) {
+                rec.breakTickId = anim.tickId;
+                rec.fade = { startAt: time, fromLevel: Math.max(rec.level, 1), dur: BOARD_SHIELD_SINK_DUR };
+              }
+            }
+            if (rec.fade) {
+              evalBarrierFade();
+            } else if (rec.breakTickId === anim.tickId) {
+              rec.level = 0;
+              rec.strength = 0;
+            } else {
+              const stBeat = beatT(t, "shields");
+              const fromLvl = prevShield > 0 ? 1 : 0;
+              rec.level = lerp(fromLvl, 1, smooth((stBeat - 0.12) / 0.76));
+              // Once opposing offense partially chips shield (nextShield > 0 < gained), drop strength smoothly on impact.
+              const oppSide: BoardSide = side === "player" ? "enemy" : "player";
+              const oppWin = anim.phaseWindows[offensePhaseFor(anim, oppSide)];
+              const hitProg = oppWin ? oppWin.start + 0.25 * (oppWin.end - oppWin.start) : 1;
+              rec.strength = anim.progress >= hitProg ? nextShield : gained;
+            }
+          }
+        } else if (prevShield > 0) {
+          // Shield from previous tick decays without renewal: full 0.46s plasma fizzle-out.
+          if (rec.expireTickId !== anim.tickId) {
+            rec.expireTickId = anim.tickId;
+            rec.strength = prevShield;
+            rec.fade = { startAt: time, fromLevel: Math.max(rec.level, 1), dur: BOARD_SHIELD_SINK_DUR };
+          }
+          if (rec.fade) evalBarrierFade();
+          else { rec.level = 0; rec.strength = 0; }
+        } else if (rec.fade) {
+          evalBarrierFade();
+        } else {
+          rec.level = 0;
+          rec.strength = 0;
+        }
+      } else {
+        // Idle (anim === null)
+        const liveShield = input.shields[side] ?? 0;
+        if (liveShield > 0) {
+          rec.fade = null;
+          rec.level = 1;
+          rec.strength = liveShield;
+        } else if (rec.fade) {
+          evalBarrierFade();
+        } else if (!settled && rec.level > 0.01) {
+          // Undo / Reset cleared shield: dissolve smoothly instead of snapping off.
+          rec.fade = { startAt: time, fromLevel: rec.level, dur: 0.36 };
+          evalBarrierFade();
+        } else {
+          rec.level = 0;
+          rec.strength = 0;
+        }
+      }
+
+      shields[side] = {
+        strength: rec.strength,
+        level: rec.level,
+        hit: shieldHit[side],
+      };
+    }
+
+    return { fx: { shields, beams, edgeHits, time }, activeTail };
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// mismatched-seam detection (ONLY opposing touching ports: out_out or in_in; zero open-end clutter)
+// ---------------------------------------------------------------------------------------------
+
+function findMismatchedSeams(
+  board: BoardState,
+  pieceDefs: PieceDefs,
+  size: BoardSize,
+  hiddenInstanceId: string | null,
+  ghost: GhostFootprint | null,
+): MismatchBadge[] {
+  const portsByCell = new Map<string, { ports: PieceCellDef["ports"]; preview: boolean }>();
+
+  for (const piece of board.pieces) {
+    if (piece.instanceId === hiddenInstanceId) continue;
+    const def = pieceDefs[piece.defId];
+    if (!def) continue;
+    for (const c of getPieceCells(piece, def)) {
+      portsByCell.set(key2(c.x, c.y), { ports: c.ports, preview: false });
+    }
+  }
+
+  if (ghost && ghost.valid) {
+    const def = pieceDefs[ghost.defId];
+    if (def) {
+      const ghostPiece = {
+        instanceId: "__ghost__",
+        defId: ghost.defId,
+        x: ghost.x,
+        y: ghost.y,
+        rotation: ghost.rotation,
+        flipped: Boolean(ghost.flipped),
+        cellStates: [],
+      };
+      for (const c of getPieceCells(ghostPiece, def)) {
+        if (c.x >= 0 && c.y >= 0 && c.x < size.width && c.y < size.height) {
+          portsByCell.set(key2(c.x, c.y), { ports: c.ports, preview: true });
+        }
+      }
+    }
+  }
+
+  const out: MismatchBadge[] = [];
+  for (let y = 0; y < size.height; y++) {
+    for (let x = 0; x < size.width; x++) {
+      const a = portsByCell.get(key2(x, y));
+      if (!a) continue;
+      for (const dir of ["E", "S"] as const) {
+        const d = DIR_DELTA[dir];
+        const b = portsByCell.get(key2(x + d.dx, y + d.dy));
+        if (!b) continue;
+        const pa = a.ports[dir];
+        const pb = b.ports[OPPOSITE[dir]];
+        if (pa === "output" && pb === "output") {
+          const w = cellToWorld(size, "player", x, y, 0.5 * d.dx, 0.5 * d.dy, SPEC.trayH + 0.04);
+          out.push({ key: `mm:oo:${x},${y}:${dir}`, kind: "out_out", x: w.x, y: w.y, z: w.z, preview: a.preview || b.preview });
+        } else if (pa === "input" && pb === "input") {
+          const w = cellToWorld(size, "player", x, y, 0.5 * d.dx, 0.5 * d.dy, SPEC.trayH + 0.04);
+          out.push({ key: `mm:ii:${x},${y}:${dir}`, kind: "in_in", x: w.x, y: w.y, z: w.z, preview: a.preview || b.preview });
+        }
+      }
+    }
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1321,17 +1626,4 @@ function sameRoute(route: CellRoute, cell: CellMapping): boolean {
 
 function shuttleDoubles(anim: TickAnimationState, side: BoardSide, orbId: number): boolean {
   return anim.events.some((e) => e.type === "shuttle_slide" && e.side === side && e.orbId === orbId);
-}
-
-/** How far a cannon's bolt flies: from its muzzle across the lane to the opposing board's front row. */
-function boltReachOf(m: CellMapping, size: BoardSize, side: BoardSide): number {
-  const facing = worldSide(m.tile, "E");
-  const toward: Direction = side === "player" ? "N" : "S";
-  if (facing !== toward) return 0.55;
-  const muzzle = tileMeta("rail_cannon").anchors.muzzle; // on the model's +x axis
-  const mz = cellToWorld(size, side, m.x, m.y).z + (side === "player" ? -1 : 1) * muzzle[0];
-  const opp: BoardSide = side === "player" ? "enemy" : "player";
-  const frontRow = opp === "enemy" ? size.height - 1 : 0;
-  const tz = cellToWorld(size, opp, m.x, frontRow).z;
-  return Math.max(0.4, Math.abs(tz - mz));
 }
