@@ -1019,7 +1019,8 @@ const marbles = Array.from({ length: POOL }, () => {
 const DECALS = createMarbleDecals({ max: POOL, keyDir: RIG.keyDir, look: kit.look, gleam: kit.gleam });
 scene.add(DECALS.shade, DECALS.pool); noAO.add(DECALS.shade); noAO.add(DECALS.pool);
 const FX_WARM = new THREE.Color(1.0, 0.72, 0.34);
-const fxLight = new THREE.PointLight(FX_WARM.clone(), 0, 1.6, 2);                    // muzzle flash
+const fxLight = new THREE.PointLight(FX_WARM.clone(), 0, 1.6, 2);                    // muzzle / splitter flash
+const shuttleLight = new THREE.PointLight(0x33ff80, 0, 1.6, 2);                      // Shuttle 2x tunnel glow (dedicated: never stolen by cannon flashes)
 
 // soft streak for the energy bolt (bright core, long tail)
 function createStreakTexture(w = 256, h = 64) {
@@ -1951,15 +1952,13 @@ function shuttleState(view, i, k, t, st) {
   st.scale = easeOutCubic(_p.s / LEAD) * (1 - smooth((_p.s - L.track.sOff) / (LEAD * 0.9)));
   return st.scale > 0.002;
 }
-// + how hard the carriage's strips flare: with the orb that runs under it (given the orbs alive)
+// + how hard the carriage's strips flare: with the orb that runs under it (smooth past handoff / slide start)
 function shuttleLevels(view, t) {
   const S2 = view.shuttle, p = shuttlePose(t);
-  p.flare = 0;
-  for (const st of alive) {
-    if (st.lane !== p.lane || st.k !== p.k || p.moving) continue;
-    const d = st.s - S2.lanes[st.lane].sDock;
-    p.flare = Math.max(p.flare, (d < 0 ? Math.exp(-((d / SHUT.near) ** 2)) : Math.exp(-d / SHUT.cool)) * clamp01(st.scale));
-  }
+  const L = S2.lanes[p.lane], tl = t - p.k * T.period;
+  const d = (tl - (L.sDock - L.track.sIn) / T.v0) * T.v0;
+  const fadeOut = 1 - smooth((tl - SHUT.slide[0]) / 0.18);
+  p.flare = (d < 0 ? Math.exp(-((d / SHUT.near) ** 2)) : Math.exp(-d / SHUT.cool)) * fadeOut;
   return p;
 }
 
@@ -2117,15 +2116,16 @@ function applyTimeline(view, t) {
   // a glow that is off is not drawn at all (a view has dozens of them, most of them dark at any one time)
   for (const sp of view.sprites) sp.visible = sp.material.opacity > 0.003;
 
-  // one small point light for the whole view: the strongest muzzle flash, or else the glow in a Shuttle's tunnel
-  if (lamp && flash < 0.04) {
-    // the strips light the track and the orb under the carriage: one small emerald point light in the tunnel
-    fxLight.color.copy(lamp.ctl.tint); fxLight.intensity = 0.10 + 0.50 * lampLevel;
-    fxLight.position.copy(lamp.ctl.lamp).applyMatrix4(lamp.inst.root.matrix);
+  // muzzle / splitter flash light (never shared with the Shuttle, so cannon shots cannot blink its tunnel)
+  fxLight.color.copy(FX_WARM);
+  fxLight.intensity = 0.55 * flash;
+  if (flashAt) fxLight.position.copy(flashAt.ctl.muzzle).addScaledVector(flashAt.ctl.dir, 0.06).applyMatrix4(flashAt.inst.root.matrix);
+  if (lamp) {
+    // the strips light the track and the orb under the carriage: its own small emerald point light in the tunnel
+    shuttleLight.color.copy(lamp.ctl.tint); shuttleLight.intensity = 0.10 + 0.50 * lampLevel;
+    shuttleLight.position.copy(lamp.ctl.lamp).applyMatrix4(lamp.inst.root.matrix);
   } else {
-    fxLight.color.copy(FX_WARM);
-    fxLight.intensity = 0.55 * flash;
-    if (flashAt) fxLight.position.copy(flashAt.ctl.muzzle).addScaledVector(flashAt.ctl.dir, 0.06).applyMatrix4(flashAt.inst.root.matrix);
+    shuttleLight.intensity = 0;
   }
 }
 
@@ -2351,7 +2351,7 @@ function setView(name) {
   T.period = current.L.period || T.period0;
   PERF.moving.calls = PERF.moving.triangles = 0;
   for (const m of marbles) current.spin.add(m.mesh, m.halo);
-  current.spin.add(fxLight);
+  current.spin.add(fxLight, shuttleLight);
   const L = current.L;
   FRAME.ortho = L.ortho; FRAME.fit = L.fit || null; FRAME.target.copy(b2t(...L.target)); FRAME.iso.copy(FRAME.target).addScaledVector(camDir, 14);
   setShadow(L.shadow[0], L.shadow[1], FRAME.target);
