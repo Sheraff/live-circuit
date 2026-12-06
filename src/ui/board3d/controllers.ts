@@ -169,9 +169,9 @@ const pulseCore: Factory<PulseCoreState> = (b) => {
       const lv = 0.35 + Math.max(1.4 * after, charge * (0.9 + 0.5 * ripple));
       led.emissiveIntensity = 1.3 + 5.0 * lv;
       dots.forEach((d, i) => opacity(d, 0.05 + 0.25 * clamp01(lv - 0.35 - 0.25 * i)));
-      // plunger: slow cock back, snap forward into the marble, relax
+      // plunger: slow cock back, snap forward into the marble, relax cleanly back to cock position
       let px = -0.016 * charge;
-      if (fired) { const k = sinceFire / 0.07; px += k < 1 ? lerp(-0.016, 0.030, easeOutCubic(k)) : lerp(0.030, 0, smooth((sinceFire - 0.07) / 0.55)); }
+      if (fired) { const k = sinceFire / 0.07; px = k < 1 ? lerp(-0.016, 0.030, easeOutCubic(k)) : lerp(0.030, -0.016 * charge, smooth((sinceFire - 0.07) / 0.55)); }
       plunger.position.set(plungerRest.x + px, plungerRest.y, plungerRest.z);
       // the caustic pooled on the dish and the contact shadow both fade the moment the marble leaves its seat
       dish.glow.w = (dish.D.glow + 1.5 * charge) * seat;
@@ -185,31 +185,52 @@ const heavyCore: Factory<HeavyCoreState> = (b) => {
   const A = b.inst.entry.meta.anchors as HeavyCoreAnchors;
   const coil = b.mat("CoreCoilWind");
   coil.emissive = new THREE.Color(1.0, 0.30, 0.05); coil.emissiveIntensity = 0;
-  const bars = [1, 2, 3].map((n) => b.mat(`ChargeBar${n}`)), bar0 = bars[0].emissiveIntensity;
+  const OFF = new THREE.Color(0.028, 0.026, 0.026); // unlit: dark matte charcoal (high contrast against lit amber)
+  const bars = [1, 2, 3].map((n, i) => {
+    const mat = b.mat(`ChargeBar${n}`);
+    const dot = b.sprite([1.0, 0.72, 0.24]);
+    dot.position.copy(at(A.chargeBars[i]));
+    dot.position.y += 0.012;
+    return { mat, base: Math.max(mat.emissiveIntensity, 1.0), litColor: mat.color.clone(), dot };
+  });
   const dish = b.dish(at(A.marbleRest));
   const plunger = b.part("Plunger"), plungerRest = plunger.position.clone();
-  const halo = b.sprite([1.0, 0.70, 0.24]); // one wide, faint wash over the charge panel
-  halo.position.copy(at(A.chargeBars[1])); halo.position.y += 0.02;
+  const halo = b.sprite([1.0, 0.70, 0.24]); // wide soft wash over the charge panel
+  halo.position.copy(at(A.chargeBars[1])); halo.position.y += 0.022;
   return {
     update(s) {
       const charge = clamp01(s?.charge ?? 0), sinceFire = since(s?.sinceFire), fired = sinceFire >= 0, seat = s?.seat ?? 0, t = s?.time ?? 0;
       const after = fired ? Math.exp(-sinceFire * 3.2) : 0;
       const ripple = 0.5 + 0.5 * Math.sin(t * 18.0);
       coil.emissiveIntensity = 0.40 * Math.max(after * 1.25, charge * (0.75 + 0.25 * ripple));
-      // bar i switches on at its tick (a crisp 100 ms ramp, a small overshoot), holds, flashes with the kick
-      let lit = 0;
-      bars.forEach((bar, i) => {
+      // bar i: direct continuous levels when provided (live game), else prototype `barSince` curve
+      let lit = 0, litCount = 0;
+      const levels = bars.map((_, i) => {
+        if (s?.bars) {
+          const lv = Math.max(0, s.bars[i]);
+          if (lv > 0.5) litCount++;
+          lit += Math.min(lv, 1.5);
+          return lv;
+        }
         const on = since(s?.barSince[i]);
-        // (a bar that came on before the kick went out with it: only one lit since then counts)
-        const held = on >= 0 && (!fired || on < sinceFire) ? smooth(on / HEAVY.on) * (1 + 0.55 * Math.exp(-Math.max(on - HEAVY.on, 0) * 9.0)) : 0;
-        const lv = Math.max(fired ? 1.9 * Math.exp(-sinceFire * 4.2) : 0, held);
-        bar.emissiveIntensity = bar0 * (0.05 + 1.10 * lv); // unlit: a dull amber light guide; lit: above white, into the bloom
+        const held = on >= 0 && (!fired || on < sinceFire) ? smooth(on / HEAVY.on) * (1 + 0.45 * Math.exp(-Math.max(on - HEAVY.on, 0) * 9.0)) : 0;
+        const lv = Math.max(fired ? 1.8 * Math.exp(-sinceFire * 4.2) : 0, held);
+        if (lv > 0.5) litCount++;
         lit += Math.min(lv, 1.5);
+        return lv;
       });
-      opacity(halo, 0.035 * lit); halo.scale.setScalar(0.20 + 0.03 * lit);
-      // the plunger (the Pulse Core's, between the two static arms): slow cock back, snap forward into the marble, relax
+      const readyBoost = litCount === 3 ? 1.35 : 1.0; // all 3 pips on = fires next tick (extra crisp pop)
+      bars.forEach((bar, i) => {
+        const lv = levels[i], k = clamp01(lv);
+        bar.mat.color.copy(OFF).lerp(bar.litColor, k);
+        bar.mat.emissiveIntensity = bar.base * 3.0 * lv * readyBoost; // unlit: 0 (charcoal); lit: well over bloom threshold
+        opacity(bar.dot, 0.32 * Math.min(lv, 1.2) * readyBoost);
+        bar.dot.scale.setScalar(0.085 + 0.025 * Math.min(lv, 1.2));
+      });
+      opacity(halo, 0.055 * lit * readyBoost); halo.scale.setScalar(0.22 + 0.03 * lit);
+      // the plunger (the Pulse Core's, between the two static arms): slow cock back, snap forward into the marble, relax cleanly
       let px = HEAVY.cock * charge;
-      if (fired) { const k = sinceFire / 0.07; px += k < 1 ? lerp(HEAVY.cock, A.plungerStroke, easeOutCubic(k)) : lerp(A.plungerStroke, 0, smooth((sinceFire - 0.07) / 0.6)); }
+      if (fired) { const k = sinceFire / 0.07; px = k < 1 ? lerp(HEAVY.cock, A.plungerStroke, easeOutCubic(k)) : lerp(A.plungerStroke, HEAVY.cock * charge, smooth((sinceFire - 0.07) / 0.6)); }
       plunger.position.set(plungerRest.x + px, plungerRest.y, plungerRest.z);
       dish.glow.w = (dish.D.glow + 1.5 * charge) * seat;
       dish.occ.w = dish.D.occ * seat;
@@ -332,7 +353,7 @@ const aegisClamp: Factory<AegisClampState> = (b) => {
       }
       pane.visible = rise > 0.004; // off: there is no barrier at all
       glass.uShieldFizz.value = rise; // it does not retract: it fizzles in, and out
-      glass.uShield.value.w = level; glass.uShieldT.value = t;
+      glass.uShield.value.w = level; glass.uShieldT.value = t % 1000;
       led.emissiveIntensity = led0 * (0.55 + 2.3 * level); // idles under white, crosses the bloom threshold with the shield
       opacity(halo, 0.10 * level); halo.scale.set(0.62, 0.30 + 0.08 * level, 1);
       dish.glow.w = dish.D.glow * (1 + 0.8 * g) * seat;
@@ -460,12 +481,15 @@ const resonator: Factory<ResonatorState> = (b) => {
   };
   return {
     update(s) {
-      const run = since(s?.run), on = run >= 0, charge = s?.charge ?? 0, seat = s?.seat ?? 0;
+      const charge = s?.charge ?? 0, seat = s?.seat ?? 0;
       arches.forEach((a, i) => set(a, s?.arch[i] ?? 0, 3.4, 0.30, 0.20));
       couplers.forEach((c, i) => {
         set(c, s?.coupler[i] ?? 0, 3.2, 0.30, 0.20);
-        opacity(c.spark, on ? 0.85 * Math.sin(Math.PI * clamp01(run)) : 0);
-        if (on) { c.spark.position.lerpVectors(c.from, c.to, run); c.spark.scale.setScalar(0.13 + 0.05 * Math.sin(Math.PI * clamp01(run))); }
+        const rawRun = s?.run;
+        const r = typeof rawRun === "number" ? since(rawRun) : rawRun ? since(rawRun[i]) : -1;
+        const on = r >= 0;
+        opacity(c.spark, on ? 0.85 * Math.sin(Math.PI * clamp01(r)) : 0);
+        if (on) { c.spark.position.lerpVectors(c.from, c.to, r); c.spark.scale.setScalar(0.13 + 0.05 * Math.sin(Math.PI * clamp01(r))); }
       });
       set(ring, s?.ring ?? 0, 2.6, 0.10, 0.10);
       dish.glow.w = (dish.D.glow + 1.4 * charge) * seat; // the caustic pooled on the dish, and the contact shade,

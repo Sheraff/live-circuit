@@ -77,7 +77,17 @@ describe("SceneAdapter", () => {
           boards: { player: state.player.board, enemy: state.enemy.board }, shields: { player: state.player.shield, enemy: state.enemy.shield }, anim: null, lastTickEvents: tick.events, time: n + 1,
         });
         checkFrame(idle, `${enc.id} idle ${n}`);
-        expect(idle.animating).toBe(false);
+        // Post-tick settle tails must converge cleanly to 0 fps idle within 1s (and snap immediately when settled: true).
+        const afterSettle = adapter.frame({
+          size: { width: enc.boardWidth, height: enc.boardHeight }, pieceDefs: PIECE_DEFS,
+          boards: { player: state.player.board, enemy: state.enemy.board }, shields: { player: state.player.shield, enemy: state.enemy.shield }, anim: null, lastTickEvents: tick.events, time: n + 2,
+        });
+        expect(afterSettle.animating, `${enc.id} idle ${n} settles to 0 fps`).toBe(false);
+        const scrubbed = adapter.frame({
+          size: { width: enc.boardWidth, height: enc.boardHeight }, pieceDefs: PIECE_DEFS,
+          boards: { player: state.player.board, enemy: state.enemy.board }, shields: { player: state.player.shield, enemy: state.enemy.shield }, anim: null, lastTickEvents: tick.events, settled: true, time: n + 2,
+        });
+        expect(scrubbed.animating).toBe(false);
       }
     }
     expect(frames).toBeGreaterThan(500);
@@ -119,5 +129,282 @@ describe("SceneAdapter", () => {
       state = tick.nextState;
     }
     throw new Error("no orb moved");
+  });
+
+  it("keeps Alternator Gate cam turns parity locked to its straight/turn state", () => {
+    const enc = ALL_ENCOUNTERS.find((e) => e.id === "arc1-10-the-foreman")!;
+    let state = createCombatState(enc, PIECE_DEFS);
+    const adapter = new SceneAdapter();
+    for (let n = 0; n < 6; n++) {
+      const idle = adapter.frame({
+        size: { width: enc.boardWidth, height: enc.boardHeight }, pieceDefs: PIECE_DEFS,
+        boards: { player: state.player.board, enemy: state.enemy.board },
+        shields: { player: state.player.shield, enemy: state.enemy.shield }, anim: null, time: n,
+      });
+      for (const st of idle.mechanisms.values()) {
+        if (st.kind !== "alternator_gate") continue;
+        expect(Math.round(st.turns ?? 0) & 1).toBe(Math.round(st.f));
+      }
+      const tick = stepTick(state, PIECE_DEFS, enc);
+      for (const p of [0, 0.25, 0.5, 0.75, 1]) {
+        const f = adapter.frame({
+          size: { width: enc.boardWidth, height: enc.boardHeight }, pieceDefs: PIECE_DEFS,
+          boards: { player: state.player.board, enemy: state.enemy.board },
+          shields: { player: state.player.shield, enemy: state.enemy.shield }, anim: animAt(tick, state, p, n + 1), time: n + p,
+        });
+        for (const st of f.mechanisms.values()) {
+          if (st.kind !== "alternator_gate") continue;
+          // At endpoints (f = 0 or 1), turns parity must match f.
+          if (st.f === 0 || st.f === 1) expect(Math.round(st.turns ?? 0) & 1).toBe(st.f);
+        }
+      }
+      state = tick.nextState;
+    }
+  });
+
+  it("dissolves expiring Aegis Clamp shields smoothly with zero jump-cuts across all 4 clamps (even without lastTickEvents)", () => {
+    const enc = ALL_ENCOUNTERS.find((e) => e.id === "arc3-09-synchromesh")!;
+    let state = createCombatState(enc, PIECE_DEFS);
+    const adapter = new SceneAdapter();
+    const prev = new Map<string, { shield: number; grip: number }>();
+    let dropsObserved = 0;
+    for (let n = 0; n < 8 && state.outcome === "ongoing"; n++) {
+      const tick = stepTick(state, PIECE_DEFS, enc);
+      for (let i = 0; i <= 60; i++) {
+        const p = i / 60;
+        const anim = animAt(tick, state, p, n + 1);
+        const f = adapter.frame({
+          size: { width: enc.boardWidth, height: enc.boardHeight }, pieceDefs: PIECE_DEFS,
+          boards: { player: state.player.board, enemy: state.enemy.board },
+          shields: { player: state.player.shield, enemy: state.enemy.shield }, anim, lastTickEvents: null, time: n + p,
+        });
+        for (const [id, st] of f.mechanisms) {
+          if (st.kind !== "aegis_clamp") continue;
+          const last = prev.get(id);
+          if (last) {
+            expect(Math.abs(st.shield - last.shield), `t${n + 1} p=${p} ${id} shield step`).toBeLessThan(0.2);
+            expect(Math.abs(st.grip - last.grip), `t${n + 1} p=${p} ${id} grip step`).toBeLessThan(0.2);
+            if (last.shield > 0.5 && st.shield < last.shield) dropsObserved++;
+          }
+          prev.set(id, { shield: st.shield, grip: st.grip });
+        }
+      }
+      state = tick.nextState;
+      const idle = adapter.frame({
+        size: { width: enc.boardWidth, height: enc.boardHeight }, pieceDefs: PIECE_DEFS,
+        boards: { player: state.player.board, enemy: state.enemy.board },
+        shields: { player: state.player.shield, enemy: state.enemy.shield }, anim: null, lastTickEvents: null, time: n + 1,
+      });
+      for (const [id, st] of idle.mechanisms) {
+        if (st.kind !== "aegis_clamp") continue;
+        const last = prev.get(id);
+        if (last) {
+          expect(Math.abs(st.shield - last.shield), `t${n + 1} idle ${id} shield handoff`).toBeLessThan(0.05);
+          expect(Math.abs(st.grip - last.grip), `t${n + 1} idle ${id} grip handoff`).toBeLessThan(0.05);
+        }
+        prev.set(id, { shield: st.shield, grip: st.grip });
+      }
+      // Verify the wall-clock settle tail finishes cleanly to 0 fps idle after each tick.
+      let settleT = n + 1;
+      let cur = idle;
+      for (let s = 0; s < 60 && cur.animating; s++) {
+        settleT += 1 / 60;
+        cur = adapter.frame({
+          size: { width: enc.boardWidth, height: enc.boardHeight }, pieceDefs: PIECE_DEFS,
+          boards: { player: state.player.board, enemy: state.enemy.board },
+          shields: { player: state.player.shield, enemy: state.enemy.shield }, anim: null, lastTickEvents: null, time: settleT,
+        });
+        for (const [id, st] of cur.mechanisms) {
+          if (st.kind !== "aegis_clamp") continue;
+          const last = prev.get(id);
+          if (last) {
+            expect(Math.abs(st.shield - last.shield), `t${n + 1} settle ${id} shield step`).toBeLessThan(0.15);
+            expect(Math.abs(st.grip - last.grip), `t${n + 1} settle ${id} grip step`).toBeLessThan(0.15);
+          }
+          prev.set(id, { shield: st.shield, grip: st.grip });
+        }
+      }
+      expect(cur.animating, `t${n + 1} settles to 0 fps`).toBe(false);
+    }
+    expect(dropsObserved).toBeGreaterThan(6);
+  });
+
+  it("steps Heavy Core charge bars smoothly 1 -> 2 -> 3 -> 1 without blinking off", () => {
+    const enc = ALL_ENCOUNTERS.find((e) => e.id === "arc1-10-the-foreman")!;
+    let state = createCombatState(enc, PIECE_DEFS);
+    const adapter = new SceneAdapter();
+    const seenCounts = new Set<number>();
+    for (let n = 0; n < 6; n++) {
+      const idle = adapter.frame({
+        size: { width: enc.boardWidth, height: enc.boardHeight }, pieceDefs: PIECE_DEFS,
+        boards: { player: state.player.board, enemy: state.enemy.board },
+        shields: { player: state.player.shield, enemy: state.enemy.shield }, anim: null, time: n,
+      });
+      for (const st of idle.mechanisms.values()) {
+        if (st.kind === "heavy_core" && st.bars) seenCounts.add(st.bars.filter((v) => v >= 0.5).length);
+      }
+      const tick = stepTick(state, PIECE_DEFS, enc);
+      // Verify bar 0 NEVER blinks dark (0) at any frame of any tick!
+      for (let i = 0; i <= 20; i++) {
+        const f = adapter.frame({
+          size: { width: enc.boardWidth, height: enc.boardHeight }, pieceDefs: PIECE_DEFS,
+          boards: { player: state.player.board, enemy: state.enemy.board },
+          shields: { player: state.player.shield, enemy: state.enemy.shield }, anim: animAt(tick, state, i / 20, n + 1), time: n + i / 20,
+        });
+        for (const st of f.mechanisms.values()) {
+          if (st.kind === "heavy_core" && st.bars) expect(st.bars[0], `t${n + 1} p=${i / 20}: bar 0 stays lit`).toBeGreaterThanOrEqual(0.95);
+        }
+      }
+      state = tick.nextState;
+    }
+    expect(seenCounts).toEqual(new Set([1, 2, 3]));
+  });
+
+  it("animates only the triggered wing of a Resonator when only 1 side feeds it", () => {
+    const enc = ALL_ENCOUNTERS.find((e) => e.enemyInitialPieces.some((p) => PIECE_DEFS[p.defId]?.cells.some((c) => c.kind === "resonator")));
+    expect(enc, "campaign has an enemy resonator encounter").toBeDefined();
+    let state = createCombatState(enc!, PIECE_DEFS);
+    const adapter = new SceneAdapter();
+    for (let n = 0; n < 8 && state.outcome === "ongoing"; n++) {
+      const tick = stepTick(state, PIECE_DEFS, enc!);
+      const prod = tick.events.find((e) => e.type === "produce" && e.source === "resonator");
+      if (prod && prod.type === "produce") {
+        // Count how many wings actually hold orbs on nextState
+        const resPiece = tick.nextState[prod.side].board.pieces.find((p) => PIECE_DEFS[p.defId].cells.some((c) => c.kind === "resonator"));
+        const wingOrbs = resPiece ? resPiece.cellStates.filter((s, i) => PIECE_DEFS[resPiece.defId].cells[i].kind === "conduit" && s.orb !== null).length : 0;
+        if (wingOrbs === 1) {
+          const anim = animAt(tick, state, 0, n + 1);
+          const mw = anim.phaseWindows.machine!;
+          const midMachine = animAt(tick, state, mw.start + 0.3 * (mw.end - mw.start), n + 1);
+          const f = adapter.frame({
+            size: { width: enc!.boardWidth, height: enc!.boardHeight }, pieceDefs: PIECE_DEFS,
+            boards: { player: state.player.board, enemy: state.enemy.board },
+            shields: { player: state.player.shield, enemy: state.enemy.shield }, anim: midMachine, time: n + 0.5,
+          });
+          const res = [...f.mechanisms.values()].find((st) => st.kind === "resonator");
+          expect(res && res.kind === "resonator").toBe(true);
+          if (res && res.kind === "resonator") {
+            const activeCouplers = res.coupler.filter((c) => c > 0.05).length;
+            const activeRuns = Array.isArray(res.run) ? res.run.filter((r) => r >= 0).length : 0;
+            expect(activeCouplers).toBe(1);
+            expect(activeRuns).toBe(1);
+          }
+          return;
+        }
+      }
+      state = tick.nextState;
+    }
+    throw new Error("no single-wing resonator trigger found");
+  });
+
+  it("keeps all 10 tile mechanism animations free of jump-cuts across beat and tick-end boundaries", () => {
+    const smooth = (x: number) => { const c = Math.max(0, Math.min(1, x)); return c * c * (3 - 2 * c); };
+    const easeOutCubic = (x: number) => 1 - Math.pow(1 - Math.max(0, Math.min(1, x)), 3);
+    const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+    const since = (v: number | undefined) => (v === undefined || !Number.isFinite(v) ? -1 : v);
+
+    const sampleEncounters = [
+      "arc1-01-first-light",
+      "arc1-04-brace",
+      "arc1-05-live-wire",
+      "arc1-06-tick-tock",
+      "arc1-08-the-switchyard",
+      "arc1-09-fork",
+      "arc1-10-the-foreman",
+      "arc2-08-flywheel",
+      "arc3-05-switchboard",
+      "arc3-09-synchromesh",
+    ].map((id) => ALL_ENCOUNTERS.find((e) => e.id === id)!).filter(Boolean);
+
+    for (const enc of sampleEncounters) {
+      const adapter = new SceneAdapter();
+      let state = createCombatState(enc, PIECE_DEFS);
+      let prevEvents = null as readonly import("../../engine/types").TickEvent[] | null;
+      const lastMap = new Map<string, { kind: string; phase: string; vals: Record<string, number> }>();
+      let clock = 0;
+
+      const metricsOf = (st: import("./types").TileMechanismState): Record<string, number> => {
+        switch (st.kind) {
+          case "pulse_core": {
+            const c = Math.max(0, Math.min(1, st.charge)), sf = since(st.sinceFire);
+            let px = -0.016 * c;
+            if (sf >= 0) { const k = sf / 0.07; px = k < 1 ? lerp(-0.016, 0.030, easeOutCubic(k)) : lerp(0.030, -0.016 * c, smooth((sf - 0.07) / 0.55)); }
+            return { charge: c, plunger: px / 0.046 };
+          }
+          case "heavy_core": {
+            const c = Math.max(0, Math.min(1, st.charge)), sf = since(st.sinceFire);
+            let px = -0.018 * c;
+            if (sf >= 0) { const k = sf / 0.07; px = k < 1 ? lerp(-0.018, 0.030, easeOutCubic(k)) : lerp(0.030, -0.018 * c, smooth((sf - 0.07) / 0.6)); }
+            return { charge: c, plunger: px / 0.048, b0: st.bars?.[0] ?? 0, b1: st.bars?.[1] ?? 0, b2: st.bars?.[2] ?? 0 };
+          }
+          case "booster_coil": return { p0: st.pulse[0], p1: st.pulse[1] };
+          case "rail_cannon": {
+            const f = since(st.sinceShot);
+            let rx = 0;
+            if (f >= 0) { const k = f / 0.05; rx = k < 1 ? -easeOutCubic(k) : -(1 - smooth((f - 0.05) / 0.5)); }
+            const u = f / Math.max(st.boltSeconds ?? 0.5, 1e-3);
+            return { charge: Math.max(0, Math.min(1, st.charge)), recoil: rx, bolt: f >= 0 && u < 1 ? 1 - smooth((u - 0.6) / 0.4) : 0 };
+          }
+          case "aegis_clamp": return { grip: st.grip, shield: st.shield };
+          case "splitter": { const ph = since(st.sinceSplit); return { glint: ph >= 0 ? 0.26 * Math.exp(-ph / 0.80) : 0 }; }
+          case "alternator_gate": return { f: st.f, turns: st.turns ?? st.f };
+          case "momentum_bend": {
+            const ex = since(st.sinceExit), u = ex / 0.55;
+            return {
+              c3: st.pulse[3],
+              ribbon: st.lead ? smooth((st.lead.rush - 0.12) / 0.50) * (st.lead.opacity ?? 1) : 0,
+              streak: ex >= 0 && u < 1 ? 1 - smooth((u - 0.30) / 0.70) : 0,
+            };
+          }
+          case "resonator": return { c0: st.coupler[0], c1: st.coupler[1], ring: st.ring, charge: st.charge ?? 0 };
+          case "shuttle_2x": return { f: st.f, flare: st.flare ?? 0 };
+        }
+      };
+
+      const check = (phase: string, label: string, anim: TickAnimationState | null, lastEv: readonly import("../../engine/types").TickEvent[] | null) => {
+        const f = adapter.frame({
+          size: { width: enc.boardWidth, height: enc.boardHeight }, pieceDefs: PIECE_DEFS,
+          boards: { player: state.player.board, enemy: state.enemy.board },
+          shields: { player: state.player.shield, enemy: state.enemy.shield },
+          anim, lastTickEvents: lastEv, time: clock,
+        });
+        for (const [id, st] of f.mechanisms) {
+          const vals = metricsOf(st);
+          const old = lastMap.get(id);
+          if (old && old.kind === st.kind && old.phase !== phase) {
+            for (const k of Object.keys(vals)) {
+              expect(Math.abs(vals[k] - old.vals[k]), `${enc.id} ${label} ${old.phase}->${phase} ${st.kind}.${k}`).toBeLessThan(0.26);
+            }
+          }
+          lastMap.set(id, { kind: st.kind, phase, vals });
+        }
+        return f;
+      };
+
+      check("idle", "init", null, null);
+      for (let n = 0; n < 8 && state.outcome === "ongoing"; n++) {
+        const tick = stepTick(state, PIECE_DEFS, enc);
+        const a0 = animAt(tick, state, 0, n + 1);
+        const steps = Math.max(20, Math.round(a0.durationMs / 16.67));
+        for (let i = 0; i <= steps; i++) {
+          const p = i / steps;
+          const anim = animAt(tick, state, p, n + 1);
+          clock += (a0.durationMs / 1000) / steps;
+          check(anim.phase, `t${n + 1}`, anim, prevEvents);
+        }
+        state = tick.nextState;
+        // Exercise unbatched finish(): anim -> null BEFORE lastTickEvents updates
+        let idle = check("idle", `t${n + 1} pre-rec`, null, prevEvents);
+        prevEvents = tick.events;
+        idle = check("idle", `t${n + 1} idle`, null, prevEvents);
+        let settleSteps = 0;
+        while (idle.animating && settleSteps < 80) {
+          clock += 1 / 60;
+          settleSteps++;
+          idle = check("idle", `t${n + 1} settle`, null, prevEvents);
+        }
+        expect(idle.animating, `${enc.id} t${n + 1} settles to 0 fps`).toBe(false);
+      }
+    }
   });
 });

@@ -43,6 +43,8 @@ export interface SceneInput {
   readonly hiddenInstanceId?: string | null;
   /** Events of the last resolved tick (which clamps hold a barrier while idle). */
   readonly lastTickEvents?: readonly TickEvent[] | null;
+  /** Snap transient post-tick settle tails immediately (e.g. Time Spine forecast scrub). */
+  readonly settled?: boolean;
   /** Seconds, any monotonic clock: ripples and shimmers. */
   readonly time: number;
 }
@@ -90,6 +92,18 @@ const ROLL = rollRadius(SPEC);
 const GROW = tileMeta("shuttle_2x").anchors.grow;
 const SPLIT_AT = 0.3;
 
+// Post-tick wall-clock settle tail durations (seconds): each mechanism finishes its natural
+// prototype curve smoothly instead of snapping off at beat/tick boundaries, then drops to 0 fps.
+const CORE_FIRE_TAIL = 0.72;
+const CANNON_SHOT_TAIL = 0.72;
+const SPLIT_TAIL = 0.90;
+const BEND_EXIT_TAIL = 0.62;
+const AEGIS_SINK_DUR = 0.45;
+const AEGIS_RELEASE_DUR = 0.26;
+const AEGIS_RENEW_DUR = 0.22;
+const AEGIS_SETTLE_FLARE = 0.85;
+const COIL_COOL_TAU = 0.14;
+
 /** Size class of an orb from its value (the kit marble is a 2-orb). */
 export function valueScale(value: number): number {
   return Math.min(1.15, Math.max(0.9, 0.92 + 0.07 * Math.log2(Math.max(1, value))));
@@ -131,14 +145,6 @@ function beatT(t: Timing, phase: TickAnimationPhase): number {
   return phaseIndex(t.anim.phase) > phaseIndex(phase) ? 1 : 0;
 }
 
-/** Overall progress between the end of `a` and the start of `b` (0..1). */
-function between(t: Timing, a: TickAnimationPhase, b: TickAnimationPhase): number {
-  const wa = t.anim.phaseWindows[a], wb = t.anim.phaseWindows[b];
-  const p0 = wa ? wa.end : 0, p1 = wb ? wb.start : 1;
-  if (p1 <= p0 + 1e-6) return t.anim.progress >= p1 ? 1 : 0;
-  return clamp01((t.anim.progress - p0) / (p1 - p0));
-}
-
 // ---------------------------------------------------------------------------------------------
 // the adapter
 // ---------------------------------------------------------------------------------------------
@@ -161,6 +167,29 @@ interface OrbOnTile {
   readonly opacity: number;
   /** Seconds since the orb passed the end of this route (negative before). */
   readonly sinceExit?: number;
+  /** True when the orb is entering this tile and parking at restS (not exiting past route.length). */
+  readonly entering?: boolean;
+}
+
+interface AegisFade {
+  readonly startAt: number;
+  readonly fromShield: number;
+  readonly fromGrip: number;
+  readonly shieldDur: number;
+  readonly gripDur: number;
+  readonly breakFlare: boolean;
+}
+
+interface AegisAnimRecord {
+  shield: number;
+  grip: number;
+  raiseAt: number;
+  spentAt: number;
+  fade: AegisFade | null;
+  raiseTickId: number;
+  breakTickId: number;
+  expireTickId: number;
+  renewTickId: number;
 }
 
 interface Ctx {
@@ -171,6 +200,10 @@ interface Ctx {
   readonly badges: OrbBadge[];
   /** Orbs per tile id (for the proximity-driven mechanisms). */
   readonly onTile: Map<string, OrbOnTile[]>;
+  /** Frame delta in seconds (clamped for smooth cool-down tails). */
+  readonly dt: number;
+  /** Set to true whenever a wall-clock tail needs another frame to finish settling. */
+  hasTail: boolean;
 }
 
 export class SceneAdapter {
@@ -180,6 +213,21 @@ export class SceneAdapter {
   private readonly grown = new Set<number>();
   private readonly altTurns = new Map<string, number>();
   private readonly altPending = new Map<string, number>();
+  /** Aegis Clamp tile IDs holding a raised shield entering the current tick (committed from tick end & idle). */
+  private readonly shieldedClamps = new Set<string>();
+  /** Sides whose shieldedClamps were authoritatively committed by a finished tick (ignore stale lastTickEvents). */
+  private readonly shieldAuthoritative = new Set<BoardSide>();
+  /** Pending shield clamp set for the currently animating tick, committed when that tick finishes. */
+  private readonly pendingShieldClamps = new Map<BoardSide, { tickId: number; ids: Set<string> }>();
+  /** Wall-clock impulse/tail memory so animations finish smoothly across beat & tick boundaries. */
+  private readonly coreFire = new Map<string, { tickId: number; at: number }>();
+  private readonly cannonShot = new Map<string, { tickId: number; at: number; reach: number }>();
+  private readonly splitSpark = new Map<string, { tickId: number; at: number }>();
+  private readonly bendExit = new Map<string, { tickId: number; at: number; reverse: boolean }>();
+  private readonly aegisState = new Map<string, AegisAnimRecord>();
+  private readonly coilSmooth = new Map<string, number[]>();
+  private readonly shuttleFlare = new Map<string, number>();
+  private lastTime: number | null = null;
   private lastTilesKey = "";
   private lastTiles: readonly PlacedTile3D[] = [];
 
@@ -187,6 +235,15 @@ export class SceneAdapter {
   frame(input: SceneInput): SceneFrame {
     const anim = input.anim;
     const t: Timing | null = anim ? { anim, dur: Math.max(0.05, anim.durationMs / 1000) } : null;
+    const time = input.time;
+    const settled = !!input.settled;
+    const dt = this.lastTime !== null && time >= this.lastTime ? Math.min(time - this.lastTime, 0.1) : 0;
+    if (this.lastTime !== null && time < this.lastTime - 1e-3) {
+      // Clock stepped backwards (test harness / reset): drop stale wall-clock tails.
+      this.clearTransientTails();
+    }
+    this.lastTime = time;
+    if (settled) this.clearTransientTails();
     this.commitAlternators(anim);
 
     const mappings = {} as Record<BoardSide, BoardMapping>;
@@ -196,19 +253,51 @@ export class SceneAdapter {
     if (tilesKey !== this.lastTilesKey) {
       this.lastTilesKey = tilesKey;
       this.lastTiles = SIDES.flatMap((s) => mappings[s].tiles);
+      this.pruneStaleTails(new Set(this.lastTiles.map((p) => p.id)));
     }
 
     const orbs: Orb3D[] = [], badges: OrbBadge[] = [], tileBadges: TileBadge[] = [];
     const mechanisms = new Map<string, TileMechanismState>();
+    let anyTail = false;
     for (const side of SIDES) {
-      const ctx: Ctx = { side, mapping: mappings[side], t, orbs, badges, onTile: new Map() };
+      const ctx: Ctx = { side, mapping: mappings[side], t, orbs, badges, onTile: new Map(), dt, hasTail: false };
       if (t && anim && anim.phase === "flow") this.flowOrbs(ctx, input, t);
       else this.restingOrbs(ctx, input);
       this.mechanisms(ctx, input, mechanisms);
+      if (ctx.hasTail) anyTail = true;
       for (const m of mappings[side].cells.values()) if (m.badge) tileBadges.push({ key: `${side}:${m.x},${m.y}`, side, x: m.x, y: m.y, label: m.badge });
     }
     if (!anim) this.settleSpins();
-    return { tiles: this.lastTiles, tilesKey, mechanisms, orbs, orbBadges: badges, tileBadges, animating: !!anim };
+    return { tiles: this.lastTiles, tilesKey, mechanisms, orbs, orbBadges: badges, tileBadges, animating: !settled && (!!anim || anyTail) };
+  }
+
+  private clearTransientTails(): void {
+    this.coreFire.clear();
+    this.cannonShot.clear();
+    this.splitSpark.clear();
+    this.bendExit.clear();
+    this.coilSmooth.clear();
+    this.shuttleFlare.clear();
+    for (const rec of this.aegisState.values()) {
+      if (rec.fade) {
+        rec.fade = null;
+        rec.shield = 0;
+        rec.grip = 0;
+      }
+      rec.raiseAt = -10;
+      rec.spentAt = -10;
+    }
+  }
+
+  private pruneStaleTails(present: Set<string>): void {
+    for (const id of this.coreFire.keys()) if (!present.has(id)) this.coreFire.delete(id);
+    for (const id of this.cannonShot.keys()) if (!present.has(id)) this.cannonShot.delete(id);
+    for (const id of this.splitSpark.keys()) if (!present.has(id)) this.splitSpark.delete(id);
+    for (const id of this.bendExit.keys()) if (!present.has(id)) this.bendExit.delete(id);
+    for (const id of this.aegisState.keys()) if (!present.has(id)) this.aegisState.delete(id);
+    for (const id of this.coilSmooth.keys()) if (!present.has(id)) this.coilSmooth.delete(id);
+    for (const id of this.shuttleFlare.keys()) if (!present.has(id)) this.shuttleFlare.delete(id);
+    for (const id of [...this.shieldedClamps]) if (!present.has(id)) this.shieldedClamps.delete(id);
   }
 
   // ---- boards ---------------------------------------------------------------------------------
@@ -479,7 +568,10 @@ export class SceneAdapter {
             value = tr.from;
             if (tr.streak != null) streak = Math.max(0, tr.streak - 1);
           }
-          if (tr && machineStarted && machineT >= 0.22 && machineT < 1) scale *= lerp(1.18, 1, easeOutCubic((machineT - 0.22) / 0.78));
+          if (tr && !this.grown.has(orb.id) && machineStarted && machineT >= 0.22 && machineT < 1) {
+            const pop = Math.sin(Math.PI * clamp01((machineT - 0.22) / 0.78));
+            scale *= 1 + 0.14 * pop;
+          }
         }
         const route = this.restRoute(m, enteredFrom.get(orb.id) ?? null, lane);
         let s = route.restS;
@@ -503,7 +595,10 @@ export class SceneAdapter {
       const scale = valueScale(ev.value) * lerp(1, 0.45, easeOutCubic(dive));
       const opacity = 1 - smooth((dive - 0.35) / 0.65);
       const p = restPoint(route);
-      const charge = phase === "shields" ? 0 : between(t, "flow", phase);
+      const flowWin = anim.phaseWindows.flow, phWin = anim.phaseWindows[phase];
+      const c0 = flowWin ? flowWin.start + 0.55 * (flowWin.end - flowWin.start) : 0;
+      const c1 = phWin ? phWin.start + 0.08 * (phWin.end - phWin.start) : 1;
+      const charge = phase === "shields" ? 0 : smooth((anim.progress - c0) / Math.max(0.05, c1 - c0)) * (1 - dive);
       this.pushOrb(ctx, input, {
         id: ev.orbId, key: `${side}:${ev.orbId}:sink`, value: ev.value, x: p.x, y: p.y, route, s: route.restS, scale, opacity, q: this.restQuat(ev.orbId),
         glow: valueGlow(ev.value) + 0.6 * charge, hot: Math.max(clamp01((Math.log2(Math.max(1, ev.value)) - 1) / 4), charge),
@@ -593,8 +688,7 @@ export class SceneAdapter {
           if (d >= move.length - 1e-6 && to.kind !== "shuttle_doubler") this.grown.delete(ev.orbId);
         }
         if (to.kind === "shuttle_doubler" && shuttleDoubles(anim, side, ev.orbId) && p.leg === 1) {
-          const span = tileMeta("shuttle_2x").anchors.growSpan, dock = 0.5;
-          scale = lerp(scale, Math.max(scale, GROW), smooth((p.s - dock - span[0]) / (span[1] - span[0])));
+          scale = lerp(scale, Math.max(scale, GROW), smooth((p.s - 0.16) / Math.max(0.05, b.restS - 0.16)));
         }
         let opacity = isSkimChild ? clamp01((raw - 0.18) / 0.2) : 1;
         if (clash) { scale *= clashScale; opacity *= clashOpacity; }
@@ -605,8 +699,8 @@ export class SceneAdapter {
         const sOnA = startS + d, sOnB = d - (a.length - startS);
         const w = anim.phaseWindows.flow, exitK = (a.length - startS) / Math.max(move.length, 1e-6);
         const sinceExitA = w ? (raw - invSmooth(exitK)) * (w.end - w.start) * t.dur : undefined;
-        this.note(ctx, from, { s: sOnA, route: a, moving: true, scale, opacity, sinceExit: sinceExitA });
-        this.note(ctx, to, { s: sOnB, route: b, moving: true, scale, opacity });
+        this.note(ctx, from, { s: sOnA, route: a, moving: true, scale, opacity, sinceExit: sinceExitA, entering: false });
+        this.note(ctx, to, { s: sOnB, route: b, moving: true, scale, opacity, entering: true });
         if (d >= move.length - 1e-6 && to.kind !== "shuttle_doubler") this.grown.delete(ev.orbId);
       } else if ((ev.type === "orb_spill" || ev.type === "orb_blocked") && ev.side === side) {
         moved.add(ev.orbId);
@@ -656,6 +750,14 @@ export class SceneAdapter {
         this.altPending.delete(id);
       }
     }
+    for (const [side, rec] of [...this.pendingShieldClamps]) {
+      if (!anim || anim.tickId !== rec.tickId) {
+        for (const id of [...this.shieldedClamps]) if (id.startsWith(`${side}:`)) this.shieldedClamps.delete(id);
+        for (const id of rec.ids) this.shieldedClamps.add(id);
+        this.shieldAuthoritative.add(side);
+        this.pendingShieldClamps.delete(side);
+      }
+    }
   }
 
   private mechanisms(ctx: Ctx, input: SceneInput, out: Map<string, TileMechanismState>): void {
@@ -677,12 +779,60 @@ export class SceneAdapter {
       }
     }
     const lastShield = new Set<string>();
-    if (!anim && (input.shields[side] ?? 0) > 0) for (const ev of input.lastTickEvents ?? []) if (ev.type === "shield" && ev.side === side) lastShield.add(key2(ev.x, ev.y));
+    if (!anim) {
+      if ((input.shields[side] ?? 0) > 0) {
+        const hasAnyForSide = [...this.shieldedClamps].some((id) => id.startsWith(`${side}:`));
+        // Only hydrate from lastTickEvents when we don't already have an authoritative clamp set for this side
+        // (e.g. cold page reload, Undo, or forecast scrub). Prevents stale lastTickEvents during finish() flush from reviving expired clamps.
+        if (input.lastTickEvents && (!this.shieldAuthoritative.has(side) || !hasAnyForSide)) {
+          for (const ev of input.lastTickEvents) {
+            if (ev.type === "shield" && ev.side === side) lastShield.add(key2(ev.x, ev.y));
+          }
+          if (lastShield.size > 0) {
+            for (const id of [...this.shieldedClamps]) if (id.startsWith(`${side}:`)) this.shieldedClamps.delete(id);
+          }
+        }
+      } else {
+        for (const id of [...this.shieldedClamps]) if (id.startsWith(`${side}:`)) this.shieldedClamps.delete(id);
+        this.shieldAuthoritative.delete(side);
+      }
+    } else if (!this.pendingShieldClamps.has(side) || this.pendingShieldClamps.get(side)!.tickId !== anim.tickId) {
+      const ids = new Set<string>();
+      if (anim.nextState[side].shield > 0) {
+        for (const ev of anim.events) {
+          if (ev.type !== "shield" || ev.side !== side) continue;
+          const cell = mapping.cells.get(key2(ev.x, ev.y));
+          if (cell) ids.add(cell.tileId);
+        }
+      }
+      this.pendingShieldClamps.set(side, { tickId: anim.tickId, ids });
+    }
 
     const passes = (tileId: string): OrbOnTile[] => ctx.onTile.get(tileId) ?? [];
-    const pulseAt = (tileId: string, sMark: number, near: number, cool: number): number => {
+    const smoothCoils = (tileId: string, instant: readonly number[]): number[] => {
+      if (input.settled) {
+        this.coilSmooth.delete(tileId);
+        return [...instant];
+      }
+      const prev = this.coilSmooth.get(tileId);
+      const decay = ctx.dt > 0 ? Math.exp(-ctx.dt / COIL_COOL_TAU) : 1;
+      const next = instant.map((v, i) => {
+        const carried = (prev?.[i] ?? 0) * decay;
+        const val = Math.max(v, carried > 0.008 ? carried : 0);
+        if (val > v + 0.008) ctx.hasTail = true;
+        return val;
+      });
+      if (next.some((v) => v > 0.008)) this.coilSmooth.set(tileId, next);
+      else this.coilSmooth.delete(tileId);
+      return next;
+    };
+    const isReversed = (m: CellMapping, o: OrbOnTile): boolean => o.route.inDir !== null && o.route.inDir !== worldSide(m.tile, "W");
+    const pulseAt = (m: CellMapping, sMark: number, near: number, cool: number, mirrorReverse = false): number => {
       let best = 0;
-      for (const o of passes(tileId)) best = Math.max(best, proximityPulse(o.s - sMark, near, cool) * clamp01(o.opacity));
+      for (const o of passes(m.tileId)) {
+        const mark = mirrorReverse && isReversed(m, o) ? o.route.length - sMark : sMark;
+        best = Math.max(best, proximityPulse(o.s - mark, near, cool) * clamp01(o.opacity));
+      }
       return best;
     };
     const seatOf = (tileId: string): { seat: number; scale: number } => {
@@ -706,29 +856,100 @@ export class SceneAdapter {
           const cadence = m.cellDef?.producer?.cadence ?? 2, k = st?.countdown ?? cadence;
           const { seat } = seatOf(id);
           const leaving = (evAt.get(`from:${here}`) ?? []).length > 0;
-          const idleCharge = clamp01((cadence - k + 1) / cadence) * 0.85;
-          let charge = seat > 0.5 ? 1 : idleCharge, sinceFire: number | undefined;
-          if (t && leaving) {
-            sinceFire = since(t, "flow", 0.04);
-            charge = (sinceFire ?? 0) < 0 ? 1 : lerp(0, idleCharge, smooth(between(t, "flow", "machine")));
+          const chargeOf = (rawCd: number | undefined): number => clamp01((cadence - (rawCd ?? cadence) + 1) / cadence) * 0.85;
+          const prevPiece = t && m.instanceId ? t.anim.prevState[side].board.pieces.find((p) => p.instanceId === m.instanceId) : undefined;
+          const nextPiece = t && m.instanceId ? t.anim.nextState[side].board.pieces.find((p) => p.instanceId === m.instanceId) : undefined;
+          const prevSt = prevPiece?.cellStates[m.cellIndex];
+          const nextSt = nextPiece?.cellStates[m.cellIndex];
+          const idleCharge = chargeOf(k);
+          let charge = seat > 0.5 ? 1 : idleCharge;
+          let sinceFire: number | undefined;
+
+          if (t) {
+            const c0 = prevSt?.orb ? 1 : chargeOf(prevSt?.countdown ?? k);
+            const c1 = nextSt?.orb ? 1 : chargeOf(nextSt?.countdown ?? k);
+            if (leaving) {
+              const rawSf = since(t, "flow", 0.04);
+              if (rawSf !== undefined && rawSf >= 0) {
+                const existing = this.coreFire.get(id);
+                if (!existing || existing.tickId !== t.anim.tickId) {
+                  this.coreFire.set(id, { tickId: t.anim.tickId, at: time - rawSf });
+                }
+              }
+              if (rawSf === undefined || rawSf < 0) {
+                charge = c0;
+              } else if (rawSf < 0.09) {
+                charge = lerp(c0, 0, smooth(rawSf / 0.09));
+              } else {
+                const flowWin = t.anim.phaseWindows.flow;
+                const rampStart = Math.min(0.65, (flowWin ? flowWin.start : 0) + 0.09 / t.dur);
+                const ramp = has("produce") && t.anim.phaseWindows.machine
+                  ? smooth(beatT(t, "machine"))
+                  : smooth((t.anim.progress - rampStart) / Math.max(0.05, 1 - rampStart));
+                charge = lerp(0, c1, ramp);
+              }
+            } else if (has("produce") && t.anim.phaseWindows.machine) {
+              charge = lerp(c0, c1, smooth(beatT(t, "machine")));
+            } else {
+              charge = lerp(c0, c1, smooth(t.anim.progress));
+            }
           }
-          if (t && has("produce")) charge = lerp(charge, 1, smooth(beatT(t, "machine")));
+
+          const fireRec = this.coreFire.get(id);
+          if (fireRec) {
+            const elapsed = time - fireRec.at;
+            if (elapsed >= 0 && elapsed < CORE_FIRE_TAIL) {
+              sinceFire = elapsed;
+              if (!anim) ctx.hasTail = true;
+            } else if (elapsed >= CORE_FIRE_TAIL) {
+              this.coreFire.delete(id);
+            }
+          }
+
           if (m.assetId === "pulse_core") out.set(id, { kind: "pulse_core", charge, sinceFire, seat, time });
           else {
-            const lit = Math.max(0, cadence - k);
-            const bar = (i: number): number => (i < lit ? 4 : -1);
-            const barSince: [number, number, number] = [bar(0), bar(1), bar(2)];
-            if (t && has("produce")) {
-              const s = since(t, "machine") ?? -1;
-              barSince[0] = barSince[1] = barSince[2] = s;
+            // Smooth 1 -> 2 -> 3 -> (produce pulse) -> 1 cadence, never blinking off when an orb launches.
+            const pipsOf = (rawCd: number | undefined): number => {
+              const cd = Math.max(1, Math.min(cadence, rawCd || cadence));
+              return Math.min(3, Math.max(1, cadence - cd + 1));
+            };
+            let bars: [number, number, number];
+            if (!t) {
+              const lit = pipsOf(k);
+              bars = [lit >= 1 ? 1 : 0, lit >= 2 ? 1 : 0, lit >= 3 ? 1 : 0];
+            } else {
+              const prevLit = pipsOf(prevSt?.countdown ?? k);
+              const nextLit = pipsOf(nextSt?.countdown ?? k);
+              if (has("produce")) {
+                // Held at prevLit pips until `machine`, then smooth pulse on lit bars and fade down to nextLit.
+                const mt = beatT(t, "machine");
+                const pulse = 1 + 0.45 * Math.sin(Math.PI * clamp01(mt / 0.55));
+                const fade = 1 - smooth((mt - 0.30) / 0.65);
+                bars = [0, 1, 2].map((i) => {
+                  const wasLit = i < prevLit;
+                  const staysLit = i < nextLit;
+                  if (mt <= 0) return wasLit ? 1 : 0;
+                  if (staysLit) return lerp(wasLit ? pulse : smooth(mt / 0.35), 1, smooth((mt - 0.40) / 0.55));
+                  return wasLit ? pulse * fade : 0;
+                }) as [number, number, number];
+              } else if (nextLit > prevLit) {
+                // Smoothly light the new pip during `machine` (or second half of tick if no `machine` beat); prior pips stay steady.
+                const ramp = t.anim.phaseWindows.machine ? smooth(beatT(t, "machine") / 0.65) : smooth((t.anim.progress - 0.5) / 0.45);
+                bars = [0, 1, 2].map((i) => (i < prevLit ? 1 : i < nextLit ? ramp : 0)) as [number, number, number];
+              } else {
+                bars = [nextLit >= 1 ? 1 : 0, nextLit >= 2 ? 1 : 0, nextLit >= 3 ? 1 : 0];
+              }
             }
-            out.set(id, { kind: "heavy_core", charge, sinceFire, seat, barSince, time });
+            const barSince: [number, number, number] = [bars[0] > 0.5 ? 4 : -1, bars[1] > 0.5 ? 4 : -1, bars[2] > 0.5 ? 4 : -1];
+            out.set(id, { kind: "heavy_core", charge, sinceFire, seat, barSince, bars, time });
           }
           break;
         }
         case "booster_coil": {
           const arches = tileMeta("booster_coil").anchors.arches;
-          out.set(id, { kind: "booster_coil", pulse: [pulseAt(id, arches[0][0] + 0.5, 0.085, 0.24), pulseAt(id, arches[1][0] + 0.5, 0.085, 0.24)], time });
+          const raw = [pulseAt(m, arches[0][0] + 0.5, 0.085, 0.24, true), pulseAt(m, arches[1][0] + 0.5, 0.085, 0.24, true)];
+          const smoothed = smoothCoils(id, raw);
+          out.set(id, { kind: "booster_coil", pulse: [smoothed[0], smoothed[1]], time });
           break;
         }
         case "rail_cannon": {
@@ -737,40 +958,188 @@ export class SceneAdapter {
           let charge = 0, sinceShot: number | undefined, boltReach: number | undefined;
           if (t && dmg) {
             const ph = offensePhaseFor(t.anim, side);
-            sinceShot = since(t, ph, 0.08);
-            charge = (sinceShot ?? -1) < 0 ? smooth(between(t, "flow", ph)) * Math.max(seat, 0.5) : 0;
-            boltReach = boltReachOf(m, input.size, side);
+            const phWin = t.anim.phaseWindows[ph];
+            const flowWin = t.anim.phaseWindows.flow;
+            const fireProg = phWin ? phWin.start + 0.08 * (phWin.end - phWin.start) : 0.5;
+            const chargeStart = flowWin ? flowWin.start + 0.45 * (flowWin.end - flowWin.start) : 0;
+            const rawShot = since(t, ph, 0.08);
+            const reach = boltReachOf(m, input.size, side);
+            if (rawShot !== undefined && rawShot >= 0) {
+              const existing = this.cannonShot.get(id);
+              if (!existing || existing.tickId !== t.anim.tickId) {
+                this.cannonShot.set(id, { tickId: t.anim.tickId, at: time - rawShot, reach });
+              }
+            } else {
+              charge = smooth((t.anim.progress - chargeStart) / Math.max(0.05, fireProg - chargeStart)) * clamp01(scale);
+            }
           }
-          out.set(id, { kind: "rail_cannon", charge: charge * clamp01(scale), sinceShot, seat, boltReach, time });
+          const shotRec = this.cannonShot.get(id);
+          if (shotRec) {
+            const elapsed = time - shotRec.at;
+            if (elapsed >= 0 && elapsed < CANNON_SHOT_TAIL) {
+              sinceShot = elapsed;
+              boltReach = shotRec.reach;
+              if (elapsed < 0.09) charge = Math.max(charge, 1 - smooth(elapsed / 0.09));
+              if (!anim) ctx.hasTail = true;
+            } else if (elapsed >= CANNON_SHOT_TAIL) {
+              this.cannonShot.delete(id);
+            }
+          }
+          out.set(id, { kind: "rail_cannon", charge, sinceShot, seat, boltReach, time });
           break;
         }
         case "aegis_clamp": {
           const shieldEv = evs.some((e) => e.type === "shield");
           const { seat, scale } = seatOf(id);
+          const wasShielded = !!(t && this.shieldedClamps.has(id) && t.anim.prevState[side].shield > 0);
+          let rec = this.aegisState.get(id);
+          if (!rec) {
+            rec = { shield: 0, grip: 0, raiseAt: -10, spentAt: -10, fade: null, raiseTickId: -1, breakTickId: -1, expireTickId: -1, renewTickId: -1 };
+            this.aegisState.set(id, rec);
+          }
+
+          const evalFade = (fade: AegisFade): { grip: number; shield: number; sinceRaise: number; sinceSpent: number; done: boolean } => {
+            const elapsed = Math.max(0, time - fade.startAt);
+            const shield = fade.fromShield * (1 - smooth(elapsed / fade.shieldDur));
+            const grip = fade.fromGrip * (1 - smooth(elapsed / fade.gripDur));
+            const done = elapsed >= Math.max(fade.shieldDur, fade.gripDur);
+            // Smooth cyan tear flare peaking midway through the 0.45s wall dissolve (matches prototype AEGIS.sink + fire).
+            const sinceRaise = Math.min(5, Math.max(0, time - rec.raiseAt));
+            const sinceSpent = fade.breakFlare ? elapsed - fade.shieldDur * 0.48 : Math.min(5, Math.max(0, time - rec.spentAt));
+            if (!done && !anim) ctx.hasTail = true;
+            return { grip, shield, sinceRaise, sinceSpent, done };
+          };
+
           if (t && shieldEv) {
-            const raise = since(t, "shields", 0.12) ?? -1, spent = since(t, "shields", 0.42) ?? -1;
-            const grip = Math.max(seat > 0.3 ? smooth(seat) : 0, raise >= 0 ? 1 - 0.6 * smooth((spent - 0.15) / 0.3) : 0);
-            out.set(id, { kind: "aegis_clamp", grip, shield: raise >= 0 ? smooth(raise / 0.3) : 0, sinceRaise: raise, sinceSpent: spent, seat, orbScale: scale, time });
-          } else if (lastShield.has(here)) {
-            out.set(id, { kind: "aegis_clamp", grip: 0.4, shield: 1, sinceRaise: 5, sinceSpent: 5, seat: 0, time });
+            if (!phaseReached(t.anim, "shields")) {
+              // Still in `flow`: if an old shield was held, fizzle it out & open jaws cleanly before the new orb lands.
+              if ((wasShielded || rec.shield > 0.01) && !rec.fade && rec.renewTickId !== t.anim.tickId) {
+                rec.renewTickId = t.anim.tickId;
+                rec.fade = { startAt: time, fromShield: Math.max(rec.shield, wasShielded ? 1 : 0), fromGrip: Math.max(rec.grip, wasShielded ? 1 : 0), shieldDur: AEGIS_RENEW_DUR, gripDur: 0.19, breakFlare: false };
+              }
+              if (rec.fade) {
+                const r = evalFade(rec.fade);
+                rec.grip = r.grip; rec.shield = r.shield;
+                if (r.done) rec.fade = null;
+                out.set(id, { kind: "aegis_clamp", grip: r.grip, shield: r.shield, sinceRaise: r.sinceRaise, sinceSpent: r.sinceSpent, seat, orbScale: scale, time });
+              } else {
+                rec.grip = 0; rec.shield = 0;
+                out.set(id, { kind: "aegis_clamp", grip: 0, shield: 0, sinceRaise: -1, sinceSpent: -1, seat, orbScale: scale, time });
+              }
+            } else {
+              // Normalized across the `shields` beat so jaws & barrier ALWAYS form cleanly regardless of tick length.
+              if (rec.raiseTickId !== t.anim.tickId) {
+                rec.raiseTickId = t.anim.tickId;
+                rec.raiseAt = time;
+                rec.spentAt = time + 0.08;
+                rec.fade = null;
+              }
+              // If this shield is fully consumed during the same tick's offense, start a full 0.45s wall fizzle-out
+              // (continuing cleanly past tick end into the settle tail) while the jaws release smoothly in 0.26s.
+              if (t.anim.nextState[side].shield <= 0 && rec.breakTickId !== t.anim.tickId) {
+                const oppSide: BoardSide = side === "player" ? "enemy" : "player";
+                const oppWin = t.anim.phaseWindows[offensePhaseFor(t.anim, oppSide)];
+                const breakProg = oppWin ? oppWin.start + 0.30 * (oppWin.end - oppWin.start) : 0.72;
+                if (t.anim.progress >= breakProg) {
+                  rec.breakTickId = t.anim.tickId;
+                  rec.fade = { startAt: time, fromShield: Math.max(rec.shield, 1), fromGrip: Math.max(rec.grip, 1), shieldDur: AEGIS_SINK_DUR, gripDur: AEGIS_RELEASE_DUR, breakFlare: true };
+                }
+              }
+              if (rec.fade) {
+                const r = evalFade(rec.fade);
+                rec.grip = r.grip; rec.shield = r.shield;
+                if (r.done) rec.fade = null;
+                out.set(id, { kind: "aegis_clamp", grip: r.grip, shield: r.shield, sinceRaise: r.sinceRaise, sinceSpent: r.sinceSpent, seat, orbScale: scale, time });
+              } else if (rec.breakTickId === t.anim.tickId) {
+                // Shield already finished dissolving after being broken earlier in this same tick — stay off!
+                rec.grip = 0; rec.shield = 0;
+                out.set(id, { kind: "aegis_clamp", grip: 0, shield: 0, seat, orbScale: scale, time });
+              } else {
+                const stBeat = beatT(t, "shields");
+                const grip = smooth(stBeat / 0.55);
+                const shield = smooth((stBeat - 0.16) / 0.74);
+                rec.grip = grip; rec.shield = shield;
+                out.set(id, { kind: "aegis_clamp", grip, shield, sinceRaise: Math.max(0, time - rec.raiseAt), sinceSpent: time - rec.spentAt, seat, orbScale: scale, time });
+              }
+            }
+          } else if (t && wasShielded) {
+            // Shield from previous tick is expiring: unhurried 0.45s plasma fizzle-out + 0.26s jaw release (continues past tick end if tick is short).
+            if (rec.expireTickId !== t.anim.tickId) {
+              rec.expireTickId = t.anim.tickId;
+              rec.fade = { startAt: time, fromShield: Math.max(rec.shield, 1), fromGrip: Math.max(rec.grip, 1), shieldDur: AEGIS_SINK_DUR, gripDur: AEGIS_RELEASE_DUR, breakFlare: true };
+            }
+            if (rec.fade) {
+              const r = evalFade(rec.fade);
+              rec.grip = r.grip; rec.shield = r.shield;
+              if (r.done) rec.fade = null;
+              out.set(id, { kind: "aegis_clamp", grip: r.grip, shield: r.shield, sinceRaise: r.sinceRaise, sinceSpent: r.sinceSpent, seat, orbScale: scale, time });
+            } else {
+              rec.grip = 0; rec.shield = 0;
+              out.set(id, { kind: "aegis_clamp", grip: 0, shield: 0, seat, orbScale: scale, time });
+            }
+          } else if (!anim && (lastShield.has(here) || (this.shieldedClamps.has(id) && (input.shields[side] ?? 0) > 0))) {
+            this.shieldedClamps.add(id);
+            rec.fade = null;
+            rec.grip = 1; rec.shield = 1;
+            const sinceRaise = Math.min(5, Math.max(0, time - rec.raiseAt));
+            const sinceSpent = Math.min(5, Math.max(0, time - rec.spentAt));
+            if (!input.settled && (sinceRaise < AEGIS_SETTLE_FLARE || sinceSpent < 0.45)) ctx.hasTail = true;
+            out.set(id, { kind: "aegis_clamp", grip: 1, shield: 1, sinceRaise, sinceSpent, seat: 0, time });
+          } else if (rec.fade) {
+            // Continue an in-flight wall dissolve across tick end / idle until completely vanished.
+            const r = evalFade(rec.fade);
+            rec.grip = r.grip; rec.shield = r.shield;
+            if (r.done) rec.fade = null;
+            out.set(id, { kind: "aegis_clamp", grip: r.grip, shield: r.shield, sinceRaise: r.sinceRaise, sinceSpent: r.sinceSpent, seat, orbScale: scale, time });
+          } else if (!anim && !input.settled && rec.shield > 0.01) {
+            // Shield cleared while idle (e.g. Undo / Reset): dissolve smoothly instead of snapping off.
+            rec.fade = { startAt: time, fromShield: rec.shield, fromGrip: rec.grip, shieldDur: 0.36, gripDur: 0.24, breakFlare: true };
+            const r = evalFade(rec.fade);
+            rec.grip = r.grip; rec.shield = r.shield;
+            out.set(id, { kind: "aegis_clamp", grip: r.grip, shield: r.shield, sinceRaise: r.sinceRaise, sinceSpent: r.sinceSpent, seat, orbScale: scale, time });
           } else {
-            out.set(id, { kind: "aegis_clamp", grip: seat > 0.3 ? smooth(seat) : 0, shield: 0, seat, orbScale: scale, time });
+            rec.grip = 0; rec.shield = 0;
+            out.set(id, { kind: "aegis_clamp", grip: 0, shield: 0, seat, orbScale: scale, time });
           }
           break;
         }
         case "splitter": {
-          const split = t && has("split") ? since(t, "flow", SPLIT_AT * 0.98) : undefined;
-          out.set(id, { kind: "splitter", sinceSplit: split, time });
+          if (t && has("split")) {
+            const rawSplit = since(t, "flow", SPLIT_AT * 0.98);
+            if (rawSplit !== undefined && rawSplit >= 0) {
+              const existing = this.splitSpark.get(id);
+              if (!existing || existing.tickId !== t.anim.tickId) {
+                this.splitSpark.set(id, { tickId: t.anim.tickId, at: time - rawSplit });
+              }
+            }
+          }
+          let sinceSplit: number | undefined;
+          const spRec = this.splitSpark.get(id);
+          if (spRec) {
+            const elapsed = time - spRec.at;
+            if (elapsed >= 0 && elapsed < SPLIT_TAIL) {
+              sinceSplit = elapsed;
+              if (!anim) ctx.hasTail = true;
+            } else if (elapsed >= SPLIT_TAIL) {
+              this.splitSpark.delete(id);
+            }
+          }
+          out.set(id, { kind: "splitter", sinceSplit, time });
           break;
         }
         case "alternator_gate": {
           const straight = worldSide(m.tile, "E");
           const flip = evs.find((e): e is Extract<TickEvent, { type: "alt_flip" }> => e.type === "alt_flip");
-          const base = this.altTurns.get(id) ?? 0;
+          const wantParity = t && flip ? (flip.firedDir === straight ? 1 : 0) : alternatorActiveDir(m) === straight ? 1 : 0;
+          let base = this.altTurns.get(id);
+          if (base === undefined || (base & 1) !== wantParity) {
+            base = base === undefined ? wantParity : base + 1;
+            this.altTurns.set(id, base);
+          }
           if (t && flip) {
             const f0 = flip.firedDir === straight ? 1 : 0, f1 = flip.nextDir === straight ? 1 : 0;
-            // the orb clears the gate in the first half of `flow`; the cam turns in the second half
-            const move = t.anim.phase === "flow" ? smooth((t.anim.phaseProgress - 0.5) / 0.45) : 1;
+            // the orb clears the gate in the first half of `flow`; the cam turns smoothly across the second half
+            const move = t.anim.phase === "flow" ? smooth((t.anim.phaseProgress - 0.40) / 0.56) : 1;
             if (move > 0) this.altPending.set(id, t.anim.tickId);
             out.set(id, { kind: "alternator_gate", f: lerp(f0, f1, move), turns: base + move });
           } else {
@@ -782,14 +1151,51 @@ export class SceneAdapter {
         case "momentum_bend": {
           const meta = tileMeta("momentum_bend");
           const coils = meta.anchors.coils;
-          const pulse = coils.map((c) => pulseAt(id, c.s, 0.07, 0.3)) as [number, number, number, number];
-          let lead: { s: number; rush: number; opacity?: number; radiusScale?: number } | null = null, sinceExit: number | undefined;
+          const rawPulse = coils.map((c) => pulseAt(m, c.s, 0.07, 0.3, true));
+          const smoothed = smoothCoils(id, rawPulse);
+          const pulse = [smoothed[0], smoothed[1], smoothed[2], smoothed[3]] as [number, number, number, number];
+          let lead: { s: number; rush: number; opacity?: number; radiusScale?: number } | null = null;
+          let leadScore = 0;
+          let reverse = false;
+          const flowRaw = t && t.anim.phase === "flow" ? clamp01(t.anim.phaseProgress) : 0;
           for (const o of passes(id)) {
             if (!o.moving) continue;
-            if (o.s > 0 && o.s < o.route.length) lead = { s: o.s, rush: clamp01(o.s / 0.9), opacity: o.opacity, radiusScale: o.scale };
-            if (o.s >= o.route.length && o.sinceExit !== undefined) sinceExit = Math.max(0, o.sinceExit);
+            const rev = isReversed(m, o);
+            if (o.s > 0 && o.s < o.route.length) {
+              // Smooth envelope so the curved ribbon never snaps ON at flow@0 or snaps OFF at restS / exit.
+              const startEnv = smooth(flowRaw / 0.22);
+              const stopEnv = o.entering
+                ? 1 - smooth((flowRaw - 0.72) / 0.28)
+                : 1 - smooth((o.s - (o.route.length - 0.36)) / 0.36);
+              const envOp = clamp01(o.opacity) * startEnv * stopEnv;
+              const rush = clamp01(o.s / 0.9);
+              const score = rush * envOp;
+              if (envOp > 0.004 && score > leadScore) {
+                leadScore = score;
+                lead = { s: o.s, rush, opacity: envOp, radiusScale: o.scale };
+                reverse = rev;
+              }
+            }
+            if (t && o.s >= o.route.length && o.sinceExit !== undefined && o.sinceExit >= 0) {
+              const existing = this.bendExit.get(id);
+              if (!existing || existing.tickId !== t.anim.tickId) {
+                this.bendExit.set(id, { tickId: t.anim.tickId, at: time - o.sinceExit, reverse: rev });
+              }
+            }
           }
-          out.set(id, { kind: "momentum_bend", pulse, lead, sinceExit, time });
+          let sinceExit: number | undefined;
+          const exitRec = this.bendExit.get(id);
+          if (exitRec) {
+            const elapsed = time - exitRec.at;
+            if (elapsed >= 0 && elapsed < BEND_EXIT_TAIL) {
+              sinceExit = elapsed;
+              if (!lead) reverse = exitRec.reverse;
+              if (!anim) ctx.hasTail = true;
+            } else if (elapsed >= BEND_EXIT_TAIL) {
+              this.bendExit.delete(id);
+            }
+          }
+          out.set(id, { kind: "momentum_bend", pulse, lead, sinceExit, reverse, time });
           break;
         }
         case "resonator": {
@@ -799,21 +1205,37 @@ export class SceneAdapter {
           // the wings and the core are cells of one placement: gather them
           const parts = [...mapping.cells.values()].filter((c) => c.tileId === id);
           const arch: [number, number] = [0, 0];
+          const wingCells = meta.anchors.wings.map((w) => parts.find((c) => c.modelCell[0] === w.cell[0] && c.modelCell[1] === w.cell[1]));
           meta.anchors.wings.forEach((w, i) => {
-            const cell = parts.find((c) => c.modelCell[0] === w.cell[0] && c.modelCell[1] === w.cell[1]);
+            const cell = wingCells[i];
             if (!cell) return;
             for (const o of passes(id)) if (o.route.model === "wing" && sameRoute(o.route, cell)) arch[i] = Math.max(arch[i], proximityPulse(o.s - w.archS, 0.12, 0.24) * clamp01(o.opacity));
           });
           const core = parts.find((c) => c.kind === "resonator");
-          let run = -1, ring = 0, charge = 0;
+          const run: [number, number] = [-1, -1];
+          let ring = 0, charge = 0;
           const coupler: [number, number] = [0, 0];
           const rings = core && t ? (evAt.get(key2(core.x, core.y)) ?? []).some((e) => e.type === "produce") : false;
           if (t && rings) {
             const mt = beatT(t, "machine");
-            run = mt > 0 && mt < 0.6 ? mt / 0.6 : -1;
-            coupler[0] = coupler[1] = Math.sin(Math.PI * clamp01(mt / 0.7));
-            ring = smooth((mt - 0.45) / 0.2) * (1 - smooth((mt - 0.8) / 0.2));
-            charge = smooth(mt);
+            const rVal = mt > 0 && mt < 0.65 ? mt / 0.65 : -1;
+            const cVal = Math.sin(Math.PI * clamp01(mt / 0.78));
+            const nextPiece = core?.instanceId ? t.anim.nextState[side].board.pieces.find((p) => p.instanceId === core.instanceId) : undefined;
+            let anyWing = false;
+            wingCells.forEach((cell, i) => {
+              if (cell && nextPiece?.cellStates[cell.cellIndex]?.orb) {
+                anyWing = true;
+                run[i] = rVal;
+                coupler[i] = cVal;
+              }
+            });
+            if (!anyWing) {
+              run[0] = run[1] = rVal;
+              coupler[0] = coupler[1] = cVal;
+            }
+            ring = smooth((mt - 0.32) / 0.28) * (1 - smooth((mt - 0.70) / 0.30));
+            // Smooth bell peaking while the orb condenses in the dish and settling cleanly to 0 by tick end.
+            charge = smooth(mt / 0.45) * (1 - smooth((mt - 0.55) / 0.45));
           }
           const { seat } = seatOf(id);
           out.set(id, { kind: "resonator", arch, coupler, run, ring, charge, seat, time });
@@ -837,7 +1259,17 @@ export class SceneAdapter {
             const mt = beatT(t, "machine");
             f = lerp(fromLane, toLane, smooth(mt));
             slide = mt > 0 && mt < 1 ? mt : undefined;
-            for (const o of passes(id)) if (o.moving) flare = Math.max(flare, proximityPulse(o.s - 0.5, 0.15, 0.3) * clamp01(o.opacity));
+            if (t.anim.phase === "flow") {
+              for (const o of passes(id)) if (o.moving && o.entering) flare = Math.max(flare, proximityPulse(o.s - 0.5, 0.15, 0.3) * clamp01(o.opacity));
+              this.shuttleFlare.set(id, flare);
+            } else {
+              // Cool smoothly from the exact flare reached at the end of `flow` (never jumping up at flow -> shields/machine).
+              const carried = this.shuttleFlare.get(id) ?? 0;
+              flare = carried * (1 - smooth(mt / 0.65));
+              if (mt >= 0.65) this.shuttleFlare.delete(id);
+            }
+          } else {
+            this.shuttleFlare.delete(id);
           }
           out.set(id, { kind: "shuttle_2x", f, slide, flare, time });
           break;
@@ -892,10 +1324,10 @@ function shuttleDoubles(anim: TickAnimationState, side: BoardSide, orbId: number
 }
 
 /** How far a cannon's bolt flies: from its muzzle across the lane to the opposing board's front row. */
-function boltReachOf(m: CellMapping, size: BoardSize, side: BoardSide): number | undefined {
+function boltReachOf(m: CellMapping, size: BoardSize, side: BoardSide): number {
   const facing = worldSide(m.tile, "E");
   const toward: Direction = side === "player" ? "N" : "S";
-  if (facing !== toward) return undefined;
+  if (facing !== toward) return 0.55;
   const muzzle = tileMeta("rail_cannon").anchors.muzzle; // on the model's +x axis
   const mz = cellToWorld(size, side, m.x, m.y).z + (side === "player" ? -1 : 1) * muzzle[0];
   const opp: BoardSide = side === "player" ? "enemy" : "player";

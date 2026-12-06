@@ -350,6 +350,8 @@ export interface HeavyCoreState extends MechanismBase {
    * go out; a bar lit again after it (`barSince[i] < sinceFire`) counts for the next cycle.
    */
   readonly barSince: readonly [number, number, number];
+  /** Optional direct per-bar level (0 = dark charcoal, 1 = steady lit, >1 = produce pulse). Overrides `barSince` when set. */
+  readonly bars?: readonly [number, number, number];
 }
 
 /** Booster Coil: each arch flares as an orb passes under it (`proximityPulse()` gives the level). */
@@ -434,8 +436,8 @@ export interface ResonatorState extends MechanismBase {
   readonly kind: "resonator";
   readonly arch: readonly [number, number];
   readonly coupler: readonly [number, number];
-  /** 0..1: how far the pickup pulse has run in along the couplers; negative: no pulse. */
-  readonly run?: number;
+  /** 0..1: how far the pickup pulse has run in along each coupler (scalar or per-wing tuple); negative: no pulse. */
+  readonly run?: number | readonly [number, number];
   readonly ring: number;
   readonly charge?: number;
   readonly seat?: number;

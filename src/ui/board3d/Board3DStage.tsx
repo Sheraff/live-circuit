@@ -78,14 +78,20 @@ export default function Board3DStage(props: Board3DStageProps) {
   const [viewVersion, setViewVersion] = createSignal(0);
   const [orbit, setOrbit] = createSignal(false);
   const [cameraPreset] = createSignal<CameraPresetId>(initialCameraPreset());
+  const [settleTick, setSettleTick] = createSignal(0);
   let idleTime = now();
+  let settling = false;
+  let settleRaf = 0;
 
   // ---- the scene, one adapter frame per change of the game / per animation frame -------------------
   const frame = createMemo<SceneFrame>(() => {
     const anim = props.animation;
-    const time = anim ? now() : idleTime;
-    if (anim) idleTime = time;
-    return adapter.frame({
+    const forecast = !!props.forecast;
+    if (!anim && !forecast) settleTick();
+    const liveClock = !!anim || (settling && !forecast);
+    const time = liveClock ? now() : idleTime;
+    if (liveClock) idleTime = time;
+    const res = adapter.frame({
       size: { width: props.width, height: props.height },
       pieceDefs: props.pieceDefs,
       boards: props.boards,
@@ -93,8 +99,11 @@ export default function Board3DStage(props: Board3DStageProps) {
       anim,
       hiddenInstanceId: props.hiddenInstanceId,
       lastTickEvents: props.lastTickEvents ?? null,
+      settled: forecast,
       time,
     });
+    settling = !forecast && res.animating;
+    return res;
   });
 
   const ghost = createMemo<Ghost3D | null>(() => {
@@ -124,6 +133,18 @@ export default function Board3DStage(props: Board3DStageProps) {
       }
       e.syncMechanisms(f.mechanisms);
       e.syncOrbs(f.orbs);
+      // Keep advancing wall-clock post-tick settle tails (recoil, plunger, shield dissolve, streaks) until settled, then drop to 0 fps.
+      if (f.animating && !props.animation && !props.forecast) {
+        if (!settleRaf) {
+          settleRaf = requestAnimationFrame(() => {
+            settleRaf = 0;
+            setSettleTick((n) => n + 1);
+          });
+        }
+      } else if (settleRaf) {
+        cancelAnimationFrame(settleRaf);
+        settleRaf = 0;
+      }
     },
   );
   createEffect(
@@ -216,6 +237,10 @@ export default function Board3DStage(props: Board3DStageProps) {
     ro.observe(host);
     return () => {
       disposed = true;
+      if (settleRaf) {
+        cancelAnimationFrame(settleRaf);
+        settleRaf = 0;
+      }
       ro.disconnect();
       window.removeEventListener("resize", onSizeOrDpr);
       dprMql?.removeEventListener("change", onDprChange);
