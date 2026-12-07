@@ -187,9 +187,9 @@ export function PcbCombatFxLayer(props: PcbCombatFxLayerProps) {
                             y1={by()}
                             x2={bx()}
                             y2={headY()}
-                            stroke={PALETTE.ice}
-                            stroke-width={9}
-                            stroke-opacity={0.32}
+                            stroke={beam().reflected ? "#67E8F9" : PALETTE.ice}
+                            stroke-width={beam().reflected ? 10 : 9}
+                            stroke-opacity={beam().reflected ? 0.38 : 0.32}
                             stroke-linecap="round"
                           />
                           <line
@@ -215,7 +215,7 @@ export function PcbCombatFxLayer(props: PcbCombatFxLayerProps) {
                             cy={by()}
                             r={muzzleR()}
                             fill="none"
-                            stroke={PALETTE.slow}
+                            stroke={beam().reflected ? PALETTE.reflector : PALETTE.slow}
                             stroke-width={2.2}
                             opacity={1 - clamp01(beam().flareT)}
                           />
@@ -245,15 +245,15 @@ export function PcbCombatFxLayer(props: PcbCombatFxLayerProps) {
                       const targets = () => beam().targets ?? [];
                       return (
                         <g>
-                          {/* Soft violet-ice outer beam halo */}
+                          {/* Soft violet-ice (or optical cyan on reflected bounce!) outer beam halo */}
                           <line
                             x1={bx()}
                             y1={tailY()}
                             x2={bx()}
                             y2={headY()}
-                            stroke={PALETTE.ice}
-                            stroke-width={9.5}
-                            stroke-opacity={0.32 * headWisp()}
+                            stroke={beam().reflected ? "#67E8F9" : PALETTE.ice}
+                            stroke-width={beam().reflected ? 10.5 : 9.5}
+                            stroke-opacity={(beam().reflected ? 0.38 : 0.32) * headWisp()}
                             stroke-linecap="round"
                           />
                           {/* Crisp violet core lance */}
@@ -477,6 +477,341 @@ export function PcbCombatFxLayer(props: PcbCombatFxLayerProps) {
                             stroke-width={1}
                             stroke-linejoin="round"
                             opacity={0.92 * headWisp()}
+                          />
+                        </g>
+                      );
+                    })()}
+                  </Show>
+
+                  {/* Outgoing Siphon Tractor Beam: electric-magenta magnetic column beam + inward pull-back chevrons */}
+                  <Show when={beam().kind === "siphon_out"}>
+                    {(() => {
+                      const edgeY = () => boardEdgeY();
+                      const headY = () => lerp(by(), edgeY(), beam().sweepT);
+                      const dirSign = () => (props.side === "player" ? -1 : 1);
+                      const muzzleR = () => lerp(16, 28, easeOutCubic(beam().sweepT));
+                      const pullT = () => beam().pullT ?? 0;
+                      const showPullChev = () => Boolean(beam().hit) && pullT() > 0 && pullT() < 1;
+                      const chevY = () => lerp(edgeY(), by(), easeInOutQuad(pullT()));
+                      return (
+                        <g>
+                          {/* Soft electric-magenta (or optical cyan on reflected bounce!) tractor halo */}
+                          <line
+                            x1={bx()}
+                            y1={by()}
+                            x2={bx()}
+                            y2={headY()}
+                            stroke={beam().reflected ? "#67E8F9" : "#E879F9"}
+                            stroke-width={11}
+                            stroke-opacity={beam().reflected ? 0.38 : 0.32}
+                            stroke-linecap="round"
+                          />
+                          {/* Crisp electric-magenta tractor beam */}
+                          <line
+                            x1={bx()}
+                            y1={by()}
+                            x2={bx()}
+                            y2={headY()}
+                            stroke={PALETTE.siphon}
+                            stroke-width={4}
+                            stroke-dasharray="9 5"
+                            stroke-linecap="round"
+                          />
+                          {/* Luminous center filament */}
+                          <line
+                            x1={bx()}
+                            y1={by()}
+                            x2={bx()}
+                            y2={headY()}
+                            stroke="#F5D0FE"
+                            stroke-width={1.6}
+                            stroke-linecap="round"
+                          />
+                          {/* Dish emission ring */}
+                          <circle
+                            cx={bx()}
+                            cy={by()}
+                            r={muzzleR()}
+                            fill="none"
+                            stroke={beam().reflected ? PALETTE.reflector : PALETTE.siphon}
+                            stroke-width={2.3}
+                            opacity={1 - clamp01(beam().flareT)}
+                          />
+                          {/* Returning magnetic pull chevron riding along the beam into the receiver */}
+                          <Show when={showPullChev()}>
+                            <g opacity={Math.sin(pullT() * Math.PI)}>
+                              <polyline
+                                points={`${bx() - 10},${chevY() + dirSign() * 7} ${bx()},${chevY() - dirSign() * 4} ${bx() + 10},${chevY() + dirSign() * 7}`}
+                                fill="none"
+                                stroke={PALETTE.siphon}
+                                stroke-width={3}
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                              />
+                              <polyline
+                                points={`${bx() - 7},${chevY() + dirSign() * 14} ${bx()},${chevY() + dirSign() * 4} ${bx() + 7},${chevY() + dirSign() * 14}`}
+                                fill="none"
+                                stroke="#F5D0FE"
+                                stroke-width={2}
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                              />
+                            </g>
+                          </Show>
+                        </g>
+                      );
+                    })()}
+                  </Show>
+
+                  {/* Incoming Siphon Tractor Beam: sweeps down target column, locks magnetic ring on victim orb, or deflects off Armor */}
+                  <Show when={beam().kind === "siphon_in"}>
+                    {(() => {
+                      const entryY = () => boardEdgeY();
+                      const endY = () => beam().endY ?? by();
+                      const dirSign = () => (props.side === "player" ? 1 : -1);
+                      const headY = () => lerp(entryY(), endY(), beam().sweepT);
+                      const hit = () => Boolean(beam().hit);
+                      const stopped = () => Boolean(beam().stoppedByArmor);
+                      const ft = () => beam().flareT;
+                      const lockR = () => lerp(35, 20, easeOutBack(clamp01(ft() / 0.55)));
+                      const pulseR = () => lerp(16, 38, easeOutCubic(ft()));
+                      const lockBracket = () => lerp(34, 22, easeOutBack(clamp01(ft() / 0.5)));
+                      const sparkSpread = () => lerp(14, 40, easeOutCubic(ft()));
+                      const sparkRise = () => lerp(2, 15, easeOutCubic(ft()));
+                      const pullT = () => beam().pullT ?? 0;
+                      const pullRingY = () => lerp(endY(), entryY(), easeInOutQuad(pullT()));
+                      return (
+                        <g>
+                          {/* Soft electric-magenta (or optical cyan on reflected bounce!) outer halo */}
+                          <line
+                            x1={bx()}
+                            y1={entryY()}
+                            x2={bx()}
+                            y2={headY()}
+                            stroke={beam().reflected ? "#67E8F9" : "#E879F9"}
+                            stroke-width={10.5}
+                            stroke-opacity={hit() ? (beam().reflected ? 0.4 : 0.34) : 0.24}
+                            stroke-linecap="round"
+                          />
+                          {/* Crisp electric-magenta tractor beam */}
+                          <line
+                            x1={bx()}
+                            y1={entryY()}
+                            x2={bx()}
+                            y2={headY()}
+                            stroke={PALETTE.siphon}
+                            stroke-width={hit() ? 4 : 3.2}
+                            stroke-dasharray="9 5"
+                            stroke-linecap="round"
+                          />
+                          {/* Bright magenta-white inner filament */}
+                          <line
+                            x1={bx()}
+                            y1={entryY()}
+                            x2={bx()}
+                            y2={headY()}
+                            stroke="#F5D0FE"
+                            stroke-width={1.5}
+                            stroke-linecap="round"
+                          />
+                          {/* Crisp magnetic tractor lock-on & pickup pulse at victim orb! */}
+                          <Show when={hit() && ft() > 0}>
+                            <g opacity={clamp01(1 - ft() * 0.78)}>
+                              {/* Expanding bright pickup flash ring */}
+                              <circle
+                                cx={bx()}
+                                cy={endY()}
+                                r={pulseR()}
+                                fill="none"
+                                stroke="#F5D0FE"
+                                stroke-width={lerp(4.2, 1.2, easeOutCubic(ft()))}
+                                opacity={clamp01(1 - ft() * 0.95)}
+                              />
+                              {/* Contracting magnetic tractor capture ring */}
+                              <circle
+                                cx={bx()}
+                                cy={endY()}
+                                r={lockR()}
+                                fill="#E879F9"
+                                fill-opacity={0.22}
+                                stroke={PALETTE.siphon}
+                                stroke-width={2.8}
+                                stroke-dasharray="10 5"
+                              />
+                              {/* 4 snapping corner lock-on reticle brackets */}
+                              <g
+                                stroke={beam().reflected ? "#67E8F9" : "#F5D0FE"}
+                                stroke-width={2.4}
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                fill="none"
+                              >
+                                <For each={CRYO_LOCK_CORNERS} keyed={(cn) => cn.key}>
+                                  {(cn) => {
+                                    const cxp = () => bx() + cn().sx * lockBracket();
+                                    const cyp = () => endY() + cn().sy * lockBracket();
+                                    const arm = 7.5;
+                                    return (
+                                      <polyline
+                                        points={`${cxp() - cn().sx * arm},${cyp()} ${cxp()},${cyp()} ${cxp()},${cyp() - cn().sy * arm}`}
+                                      />
+                                    );
+                                  }}
+                                </For>
+                              </g>
+                            </g>
+                          </Show>
+                          {/* Tractor-pull glow trailing behind the lifted victim orb */}
+                          <Show when={hit() && pullT() > 0 && pullT() < 1}>
+                            <circle
+                              cx={bx()}
+                              cy={pullRingY()}
+                              r={23}
+                              fill="#E879F9"
+                              fill-opacity={0.28 * Math.sin(pullT() * Math.PI)}
+                              stroke={PALETTE.siphon}
+                              stroke-width={2.2}
+                              opacity={Math.sin(pullT() * Math.PI)}
+                            />
+                          </Show>
+                          {/* Armor deflection barrier glint on stopped Siphon */}
+                          <Show when={stopped() && ft() > 0}>
+                            <g opacity={clamp01(1 - ft() * 0.9)}>
+                              <path
+                                d={`M ${(bx() - 34).toFixed(1)} ${(endY() + dirSign() * 4).toFixed(1)} Q ${bx().toFixed(1)} ${(endY() - dirSign() * 6).toFixed(1)} ${(bx() + 34).toFixed(1)} ${(endY() + dirSign() * 4).toFixed(1)}`}
+                                fill="none"
+                                stroke="#E879F9"
+                                stroke-width={7}
+                                stroke-opacity={0.42}
+                                stroke-linecap="round"
+                              />
+                              <path
+                                d={`M ${(bx() - 32).toFixed(1)} ${(endY() + dirSign() * 3.5).toFixed(1)} Q ${bx().toFixed(1)} ${(endY() - dirSign() * 5.5).toFixed(1)} ${(bx() + 32).toFixed(1)} ${(endY() + dirSign() * 3.5).toFixed(1)}`}
+                                fill="none"
+                                stroke="#1E293B"
+                                stroke-width={3.4}
+                                stroke-linecap="round"
+                              />
+                              <line
+                                x1={bx() - 8}
+                                y1={endY() - dirSign() * 2}
+                                x2={bx() - sparkSpread()}
+                                y2={endY() - dirSign() * sparkRise()}
+                                stroke="#E879F9"
+                                stroke-width={2.4}
+                                stroke-linecap="round"
+                              />
+                              <line
+                                x1={bx() + 8}
+                                y1={endY() - dirSign() * 2}
+                                x2={bx() + sparkSpread()}
+                                y2={endY() - dirSign() * sparkRise()}
+                                stroke="#E879F9"
+                                stroke-width={2.4}
+                                stroke-linecap="round"
+                              />
+                            </g>
+                          </Show>
+                        </g>
+                      );
+                    })()}
+                  </Show>
+
+                  {/* Reflector Mirror-Spark Flash: crisp polished silver-cyan optical prism ring, star & glancing sparks */}
+                  <Show when={beam().kind === "reflect_flash"}>
+                    {(() => {
+                      const ft = () => beam().flareT;
+                      const dirSign = () => (props.side === "player" ? 1 : -1);
+                      const ringR = () => lerp(10, 34, easeOutCubic(ft()));
+                      const starR = () => lerp(10, 26, easeOutCubic(ft()));
+                      const spread = () => lerp(16, 48, easeOutCubic(ft()));
+                      const rise = () => lerp(3, 22, easeOutCubic(ft()));
+                      const accent = () => (beam().beamKind === "siphon" ? PALETTE.siphon : PALETTE.slow);
+                      return (
+                        <g>
+                          {/* Expanding silver-cyan optical prism ring on the mirror impact point */}
+                          <circle
+                            cx={bx()}
+                            cy={by()}
+                            r={ringR()}
+                            fill="#A5F3FC"
+                            fill-opacity={(1 - ft()) * 0.24}
+                            stroke="#67E8F9"
+                            stroke-width={lerp(4.4, 1.4, easeOutCubic(ft()))}
+                            opacity={clamp01(1 - ft() * 0.85)}
+                          />
+                          <circle
+                            cx={bx()}
+                            cy={by()}
+                            r={ringR() * 0.72}
+                            fill="none"
+                            stroke="#FFFFFF"
+                            stroke-width={lerp(2.2, 0.8, easeOutCubic(ft()))}
+                            opacity={clamp01(1 - ft() * 0.92)}
+                          />
+                          {/* Mirror surface sheen flare */}
+                          <line
+                            x1={bx() - lerp(20, 42, easeOutCubic(ft()))}
+                            y1={by()}
+                            x2={bx() + lerp(20, 42, easeOutCubic(ft()))}
+                            y2={by()}
+                            stroke="#67E8F9"
+                            stroke-width={lerp(8, 2.6, ft())}
+                            stroke-opacity={0.86}
+                            stroke-linecap="round"
+                          />
+                          <line
+                            x1={bx() - 30}
+                            y1={by()}
+                            x2={bx() + 30}
+                            y2={by()}
+                            stroke="#FFFFFF"
+                            stroke-width={2.6}
+                            stroke-linecap="round"
+                          />
+                          {/* Bilateral optical prism reflection rays */}
+                          <line
+                            x1={bx() - 6}
+                            y1={by()}
+                            x2={bx() - spread()}
+                            y2={by() - dirSign() * rise()}
+                            stroke={PALETTE.reflector}
+                            stroke-width={2.8}
+                            stroke-linecap="round"
+                          />
+                          <line
+                            x1={bx() + 6}
+                            y1={by()}
+                            x2={bx() + spread()}
+                            y2={by() - dirSign() * rise()}
+                            stroke={PALETTE.reflector}
+                            stroke-width={2.8}
+                            stroke-linecap="round"
+                          />
+                          <line
+                            x1={bx() - 10}
+                            y1={by()}
+                            x2={bx() - spread() * 0.72}
+                            y2={by() - dirSign() * rise() * 1.45}
+                            stroke={accent()}
+                            stroke-width={2}
+                            stroke-linecap="round"
+                          />
+                          <line
+                            x1={bx() + 10}
+                            y1={by()}
+                            x2={bx() + spread() * 0.72}
+                            y2={by() - dirSign() * rise() * 1.45}
+                            stroke={accent()}
+                            stroke-width={2}
+                            stroke-linecap="round"
+                          />
+                          {/* Crisp 4-point optical specular star right on the mirror face */}
+                          <polygon
+                            points={`${bx()},${by() - starR()} ${bx() + starR() * 0.28},${by() - starR() * 0.28} ${bx() + starR()},${by()} ${bx() + starR() * 0.28},${by() + starR() * 0.28} ${bx()},${by() + starR()} ${bx() - starR() * 0.28},${by() + starR() * 0.28} ${bx() - starR()},${by()} ${bx() - starR() * 0.28},${by() - starR() * 0.28}`}
+                            fill="#FFFFFF"
+                            stroke={PALETTE.reflector}
+                            stroke-width={1.7}
                           />
                         </g>
                       );

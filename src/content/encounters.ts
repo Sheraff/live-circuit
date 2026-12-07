@@ -3,7 +3,24 @@ import { ARC1, ARC1_ENCOUNTERS } from "./campaign/arc1";
 import type { CampaignArc } from "./campaign/arc1";
 import { ARC2, ARC2_ENCOUNTERS } from "./campaign/arc2";
 import { ARC3, ARC3_ENCOUNTERS } from "./campaign/arc3";
-import { PROTO_SHUTTLE_LOOP, PROTO_SHUTTLE_PINGPONG, PROTO_WRAPPER, PROTOTYPE_ENCOUNTERS } from "./prototypes";
+import {
+  HOUSE_MONEY,
+  MISSING_BEAT,
+  PROTO_HIJACK_CANNON,
+  PROTO_LIGHTNING_ROD,
+  PROTO_LIVE_MIRROR,
+  PROTO_REFLECTOR_CRYO,
+  PROTO_REFLECTOR_HALL,
+  PROTO_REFLECTOR_HEIST,
+  PROTO_REFLECTOR_SLEIGHT,
+  PROTO_SHUTTLE_LOOP,
+  PROTO_SHUTTLE_PINGPONG,
+  PROTO_SIPHON_BATTERY,
+  PROTO_SIPHON_HEIST,
+  PROTO_WRAPPER,
+  PROTOTYPE_ENCOUNTERS,
+  REFLECTOR_AUDITION_ENCOUNTERS,
+} from "./prototypes";
 export {
   ARC1,
   ARC1_ENCOUNTERS,
@@ -11,10 +28,22 @@ export {
   ARC2_ENCOUNTERS,
   ARC3,
   ARC3_ENCOUNTERS,
+  HOUSE_MONEY,
+  MISSING_BEAT,
+  PROTO_HIJACK_CANNON,
+  PROTO_LIGHTNING_ROD,
+  PROTO_LIVE_MIRROR,
+  PROTO_REFLECTOR_CRYO,
+  PROTO_REFLECTOR_HALL,
+  PROTO_REFLECTOR_HEIST,
+  PROTO_REFLECTOR_SLEIGHT,
   PROTO_SHUTTLE_LOOP,
   PROTO_SHUTTLE_PINGPONG,
+  PROTO_SIPHON_BATTERY,
+  PROTO_SIPHON_HEIST,
   PROTO_WRAPPER,
   PROTOTYPE_ENCOUNTERS,
+  REFLECTOR_AUDITION_ENCOUNTERS,
 };
 export type { CampaignArc };
 
@@ -499,6 +528,10 @@ export const WORKBENCH: EncounterDefinition = {
     "aegis_clamp",
     "aegis_clamp",
     "cryo_rail",
+    "siphon",
+    "reflector",
+    "hijack_cannon",
+    "lightning_rod",
     "capacitor",
     "pulse_core",
     "heavy_core",
@@ -539,6 +572,7 @@ export const ALL_ENCOUNTERS: readonly EncounterDefinition[] = [
   ...ARC1_ENCOUNTERS,
   ...ARC2_ENCOUNTERS,
   ...ARC3_ENCOUNTERS,
+  ...REFLECTOR_AUDITION_ENCOUNTERS,
   ...PROTOTYPE_ENCOUNTERS,
   ...LEGACY_TEST_ENCOUNTERS,
   WORKBENCH,

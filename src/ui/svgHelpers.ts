@@ -1064,7 +1064,23 @@ export function buildCellTracks(
     return { paths: segments.map((s) => s.d), segments, outputChevrons };
   }
 
-  if (kind === "splitter" && inputs.length > 0 && outputs.length >= 2) {
+  if (kind === "siphon_sink") {
+    // Trigger orb enters center breech; stolen loot exits out the side output port.
+    for (const dir of inputs) {
+      const p = portPoint(dir);
+      segments.push({
+        key: `in-${dir}`,
+        d: `M ${p.x.toFixed(1)} ${p.y.toFixed(1)} L ${cx.toFixed(1)} ${cy.toFixed(1)}`,
+      });
+    }
+    for (const dir of outputs) {
+      const p = portPoint(dir);
+      segments.push({
+        key: `out-${dir}`,
+        d: `M ${cx.toFixed(1)} ${cy.toFixed(1)} L ${p.x.toFixed(1)} ${p.y.toFixed(1)}`,
+      });
+    }
+  } else if (kind === "splitter" && inputs.length > 0 && outputs.length >= 2) {
     const pair = options?.cellDef
       ? getSplitterOutputs(options.cellDef)
       : ([outputs[0], outputs[1]] as DirectionPair);
@@ -1156,15 +1172,21 @@ const FORECAST_PRIORITY: Record<string, number> = {
   orb_spill: 90,
   orb_blocked: 85,
   damage: 80,
+  beam_reflect: 76,
   shield: 75,
   mana_gain: 74,
+  siphon_tap_target: 74,
+  siphon_tap_receiver: 73,
+  reactive_suppressed: 73,
   slow_hit_target: 72,
+  siphon_tap_source: 69,
   slow_hit_source: 68,
   portal_warp: 64,
   wrapper_echo: 64,
   harmonic_resonate: 63,
   shuttle_slide: 63,
   combine: 62,
+  siphon_miss: 61,
   slow_miss: 60,
   sync_release: 58,
   transform: 55,
@@ -1225,7 +1247,34 @@ export function computeCellEchoes(
         }
         break;
       case "slow_miss":
-        if (ev.sourceSide === side) setEcho(ev.fromX, ev.fromY, "slow_miss", { text: "❄⊘", tone: "neutral" });
+        if (ev.sourceSide === side && !ev.reflected) setEcho(ev.fromX, ev.fromY, "slow_miss", { text: "❄⊘", tone: "neutral" });
+        break;
+      case "beam_reflect":
+        if (ev.reflectorSide === side) {
+          setEcho(ev.reflectorX, ev.reflectorY, "beam_reflect", { text: "⇄", tone: "neutral" });
+        }
+        break;
+      case "siphon_tap":
+        if (ev.targetSide === side) {
+          setEcho(ev.targetX, ev.targetY, "siphon_tap_target", { text: `⤒−${ev.value}`, tone: "neutral" });
+        }
+        if (ev.receiverSide === side) {
+          setEcho(ev.receiverX, ev.receiverY, "siphon_tap_receiver", { text: `⤒+${ev.value}`, tone: "neutral" });
+        }
+        if (
+          ev.sourceSide === side &&
+          (ev.receiverSide !== side || ev.fromX !== ev.receiverX || ev.fromY !== ev.receiverY)
+        ) {
+          setEcho(ev.fromX, ev.fromY, "siphon_tap_source", { text: "⤒", tone: "neutral" });
+        }
+        break;
+      case "siphon_miss":
+        if (ev.sourceSide === side && !ev.reflected) {
+          setEcho(ev.fromX, ev.fromY, "siphon_miss", { text: "⤒⊘", tone: "neutral" });
+        }
+        if (ev.stoppedByArmor && ev.targetSide === side && ev.stopX !== undefined && ev.stopY !== undefined) {
+          setEcho(ev.stopX, ev.stopY, "siphon_miss", { text: "🛡⤒", tone: "neutral" });
+        }
         break;
       case "transform":
         if (ev.side === side) {
@@ -1302,6 +1351,11 @@ export function computeCellEchoes(
         break;
       case "produce":
         if (ev.side === side) setEcho(ev.x, ev.y, "produce", { text: `+${ev.value}`, tone: "neutral" });
+        break;
+      case "reactive_suppressed":
+        if (ev.side === side) {
+          setEcho(ev.x, ev.y, "reactive_suppressed", { text: `❄⊘${ev.suppressedValue}`, tone: "ice" });
+        }
         break;
       case "script_event":
         if (side === "enemy" && ev.actions) {
@@ -1458,8 +1512,35 @@ export function computeCellForecasts(
         }
         break;
       case "slow_miss":
-        if (ev.sourceSide === side) {
+        if (ev.sourceSide === side && !ev.reflected) {
           setChip(ev.fromX, ev.fromY, "slow_miss", { text: "❄⊘", tone: "neutral" });
+        }
+        break;
+      case "beam_reflect":
+        if (ev.reflectorSide === side) {
+          setChip(ev.reflectorX, ev.reflectorY, "beam_reflect", { text: "⇄", tone: "shd" });
+        }
+        break;
+      case "siphon_tap":
+        if (ev.targetSide === side) {
+          setChip(ev.targetX, ev.targetY, "siphon_tap_target", { text: `⤒−${ev.value}`, tone: "dmg" });
+        }
+        if (ev.receiverSide === side) {
+          setChip(ev.receiverX, ev.receiverY, "siphon_tap_receiver", { text: `⤒+${ev.value}`, tone: "mult" });
+        }
+        if (
+          ev.sourceSide === side &&
+          (ev.receiverSide !== side || ev.fromX !== ev.receiverX || ev.fromY !== ev.receiverY)
+        ) {
+          setChip(ev.fromX, ev.fromY, "siphon_tap_source", { text: "⤒", tone: "ice" });
+        }
+        break;
+      case "siphon_miss":
+        if (ev.sourceSide === side && !ev.reflected) {
+          setChip(ev.fromX, ev.fromY, "siphon_miss", { text: "⤒⊘", tone: "neutral" });
+        }
+        if (ev.stoppedByArmor && ev.targetSide === side && ev.stopX !== undefined && ev.stopY !== undefined) {
+          setChip(ev.stopX, ev.stopY, "siphon_miss", { text: "🛡⤒", tone: "ice" });
         }
         break;
       case "transform":
@@ -1551,6 +1632,11 @@ export function computeCellForecasts(
           setChip(ev.x, ev.y, "produce", { text: `+${ev.value}`, tone });
         }
         break;
+      case "reactive_suppressed":
+        if (ev.side === side) {
+          setChip(ev.x, ev.y, "reactive_suppressed", { text: `❄⊘${ev.suppressedValue}`, tone: "ice" });
+        }
+        break;
       default:
         break;
     }
@@ -1597,6 +1683,8 @@ export const PALETTE = {
   skimmer: "#B86A1E",
   wrapper: "#0284C7",
   harmonic: "#DB2777",
+  siphon: "#C026D3",
+  reflector: "#0891B2",
 } as const;
 
 export interface OrbVisualProfile {
@@ -1654,6 +1742,8 @@ export function isMachineTile(kind: TileKind): boolean {
     case "damage_sink":
     case "shield_sink":
     case "slow_sink":
+    case "siphon_sink":
+    case "reflector":
     case "mana_sink":
       return true;
     case "conduit":
@@ -1709,6 +1799,10 @@ export function machineTintFill(kind: TileKind): string {
       return "#E8EFFC";
     case "slow_sink":
       return "#EFEAFB";
+    case "siphon_sink":
+      return "#FAE8FF";
+    case "reflector":
+      return "#ECFEFF";
     case "mana_sink":
       return "#E0F5F2";
     case "skimmer":
@@ -2031,6 +2125,10 @@ export function tileAccentColor(kind: TileKind): string {
       return PALETTE.shield;
     case "slow_sink":
       return PALETTE.slow;
+    case "siphon_sink":
+      return PALETTE.siphon;
+    case "reflector":
+      return PALETTE.reflector;
     case "mana_sink":
       return PALETTE.mana;
     case "multiplier":

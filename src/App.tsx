@@ -8,6 +8,7 @@ import {
   LEGACY_TEST_ENCOUNTERS,
   PIECE_DEFS,
   PROTOTYPE_ENCOUNTERS,
+  REFLECTOR_AUDITION_ENCOUNTERS,
   WORKBENCH,
 } from "./content";
 import {
@@ -19,10 +20,13 @@ import {
   canUndo,
   cellKey,
   clearEncounterState,
+  cloneCombatState,
   createCombatState,
   flipPiece,
   flipPose,
   getBoardCellMap,
+  getMirrorLag,
+  isMirrorModeActive,
   isPoseEquivalent,
   loadEncounterState,
   loadLastEncounterId,
@@ -33,9 +37,9 @@ import {
   rotatePiece,
   saveEncounterState,
   saveLastEncounterId,
-  simulateAhead,
   stepTick,
   suggestSmartPose,
+  syncMirroredEnemyBoard,
   undoAction,
 } from "./engine";
 import type {
@@ -61,13 +65,11 @@ import { DOCK_HOTKEY_SLOTS, PieceDock } from "./ui/PieceDock";
 import type { DockHoverInfo } from "./ui/PieceDock";
 import { PieceMiniSvg } from "./ui/PieceMiniSvg";
 import { cellOrigin, CELL_SIZE, clamp01, computeBoardSeams, computePoweredCells, svgPointToCell } from "./ui/svgHelpers";
-import { computeScrubTrails, scriptColumn, scriptShortLabel, TimeSpine, turnTag } from "./ui/TimeSpine";
-import type { OutcomeChip, ScrubStep } from "./ui/TimeSpine";
 import { offensePhaseReached, phaseReached } from "./ui/uiTypes";
 import type {
+  ColumnThreatKind,
   GhostFootprint,
   LastTickRecord,
-  OrbBreadcrumbTrail,
   RotatingHint,
   ShieldBanner,
   TickAnimationPhase,
@@ -135,9 +137,15 @@ const MACHINE_EVENT_TYPES: ReadonlySet<TickEvent["type"]> = new Set([
   "combine",
 ]);
 
-/** Side whose offense fires `ev` (`damage` / `slow_hit` / `slow_miss`), else `null`. */
+/** Side whose offense fires `ev` (`damage` / `slow_hit` / `slow_miss` / `beam_reflect` / `siphon_tap` / `siphon_miss`), else `null`. */
 function offenseSource(ev: TickEvent): Side | null {
-  if (ev.type === "damage" || ev.type === "slow_hit" || ev.type === "slow_miss") return ev.sourceSide;
+  if (ev.type === "damage") return ev.sourceSide;
+  if (ev.type === "slow_hit" || ev.type === "slow_miss") {
+    return ev.reflected ? ev.targetSide : ev.sourceSide;
+  }
+  if (ev.type === "beam_reflect" || ev.type === "siphon_tap" || ev.type === "siphon_miss") {
+    return ev.sourceSide;
+  }
   return null;
 }
 
@@ -170,9 +178,26 @@ function includedPhases(events: readonly TickEvent[]): TickAnimationPhase[] {
 
 function buildPhaseTimeline(events: readonly TickEvent[]): PhaseTimeline {
   const phases = includedPhases(events);
+  const offenseDurationMs = (side: Side): number => {
+    if (events.some((ev) => ev.type === "beam_reflect" && ev.beamKind === "siphon" && ev.sourceSide === side)) {
+      return 720;
+    }
+    if (events.some((ev) => ev.type === "beam_reflect" && ev.beamKind === "cryo" && ev.sourceSide === side)) {
+      return 560;
+    }
+    if (events.some((ev) => ev.type === "siphon_tap" && ev.sourceSide === side)) {
+      return 420;
+    }
+    return PHASE_MS[side === "player" ? "offense_player" : "offense_rival"];
+  };
   const beats: Array<{ phase: TickAnimationPhase; ms: number }> =
     phases.length > 0
-      ? phases.map((phase) => ({ phase, ms: PHASE_MS[phase] }))
+      ? phases.map((phase) => {
+          let ms = PHASE_MS[phase];
+          if (phase === "offense_player") ms = offenseDurationMs("player");
+          else if (phase === "offense_rival") ms = offenseDurationMs("enemy");
+          return { phase, ms };
+        })
       : [{ phase: "flow", ms: EMPTY_TICK_MS }];
   const durationMs = beats.reduce((sum, b) => sum + b.ms, 0);
   const spans: PhaseSpan[] = [];
@@ -213,7 +238,10 @@ const FLIP_HINT_MS = 190;
 const DOCK_DRAG_THRESHOLD = 5;
 const BOARD_DRAG_THRESHOLD = 6;
 const GHOST_SIZE = 76;
-const FORECAST_STEPS = 3;
+
+function turnTag(turn: number): string {
+  return `T${String(Math.max(0, turn)).padStart(2, "0")}`;
+}
 
 interface CellPos {
   x: number;
@@ -278,9 +306,8 @@ interface Toast {
 interface Hypothetical {
   ghost: GhostFootprint | null;
   cost: number;
-  /** State the forecast is simulated from (live hypothetical while carrying a part). */
-  base: CombatState;
-  ticks: TickResult[];
+  /** Single immediate next-tick preview (updates live while carrying a part). */
+  nextTick: TickResult | null;
 }
 
 interface ImpactFx {
@@ -309,15 +336,25 @@ function toAudioEvents(events: readonly TickEvent[]): AudioEventLike[] {
         out.push({ type: "damage", hpLoss: ev.hpLoss, blocked: ev.blocked, isPlayerHit: ev.targetSide === "player" });
         break;
       case "slow_hit": {
-        const shotKey = `${ev.sourceSide}:${ev.fromX}:${ev.fromY}`;
+        const phaseSide = ev.reflected ? ev.targetSide : ev.sourceSide;
+        const shotKey = `${phaseSide}:${ev.fromX}:${ev.fromY}:${ev.reflected ? "r" : "d"}`;
         if (!seenCryoShots.has(shotKey)) {
           seenCryoShots.add(shotKey);
-          out.push({ type: "slow", hit: true, side: ev.sourceSide });
+          out.push({ type: "slow", hit: true, side: phaseSide });
         }
         break;
       }
       case "slow_miss":
-        out.push({ type: "slow", hit: false, side: ev.sourceSide });
+        out.push({ type: "slow", hit: false, side: ev.reflected ? ev.targetSide : ev.sourceSide });
+        break;
+      case "beam_reflect":
+        out.push({ type: "beam_reflect", side: ev.sourceSide });
+        break;
+      case "siphon_tap":
+        out.push({ type: "siphon_tap", value: ev.value, side: ev.sourceSide });
+        break;
+      case "siphon_miss":
+        out.push({ type: "siphon_miss", side: ev.sourceSide });
         break;
       case "orb_blocked":
         out.push({ type: "orb_blocked", value: ev.value, side: ev.side });
@@ -429,10 +466,13 @@ interface FighterStripProps {
   lastLoss: number;
   /** HP the next forecast tick would remove (>= 0). */
   previewLoss: number;
-  /** Shield raised on the upcoming (forecast) or animating (live) tick. */
+  /** Shield raised on the upcoming (preview) or animating (live) tick. */
   shield: ShieldBanner | null;
   flash: boolean;
-  provenanceTone?: "dmg" | "shd" | null;
+  /** Optional boss HP threshold gate (e.g. Phase 2 mirror activation at `hp <= threshold`). */
+  hpGateThreshold?: number;
+  /** True once the HP-threshold phase gate has triggered (e.g. `state.mirrorActive`). */
+  hpGateTriggered?: boolean;
 }
 
 function FighterStrip(props: FighterStripProps) {
@@ -442,6 +482,17 @@ function FighterStrip(props: FighterStripProps) {
   const preview = () => (infinite() ? Math.max(0, props.previewLoss) : Math.min(hp(), Math.max(0, props.previewLoss)));
   const last = () =>
     infinite() ? Math.max(0, props.lastLoss) : Math.max(0, Math.min(props.lastLoss, props.maxHp - hp()));
+  const gatePct = () => {
+    if (infinite() || props.hpGateThreshold === undefined) return null;
+    return clamp01(props.hpGateThreshold / Math.max(1, props.maxHp)) * 100;
+  };
+  const gateTooltip = () => {
+    if (props.hpGateThreshold === undefined) return "";
+    const pctNum = Math.round(clamp01(props.hpGateThreshold / Math.max(1, props.maxHp)) * 100);
+    return props.hpGateTriggered
+      ? `Phase 2 Mirror active (triggered at ≤ ${pctNum}% HP)`
+      : `Phase 2 Mirror activates at ≤ ${pctNum}% HP (${props.hpGateThreshold} HP)`;
+  };
   const row = () => (
     <div class="fighter-row">
       <span class="fighter-identity">
@@ -491,30 +542,33 @@ function FighterStrip(props: FighterStripProps) {
     </div>
   );
   const track = () => (
-    <div class="hp-track" title={infinite() ? "Infinite HP" : `${hp()} / ${props.maxHp} HP`}>
-      <div
-        class={["hp-fill", `hp-fill--${props.variant}`, { "hp-fill--flash": props.flash }]}
-        style={{ width: infinite() ? "100%" : pct(hp()) }}
-      />
-      <Show when={!infinite() && last() > 0}>
-        <div class="hp-last-loss" style={{ left: pct(hp()), width: pct(last()) }} />
-      </Show>
-      <Show when={!infinite() && preview() > 0}>
-        <div class="hp-preview-loss" style={{ left: pct(hp() - preview()), width: pct(preview()) }} />
+    <div class="hp-track-wrap">
+      <div class="hp-track" title={infinite() ? "Infinite HP" : `${hp()} / ${props.maxHp} HP`}>
+        <div
+          class={["hp-fill", `hp-fill--${props.variant}`, { "hp-fill--flash": props.flash }]}
+          style={{ width: infinite() ? "100%" : pct(hp()) }}
+        />
+        <Show when={!infinite() && last() > 0}>
+          <div class="hp-last-loss" style={{ left: pct(hp()), width: pct(last()) }} />
+        </Show>
+        <Show when={!infinite() && preview() > 0}>
+          <div class="hp-preview-loss" style={{ left: pct(hp() - preview()), width: pct(preview()) }} />
+        </Show>
+      </div>
+      <Show when={gatePct() !== null}>
+        <span
+          class={["hp-gate", { "hp-gate--triggered": props.hpGateTriggered === true }]}
+          style={{ left: `${gatePct()!.toFixed(2)}%` }}
+          title={gateTooltip()}
+          aria-label={gateTooltip()}
+        >
+          <span class="hp-gate-notch" aria-hidden="true" />
+        </span>
       </Show>
     </div>
   );
   return (
-    <div
-      class={[
-        "fighter-strip",
-        `fighter-strip--${props.variant}`,
-        {
-          "fighter-strip--provenance": props.provenanceTone != null,
-          "fighter-strip--provenance-shd": props.provenanceTone === "shd",
-        },
-      ]}
-    >
+    <div class={["fighter-strip", `fighter-strip--${props.variant}`]}>
       <Show when={props.variant === "rival"}>{row()}</Show>
       {track()}
       <Show when={props.variant === "player"}>{row()}</Show>
@@ -608,6 +662,19 @@ function describeEncounterNav(enc: EncounterDefinition): EncounterNav {
       };
     }
   }
+  const auditionIdx = REFLECTOR_AUDITION_ENCOUNTERS.findIndex((e) => e.id === enc.id);
+  if (auditionIdx !== -1) {
+    return {
+      prevId: auditionIdx > 0 ? REFLECTOR_AUDITION_ENCOUNTERS[auditionIdx - 1].id : null,
+      nextId:
+        auditionIdx + 1 < REFLECTOR_AUDITION_ENCOUNTERS.length
+          ? REFLECTOR_AUDITION_ENCOUNTERS[auditionIdx + 1].id
+          : null,
+      prefix: `AUDITION ${auditionIdx + 1}/${REFLECTOR_AUDITION_ENCOUNTERS.length}`,
+      title: enc.name,
+      isSandbox: false,
+    };
+  }
   const protoIdx = PROTOTYPE_ENCOUNTERS.findIndex((e) => e.id === enc.id);
   if (protoIdx !== -1) {
     return {
@@ -657,6 +724,8 @@ export function App() {
   const encounterNav = createMemo<EncounterNav>(() => describeEncounterNav(encounter()));
   const [completedIds, setCompletedIds] = createSignal<ReadonlySet<string>>(loadCompletedIds());
   const [combatState, stateNow, setState] = createMirror<CombatState>(initialCombatState);
+  /** Unlimited turn rewind stack: deep-cloned pre-tick states (preserving edits made on each turn). */
+  const [turnHistory, turnHistoryNow, setTurnHistory] = createMirror<readonly CombatState[]>([]);
   const [animation, setAnimation] = createSignal<TickAnimationState | null>(null);
   const [lastTickRecord, lastTickNow, setLastTickRecord] = createMirror<LastTickRecord | null>(null);
   /** `▶▶ Auto` clockwork mode: keeps stepping until paused or the combat ends. */
@@ -687,13 +756,6 @@ export function App() {
   const [recentShiftById, setRecentShiftById] = createSignal<ReadonlyMap<string, "place" | "rotate" | "flip">>(
     new Map(),
   );
-
-  // Time Spine: scrubbing & provenance
-  const [pinnedScrub, pinnedScrubNow, setPinnedScrub] = createMirror<ScrubStep>(0);
-  const [hoverScrub, hoverScrubNow, setHoverScrub] = createMirror<ScrubStep | null>(null);
-  const [tabPeek, tabPeekNow, setTabPeek] = createMirror(false);
-  const [hoverProv, setHoverProv] = createSignal<OutcomeChip | null>(null);
-  const [pinnedProv, pinnedProvNow, setPinnedProv] = createMirror<OutcomeChip | null>(null);
 
   // Chrome
   const [helpOpen, helpOpenNow, setHelpOpen] = createMirror(false);
@@ -740,8 +802,6 @@ export function App() {
 
   /** Boolean gate on the 60fps animation signal: memos reading this only rerun at tick start/end. */
   const isAnimating = createMemo(() => animation() !== null);
-  /** Stable per-tick reference (unchanged across animation frames). */
-  const animTarget = createMemo(() => animation()?.nextState ?? null);
   const isReplaying = createMemo(() => animation()?.isReplay ?? false);
   /** A victory-lap (`freeRun`) tick is playing: boards stay hover-inspectable. */
   const isLapTick = createMemo(() => animation()?.freeRun ?? false);
@@ -815,20 +875,12 @@ export function App() {
   });
 
   // -------------------------------------------------------------------------
-  // Live hypothetical forecast (never recomputed per animation frame)
+  // Live single-tick preview & carry ghost (never recomputed per animation frame)
   // -------------------------------------------------------------------------
   const hypothetical = createMemo<Hypothetical>(() => {
-    const target = animTarget();
-    if (target) {
-      return {
-        ghost: null,
-        cost: 0,
-        base: target,
-        ticks: target.outcome === "ongoing" ? simulateAhead(target, PIECE_DEFS, encounter(), FORECAST_STEPS) : [],
-      };
-    }
+    if (isAnimating()) return { ghost: null, cost: 0, nextTick: null };
     const state = combatState();
-    if (state.outcome !== "ongoing") return { ghost: null, cost: 0, base: state, ticks: [] };
+    if (state.outcome !== "ongoing") return { ghost: null, cost: 0, nextTick: null };
 
     let ghost: GhostFootprint | null = null;
     let previewState = state;
@@ -900,112 +952,26 @@ export function App() {
       if (pick && at) previewPlace(pick.trayId, pick.defId, at, pick.rotation, pick.flipped);
     }
 
-    const ticks =
-      previewState.outcome === "ongoing" ? simulateAhead(previewState, PIECE_DEFS, encounter(), FORECAST_STEPS) : [];
-    return { ghost, cost, base: previewState, ticks };
+    const enc = encounter();
+    if (getMirrorLag(enc) === 0 && isMirrorModeActive(previewState, enc)) {
+      previewState = syncMirroredEnemyBoard(previewState, PIECE_DEFS, enc);
+    }
+    const nextTick = previewState.outcome === "ongoing" ? stepTick(previewState, PIECE_DEFS, enc) : null;
+    return { ghost, cost, nextTick };
   });
 
-  const forecast = () => hypothetical().ticks;
-
-  // -------------------------------------------------------------------------
-  // Scrubbing (+2 / +3 projected boards)
-  // -------------------------------------------------------------------------
-  /** Requested scrub step from current inputs (synchronous, for event handlers). */
-  function requestedScrub(tab: boolean, hovered: ScrubStep | null, pinned: ScrubStep): ScrubStep {
-    if (tab) return 3;
-    return hovered ?? pinned;
-  }
-
-  const scrubStep = createMemo<ScrubStep>(() => {
-    if (isAnimating() || isCarrying()) return 0;
-    let step = requestedScrub(tabPeek(), hoverScrub(), pinnedScrub());
-    const ticks = forecast();
-    // Projecting to +k needs the tick that ends at +(k-1).
-    while (step >= 2 && !ticks[step - 2]) step = (step - 1) as ScrubStep;
-    return step;
-  });
-
-  const isScrubbing = createMemo(() => scrubStep() >= 2);
-
-  /** Board state projected for the current scrub step (or `null` at NOW). */
-  const projectedState = createMemo<CombatState | null>(() => {
-    const step = scrubStep();
-    if (step < 2) return null;
-    return forecast()[step - 2]?.nextState ?? null;
-  });
-
-  /** The single upcoming tick forecast drawn on the shown boards. */
-  const previewTick = createMemo<TickResult | null>(() => {
-    if (isAnimating()) return null;
-    const step = scrubStep();
-    return forecast()[step >= 2 ? step - 1 : 0] ?? null;
-  });
-
-  /** Active spine step (`0` NOW, `1` hovering / pinning `+1`, `2`/`3` projected boards, or held `Tab`). */
-  const activeScrubStep = () => scrubStep();
-  /** Impact Spotlight: dims idle tiles & draws causal preview beams for `+1`, `+2` and `+3`. */
-  const spotlightForecast = createMemo(() => !isAnimating() && activeScrubStep() >= 1 && previewTick() !== null);
-
-  /** Journey breadcrumbs from `NOW` to the `+2` / `+3` projected boards. */
-  const scrubTrails = createMemo<{ player: OrbBreadcrumbTrail[]; enemy: OrbBreadcrumbTrail[] }>(() => {
-    const step = activeScrubStep();
-    if (isAnimating() || step < 2) return { player: [], enemy: [] };
-    const ticks = forecast();
-    return {
-      player: computeScrubTrails(ticks, step, "player", PIECE_DEFS),
-      enemy: computeScrubTrails(ticks, step, "enemy", PIECE_DEFS),
-    };
-  });
-  const playerTrails = () => scrubTrails().player;
-  const enemyTrails = () => scrubTrails().enemy;
-
-  /** HP strip state: live (anim-aware) or the projected forecast. */
-  const viewState = createMemo<CombatState>(() => projectedState() ?? liveState());
-
-  function exitScrub() {
-    setPinnedScrub(0);
-    setHoverScrub(null);
-  }
-
-  function clearProvenance() {
-    setHoverProv(null);
-    setPinnedProv(null);
-  }
-
-  /** Any edit returns the spine to NOW and drops the pinned provenance highlight. */
-  function afterEdit() {
-    exitScrub();
-    clearProvenance();
-  }
-
-  const scrubActiveNow = () => {
-    if (animating || gestureNow() || pickNow()) return false;
-    return requestedScrub(tabPeekNow(), hoverScrubNow(), pinnedScrubNow()) >= 2;
-  };
-
-  // -------------------------------------------------------------------------
-  // Provenance focus
-  // -------------------------------------------------------------------------
-  const focusedProv = createMemo<OutcomeChip | null>(() => {
-    if (isScrubbing()) return null;
-    return hoverProv() ?? pinnedProv();
-  });
-
-  const provHighlightActive = createMemo(() => {
-    const p = focusedProv();
-    return p !== null && (p.playerCells.size > 0 || p.enemyCells.size > 0);
-  });
-
-  const fighterProvTone = (side: Side): "dmg" | "shd" | null => {
-    const p = focusedProv();
-    if (!p || !p.affectedFighter) return null;
-    if (p.affectedFighter !== side && p.affectedFighter !== "both") return null;
-    return p.tone === "shd" || p.tone === "shd-idle" ? "shd" : "dmg";
-  };
+  /** The single upcoming tick preview drawn on the boards (null while animating). */
+  const previewTick = createMemo<TickResult | null>(() => (isAnimating() ? null : hypothetical().nextTick));
 
   const rivalTurnLabel = () => {
-    const t = viewState().turn;
-    return isScrubbing() ? `${turnTag(t)}→${turnTag(t + 1)}` : turnTag(t);
+    const vs = liveState();
+    const base = turnTag(vs.turn);
+    const enc = encounter();
+    const lag = getMirrorLag(enc);
+    if (isMirrorModeActive(vs, enc) && lag > 0) {
+      return `${base} · ${lag}T LAG`;
+    }
+    return base;
   };
 
   // -------------------------------------------------------------------------
@@ -1026,7 +992,7 @@ export function App() {
       return cost <= state.player.mana ? cost : 0;
     }
     const id = hoveredPlayerPieceId();
-    if (id && !isScrubbing()) {
+    if (id) {
       // Follow-up edits this turn are free (or refund): dim nothing.
       const check = canRotatePiece(state, PIECE_DEFS, id, 1);
       if (check.ok) return Math.max(0, check.cost);
@@ -1044,7 +1010,7 @@ export function App() {
 
   const lastLoss = createMemo(() => {
     const rec = lastTickRecord();
-    if (!rec || isAnimating() || isScrubbing()) return { player: 0, enemy: 0 };
+    if (!rec || isAnimating()) return { player: 0, enemy: 0 };
     return { player: -rec.delta.playerHpDelta, enemy: -rec.delta.enemyHpDelta };
   });
 
@@ -1075,38 +1041,22 @@ export function App() {
     };
   });
 
-  /** Upcoming scripted column event 1–2 turns away, flagged on the EngagementBus. */
-  const scriptedColumn = createMemo<{ column: number; label?: string } | null>(() => {
-    const turn = combatState().turn;
-    let best: { column: number; label: string; turn: number } | null = null;
-    for (const ev of encounter().scriptedEvents) {
-      const n = ev.turn - turn;
-      if (n < 1 || n > 2) continue;
-      const column = scriptColumn(ev.announcement);
-      if (column === null) continue;
-      if (!best || ev.turn < best.turn) {
-        best = { column, label: `${turnTag(ev.turn)} ${scriptShortLabel(ev.announcement, false)}`, turn: ev.turn };
-      }
-    }
-    return best ? { column: best.column, label: best.label } : null;
-  });
-
   const enemyShake = () => impactFx()?.enemyShake ?? false;
   const playerShake = () => impactFx()?.playerShake ?? false;
-  /** Combat decided: the right-rail transport slot becomes the outcome dock (boards never shift). */
+  /** Combat decided: the bottom transport slot becomes the compact outcome bar (boards never shift). */
   const isDecided = () => combatState().outcome !== "ongoing";
   /** Post-game Watch autoplay is actively running (not paused). */
   const lapRunning = () => victoryLap() && !lapPaused();
   /** Ticks it took to decide the combat (stable through the victory lap). */
   const decidedTicks = () => lastTickRecord()?.turn ?? Math.max(0, combatState().turn - 1);
-  const canReplay = () => lastTickRecord() !== null && !isAnimating();
+  const canRewind = () => turnHistory().length > 0;
 
   // -------------------------------------------------------------------------
   // Pointer ↔ board geometry (exact SVG CTM, gutter-aware hit-testing)
   // -------------------------------------------------------------------------
   function clientPointToPlayerCell(clientX: number, clientY: number): CellPos | null {
     if (viewModeNow() === "3d") {
-      if (document.elementFromPoint(clientX, clientY)?.closest(".parts-rail, .time-rail, .topbar, .fighter-strip")) {
+      if (document.elementFromPoint(clientX, clientY)?.closest(".parts-rail, .stage-dock, .transport-dock, .outcome-dock, .topbar, .fighter-strip")) {
         return null;
       }
       const hit = board3d?.pickCell(clientX, clientY) ?? null;
@@ -1122,7 +1072,7 @@ export function App() {
 
   function pointOverPlayerBoard(clientX: number, clientY: number): boolean {
     if (viewModeNow() === "3d") {
-      if (document.elementFromPoint(clientX, clientY)?.closest(".parts-rail, .time-rail, .topbar, .fighter-strip")) {
+      if (document.elementFromPoint(clientX, clientY)?.closest(".parts-rail, .stage-dock, .transport-dock, .outcome-dock, .topbar, .fighter-strip")) {
         return false;
       }
       const hit = board3d?.pickCell(clientX, clientY) ?? null;
@@ -1231,15 +1181,14 @@ export function App() {
       return { content: { ...tip, hint }, anchor: h.rect };
     }
     if (pickedTray()) return null;
-    const shown = projectedState() ?? state;
-    const ref = getBoardCellMap(shown[h.side].board, PIECE_DEFS).get(cellKey(h.x, h.y));
+    const ref = getBoardCellMap(state[h.side].board, PIECE_DEFS).get(cellKey(h.x, h.y));
     const def = ref ? PIECE_DEFS[ref.piece.defId] : undefined;
     if (!ref || !def) return null;
     const anchor = cellClientRect(h.side, h.x, h.y);
     if (!anchor) return null;
     let rotateCost = 1;
     let removeCost = 0;
-    if (h.side === "player" && !projectedState()) {
+    if (h.side === "player") {
       const check = canRotatePiece(state, PIECE_DEFS, ref.piece.instanceId, 1);
       if (check.ok) rotateCost = check.cost;
       const drop = canRemovePiece(state, PIECE_DEFS, ref.piece.instanceId);
@@ -1248,7 +1197,6 @@ export function App() {
     const tip = boardPieceTooltip(h.side, ref.piece, def, rotateCost, removeCost, ref.cellDef.kind);
     const isEditablePlayerPiece =
       h.side === "player" &&
-      !projectedState() &&
       !ref.piece.locked &&
       ref.piece.cellStates.every((c) => c.frozenTurns === 0);
     const canShowFlipHint =
@@ -1357,8 +1305,8 @@ export function App() {
   // -------------------------------------------------------------------------
   function commitEdit(next: CombatState) {
     stopAuto();
-    setState(next);
-    afterEdit();
+    const cur = ENCOUNTERS_BY_ID[encounterIdNow()];
+    setState(getMirrorLag(cur) === 0 && isMirrorModeActive(next, cur) ? syncMirroredEnemyBoard(next, PIECE_DEFS, cur) : next);
     persistCurrentEncounter();
   }
 
@@ -1514,7 +1462,6 @@ export function App() {
       reject(`Not enough mana — ${def.name} costs ${def.cost}, you have ${mana}`);
       return;
     }
-    exitScrub();
     setPickedTray({ trayId, defId, rotation, flipped, manualPoseOverride });
     const h = hoverNow();
     if (!manualPoseOverride && h && h.kind === "cell" && h.side === "player") {
@@ -1627,11 +1574,10 @@ export function App() {
     setImpactFx(null);
     cancelInteraction();
     setHover(null);
+    setTurnHistory([]);
     setLastTickRecord(null);
     setRecentShiftById(new Map());
-    setTabPeek(false);
     setHintOpen(false);
-    afterEdit();
 
     const restored = fresh ? null : loadEncounterState(enc, PIECE_DEFS);
     const nextState = restored?.state ?? createCombatState(enc, PIECE_DEFS);
@@ -1909,6 +1855,25 @@ export function App() {
     rafId = requestAnimationFrame(frame);
   }
 
+  /** ← / ◀ Back: pop the previous turn's pre-tick state (unlimited, works even on Victory/Defeat). */
+  function rewindTurn() {
+    const hist = turnHistoryNow();
+    if (hist.length === 0) return;
+    stopAuto();
+    stopVictoryLap();
+    stopTickAnimation();
+    setImpactFx(null);
+    cancelInteraction();
+    const prev = cloneCombatState(hist[hist.length - 1]);
+    setTurnHistory(hist.slice(0, -1));
+    decidedState = null;
+    setLastTickRecord(null);
+    setRecentShiftById(new Map());
+    setState(prev);
+    persistCurrentEncounter();
+    soundEngine.playUndo();
+  }
+
   /** Space / STEP: advance one tick, or fast-forward the tick currently playing. */
   function step() {
     if (animating) {
@@ -1919,13 +1884,13 @@ export function App() {
     if (prevState.outcome !== "ongoing") return;
     cancelInteraction();
     setRecentShiftById(new Map());
-    setTabPeek(false);
-    afterEdit();
+    const preTickSnapshot = cloneCombatState(prevState);
     const result = stepTick(prevState, PIECE_DEFS, encounter());
+    setTurnHistory([...turnHistoryNow(), preTickSnapshot]);
     playTick({ prevState, nextState: result.nextState, events: result.events, delta: result.delta }, false);
   }
 
-  /** P / ↺ Replay: re-run the last tick's 3 beats and audio without touching combat state. */
+  /** P: replay the last tick's beats and audio without touching combat state. */
   function replayLastTick() {
     if (animating) return;
     stopAuto();
@@ -1933,7 +1898,6 @@ export function App() {
     const rec = lastTickNow();
     if (!rec) return;
     cancelInteraction();
-    exitScrub();
     playTick(rec, true);
   }
 
@@ -1952,7 +1916,6 @@ export function App() {
       reject(`Not enough mana — ${def.name} costs ${def.cost}, you have ${mana}`);
       return;
     }
-    exitScrub();
     const pick = pickNow();
     const samePicked = pick !== null && pick.trayId === trayId;
     setPointer({ x: e.clientX, y: e.clientY });
@@ -1980,12 +1943,6 @@ export function App() {
       return;
     }
     if (busy()) return;
-    if (scrubActiveNow()) {
-      // Clicking a projected board snaps back to the editable NOW board.
-      exitScrub();
-      soundEngine.playHover();
-      return;
-    }
     const pick = pickNow();
     if (pick) {
       if (tryPlace(pick.trayId, x, y, pick.rotation, pick.flipped)) setPickedTray(null);
@@ -2018,7 +1975,7 @@ export function App() {
     e.preventDefault();
     stopAuto();
     // Carried pieces are rotated by the window-level contextmenu listener.
-    if (busy() || gestureNow() || pickNow() || scrubActiveNow()) return;
+    if (busy() || gestureNow() || pickNow()) return;
     const piece = getBoardCellMap(stateNow().player.board, PIECE_DEFS).get(cellKey(x, y))?.piece;
     if (piece) tryRotate(piece.instanceId, 3);
   }
@@ -2079,36 +2036,7 @@ export function App() {
     if (gestureNow() || pickNow()) {
       cancelInteraction();
       soundEngine.playHover();
-      return;
     }
-    if (pinnedScrubNow() !== 0 || hoverScrubNow() !== null || pinnedProvNow()) {
-      exitScrub();
-      clearProvenance();
-      soundEngine.playHover();
-    }
-  }
-
-  // -------------------------------------------------------------------------
-  // Time Spine callbacks
-  // -------------------------------------------------------------------------
-  function onScrubHover(stepValue: ScrubStep | null) {
-    if (animating || gestureNow() || pickNow()) return;
-    setHoverScrub(stepValue);
-  }
-
-  function onScrubPin(stepValue: ScrubStep) {
-    if (animating || gestureNow() || pickNow()) return;
-    const next: ScrubStep = pinnedScrubNow() === stepValue ? 0 : stepValue;
-    setPinnedScrub(next);
-    // Clicking also commits the hover so leaving the row keeps the choice.
-    setHoverScrub(null);
-    soundEngine.playHover();
-  }
-
-  function onChipPin(chip: OutcomeChip) {
-    const cur = pinnedProvNow();
-    setPinnedProv(cur && cur.key === chip.key ? null : chip);
-    soundEngine.playHover();
   }
 
   // -------------------------------------------------------------------------
@@ -2126,7 +2054,6 @@ export function App() {
         const threshold = g.source === "dock" ? DOCK_DRAG_THRESHOLD : BOARD_DRAG_THRESHOLD;
         if (dist <= threshold || busy()) return;
         if (g.source === "dock") setPickedTray(null);
-        exitScrub();
         setGesture({ ...g, dragging: true });
         soundEngine.playPickup();
       }
@@ -2175,12 +2102,7 @@ export function App() {
       }
       const isSpace = key === " " || e.code === "Space";
       if (helpOpenNow() || campaignOpenNow()) {
-        if (isSpace || key === "Tab") e.preventDefault();
-        return;
-      }
-      if (key === "Tab") {
-        e.preventDefault();
-        if (!e.repeat && !gestureNow() && !pickNow()) setTabPeek(true);
+        if (isSpace) e.preventDefault();
         return;
       }
       if (isSpace) {
@@ -2200,6 +2122,10 @@ export function App() {
       if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
 
       switch (lower) {
+        case "arrowleft":
+          e.preventDefault();
+          rewindTurn();
+          return;
         case "p":
           replayLastTick();
           return;
@@ -2216,9 +2142,16 @@ export function App() {
           flipCommand();
           return;
         case "delete":
-        case "backspace":
           e.preventDefault();
           removeHovered();
+          return;
+        case "backspace":
+          e.preventDefault();
+          if (!busy() && !gestureNow() && !pickNow() && hoveredPlayerPieceNow()) {
+            removeHovered();
+          } else {
+            rewindTurn();
+          }
           return;
         case "z":
           undo();
@@ -2237,12 +2170,10 @@ export function App() {
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === "Tab") setTabPeek(false);
       // Stop Space from also "clicking" a focused button on release.
       if (e.key === " " || e.code === "Space") e.preventDefault();
     };
     const onBlur = () => {
-      setTabPeek(false);
       setGesture(null);
       setDragTarget(NO_TARGET);
     };
@@ -2284,7 +2215,7 @@ export function App() {
   const shownBoard = (side: Side): BoardState => {
     const anim = animation();
     if (anim) return anim.prevState[side].board;
-    return (projectedState() ?? combatState())[side].board;
+    return combatState()[side].board;
   };
   const hiddenInstanceId = createMemo(() => {
     const g = gesture();
@@ -2297,14 +2228,31 @@ export function App() {
       return c ? { side: "player", x: c.x, y: c.y } : null;
     }
     const h = hover();
-    if (!h || h.kind !== "cell" || isScrubbing()) return null;
+    if (!h || h.kind !== "cell") return null;
     if (isCarrying() && h.side !== "player") return null;
     return { side: h.side, x: h.x, y: h.y };
   });
   // Last-tick echoes go quiet once the victory lap has moved the machine past the deciding tick.
-  const lastEvents = () => (isScrubbing() || victoryLap() ? undefined : lastTickRecord()?.events);
-  const busHoverColumn = () =>
-    isDragging() ? (dragTarget().cell?.x ?? null) : (playerHoverCell()?.x ?? enemyHoverCell()?.x ?? null);
+  const lastEvents = () => (victoryLap() ? undefined : lastTickRecord()?.events);
+  const activeColumn = createMemo<number | null>(() => {
+    if (isAnimating()) return null;
+    if (isDragging()) return dragTarget().cell?.x ?? null;
+    return playerHoverCell()?.x ?? enemyHoverCell()?.x ?? null;
+  });
+  const enemyThreatColumns = createMemo<ReadonlyMap<number, ColumnThreatKind> | null>(() => {
+    const map = getBoardCellMap(shownBoard("enemy"), PIECE_DEFS);
+    let threats: Map<number, ColumnThreatKind> | null = null;
+    for (const ref of map.values()) {
+      const kind = ref.cellDef.kind;
+      if (kind !== "slow_sink" && kind !== "siphon_sink") continue;
+      const beam: "cryo" | "siphon" = kind === "slow_sink" ? "cryo" : "siphon";
+      if (!threats) threats = new Map();
+      const prev = threats.get(ref.x);
+      if (!prev) threats.set(ref.x, beam);
+      else if (prev !== beam) threats.set(ref.x, "both");
+    }
+    return threats;
+  });
   const draggingTrayId = createMemo(() => {
     const g = gesture();
     return g && g.source === "dock" && g.dragging ? g.trayId : null;
@@ -2620,7 +2568,7 @@ export function App() {
           }}
         />
 
-        {/* Col 2 — Arena */}
+        {/* Col 2 — Centered Stage & Compact Transport Dock */}
         <section class="arena-column" aria-label="Arena">
           <div
             class={["arena-inner", { "arena-inner--3d": viewMode() === "3d" }]}
@@ -2633,27 +2581,22 @@ export function App() {
               variant="rival"
               name={encounter().name}
               turnLabel={rivalTurnLabel()}
-              hp={viewState().enemy.hp}
-              maxHp={viewState().enemy.maxHp}
-              infiniteHp={viewState().enemy.infiniteHp}
+              hp={liveState().enemy.hp}
+              maxHp={liveState().enemy.maxHp}
+              infiniteHp={liveState().enemy.infiniteHp}
               lastLoss={lastLoss().enemy}
               previewLoss={previewLoss().enemy}
               shield={shieldBanners().enemy}
               flash={impactFx()?.enemyFlash ?? false}
-              provenanceTone={fighterProvTone("enemy")}
+              hpGateThreshold={encounter().mirrorPlayerBelowHp}
+              hpGateTriggered={Boolean(liveState().mirrorActive)}
             />
 
             <Show
               when={viewMode() === "3d"}
               fallback={
                 <>
-                <div
-                  class={[
-                    "board-mat",
-                    "board-mat--rival",
-                    { "board-mat--shake": enemyShake(), "board-mat--forecast": isScrubbing() },
-                  ]}
-                >
+                <div class={["board-mat", "board-mat--rival", { "board-mat--shake": enemyShake() }]}>
                   <div
                     class="board-svg-wrap"
                     ref={(el) => {
@@ -2664,16 +2607,13 @@ export function App() {
                       side="enemy"
                       board={shownBoard("enemy")}
                       pieceDefs={PIECE_DEFS}
-                      hoveredInstanceId={isCarrying() || isScrubbing() ? null : hoveredEnemyPieceId()}
+                      hoveredInstanceId={isCarrying() ? null : hoveredEnemyPieceId()}
                       hoveredCell={isCarrying() ? null : enemyHoverCell()}
+                      highlightColumn={activeColumn()}
                       nextTickPreview={previewTick()}
                       lastTickEvents={lastEvents()}
-                      highlightedCells={provHighlightActive() ? focusedProv()!.enemyCells : null}
-                      isForecastScrub={isScrubbing()}
-                      spotlightForecast={spotlightForecast()}
-                      scrubTrails={enemyTrails()}
                       animation={animation()}
-                      recentShiftById={isScrubbing() || victoryLap() ? null : recentShiftById()}
+                      recentShiftById={victoryLap() ? null : recentShiftById()}
                       shieldBanner={shieldBanners().enemy}
                       encounterId={encounter().id}
                       turn={combatState().turn}
@@ -2685,7 +2625,6 @@ export function App() {
                           toggleLap();
                           return;
                         }
-                        if (scrubActiveNow()) exitScrub();
                       }}
                       onCellPointerEnter={(x, y) => setHover({ kind: "cell", side: "enemy", x, y })}
                       onBoardLeave={() => {
@@ -2702,24 +2641,11 @@ export function App() {
                     pieceDefs={PIECE_DEFS}
                     nextTickPreview={previewTick()}
                     animation={animation()}
-                    hoveredColumn={busHoverColumn()}
-                    highlightedColumns={focusedProv()?.columns ?? null}
-                    scriptedColumn={isScrubbing() ? null : scriptedColumn()}
+                    highlightColumn={activeColumn()}
                   />
                 </div>
 
-                <div
-                  class={[
-                    "board-mat",
-                    "board-mat--player",
-                    { "board-mat--shake": playerShake(), "board-mat--forecast": isScrubbing() },
-                  ]}
-                >
-                  <Show when={isScrubbing()}>
-                    <div class="forecast-banner" title="Forecast · click the board to edit">
-                      +{scrubStep()} · {turnTag(viewState().turn)}→{turnTag(viewState().turn + 1)}
-                    </div>
-                  </Show>
+                <div class={["board-mat", "board-mat--player", { "board-mat--shake": playerShake() }]}>
                   <div
                     class="board-svg-wrap"
                     ref={(el) => {
@@ -2730,20 +2656,18 @@ export function App() {
                       side="player"
                       board={shownBoard("player")}
                       pieceDefs={PIECE_DEFS}
-                      hoveredInstanceId={isCarrying() || isScrubbing() ? null : hoveredPlayerPieceId()}
+                      hoveredInstanceId={isCarrying() ? null : hoveredPlayerPieceId()}
                       hiddenInstanceId={hiddenInstanceId()}
                       justPlacedId={justPlacedId()}
                       justFlippedId={justFlippedId()}
                       justFlippedSeq={justFlippedSeq()}
                       rotatingHint={rotatingHint()}
                       hoveredCell={isDragging() ? dragTarget().cell : playerHoverCell()}
+                      highlightColumn={activeColumn()}
+                      threatColumns={enemyThreatColumns()}
                       ghostFootprint={hypothetical().ghost}
                       nextTickPreview={previewTick()}
                       lastTickEvents={lastEvents()}
-                      highlightedCells={provHighlightActive() ? focusedProv()!.playerCells : null}
-                      isForecastScrub={isScrubbing()}
-                      spotlightForecast={spotlightForecast()}
-                      scrubTrails={playerTrails()}
                       animation={animation()}
                       shieldBanner={shieldBanners().player}
                       encounterId={encounter().id}
@@ -2774,14 +2698,32 @@ export function App() {
                   height={encounter().boardHeight}
                   pieceDefs={PIECE_DEFS}
                   boards={{ player: shownBoard("player"), enemy: shownBoard("enemy") }}
-                  shields={{ player: viewState().player.shield, enemy: viewState().enemy.shield }}
+                  shields={{ player: liveState().player.shield, enemy: liveState().enemy.shield }}
+                  hp={{
+                    player: {
+                      hp: liveState().player.hp,
+                      maxHp: liveState().player.maxHp,
+                      infiniteHp: liveState().player.infiniteHp,
+                      previewLoss: previewLoss().player,
+                      lastLoss: lastLoss().player,
+                      flash: impactFx()?.playerFlash ?? false,
+                    },
+                    enemy: {
+                      hp: liveState().enemy.hp,
+                      maxHp: liveState().enemy.maxHp,
+                      infiniteHp: liveState().enemy.infiniteHp,
+                      previewLoss: previewLoss().enemy,
+                      lastLoss: lastLoss().enemy,
+                      flash: impactFx()?.enemyFlash ?? false,
+                    },
+                  }}
                   animation={animation()}
                   previewTick={previewTick()}
                   lastTickEvents={lastEvents() ?? null}
                   hiddenInstanceId={hiddenInstanceId()}
                   ghost={hypothetical().ghost}
                   hoverCell={board3dHoverCell()}
-                  forecast={isScrubbing() ? `+${scrubStep()}` : null}
+                  forecast={null}
                   onCellPointerDown={(side, x, y, e) => {
                     if (side === "player") {
                       onPlayerCellPointerDown(x, y, e);
@@ -2794,7 +2736,6 @@ export function App() {
                       toggleLap();
                       return;
                     }
-                    if (scrubActiveNow()) exitScrub();
                   }}
                   onCellHover={(cell) => {
                     if (cell) {
@@ -2821,154 +2762,168 @@ export function App() {
             <FighterStrip
               variant="player"
               name="You"
-              hp={viewState().player.hp}
-              maxHp={viewState().player.maxHp}
-              infiniteHp={viewState().player.infiniteHp}
+              hp={liveState().player.hp}
+              maxHp={liveState().player.maxHp}
+              infiniteHp={liveState().player.infiniteHp}
               lastLoss={lastLoss().player}
               previewLoss={previewLoss().player}
               shield={shieldBanners().player}
               flash={impactFx()?.playerFlash ?? false}
-              provenanceTone={fighterProvTone("player")}
             />
           </div>
-        </section>
 
-        {/* Col 3 — Time Spine + fixed transport */}
-        <aside class="time-rail" aria-label="Time spine">
-          <TimeSpine
-            lastTickRecord={lastTickRecord()}
-            baseState={hypothetical().base}
-            forecast={forecast()}
-            pieceDefs={PIECE_DEFS}
-            scriptedEvents={encounter().scriptedEvents}
-            scrubStep={scrubStep()}
-            pinnedScrub={pinnedScrub()}
-            canReplay={canReplay()}
-            focusedKey={hoverProv()?.key ?? null}
-            pinnedKey={pinnedProv()?.key ?? null}
-            onReplay={() => replayLastTick()}
-            onScrubHover={(s) => onScrubHover(s)}
-            onScrubPin={(s) => onScrubPin(s)}
-            onChipHover={(chip) => setHoverProv(chip)}
-            onChipPin={(chip) => onChipPin(chip)}
-          />
-
-          <Show
-            when={isDecided()}
-            fallback={
-              <div class="transport-dock">
-                <div class="transport-aux">
+          {/* Fixed-height bottom transport / outcome dock (zero shift between play and victory/defeat) */}
+          <div class="stage-dock">
+            <Show
+              when={isDecided()}
+              fallback={
+                <div class="transport-dock" role="toolbar" aria-label="Turn controls">
+                  <div class="transport-aux">
+                    <button
+                      type="button"
+                      class="aux-btn aux-btn--rewind"
+                      disabled={!canRewind()}
+                      title={
+                        canRewind()
+                          ? `Rewind 1 turn (←) · ${turnHistory().length} ${turnHistory().length === 1 ? "turn" : "turns"} saved`
+                          : "No previous turn to rewind"
+                      }
+                      onClick={() => rewindTurn()}
+                    >
+                      <span class="aux-btn-glyph" aria-hidden="true">◀</span>
+                      <span>Back</span>
+                      <span class="kbd">←</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="aux-btn"
+                      disabled={locked() || !canUndo(combatState())}
+                      title="Undo last action (Z) · free"
+                      onClick={() => undo()}
+                    >
+                      Undo <span class="kbd">Z</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="aux-btn"
+                      disabled={locked() || !canUndo(combatState())}
+                      title="Reset this turn (X) · free"
+                      onClick={() => resetTurnAction()}
+                    >
+                      Reset <span class="kbd">X</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="aux-btn aux-btn--restart"
+                      title="Restart level"
+                      aria-label="Restart level"
+                      onClick={() => loadEncounter(encounter().id, { fresh: true })}
+                    >
+                      <span class="aux-btn-glyph" aria-hidden="true">↺</span>
+                      <span>Restart</span>
+                    </button>
+                  </div>
+                  <span class="transport-divider" aria-hidden="true" />
+                  <div class="transport-step-row">
+                    <button
+                      type="button"
+                      class={["step-slab", { "step-slab--pulse": pulseStepCue() }]}
+                      disabled={!isAnimating() && combatState().outcome !== "ongoing"}
+                      title={autoRun() ? "Pause auto-run (Space)" : isAnimating() ? "Skip animation (Space)" : "Advance one tick (Space)"}
+                      onClick={() => stepCommand()}
+                    >
+                      <span class="step-slab-label">
+                        {autoRun() ? "❚❚ Pause" : isAnimating() ? (isReplaying() ? "↺ Skip" : "▶▶ Skip") : "▶ Step"}
+                      </span>
+                      <span class="step-slab-kbd">Space</span>
+                    </button>
+                    <button
+                      type="button"
+                      class={["auto-btn", { "auto-btn--running": autoRun() }]}
+                      disabled={!autoRun() && combatState().outcome !== "ongoing"}
+                      title={autoRun() ? "Pause auto-run (A)" : "Auto-run ticks (A)"}
+                      aria-label={autoRun() ? "Pause auto-run" : "Auto-run"}
+                      aria-pressed={autoRun() ? "true" : "false"}
+                      onClick={() => toggleAuto()}
+                    >
+                      <span class="auto-btn-dot" aria-hidden="true" />
+                      <span>▶▶</span>
+                      <span class="kbd auto-btn-kbd">A</span>
+                    </button>
+                  </div>
+                </div>
+              }
+            >
+              <div
+                class={["outcome-dock", `outcome-dock--${combatState().outcome}`]}
+                role="status"
+                aria-label="Combat outcome"
+              >
+                <div class="outcome-dock-header">
+                  <span class="outcome-dock-badge">
+                    {combatState().outcome === "victory" ? "★ VICTORY" : combatState().outcome === "defeat" ? "✕ DEFEAT" : "= DRAW"}
+                  </span>
+                  <span class="outcome-dock-sub">{decidedTicks()}t</span>
+                </div>
+                <div class="outcome-dock-actions">
                   <button
                     type="button"
-                    class="aux-btn"
-                    disabled={locked() || !canUndo(combatState())}
-                    title="Undo last action (Z) · free"
-                    onClick={() => undo()}
+                    class="outcome-dock-btn outcome-dock-btn--rewind"
+                    disabled={!canRewind()}
+                    title={canRewind() ? "Rewind 1 turn (←)" : "No previous turn to rewind"}
+                    onClick={() => rewindTurn()}
                   >
-                    Undo <span class="kbd">Z</span>
+                    <span class="aux-btn-glyph" aria-hidden="true">◀</span>
+                    <span>Back</span>
+                    <span class="kbd">←</span>
                   </button>
                   <button
                     type="button"
-                    class="aux-btn"
-                    disabled={locked() || !canUndo(combatState())}
-                    title="Reset this turn (X) · free"
-                    onClick={() => resetTurnAction()}
-                  >
-                    Reset <span class="kbd">X</span>
-                  </button>
-                  <button
-                    type="button"
-                    class="aux-btn aux-btn--restart"
+                    class="outcome-dock-btn"
                     title="Restart level"
-                    aria-label="Restart level"
                     onClick={() => loadEncounter(encounter().id, { fresh: true })}
                   >
-                    <span class="aux-btn-glyph" aria-hidden="true">↺</span>
-                    <span>Restart</span>
-                  </button>
-                </div>
-                <div class="transport-step-row">
-                  <button
-                    type="button"
-                    class={["step-slab", { "step-slab--pulse": pulseStepCue() }]}
-                    disabled={!isAnimating() && combatState().outcome !== "ongoing"}
-                    title={autoRun() ? "Pause auto-run (Space)" : isAnimating() ? "Skip animation (Space)" : "Advance one tick (Space)"}
-                    onClick={() => stepCommand()}
-                  >
-                    <span class="step-slab-label">
-                      {autoRun() ? "❚❚ Pause" : isAnimating() ? (isReplaying() ? "↺ Skip" : "▶▶ Skip") : "▶ Step"}
-                    </span>
-                    <span class="step-slab-kbd">Space</span>
+                    ↺ Restart
                   </button>
                   <button
                     type="button"
-                    class={["auto-btn", { "auto-btn--running": autoRun() }]}
-                    disabled={!autoRun() && combatState().outcome !== "ongoing"}
-                    title={autoRun() ? "Pause auto-run (A)" : "Auto-run ticks (A)"}
-                    aria-label={autoRun() ? "Pause auto-run" : "Auto-run"}
-                    aria-pressed={autoRun() ? "true" : "false"}
-                    onClick={() => toggleAuto()}
+                    class={["outcome-dock-watch", { "outcome-dock-watch--paused": !lapRunning() }]}
+                    title={lapRunning() ? "Pause Watch (Space)" : "Watch your machine keep running (Space)"}
+                    aria-pressed={lapRunning() ? "true" : "false"}
+                    onClick={() => toggleLap()}
                   >
-                    <span class="auto-btn-dot" aria-hidden="true" />
-                    ▶▶
+                    <span class="outcome-dock-watch-label">{lapRunning() ? "❚❚ Pause" : "▶ Watch"}</span>
+                    <kbd class="outcome-dock-kbd">Space</kbd>
                   </button>
+                  <Show when={combatState().outcome === "victory"}>
+                    <Show
+                      when={encounterNav().nextId}
+                      fallback={
+                        <button
+                          type="button"
+                          class={["outcome-dock-btn", "outcome-dock-btn--primary"]}
+                          onClick={() => toggleCampaign()}
+                        >
+                          Levels
+                        </button>
+                      }
+                    >
+                      {(nextId) => (
+                        <button
+                          type="button"
+                          class={["outcome-dock-btn", "outcome-dock-btn--primary"]}
+                          onClick={() => loadEncounter(nextId())}
+                        >
+                          Next →
+                        </button>
+                      )}
+                    </Show>
+                  </Show>
                 </div>
               </div>
-            }
-          >
-            <div
-              class={["outcome-dock", `outcome-dock--${combatState().outcome}`]}
-              role="status"
-              aria-label="Combat outcome"
-            >
-              <div class="outcome-dock-header">
-                <span class="outcome-dock-badge">
-                  {combatState().outcome === "victory" ? "★ VICTORY" : combatState().outcome === "defeat" ? "✕ DEFEAT" : "= DRAW"}
-                </span>
-                <span class="outcome-dock-sub">
-                  {decidedTicks()}t · You {Math.max(0, combatState().player.hp)} · Rival {Math.max(0, combatState().enemy.hp)}
-                </span>
-              </div>
-              <button
-                type="button"
-                class={["outcome-dock-watch", { "outcome-dock-watch--paused": !lapRunning() }]}
-                title={lapRunning() ? "Pause Watch (Space)" : "Watch your machine keep running (Space)"}
-                aria-pressed={lapRunning() ? "true" : "false"}
-                onClick={() => toggleLap()}
-              >
-                <span class="outcome-dock-watch-label">{lapRunning() ? "❚❚ Pause" : "▶ Watch"}</span>
-                <kbd class="outcome-dock-kbd">Space</kbd>
-              </button>
-              <div class="outcome-dock-actions">
-                <button type="button" class="outcome-dock-btn" onClick={() => loadEncounter(encounter().id, { fresh: true })}>
-                  ↺ Restart
-                </button>
-                <Show
-                  when={encounterNav().nextId}
-                  fallback={
-                    <button
-                      type="button"
-                      class={["outcome-dock-btn", "outcome-dock-btn--primary"]}
-                      onClick={() => toggleCampaign()}
-                    >
-                      Levels
-                    </button>
-                  }
-                >
-                  {(nextId) => (
-                    <button
-                      type="button"
-                      class={["outcome-dock-btn", "outcome-dock-btn--primary"]}
-                      onClick={() => loadEncounter(nextId())}
-                    >
-                      Next →
-                    </button>
-                  )}
-                </Show>
-              </div>
-            </div>
-          </Show>
-        </aside>
+            </Show>
+          </div>
+        </section>
       </main>
 
       <Show when={dragGhost()}>
@@ -2995,6 +2950,7 @@ export function App() {
       <Show when={campaignOpen()}>
         <CampaignModal
           arcs={CAMPAIGN_ARCS}
+          reflectorAuditionLevels={REFLECTOR_AUDITION_ENCOUNTERS}
           prototypeLevels={PROTOTYPE_ENCOUNTERS}
           legacyLevels={LEGACY_TEST_ENCOUNTERS}
           workbench={WORKBENCH}

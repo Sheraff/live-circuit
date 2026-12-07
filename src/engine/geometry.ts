@@ -35,7 +35,7 @@ export const DIR_DELTA: Readonly<Record<Direction, { dx: number; dy: number }>> 
 
 export const OPPOSITE: Readonly<Record<Direction, Direction>> = { N: "S", E: "W", S: "N", W: "E" };
 
-export const SINK_KINDS: readonly SinkKind[] = ["damage_sink", "shield_sink", "slow_sink", "mana_sink"];
+export const SINK_KINDS: readonly SinkKind[] = ["damage_sink", "shield_sink", "slow_sink", "mana_sink", "siphon_sink"];
 
 const BIDIRECTIONAL_KINDS: ReadonlySet<TileKind> = new Set(["conduit", "adder", "momentum"]);
 
@@ -121,7 +121,13 @@ export function opposingSide(side: Side): Side {
 }
 
 export function isSinkKind(kind: TileKind): kind is SinkKind {
-  return kind === "damage_sink" || kind === "shield_sink" || kind === "slow_sink" || kind === "mana_sink";
+  return (
+    kind === "damage_sink" ||
+    kind === "shield_sink" ||
+    kind === "slow_sink" ||
+    kind === "mana_sink" ||
+    kind === "siphon_sink"
+  );
 }
 
 export function normalizeRotation(value: number): Rotation {

@@ -65,9 +65,13 @@ export type TileKind =
   /** Paired harmonic transformer: equal-value orbs arriving on all `harmonic` cells of the piece on the same tick both double. */
   | "harmonic"
   /** 2-tile sliding doubler: one emerald 2× cartridge sits on lane 0 or 1, doubles the orb crossing it, and slides to the other lane. */
-  | "shuttle_doubler";
+  | "shuttle_doubler"
+  /** Siphon sink: fires a beam down the shared column that steals the first resting opposing orb whole and stages it here. */
+  | "siphon_sink"
+  /** Optical mirror: bounces incoming Cryo and Siphon beams back along their column (one bounce max, never freezes). */
+  | "reflector";
 
-export type SinkKind = "damage_sink" | "shield_sink" | "slow_sink" | "mana_sink";
+export type SinkKind = "damage_sink" | "shield_sink" | "slow_sink" | "mana_sink" | "siphon_sink";
 
 export interface Orb {
   id: number;
@@ -243,6 +247,11 @@ export interface CellRuntimeState {
   altIndex: 0 | 1;
   /** Orb travelling on a crossover's lane B. Always `null` for other kinds. */
   secondaryOrb: Orb | null;
+  /**
+   * `true` when `orb` is a trigger orb caught while this sink was frozen (as opposed to stolen
+   * Siphon loot sitting on a `siphon_sink` waiting to exit its output port). Omitted otherwise.
+   */
+  heldSinkTrigger?: boolean;
 }
 
 export interface PlacedPiece {
@@ -378,6 +387,14 @@ export interface EncounterDefinition {
   playerTrayDefIds: string[];
   enemyInitialPieces: PiecePlacementSpec[];
   scriptedEvents: ScriptedEnemyEvent[];
+  /** When set, starting at this turn (inclusive), the rival board continuously mirrors every player piece across the center divider while preserving runtime state on unchanged pieces. */
+  mirrorPlayerFromTurn?: number;
+  /** Delay in turns before player board edits mirror onto the rival. 0 (default) = instant live mirror during the same turn; 1 = boss copies your Turn T board at the end of Tick T (entering Turn T+1). */
+  mirrorPlayerLag?: number;
+  /** When set, as soon as combat is still ongoing after a tick and enemy HP <= this value, mirror mode activates (wiping the Phase 1 rival rig) and stays active for the rest of the fight. No artificial damage cap: a lethal burst from above the threshold wins cleanly. */
+  mirrorPlayerBelowHp?: number;
+  /** Optional banner announcement emitted when HP-triggered mirror mode activates. */
+  mirrorAnnouncement?: string;
 }
 
 /** Origin of a `produce` event: absent means a classic producer. */
@@ -457,6 +474,10 @@ export type TickEvent =
       stoppedByArmor?: boolean;
       /** `true` on every hit of a shot that no Armor stopped (the beam pierced out the back edge). */
       piercedThrough?: boolean;
+      /** `true` when this leg was bounced back off a `reflector`. */
+      reflected?: boolean;
+      reflectorX?: number;
+      reflectorY?: number;
     }
   | {
       type: "slow_miss";
@@ -465,6 +486,67 @@ export type TickEvent =
       fromX: number;
       fromY: number;
       column: number;
+      /** `true` when this leg was bounced back off a `reflector`. */
+      reflected?: boolean;
+      reflectorX?: number;
+      reflectorY?: number;
+    }
+  | {
+      /** A Cryo or Siphon beam struck a `reflector` and bounced back along the shared column. */
+      type: "beam_reflect";
+      beamKind: "cryo" | "siphon";
+      /** Side that originally fired the beam. */
+      sourceSide: Side;
+      /** Side hosting the Reflector that bounced the beam. */
+      reflectorSide: Side;
+      fromX: number;
+      fromY: number;
+      reflectorX: number;
+      reflectorY: number;
+      column: number;
+    }
+  | {
+      /** A Siphon stole a resting orb whole and queued it onto its receiver cell. */
+      type: "siphon_tap";
+      /** Side that fired the original Siphon trigger. */
+      sourceSide: Side;
+      /** Side whose resting orb was stolen. */
+      targetSide: Side;
+      /** Side receiving the stolen orb (`sourceSide` normally; `reflectorSide` when reflected). */
+      receiverSide: Side;
+      fromX: number;
+      fromY: number;
+      targetX: number;
+      targetY: number;
+      /** Cell receiving the stolen orb (the firing Siphon normally; the Reflector when reflected). */
+      receiverX: number;
+      receiverY: number;
+      /** Value of the stolen orb (uncapped — whole orb). */
+      value: number;
+      /** Value of the trigger orb that fired the Siphon. */
+      triggerValue: number;
+      column: number;
+      reflected?: boolean;
+      reflectorX?: number;
+      reflectorY?: number;
+    }
+  | {
+      /** A Siphon beam found no resting orb (or was stopped by Armor / a second Reflector). */
+      type: "siphon_miss";
+      /** Side that fired the original Siphon trigger. */
+      sourceSide: Side;
+      /** Side whose column was scanned on this leg. */
+      targetSide: Side;
+      fromX: number;
+      fromY: number;
+      column: number;
+      stoppedByArmor?: boolean;
+      /** Tile that stopped the beam (Armor `spacer`, or a second `reflector` on a bounced leg). */
+      stopX?: number;
+      stopY?: number;
+      reflected?: boolean;
+      reflectorX?: number;
+      reflectorY?: number;
     }
   | {
       type: "transform";
@@ -507,6 +589,15 @@ export type TickEvent =
       value: number;
       /** What made the orb. Absent for classic (and rotary) producers. */
       source?: ProduceSource;
+    }
+  | {
+      /** A frozen reactive core (`Retaliation Core` / `Overflow Core`) would have fired, but Cryo silenced it. */
+      type: "reactive_suppressed";
+      side: Side;
+      x: number;
+      y: number;
+      trigger: "damage_taken" | "unused_shield";
+      suppressedValue: number;
     }
   | {
       /** A Dynamo consumed an orb and banked `amount` mana for its owner's next turn. */
@@ -690,6 +781,8 @@ export interface CombatState {
   turnEdits: Record<string, TurnPieceEdit>;
   lastTickEvents: TickEvent[];
   lastAnnouncement: string | null;
+  /** Set to `true` once HP-threshold mirror mode (`mirrorPlayerBelowHp`) activates; stays active for the rest of the fight. */
+  mirrorActive?: boolean;
   actionHistory: CombatSnapshot[];
   turnStartSnapshot: CombatSnapshot;
 }

@@ -335,3 +335,115 @@ export function playOverheatCue(bus: SynthBus, offsetSec = 0): void {
     pan: -0.12,
   });
 }
+
+/**
+ * Siphon magnetic tractor cue:
+ * - hit: rising magnetic tractor pull (260 → 740 Hz) + airy sweep + warm latch ping as stolen orb snaps in.
+ * - miss: muted hollow magnetic hum falling softly.
+ */
+export function playSiphonCue(bus: SynthBus, hit: boolean, value = 4, offsetSec = 0): void {
+  const ready = bus.prepareCue(offsetSec);
+  if (!ready) return;
+  const { ctx, t } = ready;
+
+  if (hit) {
+    const richness = clamp(Math.log2(1 + Math.max(1, finiteOr(value, 4))) / 4, 0.25, 1);
+    const endHz = 620 + richness * 260;
+    // Rising magnetic pull body
+    bus.tone(ctx, {
+      type: "triangle",
+      freq: 240,
+      endFreq: endHz,
+      pitchTime: 0.13,
+      startTime: t,
+      duration: 0.16,
+      attack: 0.006,
+      gain: 0.075 + richness * 0.025,
+      filterType: "bandpass",
+      filterFreq: 680,
+      filterEndFreq: 2100,
+      q: 2.2,
+      wet: 0.22,
+    });
+    // Airy magnetic sweep shimmer
+    bus.noise(ctx, {
+      startTime: t,
+      duration: 0.14,
+      attack: 0.014,
+      gain: 0.032,
+      filterType: "bandpass",
+      filterFreq: 1800,
+      filterEndFreq: 4800,
+      q: 1.8,
+      wet: 0.28,
+    });
+    // Crisp magnetic capture bell when the stolen orb seats in the receiver
+    bus.bell(ctx, {
+      freq: 880 + richness * 294, // A5..D6
+      startTime: t + 0.095,
+      duration: 0.22,
+      gain: 0.065 + richness * 0.02,
+      ratio: 2.0,
+      index: 1.1,
+      indexDecay: 0.035,
+      wet: WET.bell,
+      pan: 0.14,
+    });
+  } else {
+    bus.tone(ctx, {
+      type: "sine",
+      freq: 300,
+      endFreq: 195,
+      pitchTime: 0.11,
+      startTime: t,
+      duration: 0.12,
+      attack: 0.008,
+      gain: 0.036,
+      filterType: "lowpass",
+      filterFreq: 900,
+      wet: 0.18,
+    });
+  }
+}
+
+/** Crisp metallic prism ricochet shimmer when a Reflector bounces Cryo or Siphon back. */
+export function playReflectCue(bus: SynthBus, offsetSec = 0): void {
+  const ready = bus.prepareCue(offsetSec);
+  if (!ready) return;
+  const { ctx, t } = ready;
+
+  // Ultra-crisp optical mirror transient click
+  bus.noise(ctx, {
+    startTime: t,
+    duration: 0.011,
+    attack: 0.0005,
+    gain: 0.075,
+    filterType: "highpass",
+    filterFreq: 4800,
+    q: 1.2,
+    wet: 0.16,
+  });
+  // Twin silver-glass prism ricochet bells (B6 + E7 fifth)
+  bus.bell(ctx, {
+    freq: 1975.53, // B6
+    startTime: t,
+    duration: 0.26,
+    gain: 0.072,
+    ratio: 2.76,
+    index: 1.2,
+    indexDecay: 0.032,
+    wet: WET.glass,
+    pan: -0.22,
+  });
+  bus.bell(ctx, {
+    freq: 2637.02, // E7
+    startTime: t + 0.018,
+    duration: 0.24,
+    gain: 0.052,
+    ratio: 2.76,
+    index: 0.9,
+    indexDecay: 0.028,
+    wet: WET.glass,
+    pan: 0.22,
+  });
+}

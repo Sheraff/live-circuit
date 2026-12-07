@@ -216,6 +216,8 @@ export function emptySideBatch(): SideBatch {
     shields: [],
     damages: [],
     slows: [],
+    siphons: [],
+    reflects: 0,
     overheats: 0,
     spills: 0,
     clashes: 0,

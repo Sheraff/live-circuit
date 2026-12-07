@@ -45,6 +45,11 @@ export interface SlowCueInput {
   hit: boolean;
 }
 
+export interface SiphonCueInput {
+  hit: boolean;
+  value?: number;
+}
+
 export interface TickBatchSummary {
   events?: readonly AudioEventLike[];
   /** Alternator / switchgate flips. */
@@ -60,6 +65,8 @@ export interface TickBatchSummary {
   shields?: readonly number[];
   damages?: readonly DamageCueInput[];
   slows?: readonly SlowCueInput[];
+  siphons?: readonly SiphonCueInput[];
+  reflects?: number;
   overheats?: number;
   spills?: number;
   clashes?: number;
@@ -286,6 +293,8 @@ export interface SideBatch {
   shields: number[];
   damages: DamageCueInput[];
   slows: SlowCueInput[];
+  siphons: SiphonCueInput[];
+  reflects: number;
   overheats: number;
   spills: number;
   clashes: number;
@@ -316,6 +325,8 @@ export interface TickCuePlayer {
   playShield(value: number, offsetSec?: number): void;
   playDamage(hpLoss: number, blocked: number, isPlayerHit: boolean, offsetSec?: number): void;
   playSlow(hit: boolean, offsetSec?: number): void;
+  playSiphon(hit: boolean, value?: number, offsetSec?: number): void;
+  playReflect(offsetSec?: number): void;
   playBlocked(offsetSec?: number): void;
   playOverheat(offsetSec?: number): void;
   playSpill(offsetSec?: number): void;

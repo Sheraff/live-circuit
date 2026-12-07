@@ -4,6 +4,7 @@ import type { EncounterDefinition } from "../engine";
 
 export interface CampaignModalProps {
   arcs: readonly CampaignArc[];
+  reflectorAuditionLevels: readonly EncounterDefinition[];
   prototypeLevels: readonly EncounterDefinition[];
   legacyLevels: readonly EncounterDefinition[];
   workbench: EncounterDefinition;
@@ -173,10 +174,56 @@ export function CampaignModal(props: CampaignModalProps) {
               </span>
             </button>
 
+            <Show when={props.reflectorAuditionLevels.length > 0}>
+              <div class="campaign-legacy-group">
+                <span class="campaign-legacy-label">Reflector Audition (Playable Puzzles)</span>
+                <div class="campaign-legacy-grid">
+                  <For each={props.reflectorAuditionLevels} keyed={(enc) => enc.id}>
+                    {(enc, idx) => {
+                      const isActive = () => props.currentEncounterId === enc().id;
+                      const isDone = () => props.completedIds.has(enc().id);
+                      return (
+                        <button
+                          type="button"
+                          class={[
+                            "campaign-legacy-card",
+                            {
+                              "campaign-legacy-card--active": isActive(),
+                              "campaign-legacy-card--completed": isDone(),
+                            },
+                          ]}
+                          aria-current={isActive() ? "page" : undefined}
+                          title={`Audition ${idx() + 1} · ${enc().name} — ${enc().subtitle} (${enc().boardWidth}×${enc().boardHeight})`}
+                          onClick={() => props.onSelect(enc().id)}
+                        >
+                          <div class="campaign-legacy-top">
+                            <span class="campaign-legacy-name">
+                              {idx() + 1}. {enc().name}
+                            </span>
+                            <Show when={isDone()}>
+                              <span class="campaign-check" aria-label="Completed" title="Completed">
+                                ✓
+                              </span>
+                            </Show>
+                          </div>
+                          <div class="campaign-legacy-foot">
+                            <span class="campaign-legacy-sub">{enc().subtitle}</span>
+                            <span class="campaign-card-grid">
+                              {enc().boardWidth}×{enc().boardHeight}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    }}
+                  </For>
+                </div>
+              </div>
+            </Show>
+
             <Show when={props.prototypeLevels.length > 0}>
               <div class="campaign-legacy-group">
-                <span class="campaign-legacy-label">Loop Prototypes (Pre-Built Test Machines)</span>
-                <div class="campaign-legacy-grid campaign-legacy-grid--three">
+                <span class="campaign-legacy-label">Prototype Lab (Pre-Built Test Machines)</span>
+                <div class="campaign-legacy-grid">
                   <For each={props.prototypeLevels} keyed={(enc) => enc.id}>
                     {(enc, idx) => {
                       const isActive = () => props.currentEncounterId === enc().id;

@@ -39,6 +39,7 @@ import {
 } from "../uiTypes";
 import type { OrbBreadcrumbTrail, PcbBoardProps, TickAnimationState } from "../uiTypes";
 import {
+  BEAM_TIMING,
   cellsBoundingBox,
   MACHINE_ORB_R,
   manaGainPhase,
@@ -138,16 +139,19 @@ export function computeNewlyFrozenHitTime(
   anim: TickAnimationState | null,
   side: "player" | "enemy",
   vbHeight: number,
-): Map<string, number> {
-  const map = new Map<string, number>();
+): Map<string, { phaseSide: "player" | "enemy"; hitAt: number }> {
+  const map = new Map<string, { phaseSide: "player" | "enemy"; hitAt: number }>();
   if (!anim) return map;
   const entryY = side === "player" ? 0 : vbHeight;
   const dirSign = side === "player" ? 1 : -1;
+  const cryoReflectByCol = new Map<number, Extract<TickEvent, { type: "beam_reflect" }>>();
   // Group per piercing shot so each tile's hatched ice rim locks on right as the sweeping beam reaches it
   const shots = new Map<string, Array<Extract<TickEvent, { type: "slow_hit" }>>>();
   for (const ev of anim.events) {
-    if (ev.type === "slow_hit" && ev.targetSide === side) {
-      const shotKey = `${ev.sourceSide}:${ev.fromX}:${ev.fromY}:${ev.targetX}`;
+    if (ev.type === "beam_reflect" && ev.beamKind === "cryo" && ev.reflectorSide === side) {
+      cryoReflectByCol.set(ev.column, ev);
+    } else if (ev.type === "slow_hit" && ev.targetSide === side) {
+      const shotKey = `${ev.sourceSide}:${ev.fromX}:${ev.fromY}:${ev.targetX}:${ev.reflected ? "r" : "d"}`;
       const list = shots.get(shotKey);
       if (list) list.push(ev);
       else shots.set(shotKey, [ev]);
@@ -156,21 +160,40 @@ export function computeNewlyFrozenHitTime(
   for (const list of shots.values()) {
     const sorted = [...list].sort((a, b) => (side === "player" ? a.targetY - b.targetY : b.targetY - a.targetY));
     const last = sorted[sorted.length - 1];
+    const isReflected = Boolean(last.reflected);
+    const refl = !isReflected ? cryoReflectByCol.get(last.targetX) : undefined;
+    const phaseSide: "player" | "enemy" = isReflected ? last.targetSide : last.sourceSide;
+    const sweepStart = isReflected
+      ? BEAM_TIMING.reflectedCryo.bounceInStart
+      : refl
+        ? BEAM_TIMING.reflectedCryo.inSweepStart
+        : BEAM_TIMING.normalCryo.inSweepStart;
+    const sweepDur = isReflected
+      ? BEAM_TIMING.reflectedCryo.bounceInSweepDur
+      : refl
+        ? BEAM_TIMING.reflectedCryo.inSweepDur
+        : BEAM_TIMING.normalCryo.inSweepDur;
     const stoppedByArmor = Boolean(last.stoppedByArmor);
-    const endY = stoppedByArmor
-      ? cellCenter(last.targetX, last.targetY).y - dirSign * (CELL_SIZE / 2 - 6)
-      : side === "player"
-        ? vbHeight + 18
-        : -18;
+    const piercedThrough = Boolean(last.piercedThrough);
+    const lastCenterY = cellCenter(last.targetX, last.targetY).y;
+    const endY = refl
+      ? cellCenter(refl.reflectorX, refl.reflectorY).y - dirSign * (CELL_SIZE / 2 - 8)
+      : stoppedByArmor
+        ? lastCenterY - dirSign * (CELL_SIZE / 2 - 6)
+        : isReflected && !piercedThrough
+          ? lastCenterY
+          : side === "player"
+            ? vbHeight + 18
+            : -18;
     const span = Math.max(1, Math.abs(endY - entryY));
     for (const hit of sorted) {
       const cy = cellCenter(hit.targetX, hit.targetY).y;
       const reachFrac = hit.stoppedByArmor ? 0.92 : clamp01(Math.abs(cy - entryY) / span);
       const uReach = 1 - Math.cbrt(Math.max(0, 1 - reachFrac));
-      const hitAtT = 0.26 + 0.36 * uReach;
+      const hitAt = sweepStart + sweepDur * uReach;
       const k = cellKey(hit.targetX, hit.targetY);
       const prev = map.get(k);
-      if (prev === undefined || hitAtT < prev) map.set(k, hitAtT);
+      if (prev === undefined || hitAt < prev.hitAt) map.set(k, { phaseSide, hitAt });
     }
   }
   return map;
@@ -242,7 +265,22 @@ export function computeForecastActiveCells(
           if (ev.targetSide === side) set.add(cellKey(ev.targetX, ev.targetY));
           break;
         case "slow_miss":
+          if (ev.sourceSide === side && !ev.reflected) set.add(cellKey(ev.fromX, ev.fromY));
+          break;
+        case "beam_reflect":
           if (ev.sourceSide === side) set.add(cellKey(ev.fromX, ev.fromY));
+          if (ev.reflectorSide === side) set.add(cellKey(ev.reflectorX, ev.reflectorY));
+          break;
+        case "siphon_tap":
+          if (ev.sourceSide === side) set.add(cellKey(ev.fromX, ev.fromY));
+          if (ev.targetSide === side) set.add(cellKey(ev.targetX, ev.targetY));
+          if (ev.receiverSide === side) set.add(cellKey(ev.receiverX, ev.receiverY));
+          break;
+        case "siphon_miss":
+          if (ev.sourceSide === side) set.add(cellKey(ev.fromX, ev.fromY));
+          if (ev.targetSide === side && ev.stopX !== undefined && ev.stopY !== undefined) {
+            set.add(cellKey(ev.stopX, ev.stopY));
+          }
           break;
         case "script_event":
           if (side === "enemy" && ev.actions) {
@@ -274,28 +312,55 @@ export function computeOrbOccupiedCells(
     const producedIds = new Set<number>();
     const accumRelIds = new Set<number>();
     const portalWarpIds = new Set<number>();
+    const pendingSiphonReceivers = new Set<string>();
     for (const ev of anim.events) {
       if (ev.type === "produce" && ev.side === side) producedIds.add(ev.orbId);
       else if (ev.type === "accumulate_release" && ev.side === side) accumRelIds.add(ev.orbId);
       else if ((ev.type === "portal_warp" || ev.type === "wrapper_echo") && ev.side === side) portalWarpIds.add(ev.orbId);
+      else if (ev.type === "siphon_tap" && ev.receiverSide === side) {
+        const arriveAt = ev.reflected
+          ? BEAM_TIMING.reflectedSiphonTap.orbArriveEnd
+          : BEAM_TIMING.normalSiphon.orbArriveEnd;
+        const passed = offensePhasePassed(anim, ev.sourceSide);
+        const curT = offensePhaseProgress(anim, ev.sourceSide);
+        if (!passed && (curT < 0 || curT < arriveAt)) {
+          pendingSiphonReceivers.add(cellKey(ev.receiverX, ev.receiverY));
+        }
+      }
     }
     const machineStarted = phaseReached(anim, "machine");
     const machineFinished = phasePassed(anim, "machine");
     for (const ref of activeMap.values()) {
+      const k = cellKey(ref.x, ref.y);
       const hasA =
         ref.state.orb &&
+        !pendingSiphonReceivers.has(k) &&
         (machineStarted || (!producedIds.has(ref.state.orb.id) && !accumRelIds.has(ref.state.orb.id))) &&
         (machineFinished || !portalWarpIds.has(ref.state.orb.id) || (anim.phase === "machine" && anim.phaseProgress >= 0.52));
       const hasB = Boolean(ref.state.secondaryOrb);
-      if (hasA || hasB) set.add(cellKey(ref.x, ref.y));
+      if (hasA || hasB) set.add(k);
     }
     const mgPhase = manaGainPhase(anim);
     // Also mark cells holding orbs chambered in sinks/accumulators/portals before their beat
     for (const ev of anim.events) {
       if (ev.type === "damage" && ev.sourceSide === side && !offensePhasePassed(anim, side)) {
         set.add(cellKey(ev.x, ev.y));
-      } else if ((ev.type === "slow_hit" || ev.type === "slow_miss") && ev.sourceSide === side && !offensePhasePassed(anim, side)) {
+      } else if ((ev.type === "slow_hit" || ev.type === "slow_miss") && !ev.reflected && ev.sourceSide === side && !offensePhasePassed(anim, side)) {
         set.add(cellKey(ev.fromX, ev.fromY));
+      } else if (ev.type === "beam_reflect" && ev.sourceSide === side && !offensePhasePassed(anim, side)) {
+        set.add(cellKey(ev.fromX, ev.fromY));
+      } else if ((ev.type === "siphon_tap" || ev.type === "siphon_miss") && ev.sourceSide === side && !offensePhasePassed(anim, side)) {
+        set.add(cellKey(ev.fromX, ev.fromY));
+      }
+      // Separate `if` (not `else if`): on reflected Siphon, `sourceSide === targetSide === side`!
+      if (ev.type === "siphon_tap" && ev.targetSide === side) {
+        const pullStart = ev.reflected
+          ? BEAM_TIMING.reflectedSiphonTap.orbPullStart
+          : BEAM_TIMING.normalSiphon.orbPullStart;
+        const curT = offensePhaseProgress(anim, ev.sourceSide);
+        if (!offensePhasePassed(anim, ev.sourceSide) && (curT < 0 || curT < pullStart)) {
+          set.add(cellKey(ev.targetX, ev.targetY));
+        }
       } else if (ev.type === "shield" && ev.side === side && anim.phase === "shields") {
         set.add(cellKey(ev.x, ev.y));
       } else if (ev.type === "mana_gain" && ev.side === side && !phasePassed(anim, mgPhase)) {
@@ -528,7 +593,12 @@ export function computeComponentActionAnim(
       for (const ev of anim.events) {
         if (ev.type === "damage" && ev.sourceSide === side) {
           firingSinkKeys.add(cellKey(ev.x, ev.y));
-        } else if ((ev.type === "slow_hit" || ev.type === "slow_miss") && ev.sourceSide === side) {
+        } else if ((ev.type === "slow_hit" || ev.type === "slow_miss") && !ev.reflected && ev.sourceSide === side) {
+          firingSinkKeys.add(cellKey(ev.fromX, ev.fromY));
+        } else if (
+          (ev.type === "beam_reflect" || ev.type === "siphon_tap" || ev.type === "siphon_miss") &&
+          ev.sourceSide === side
+        ) {
           firingSinkKeys.add(cellKey(ev.fromX, ev.fromY));
         }
       }

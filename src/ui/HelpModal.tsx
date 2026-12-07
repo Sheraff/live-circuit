@@ -14,7 +14,7 @@ type GlyphKind =
   | "order"
   | "echo"
   | "forecast"
-  | "spine"
+  | "rewind"
   | "battery"
   | "lap";
 
@@ -33,8 +33,8 @@ const GRAMMAR: GrammarRow[] = [
   { glyph: "echo", title: "Bottom-left grey = past", body: "What each tile did last tick." },
   { glyph: "forecast", title: "Bottom-right colour = next", body: "What each tile will do on the next tick. Updates as you build." },
   { glyph: "battery", title: "Ink battery = mana", body: "Refills every tick. Hatched = what the action costs." },
-  { glyph: "spine", title: "Time Spine", body: "↓ hits you · ↑ hits the rival · ⛨ shield · ❄ freeze · ⊘ unused · ⊕ fusion. Hover a chip to trace its cause; hover +1 / +2 / +3 to preview what fires." },
-  { glyph: "lap", title: "Victory lap", body: "Win and your machine keeps running, muffled. ❚❚ Pause / ▶ Watch from the banner." },
+  { glyph: "rewind", title: "Unlimited turn rewind", body: "Play turns forward to see what happens, then press ◀ Back (←) as many times as you want — even after Victory or Defeat." },
+  { glyph: "lap", title: "Victory lap", body: "Win and your machine keeps running, muffled. ❚❚ Pause / ▶ Watch from the outcome bar." },
 ];
 
 const GESTURES: Array<{ keys: string[]; label: string }> = [
@@ -52,10 +52,10 @@ const GESTURES: Array<{ keys: string[]; label: string }> = [
   { keys: ["R", "Q"], label: "Rotate carried / hovered" },
   { keys: ["F"], label: "Flip carried / hovered horizontally" },
   { keys: ["1", "…", "8"], label: "Pick a part" },
-  { keys: ["Tab"], label: "Hold to peek +3" },
+  { keys: ["←"], label: "Rewind 1 turn · unlimited (also ⌫)" },
   { keys: ["Z", "X"], label: "Undo / reset turn · free" },
   { keys: ["Del"], label: "Return hovered piece" },
-  { keys: ["Esc"], label: "Cancel / exit scrub / close" },
+  { keys: ["Esc"], label: "Cancel / pause auto / close" },
 ];
 
 function Glyph(props: { kind: GlyphKind }): JSX.Element {
@@ -108,12 +108,10 @@ function Glyph(props: { kind: GlyphKind }): JSX.Element {
           <rect x="13" y="4" width="8" height="14" rx="1.5" fill="none" stroke="var(--ink)" stroke-width="1.5" stroke-dasharray="2 1.5" />
           <rect x="24" y="4" width="8" height="14" rx="1.5" fill="none" stroke="var(--mat-mark)" stroke-width="1.5" />
         </Match>
-        <Match when={props.kind === "spine"}>
-          <rect x="1" y="2" width="32" height="7" rx="1.5" fill="var(--slab)" stroke="var(--hairline)" />
-          <rect x="1" y="13" width="32" height="7" rx="1.5" fill="#FFFFFF" stroke="var(--ink)" stroke-dasharray="2.5 1.5" />
-          <text x="4" y="18.4" font-size="5.5" font-weight="800" fill="var(--ink)">
-            +2
-          </text>
+        <Match when={props.kind === "rewind"}>
+          <rect x="1.5" y="2.5" width="31" height="17" rx="3" fill="var(--slab)" stroke="var(--ink)" stroke-width="1.4" />
+          <polygon points="15,6.5 7.5,11 15,15.5" fill="var(--ink)" />
+          <path d="M14.5 11 H23.5 A3 3 0 0 1 26.5 14 V15" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linecap="round" />
         </Match>
       </Switch>
     </svg>

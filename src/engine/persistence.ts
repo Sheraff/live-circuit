@@ -66,11 +66,15 @@ const VALID_TICK_EVENT_TYPES: ReadonlySet<TickEventType> = new Set([
   "damage",
   "slow_hit",
   "slow_miss",
+  "beam_reflect",
+  "siphon_tap",
+  "siphon_miss",
   "transform",
   "overheat",
   "accumulate_charge",
   "accumulate_release",
   "produce",
+  "reactive_suppressed",
   "mana_gain",
   "sync_release",
   "skim",
@@ -130,6 +134,7 @@ export function cloneCombatState(state: CombatState): CombatState {
     turnEdits: cloneTurnEdits(state.turnEdits),
     lastTickEvents: state.lastTickEvents.map((ev) => deepCloneJsonValue(ev)),
     lastAnnouncement: state.lastAnnouncement,
+    ...(state.mirrorActive ? { mirrorActive: true } : {}),
     actionHistory: state.actionHistory.map(cloneSnapshot),
     turnStartSnapshot: cloneSnapshot(state.turnStartSnapshot),
   };
@@ -199,6 +204,9 @@ export function encounterSignature(enc: EncounterDefinition): string {
       turn: e.turn,
       action: e.action,
     })),
+    ...(enc.mirrorPlayerFromTurn !== undefined ? { mirrorPlayerFromTurn: enc.mirrorPlayerFromTurn } : {}),
+    ...(enc.mirrorPlayerLag !== undefined ? { mirrorPlayerLag: enc.mirrorPlayerLag } : {}),
+    ...(enc.mirrorPlayerBelowHp !== undefined ? { mirrorPlayerBelowHp: enc.mirrorPlayerBelowHp } : {}),
   });
   const h1 = fnv1a32(canonical, 0x811c9dc5);
   const h2 = fnv1a32(canonical, 0x9e3779b9);
@@ -291,6 +299,9 @@ function validateCellState(raw: unknown): CellRuntimeState | null {
   if (raw.storedEchoFromPieceId !== undefined && !isNonEmptyString(raw.storedEchoFromPieceId)) {
     return null;
   }
+  if (raw.heldSinkTrigger !== undefined && typeof raw.heldSinkTrigger !== "boolean") {
+    return null;
+  }
   const cell: CellRuntimeState = {
     orb,
     frozenTurns: raw.frozenTurns,
@@ -302,6 +313,9 @@ function validateCellState(raw: unknown): CellRuntimeState | null {
   };
   if (typeof raw.storedEchoFromPieceId === "string") {
     cell.storedEchoFromPieceId = raw.storedEchoFromPieceId;
+  }
+  if (raw.heldSinkTrigger === true) {
+    cell.heldSinkTrigger = true;
   }
   return cell;
 }
@@ -518,6 +532,7 @@ export function validateSavedCombatState(
   if (typeof stateRaw.outcome !== "string" || !VALID_OUTCOMES.has(stateRaw.outcome as CombatOutcome)) return null;
   if (!isPositiveInt(stateRaw.nextOrbId) || !isPositiveInt(stateRaw.nextInstanceId)) return null;
   if (stateRaw.lastAnnouncement !== null && typeof stateRaw.lastAnnouncement !== "string") return null;
+  if (stateRaw.mirrorActive !== undefined && typeof stateRaw.mirrorActive !== "boolean") return null;
 
   const player = validateFighter(stateRaw.player, enc, defs, "player");
   if (!player) return null;
@@ -552,6 +567,7 @@ export function validateSavedCombatState(
     turnEdits,
     lastTickEvents,
     lastAnnouncement: stateRaw.lastAnnouncement,
+    ...(stateRaw.mirrorActive ? { mirrorActive: true } : {}),
     actionHistory,
     turnStartSnapshot,
   };

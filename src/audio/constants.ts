@@ -73,7 +73,9 @@ export const INTRA = {
   blocked: 0.042,
   // Offense beat.
   damage: 0,
+  reflect: 0.012,
   slow: 0.018,
+  siphon: 0.022,
   // Machines beat.
   transform: 0,
   momentum: 0,

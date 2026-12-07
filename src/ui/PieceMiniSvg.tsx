@@ -1009,6 +1009,86 @@ export function PieceMiniSvg(props: PieceMiniSvgProps) {
                 </g>
               </Match>
 
+              {/* SIPHON SINK: electric-magenta parabolic tractor dish (twin horns when a port crosses the front rim, e.g. Hijack Cannon) + magnetic pickup bay */}
+              <Match when={kind() === "siphon_sink"}>
+                {(() => {
+                  const frontDir = (): Direction => (isEnemy() ? "S" : "N");
+                  const hasFrontPort = () => cell().ports[frontDir()] !== "closed";
+                  return (
+                    <g transform={`translate(${cx().toFixed(1)}, ${cy().toFixed(1)}) rotate(${sinkAngle()})`}>
+                      <Show
+                        when={hasFrontPort()}
+                        fallback={
+                          <path
+                            d="M -11,-21.5 L -8,-21.5 Q 0,-16.5 8,-21.5 L 11,-21.5 L 9.5,-17.5 Q 0,-13 -9.5,-17.5 Z"
+                            fill={PALETTE.siphon}
+                          />
+                        }
+                      >
+                        <>
+                          <path
+                            d="M -12,-21.5 L -9,-21.5 Q -6.8,-18 -4.8,-17 L -4.8,-14.2 Q -8.8,-15.5 -10.8,-18.2 Z"
+                            fill={PALETTE.siphon}
+                          />
+                          <path
+                            d="M 12,-21.5 L 9,-21.5 Q 6.8,-18 4.8,-17 L 4.8,-14.2 Q 8.8,-15.5 10.8,-18.2 Z"
+                            fill={PALETTE.siphon}
+                          />
+                        </>
+                      </Show>
+                      <circle
+                        cx={0}
+                        cy={1}
+                        r={11.2}
+                        fill={PALETTE.slab}
+                        stroke={PALETTE.siphon}
+                        stroke-width={1.6}
+                      />
+                      <polyline
+                        points="-4.8,-3.5 0,1.2 4.8,-3.5"
+                        fill="none"
+                        stroke={PALETTE.siphon}
+                        stroke-width={2}
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      />
+                      <circle cx={0} cy={5.4} r={1.6} fill={PALETTE.siphon} />
+                    </g>
+                  );
+                })()}
+              </Match>
+
+              {/* REFLECTOR: polished metallic silver-cyan front mirror plate + prism bay */}
+              <Match when={kind() === "reflector"}>
+                <g transform={`translate(${cx().toFixed(1)}, ${cy().toFixed(1)}) rotate(${sinkAngle()})`}>
+                  <polygon points="-14,-21.5 14,-21.5 11.5,-16 -11.5,-16" fill="#334155" />
+                  <polygon
+                    points="-12.5,-20.8 12.5,-20.8 10.6,-17.4 -10.6,-17.4"
+                    fill="#A5F3FC"
+                    stroke={PALETTE.reflector}
+                    stroke-width={0.9}
+                  />
+                  <line x1={-8} y1={-20.3} x2={-3} y2={-17.8} stroke="#FFFFFF" stroke-width={1.5} stroke-linecap="round" />
+                  <circle
+                    cx={0}
+                    cy={1.2}
+                    r={11.2}
+                    fill="#F8FAFC"
+                    stroke={PALETTE.reflector}
+                    stroke-width={1.6}
+                  />
+                  <line x1={-5.8} y1={-4.5} x2={5.8} y2={-4.5} stroke={PALETTE.reflector} stroke-width={1.8} stroke-linecap="round" />
+                  <polyline
+                    points="-4.2,5.5 0,-1.5 4.2,5.5"
+                    fill="none"
+                    stroke="#475569"
+                    stroke-width={1.6}
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </g>
+              </Match>
+
               {/* ALTERNATOR: single bay + bold mechanical diverter pointer */}
               <Match when={kind() === "alternator"}>
                 {(() => {

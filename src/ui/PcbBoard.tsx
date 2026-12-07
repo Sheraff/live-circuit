@@ -157,19 +157,18 @@ export function PcbBoard(
 
   const newlyFrozenHitTime = createMemo(() => computeNewlyFrozenHitTime(animNow(), props.side, vb().height));
 
-  /** Delays newly-applied Cryo freeze border until the opposing side's frost lance actually reaches each tile! */
+  /** Delays newly-applied Cryo freeze border until the frost lance (direct or reflected!) actually reaches each tile! */
   const isCellVisiblyFrozen = (ref: BoardCellRef): boolean => {
     if (ref.state.frozenTurns <= 0) return false;
     const anim = animNow();
     if (!anim) return true;
     const k = cellKey(ref.x, ref.y);
     if (prevFrozenKeys().has(k)) return true;
-    const hitAt = newlyFrozenHitTime().get(k);
-    if (hitAt === undefined) return true;
-    const opposingSide = props.side === "player" ? "enemy" : "player";
-    if (offensePhasePassed(anim, opposingSide)) return true;
-    const opT = offensePhaseProgress(anim, opposingSide);
-    return opT >= hitAt;
+    const entry = newlyFrozenHitTime().get(k);
+    if (entry === undefined) return true;
+    if (offensePhasePassed(anim, entry.phaseSide)) return true;
+    const opT = offensePhaseProgress(anim, entry.phaseSide);
+    return opT >= entry.hitAt;
   };
 
   const blockedSet = createMemo(() => {
@@ -796,21 +795,6 @@ export function PcbBoard(
           />
         </Show>
 
-        {/* Whisper-quiet hovered column guide */}
-        <Show when={!props.isForecastScrub ? props.hoveredCell : null}>
-          {(hc) => (
-            <rect
-              x={BOARD_PAD + hc().x * CELL_STRIDE - 2}
-              y={BOARD_PAD - 2}
-              width={CELL_SIZE + 4}
-              height={rows() * CELL_SIZE + Math.max(0, rows() - 1) * GUTTER + 4}
-              rx={4}
-              fill="rgba(29, 28, 26, 0.035)"
-              pointer-events="none"
-            />
-          )}
-        </Show>
-
         {/* Subtle 8px '+' cutting-mat intersection crosshairs */}
         <g stroke={PALETTE.matMark} stroke-width={1.2} stroke-linecap="round" pointer-events="none">
           <For each={crosshairs()} keyed={(pt) => pt.key}>
@@ -958,6 +942,11 @@ export function PcbBoard(
           LAYERS 4, 4B, 4C: Port Seams/Nozzles, Scrub Trails, Portal Tethers
          ===================================================================== */}
       <PcbPreOrbOverlaysLayer
+        side={props.side}
+        cols={cols()}
+        vb={vb()}
+        highlightColumn={props.isForecastScrub ? null : props.highlightColumn}
+        threatColumns={props.threatColumns}
         animNow={animNow()}
         scrubTrails={props.scrubTrails}
         cellForecasts={cellForecasts()}

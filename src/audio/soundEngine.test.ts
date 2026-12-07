@@ -2331,5 +2331,31 @@ describe("SoundEngine", () => {
       engine.playMomentum(3, 4);
       expect(getCtx()?.oscillators.length ?? 0).toBe(0);
     });
+
+    it("synthesizes and schedules Siphon tractor pull & Reflector ricochet cues cleanly", () => {
+      const { engine, getCtx } = createHarness();
+      expect(engine.playCueForEvent({ type: "siphon_tap", value: 8 })).toBe(true);
+      expect(engine.playCueForEvent({ type: "siphon_miss" })).toBe(true);
+      expect(engine.playCueForEvent({ type: "beam_reflect" })).toBe(true);
+      expect(getCtx()!.oscillators.length).toBeGreaterThan(0);
+
+      const siphonSpy = vi.spyOn(engine, "playSiphon");
+      const reflectSpy = vi.spyOn(engine, "playReflect");
+      engine.playTickBatch(
+        [
+          { type: "beam_reflect", side: "enemy" },
+          { type: "siphon_tap", value: 5, side: "enemy" },
+        ],
+        {
+          staggered: true,
+          durationMs: 650,
+          phaseTimingsMs: { flow: 0, offense_rival: 250 },
+        },
+      );
+      expect(reflectSpy).toHaveBeenCalledTimes(1);
+      expect(siphonSpy).toHaveBeenCalledWith(true, 5, expect.any(Number));
+      expect(reflectSpy.mock.calls[0][0]!).toBeGreaterThanOrEqual(0.25);
+      expect(siphonSpy.mock.calls[0][2]!).toBeGreaterThanOrEqual(0.25);
+    });
   });
 });

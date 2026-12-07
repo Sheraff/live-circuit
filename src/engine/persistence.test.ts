@@ -114,6 +114,14 @@ describe("encounterSignature", () => {
         ),
       }),
     ).not.toBe(baseSig);
+    expect(encounterSignature({ ...METRONOME, mirrorPlayerFromTurn: 1 })).not.toBe(baseSig);
+    expect(encounterSignature({ ...METRONOME, mirrorPlayerFromTurn: 1, mirrorPlayerLag: 1 })).not.toBe(
+      encounterSignature({ ...METRONOME, mirrorPlayerFromTurn: 1 }),
+    );
+    expect(encounterSignature({ ...METRONOME, mirrorPlayerBelowHp: 20 })).not.toBe(baseSig);
+    expect(encounterSignature({ ...METRONOME, mirrorPlayerBelowHp: 15 })).not.toBe(
+      encounterSignature({ ...METRONOME, mirrorPlayerBelowHp: 20 }),
+    );
   });
 });
 
@@ -275,6 +283,39 @@ describe("persistence round-trip: mid-fight actions & special runtime cells", ()
     expect(sawCapCharge).toBe(true);
     expect(sawEchoTag).toBe(true);
     expect(sawFrozen).toBe(true);
+  });
+
+  it("preserves heldSinkTrigger on a frozen Siphon across save/load and fires identically on thaw", () => {
+    const enc = makeCustomEncounter({
+      id: "held-siphon-trigger",
+      playerStarterPieces: [
+        { instanceId: "p-trig", defId: "straight_pipe", x: 1, y: 3, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 3 }] },
+        { instanceId: "p-siph", defId: "siphon", x: 1, y: 2, rotation: 0 },
+        { instanceId: "p-east", defId: "straight_pipe", x: 2, y: 2, rotation: 1 },
+      ],
+      enemyInitialPieces: [
+        { instanceId: "e-core", defId: "enemy_emitter", x: 1, y: 1, rotation: 0 },
+        { instanceId: "e-pipe", defId: "enemy_conduit", x: 1, y: 2, rotation: 0 },
+      ],
+    });
+    const initial = createCombatState(enc, DEFS);
+    const siph = initial.player.board.pieces.find((p) => p.instanceId === "p-siph")!;
+    siph.cellStates[0].frozenTurns = 1;
+
+    // Tick 1: trigger orb lands on frozen Siphon and is held with heldSinkTrigger: true.
+    const afterFreeze = stepTick(initial, DEFS, enc).nextState;
+    const heldCell = getBoardCellMap(afterFreeze.player.board, DEFS).get(cellKey(1, 2))!.state;
+    expect(heldCell.orb?.value).toBe(3);
+    expect(heldCell.heldSinkTrigger).toBe(true);
+
+    const storage = makeMemoryStorage();
+    saveEncounterState(enc, afterFreeze, { revealedHintCount: 1 }, storage);
+    const reloaded = loadEncounterState(enc, DEFS, storage)!;
+    expect(reloaded.state).toEqual(afterFreeze);
+    expect(getBoardCellMap(reloaded.state.player.board, DEFS).get(cellKey(1, 2))!.state.heldSinkTrigger).toBe(true);
+    const thawed = stepTick(reloaded.state, DEFS, enc);
+    expect(thawed).toEqual(stepTick(afterFreeze, DEFS, enc));
+    expect(thawed.events.some((e) => e.type === "siphon_tap")).toBe(true);
   });
 });
 
@@ -601,5 +642,34 @@ describe("QuotaExceededError and in-memory cache fallback", () => {
 
     resetPersistenceMemoryCache(s1);
     expect(loadEncounterState(METRONOME, DEFS, s1)).toBeNull();
+  });
+
+  it("preserves mirrorActive across save/load round-trips and rejects invalid mirrorActive values", () => {
+    const enc = makeCustomEncounter({
+      mirrorPlayerBelowHp: 38,
+      mirrorPlayerLag: 1,
+      playerStarterPieces: [
+        { instanceId: "p-pipe", defId: "straight_pipe", x: 2, y: 3, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 3 }] },
+        { instanceId: "p-gun", defId: "rail_cannon", x: 2, y: 2, rotation: 0 },
+      ],
+    });
+    const storage = makeMemoryStorage();
+    const s0 = createCombatState(enc, DEFS);
+    const s1 = stepTick(s0, DEFS, enc).nextState;
+    expect(s1.mirrorActive).toBe(true);
+
+    expect(saveEncounterState(enc, s1, { revealedHintCount: 1 }, storage)).toBe(true);
+    const freshView: StorageLike = {
+      getItem: (k) => storage.data.get(k) ?? null,
+      setItem: (k, v) => storage.setItem(k, v),
+      removeItem: (k) => storage.removeItem(k),
+    };
+    const loaded = loadEncounterState(enc, DEFS, freshView);
+    expect(loaded).not.toBeNull();
+    expect(loaded!.state.mirrorActive).toBe(true);
+    expect(loaded!.state).toEqual(s1);
+
+    const corrupt = { ...JSON.parse(JSON.stringify(s1)), mirrorActive: "yes" };
+    expect(validateSavedCombatState(corrupt, enc, DEFS)).toBeNull();
   });
 });

@@ -129,6 +129,28 @@ const cryoRail: PieceDefinition = {
   ],
 };
 
+const siphon: PieceDefinition = {
+  id: "siphon",
+  name: "Siphon",
+  shortLabel: "SPH",
+  description:
+    "Siphon sink (in S, out E). Fires a beam up its column that steals the first resting rival orb whole (never Capacitor storage) and drops it here to exit East next tick. Stopped by Armor; bounced back by a Reflector.",
+  cost: 3,
+  owner: "player",
+  cells: [{ dx: 0, dy: 0, kind: "siphon_sink", ports: ports({ S: "input", E: "output" }) }],
+};
+
+const reflector: PieceDefinition = {
+  id: "reflector",
+  name: "Reflector",
+  shortLabel: "RFL",
+  description:
+    "Optical mirror (out E). Bounces incoming Cryo and Siphon beams straight back up their column (one bounce max, never freezes). Reflected Siphon beams steal from the attacker and deliver the orb here to exit East next tick.",
+  cost: 3,
+  owner: "player",
+  cells: [{ dx: 0, dy: 0, kind: "reflector", ports: ports({ E: "output" }) }],
+};
+
 const alternatorGate: PieceDefinition = {
   id: "alternator_gate",
   name: "Alternator Gate",
@@ -752,6 +774,56 @@ const tuningFork: PieceDefinition = {
   ],
 };
 
+/**
+ * Hijack Cannon: 2-tile Arc 4 weld.
+ * A Siphon (in S, out E) welded side-by-side to a Rail Cannon (in W): stolen orbs load straight
+ * into the welded cannon and fire back on the very next tick.
+ */
+const hijackCannon: PieceDefinition = {
+  id: "hijack_cannon",
+  name: "Hijack Cannon",
+  shortLabel: "H-SPH",
+  description:
+    "2-tile bar: a Siphon (in S, out E) welded side-by-side to a Rail Cannon. Steals the first resting rival orb whole and fires it next tick.",
+  cost: 4,
+  owner: "player",
+  cells: [
+    { dx: 0, dy: 0, kind: "siphon_sink", ports: ports({ S: "input", E: "output" }) },
+    { dx: 1, dy: 0, kind: "damage_sink", ports: ports({ W: "input" }) },
+  ],
+};
+
+/**
+ * Lightning Rod: 2-tile Arc 4 weld.
+ * A Retaliation Core (out N) welded directly beneath a Cryo Rail (in S): every unblocked HP loss
+ * emits a retaliation orb that fires a piercing Cryo beam up its column next tick (2-tick freeze at ≥ 4 HP lost).
+ */
+const lightningRod: PieceDefinition = {
+  id: "lightning_rod",
+  name: "Lightning Rod",
+  shortLabel: "L-ROD",
+  description:
+    "2-tile bar: a Retaliation Core (out N) welded straight beneath a Cryo Rail. Every tick you lose HP, it fires a piercing Cryo beam up its column next tick (2-tick freeze at 4+ HP lost).",
+  cost: 4,
+  owner: "player",
+  cells: [
+    {
+      dx: 0,
+      dy: 0,
+      kind: "slow_sink",
+      ports: ports({ S: "input" }),
+      slowSink: { baseFreezeTurns: 1, boostedThreshold: 4, boostedFreezeTurns: 2 },
+    },
+    {
+      dx: 0,
+      dy: 1,
+      kind: "reactive_producer",
+      ports: ports({ N: "output" }),
+      reactiveProducer: { trigger: "damage_taken" },
+    },
+  ],
+};
+
 // ---------------------------------------------------------------------------
 // Rival kit (authored flowing SOUTH)
 // ---------------------------------------------------------------------------
@@ -1024,6 +1096,26 @@ const enemyTuningFork = rivalTwin(
   "enemy_tuning_fork",
   "Rival 5-tile U-weld: two Sync Gate tines (N → S) welded above a Resonator's wings. The tines latch until both are loaded, then fire together through the wings so the core rings their sum — releasing a | a+b | b south on one tick.",
 );
+const enemySiphon = rivalTwin(
+  siphon,
+  "enemy_siphon",
+  "Rival siphon sink (in N, out W). Fires a beam down its column that steals the first resting player orb whole (never Capacitor storage) and drops it here to exit West next tick. Stopped by Armor; bounced back by a Reflector.",
+);
+const enemyReflector = rivalTwin(
+  reflector,
+  "enemy_reflector",
+  "Rival optical mirror (out W). Bounces incoming Cryo and Siphon beams straight back down their column (one bounce max, never freezes). Reflected Siphon beams steal from you and deliver the orb here to exit West next tick.",
+);
+const enemyHijackCannon = rivalTwin(
+  hijackCannon,
+  "enemy_hijack_cannon",
+  "Rival 2-tile bar: a Siphon (in N, out W) welded side-by-side to a Rail Cannon. Steals your first resting orb whole and fires it next tick.",
+);
+const enemyLightningRod = rivalTwin(
+  lightningRod,
+  "enemy_lightning_rod",
+  "Rival 2-tile bar: a Retaliation Core (out S) welded straight above a Cryo Rail. Every tick the rival loses HP, it fires a piercing Cryo beam down its column next tick (2-tick freeze at 4+ HP lost).",
+);
 
 export const PLAYER_PIECES: readonly PieceDefinition[] = [
   pulseCore,
@@ -1071,6 +1163,10 @@ export const PLAYER_PIECES: readonly PieceDefinition[] = [
   pingpongShuttle,
   fuseCannon,
   tuningFork,
+  siphon,
+  reflector,
+  hijackCannon,
+  lightningRod,
 ];
 
 /** Welded automation modules (multi-tile polyominoes built from the Rube Goldberg primitives). */
@@ -1141,6 +1237,10 @@ export const ENEMY_PIECES: readonly PieceDefinition[] = [
   enemyOverflowCore,
   enemyFuseCannon,
   enemyTuningFork,
+  enemySiphon,
+  enemyReflector,
+  enemyHijackCannon,
+  enemyLightningRod,
 ];
 
 /** Multi-tile modules (2+ cells) — the polyomino hardware both fighters build with. */

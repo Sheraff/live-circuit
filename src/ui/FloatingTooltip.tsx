@@ -54,7 +54,8 @@ const STAT_TONE_STYLE: Record<TooltipStatTone, Record<string, string>> = {
   neutral: {},
 };
 
-const ARMOR_MECHANIC_NOTE = "Armor — stops piercing Cryo beams behind it";
+const ARMOR_MECHANIC_NOTE = "Armor — stops Cryo & Siphon beams behind it";
+const SIPHON_MECHANIC_NOTE = "Armor blocks beam · Capacitor bank is safe";
 
 /**
  * Concise 3–6 word functional taglines for EVERY piece. The tooltip title is always the canonical
@@ -70,6 +71,8 @@ const BRIEF_DESC: Record<string, string> = {
   rail_cannon: "Orb value hits rival HP",
   aegis_clamp: "Orb becomes a 1-tick shield",
   cryo_rail: "Pierces column · Armor stops beam",
+  siphon: "Tractor beam · steals 1st orb in column, exits side",
+  reflector: "Mirror plate · bounces Cryo & Siphon back · outputs loot",
   alternator_gate: "Alternates orbs between two outputs",
   splitter_wedge: "Splits each orb in half",
   crossover_bridge: "Two lanes cross without clashing",
@@ -89,6 +92,8 @@ const BRIEF_DESC: Record<string, string> = {
   cap_elbow: "Capacitor (3-tick lit fuse) with built-in bend",
   fuse_cannon: "Capacitor (3-tick fuse) welded into cannon",
   tuning_fork: "Latched tines ring Resonator: 3-lane volley",
+  hijack_cannon: "Siphon + Cannon · steals orb & fires it next tick",
+  lightning_rod: "Retaliation + Cryo · HP lost freezes their column",
   // Player kit — automation parts
   armor_block: ARMOR_MECHANIC_NOTE,
   combiner: "Merges simultaneous orbs into one",
@@ -125,6 +130,8 @@ const BRIEF_DESC: Record<string, string> = {
   enemy_cannon: "Orb value hits your HP",
   enemy_barrier: "Orb becomes a rival shield",
   enemy_cryo: "Pierces your column · Armor stops beam",
+  enemy_siphon: "Tractor beam · steals 1st orb in column, exits side",
+  enemy_reflector: "Mirror plate · bounces Cryo & Siphon back · outputs loot",
   enemy_spacer: ARMOR_MECHANIC_NOTE,
   enemy_boost_cannon: "+2 boost straight into cannon",
   enemy_split_guard: "Half shields rival, half flows",
@@ -151,6 +158,8 @@ const BRIEF_DESC: Record<string, string> = {
   enemy_overflow_core: "Emits rival unused shield",
   enemy_fuse_cannon: "Capacitor (3-tick fuse) welded into cannon",
   enemy_tuning_fork: "Latched tines ring Resonator: 3-lane volley",
+  enemy_hijack_cannon: "Siphon + Cannon · steals orb & fires it next tick",
+  enemy_lightning_rod: "Retaliation + Cryo · HP lost freezes their column",
 };
 
 export function plainDescription(def: PieceDefinition): string {
@@ -230,12 +239,15 @@ export function boardPieceTooltip(
   hoveredCellKind?: TileKind,
 ): TooltipContent {
   const hasArmorCell = def.cells.length > 1 && def.cells.some((c) => c.kind === "spacer");
+  const hasSiphonCell = def.cells.some((c) => c.kind === "siphon_sink");
   const mechanicNote =
     hoveredCellKind === "spacer" && def.cells.length > 1
       ? ARMOR_MECHANIC_NOTE
       : hasArmorCell
         ? ARMOR_MECHANIC_NOTE
-        : undefined;
+        : hasSiphonCell
+          ? SIPHON_MECHANIC_NOTE
+          : undefined;
   const base = {
     key: `${side}:${piece.instanceId}:${hoveredCellKind ?? "all"}`,
     title: def.name,
@@ -272,6 +284,7 @@ export function boardPieceTooltip(
 /** Tooltip content for a part waiting in the Left Parts Bin. */
 export function dockPieceTooltip(trayId: string, def: PieceDefinition, mana: number): TooltipContent {
   const hasArmorCell = def.cells.length > 1 && def.cells.some((c) => c.kind === "spacer");
+  const hasSiphonCell = def.cells.some((c) => c.kind === "siphon_sink");
   return {
     key: `dock:${trayId}`,
     title: def.name,
@@ -279,7 +292,7 @@ export function dockPieceTooltip(trayId: string, def: PieceDefinition, mana: num
     costTitle: "Place cost",
     desc: plainDescription(def),
     stats: [],
-    mechanicNote: hasArmorCell ? ARMOR_MECHANIC_NOTE : undefined,
+    mechanicNote: hasArmorCell ? ARMOR_MECHANIC_NOTE : hasSiphonCell ? SIPHON_MECHANIC_NOTE : undefined,
     hint: def.cost > mana ? `Need ${def.cost}M · have ${mana}M` : "Drag to board · R rotate",
   };
 }

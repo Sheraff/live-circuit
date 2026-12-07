@@ -138,6 +138,10 @@ const TWINS: Array<[string, string, string, string]> = [
   ["overflow_core", "enemy_overflow_core", "Overflow Core", "OVF"],
   ["fuse_cannon", "enemy_fuse_cannon", "Fuse Cannon", "F-DMG"],
   ["tuning_fork", "enemy_tuning_fork", "Tuning Fork", "FORK"],
+  ["siphon", "enemy_siphon", "Siphon", "SPH"],
+  ["reflector", "enemy_reflector", "Reflector", "RFL"],
+  ["hijack_cannon", "enemy_hijack_cannon", "Hijack Cannon", "H-SPH"],
+  ["lightning_rod", "enemy_lightning_rod", "Lightning Rod", "L-ROD"],
 ];
 
 /** Arc 2 hardware: shipped in the kit (and the Workbench) ahead of the Arc 2 campaign that fields it. */
@@ -164,6 +168,8 @@ const ARC3_RIVAL_TWINS = [
   "enemy_fuse_cannon",
   "enemy_tuning_fork",
 ];
+/** Arc 4 rival twins: shipped in Phase 0 ahead of the Arc 4 ("Interference") campaign levels that field them. */
+const ARC4_RIVAL_TWINS = ["enemy_hijack_cannon", "enemy_lightning_rod"];
 
 const kitOf = (e: EncounterDefinition) => [...e.playerStarterPieces.map((p) => p.defId), ...e.playerTrayDefIds];
 const count = (ids: string[], id: string) => ids.filter((d) => d === id).length;
@@ -234,6 +240,10 @@ describe("piece kit", () => {
       "enemy_fuse_cannon",
       "tuning_fork",
       "enemy_tuning_fork",
+      "hijack_cannon",
+      "enemy_hijack_cannon",
+      "lightning_rod",
+      "enemy_lightning_rod",
       "enemy_rail_spur",
       "enemy_resonator",
     ]) {
@@ -350,6 +360,27 @@ describe("piece kit", () => {
       [-1, -1, "sync_gate"],
     ]);
     expect(PIECE_DEFS.enemy_tuning_fork.cells[0].resonator?.wingCellIndices).toEqual([1, 2]);
+    expect(shape("hijack_cannon")).toEqual([
+      [0, 0, "siphon_sink"],
+      [1, 0, "damage_sink"],
+    ]);
+    expect(PIECE_DEFS.hijack_cannon).toMatchObject({ name: "Hijack Cannon", shortLabel: "H-SPH", cost: 4, owner: "player" });
+    expect(PIECE_DEFS.hijack_cannon.cells[0].ports).toEqual(PIECE_DEFS.siphon.cells[0].ports);
+    expect(shape("enemy_hijack_cannon")).toEqual([
+      [0, 0, "siphon_sink"],
+      [-1, 0, "damage_sink"],
+    ]);
+    expect(shape("lightning_rod")).toEqual([
+      [0, 0, "slow_sink"],
+      [0, 1, "reactive_producer"],
+    ]);
+    expect(PIECE_DEFS.lightning_rod).toMatchObject({ name: "Lightning Rod", shortLabel: "L-ROD", cost: 4, owner: "player" });
+    expect(PIECE_DEFS.lightning_rod.cells[0].slowSink).toEqual(PIECE_DEFS.cryo_rail.cells[0].slowSink);
+    expect(PIECE_DEFS.lightning_rod.cells[1].reactiveProducer).toEqual({ trigger: "damage_taken" });
+    expect(shape("enemy_lightning_rod")).toEqual([
+      [0, 0, "slow_sink"],
+      [0, -1, "reactive_producer"],
+    ]);
     for (const id of NEW_PLAYER_PIECES.filter((id) => PIECE_DEFS[id].cells.length > 1)) expect(MULTI_TILE_PIECE_IDS).toContain(id);
   });
 
@@ -515,7 +546,7 @@ describe("piece kit", () => {
     for (const id of AUTOMATION_MODULE_IDS.filter((m) => !ARC2_PLAYER_MODULES.includes(m))) expect(campaignIds.has(id), id).toBe(true);
     const enemyIds = new Set(ENCOUNTERS.flatMap(rivalIdsOf));
     for (const def of ENEMY_PIECES.filter((d) => d.cells.length > 1 || NEW_ENEMY_PIECES.includes(d.id))) {
-      if (ARC2_RIVAL_TWINS.includes(def.id) || ARC3_RIVAL_TWINS.includes(def.id)) continue;
+      if (ARC2_RIVAL_TWINS.includes(def.id) || ARC3_RIVAL_TWINS.includes(def.id) || ARC4_RIVAL_TWINS.includes(def.id)) continue;
       if (["enemy_alternator", "enemy_splitter", "enemy_adder", "enemy_elbow", "enemy_crossover"].includes(def.id)) continue;
       expect(enemyIds.has(def.id), def.id).toBe(true);
     }
@@ -794,7 +825,7 @@ describe("encounter signature rhythms (12 passive ticks)", () => {
         ),
       ),
     ).toEqual([4, 6, 8, 10, 12].flatMap((t) => [2, 3, 4, 5].map((y) => [t, 2, y, 1, true])));
-    expect(damageByTick(results, "player")).toEqual({ 3: [[2, 5]], 8: [[2, 3]] });
+    expect(damageByTick(results, "player")).toEqual({ 3: [[2, 5]], 8: [[2, 5]] });
     // Column-3 Boost Cryo (online from turn 4) fires odd ticks from 5; column 3 starts empty: misses.
     expect(ticksWith(results, (e) => e.type === "slow_miss" && e.sourceSide === "enemy" && e.column === 3)).toEqual([5, 7, 9, 11]);
     const c3Boosts = results.flatMap((r, i) =>
@@ -803,7 +834,7 @@ describe("encounter signature rhythms (12 passive ticks)", () => {
     expect(c3Boosts).toEqual([4, 6, 8, 10, 12].map((t) => [t, 2, 4]));
     expect(ticksWith(results, (e) => e.type === "script_event")).toEqual([3, 12]);
     expect(final.enemy.board.pieces.find((p) => p.instanceId === "c-flare-cannon")).toMatchObject({ defId: "enemy_cannon", x: 2, y: 5 });
-    expect(final).toMatchObject({ outcome: "ongoing", player: { hp: 2 }, enemy: { hp: 32 } });
+    expect(final).toMatchObject({ outcome: "ongoing", player: { hp: 2 }, enemy: { hp: 30 } });
   });
 
   it("The Crucible: an Armor Block decoy soaks the column-2 beam; the boosted column-3 beam freezes for 2 turns", () => {
@@ -1080,7 +1111,7 @@ describe("balance: The Crucible (counter-engines)", () => {
   ];
 
   it("passive play loses on tick 13 (the piercing frost beam freezes the whole starter lane)", () => {
-    expect(result(playLine(CRUCIBLE, {}))).toEqual({ outcome: "defeat", tick: 13, playerHp: 0, enemyHp: 32 });
+    expect(result(playLine(CRUCIBLE, {}))).toEqual({ outcome: "defeat", tick: 13, playerHp: 0, enemyHp: 30 });
   });
 
   it("naive play loses: an Armor Block alone, or a plain Retaliation Core without momentum", () => {
@@ -1099,7 +1130,7 @@ describe("balance: The Crucible (counter-engines)", () => {
     const end = playLine(CRUCIBLE, { 1: [...COUNTER_ARM, ["place", "armor_block", 2, 1, 0]], 2: COUNTER_LANE });
     expectTightWin(end, 12, 2);
     // Without the decoy the piercing beam freezes the whole starter lane: well short.
-    expect(result(playLine(CRUCIBLE, { 1: COUNTER_ARM, 2: COUNTER_LANE }))).toMatchObject({ outcome: "defeat", tick: 13, enemyHp: 8 });
+    expect(result(playLine(CRUCIBLE, { 1: COUNTER_ARM, 2: COUNTER_LANE }))).toMatchObject({ outcome: "defeat", tick: 13, enemyHp: 6 });
   });
 
   it("wins with the Spur Lance: a Rail Spur starter lane behind a decoy, backed by a Retaliation Core", () => {

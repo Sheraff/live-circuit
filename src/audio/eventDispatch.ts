@@ -213,6 +213,22 @@ export function dispatchCueForEvent(
       return true;
     }
 
+    case "siphon_tap":
+    case "siphon": {
+      const val = event.value ?? event.amount ?? 4;
+      player.playSiphon(true, val, offsetSec);
+      return true;
+    }
+
+    case "siphon_miss":
+      player.playSiphon(false, 0, offsetSec);
+      return true;
+
+    case "beam_reflect":
+    case "reflect":
+      player.playReflect(offsetSec);
+      return true;
+
     case "overheat":
     case "overload":
     case "short_circuit":

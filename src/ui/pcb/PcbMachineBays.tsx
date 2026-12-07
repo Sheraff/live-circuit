@@ -173,9 +173,10 @@ export function PcbMachineBays(props: PcbMachineBaysProps) {
                         cx={0}
                         cy={0}
                         r={CHAMBER_R}
-                        fill="#2B2926"
-                        stroke={isProducerReady() ? PALETTE.orb : PALETTE.ink}
-                        stroke-width={isProducerReady() ? 2.4 : 1.8}
+                        fill={frozen() ? "#253340" : "#2B2926"}
+                        stroke={frozen() ? PALETTE.ice : isProducerReady() ? PALETTE.orb : PALETTE.ink}
+                        stroke-width={frozen() ? 2.2 : isProducerReady() ? 2.4 : 1.8}
+                        stroke-dasharray={frozen() ? "5 3.5" : undefined}
                       />
                       <Show when={!hasOrbHere()}>
                         <text
@@ -183,7 +184,7 @@ export function PcbMachineBays(props: PcbMachineBaysProps) {
                           y={0.8}
                           text-anchor="middle"
                           dominant-baseline="central"
-                          fill="rgba(251, 250, 246, 0.78)"
+                          fill={frozen() ? "rgba(224, 242, 254, 0.78)" : "rgba(251, 250, 246, 0.78)"}
                           font-family="var(--font-sans)"
                           font-size="18"
                           font-weight={800}
@@ -209,29 +210,35 @@ export function PcbMachineBays(props: PcbMachineBaysProps) {
                   >
                     {`+${ref().cellDef.producer?.value ?? 2}`}
                   </text>
-                  {/* TR Corner: Segmented rectangular cadence ticks */}
+                  {/* TR Corner: Segmented rectangular cadence ticks (tucked cleanly in ice tint below ❄N when frozen) */}
                   <For each={cadenceSegments()} keyed={(seg) => seg.idx}>
                     {(seg) => {
                       const total = () => cadenceSegments().length;
-                      const w = 6;
+                      const w = () => (frozen() ? 5.5 : 6);
                       const gap = 2;
-                      const startX = () => 42 - (total() * w + (total() - 1) * gap);
+                      const rightEdge = () => (frozen() ? 40.5 : 42);
+                      const startX = () => rightEdge() - (total() * w() + (total() - 1) * gap);
                       return (
                         <rect
-                          x={startX() + seg().idx * (w + gap)}
-                          y={-41}
-                          width={w}
-                          height={7}
+                          x={startX() + seg().idx * (w() + gap)}
+                          y={frozen() ? -24 : -41}
+                          width={w()}
+                          height={frozen() ? 5.5 : 7}
                           rx={1.2}
                           fill={
-                            seg().ready && !frozen()
-                              ? PALETTE.orb
-                              : seg().filled
-                                ? PALETTE.ink
-                                : PALETTE.slab
+                            frozen()
+                              ? seg().filled
+                                ? PALETTE.ice
+                                : "#E4F2FA"
+                              : seg().ready
+                                ? PALETTE.orb
+                                : seg().filled
+                                  ? PALETTE.ink
+                                  : PALETTE.slab
                           }
-                          stroke={PALETTE.ink}
+                          stroke={frozen() ? PALETTE.ice : PALETTE.ink}
                           stroke-width={1.1}
+                          opacity={frozen() ? 0.92 : 1}
                         />
                       );
                     }}
@@ -779,6 +786,212 @@ export function PcbMachineBays(props: PcbMachineBaysProps) {
                 </g>
               </Match>
 
+              {/* SIPHON SINK: Electric-magenta parabolic tractor dish + magnetic pickup bay + side loot chevron */}
+              <Match when={kind() === "siphon_sink"}>
+                {(() => {
+                  const outDir = () => DIRECTIONS.find((d) => ref().ports[d] === "output") ?? "E";
+                  const frontDir = () => (props.side === "enemy" ? "S" : "N");
+                  const hasFrontPort = () => ref().ports[frontDir()] !== "closed";
+                  return (
+                    <g transform={`translate(${c().x.toFixed(1)}, ${c().y.toFixed(1)})`}>
+                      {/* Clear output port chevron showing where stolen loot exits */}
+                      <g transform={`rotate(${dirAngleDeg(outDir())})`}>
+                        <polygon
+                          points="27.5,-5.5 38.5,0 27.5,5.5 30.2,0"
+                          fill={PALETTE.siphon}
+                          stroke={PALETTE.slab}
+                          stroke-width={0.9}
+                          stroke-linejoin="round"
+                        />
+                      </g>
+                      <g transform={`translate(0, ${sinkRecoilY().toFixed(2)}) rotate(${sinkFacingAngle()})`}>
+                        {/* Parabolic magnetic tractor emitter dish (splits into twin horns when a port crosses the front rim, e.g. Hijack Cannon) */}
+                        <Show
+                          when={hasFrontPort()}
+                          fallback={
+                            <>
+                              <path
+                                d="M -21,-48.5 L -15.5,-48.5 Q 0,-39.5 15.5,-48.5 L 21,-48.5 L 18.5,-41 Q 0,-32.5 -18.5,-41 Z"
+                                fill={PALETTE.siphon}
+                              />
+                              <path
+                                d="M -14,-44.5 Q 0,-37 14,-44.5"
+                                fill="none"
+                                stroke="#F5D0FE"
+                                stroke-width={2.1}
+                                stroke-linecap="round"
+                              />
+                              <rect x={-22} y={-49} width={5} height={7} rx={1.4} fill="#86198F" />
+                              <rect x={17} y={-49} width={5} height={7} rx={1.4} fill="#86198F" />
+                            </>
+                          }
+                        >
+                          <>
+                            <path
+                              d="M -23,-48.5 L -17.5,-48.5 Q -13,-42 -9.5,-39.5 L -9.5,-34 Q -17,-36 -21,-42 Z"
+                              fill={PALETTE.siphon}
+                            />
+                            <path
+                              d="M 23,-48.5 L 17.5,-48.5 Q 13,-42 9.5,-39.5 L 9.5,-34 Q 17,-36 21,-42 Z"
+                              fill={PALETTE.siphon}
+                            />
+                            <path
+                              d="M -17.5,-45 Q -13.5,-40 -10.5,-38"
+                              fill="none"
+                              stroke="#F5D0FE"
+                              stroke-width={1.9}
+                              stroke-linecap="round"
+                            />
+                            <path
+                              d="M 17.5,-45 Q 13.5,-40 10.5,-38"
+                              fill="none"
+                              stroke="#F5D0FE"
+                              stroke-width={1.9}
+                              stroke-linecap="round"
+                            />
+                            <rect x={-24} y={-49} width={5} height={7} rx={1.4} fill="#86198F" />
+                            <rect x={19} y={-49} width={5} height={7} rx={1.4} fill="#86198F" />
+                          </>
+                        </Show>
+                        {/* Central r=24 magnetic capture bay */}
+                        <circle
+                          cx={0}
+                          cy={1}
+                          r={CHAMBER_R}
+                          fill={PALETTE.slab}
+                          stroke={PALETTE.siphon}
+                          stroke-width={2.1}
+                          stroke-opacity={0.88}
+                        />
+                        <Show when={!hasOrbHere()}>
+                          <circle
+                            cx={0}
+                            cy={1}
+                            r={16.5}
+                            fill="none"
+                            stroke="#E879F9"
+                            stroke-width={1.4}
+                            stroke-dasharray="4.5 3.5"
+                            opacity={0.85}
+                          />
+                          {/* Inward tractor-pull double chevrons + center magnet dot */}
+                          <polyline
+                            points="-8.5,-8.5 0,-1 8.5,-8.5"
+                            fill="none"
+                            stroke={PALETTE.siphon}
+                            stroke-width={2.7}
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                          />
+                          <polyline
+                            points="-6,0.5 0,6.5 6,0.5"
+                            fill="none"
+                            stroke="#D946EF"
+                            stroke-width={2.2}
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            opacity={0.82}
+                          />
+                          <circle cx={0} cy={12} r={2.4} fill={PALETTE.siphon} />
+                        </Show>
+                      </g>
+                      {/* TL Corner: Electric magenta ⤒ crest */}
+                      <rect x={-43} y={-43} width={20} height={15} rx={3.5} fill={PALETTE.siphon} />
+                      <text
+                        x={-33}
+                        y={-35.2}
+                        text-anchor="middle"
+                        dominant-baseline="central"
+                        fill={PALETTE.slab}
+                        font-family="var(--font-mono)"
+                        font-size="10.5"
+                        font-weight={800}
+                      >
+                        ⤒
+                      </text>
+                    </g>
+                  );
+                })()}
+              </Match>
+
+              {/* REFLECTOR: Polished metallic silver-cyan prism mirror plate facing the divider + loot output port */}
+              <Match when={kind() === "reflector"}>
+                {(() => {
+                  const outDir = () => DIRECTIONS.find((d) => ref().ports[d] === "output") ?? "E";
+                  return (
+                    <g transform={`translate(${c().x.toFixed(1)}, ${c().y.toFixed(1)})`}>
+                      {/* Clear side output port chevron for reflected Siphon loot */}
+                      <g transform={`rotate(${dirAngleDeg(outDir())})`}>
+                        <polygon
+                          points="27.5,-5.5 38.5,0 27.5,5.5 30.2,0"
+                          fill={PALETTE.reflector}
+                          stroke={PALETTE.slab}
+                          stroke-width={0.9}
+                          stroke-linejoin="round"
+                        />
+                      </g>
+                      <g transform={`rotate(${sinkFacingAngle()})`}>
+                        {/* Heavy machined mirror housing & polished silver-cyan front reflective prism plate */}
+                        <polygon
+                          points="-30,-48.5 30,-48.5 25,-37.5 -25,-37.5"
+                          fill="#334155"
+                        />
+                        <polygon
+                          points="-27,-47.5 27,-47.5 23.2,-40.5 -23.2,-40.5"
+                          fill="#A5F3FC"
+                          stroke={PALETTE.reflector}
+                          stroke-width={1.4}
+                          stroke-linejoin="round"
+                        />
+                        {/* Crisp specular white mirror sheen bars */}
+                        <line x1={-19} y1={-46.5} x2={-11} y2={-41.5} stroke="#FFFFFF" stroke-width={2.6} stroke-linecap="round" />
+                        <line x1={-6} y1={-46.5} x2={4} y2={-41.5} stroke="#FFFFFF" stroke-width={2} stroke-linecap="round" opacity={0.85} />
+                        <line x1={12} y1={-46.5} x2={18} y2={-41.5} stroke="#FFFFFF" stroke-width={1.6} stroke-linecap="round" opacity={0.75} />
+                        {/* Central r=24 optical prism bay (holds reflected stolen orb cleanly) */}
+                        <circle
+                          cx={0}
+                          cy={2}
+                          r={CHAMBER_R}
+                          fill="#F8FAFC"
+                          stroke={PALETTE.reflector}
+                          stroke-width={2.1}
+                          stroke-opacity={0.9}
+                        />
+                        <Show when={!hasOrbHere()}>
+                          {/* Subtle diagonal glass sheen + crisp optical bounce chevron */}
+                          <line x1={-12} y1={-10} x2={12} y2={-10} stroke={PALETTE.reflector} stroke-width={2.6} stroke-linecap="round" />
+                          <polyline
+                            points="-7.5,8 0,-4.5 7.5,8"
+                            fill="none"
+                            stroke="#475569"
+                            stroke-width={2.2}
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            opacity={0.72}
+                          />
+                          <polygon points="0,-16.5 4.8,-10.5 -4.8,-10.5" fill={PALETTE.reflector} />
+                          <line x1={-9} y1={13} x2={9} y2={13} stroke="#67E8F9" stroke-width={2} stroke-linecap="round" />
+                        </Show>
+                      </g>
+                      {/* TL Corner: Silver-cyan ⇄ crest */}
+                      <rect x={-43} y={-43} width={20} height={15} rx={3.5} fill={PALETTE.reflector} />
+                      <text
+                        x={-33}
+                        y={-35.2}
+                        text-anchor="middle"
+                        dominant-baseline="central"
+                        fill={PALETTE.slab}
+                        font-family="var(--font-mono)"
+                        font-size="10.5"
+                        font-weight={800}
+                      >
+                        ⇄
+                      </text>
+                    </g>
+                  );
+                })()}
+              </Match>
+
               {/* ROTARY PRODUCER: dark recessed bay (single ring) + animated switchgate arm + corner badges */}
               <Match when={kind() === "rotary_producer"}>
                 <g transform={`translate(${c().x.toFixed(1)}, ${c().y.toFixed(1)})`}>
@@ -790,9 +1003,10 @@ export function PcbMachineBays(props: PcbMachineBaysProps) {
                         cx={0}
                         cy={0}
                         r={CHAMBER_R}
-                        fill="#2B2926"
-                        stroke={isProducerReady() ? PALETTE.orb : PALETTE.ink}
-                        stroke-width={isProducerReady() ? 2.4 : 1.8}
+                        fill={frozen() ? "#253340" : "#2B2926"}
+                        stroke={frozen() ? PALETTE.ice : isProducerReady() ? PALETTE.orb : PALETTE.ink}
+                        stroke-width={frozen() ? 2.2 : isProducerReady() ? 2.4 : 1.8}
+                        stroke-dasharray={frozen() ? "5 3.5" : undefined}
                       />
                       <Show when={!hasOrbHere()}>
                         <text
@@ -800,7 +1014,7 @@ export function PcbMachineBays(props: PcbMachineBaysProps) {
                           y={0.8}
                           text-anchor="middle"
                           dominant-baseline="central"
-                          fill="rgba(251, 250, 246, 0.78)"
+                          fill={frozen() ? "rgba(224, 242, 254, 0.78)" : "rgba(251, 250, 246, 0.78)"}
                           font-family="var(--font-sans)"
                           font-size="18"
                           font-weight={800}
@@ -839,29 +1053,35 @@ export function PcbMachineBays(props: PcbMachineBaysProps) {
                   >
                     {`+${ref().cellDef.producer?.value ?? 2}⤻`}
                   </text>
-                  {/* TR Corner: Cadence ticks */}
+                  {/* TR Corner: Cadence ticks (tucked cleanly in ice tint below ❄N when frozen) */}
                   <For each={cadenceSegments()} keyed={(seg) => seg.idx}>
                     {(seg) => {
                       const total = () => cadenceSegments().length;
-                      const w = 6;
+                      const w = () => (frozen() ? 5.5 : 6);
                       const gap = 2;
-                      const startX = () => 42 - (total() * w + (total() - 1) * gap);
+                      const rightEdge = () => (frozen() ? 40.5 : 42);
+                      const startX = () => rightEdge() - (total() * w() + (total() - 1) * gap);
                       return (
                         <rect
-                          x={startX() + seg().idx * (w + gap)}
-                          y={-41}
-                          width={w}
-                          height={7}
+                          x={startX() + seg().idx * (w() + gap)}
+                          y={frozen() ? -24 : -41}
+                          width={w()}
+                          height={frozen() ? 5.5 : 7}
                           rx={1.2}
                           fill={
-                            seg().ready && !frozen()
-                              ? PALETTE.orb
-                              : seg().filled
-                                ? PALETTE.ink
-                                : PALETTE.slab
+                            frozen()
+                              ? seg().filled
+                                ? PALETTE.ice
+                                : "#E4F2FA"
+                              : seg().ready
+                                ? PALETTE.orb
+                                : seg().filled
+                                  ? PALETTE.ink
+                                  : PALETTE.slab
                           }
-                          stroke={PALETTE.ink}
+                          stroke={frozen() ? PALETTE.ice : PALETTE.ink}
                           stroke-width={1.1}
+                          opacity={frozen() ? 0.92 : 1}
                         />
                       );
                     }}

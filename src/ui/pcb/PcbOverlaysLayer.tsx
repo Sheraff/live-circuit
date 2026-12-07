@@ -7,11 +7,14 @@ import {
 } from "../../engine/geometry";
 import type { Direction } from "../../engine/types";
 import {
+  BOARD_PAD,
   buildBreadcrumbPath,
   buildCellTracks,
   CELL_SIZE,
+  CELL_STRIDE,
   cellCenter,
   clamp01,
+  columnCenterX,
   dirAngleDeg,
   easeInOutQuad,
   easeOutCubic,
@@ -24,7 +27,7 @@ import {
   tileAccentColor,
 } from "../svgHelpers";
 import type { computeCellForecasts, JoinedSeam, MismatchSeam, OpenInSeam, OpenOutSeam } from "../svgHelpers";
-import type { OrbBreadcrumbTrail, TickAnimationState } from "../uiTypes";
+import type { ColumnThreatKind, OrbBreadcrumbTrail, TickAnimationState } from "../uiTypes";
 import { CHAMBER_R, MACHINE_HALF, trailAccentColor } from "./pcbTypes";
 import type {
   ForecastBeamItem,
@@ -37,6 +40,11 @@ import type {
 import { MismatchSeamGlyph } from "./PcbPrimitives";
 
 export interface PcbPreOrbOverlaysLayerProps {
+  side: "player" | "enemy";
+  cols: number;
+  vb: { width: number; height: number; viewBox: string };
+  highlightColumn?: number | null;
+  threatColumns?: ReadonlyMap<number, ColumnThreatKind> | null;
   animNow: TickAnimationState | null;
   scrubTrails?: readonly OrbBreadcrumbTrail[] | null;
   cellForecasts: ReturnType<typeof computeCellForecasts>;
@@ -64,8 +72,163 @@ export function PcbPreOrbOverlaysLayer(props: PcbPreOrbOverlaysLayerProps) {
   const shiftSeamFactor = (k: string) => props.shiftSeamFactor(k);
   const matFill = () => props.matFill;
 
+  const threatEntries = () => {
+    if (props.side !== "player" || animNow()) return [];
+    const map = props.threatColumns;
+    if (!map || map.size === 0) return [];
+    const out: Array<{ col: number; kind: ColumnThreatKind }> = [];
+    for (const [col, kind] of map.entries()) {
+      if (col >= 0 && col < props.cols) out.push({ col, kind });
+    }
+    return out;
+  };
+
+  const activeGuideCol = () => {
+    if (animNow()) return null;
+    const col = props.highlightColumn;
+    if (col == null || col < 0 || col >= props.cols) return null;
+    return col;
+  };
+
   return (
     <>
+      {/* =====================================================================
+          LAYER 3.8: Faint Rival-Beam Threat Columns (Player Board) & Cross-Divider Column Guide
+         ===================================================================== */}
+      <Show when={threatEntries().length > 0}>
+        <g pointer-events="none">
+          <For each={threatEntries()} keyed={(t) => `thr-${t.col}`}>
+            {(entry) => {
+              const colX = () => BOARD_PAD + entry().col * CELL_STRIDE;
+              const cx = () => columnCenterX(entry().col);
+              const tintFill = () => {
+                const k = entry().kind;
+                if (k === "cryo") return "rgba(60, 153, 204, 0.045)";
+                if (k === "siphon") return "rgba(192, 38, 211, 0.04)";
+                return "rgba(147, 51, 234, 0.045)";
+              };
+              return (
+                <g>
+                  <rect
+                    x={colX()}
+                    y={BOARD_PAD}
+                    width={CELL_SIZE}
+                    height={props.vb.height - BOARD_PAD * 2}
+                    rx={4}
+                    fill={tintFill()}
+                  />
+                  <Switch>
+                    <Match when={entry().kind === "cryo"}>
+                      <line
+                        x1={cx() - 26}
+                        y1={2.5}
+                        x2={cx() + 26}
+                        y2={2.5}
+                        stroke={PALETTE.ice}
+                        stroke-width={2.4}
+                        stroke-linecap="round"
+                        opacity={0.78}
+                      />
+                      <polygon
+                        points={`${cx() - 4.2},3.8 ${cx() + 4.2},3.8 ${cx()},8.2`}
+                        fill={PALETTE.slow}
+                        opacity={0.75}
+                      />
+                    </Match>
+                    <Match when={entry().kind === "siphon"}>
+                      <line
+                        x1={cx() - 26}
+                        y1={2.5}
+                        x2={cx() + 26}
+                        y2={2.5}
+                        stroke={PALETTE.siphon}
+                        stroke-width={2.4}
+                        stroke-linecap="round"
+                        opacity={0.78}
+                      />
+                      <polygon
+                        points={`${cx() - 4.2},8.2 ${cx() + 4.2},8.2 ${cx()},3.6`}
+                        fill={PALETTE.siphon}
+                        opacity={0.75}
+                      />
+                    </Match>
+                    <Match when={entry().kind === "both"}>
+                      <line
+                        x1={cx() - 26}
+                        y1={2.5}
+                        x2={cx() - 2}
+                        y2={2.5}
+                        stroke={PALETTE.ice}
+                        stroke-width={2.4}
+                        stroke-linecap="round"
+                        opacity={0.8}
+                      />
+                      <line
+                        x1={cx() + 2}
+                        y1={2.5}
+                        x2={cx() + 26}
+                        y2={2.5}
+                        stroke={PALETTE.siphon}
+                        stroke-width={2.4}
+                        stroke-linecap="round"
+                        opacity={0.8}
+                      />
+                      <polygon
+                        points={`${cx()},1.2 ${cx() + 3.8},5 ${cx()},8.8 ${cx() - 3.8},5`}
+                        fill={PALETTE.slow}
+                        opacity={0.82}
+                      />
+                    </Match>
+                  </Switch>
+                </g>
+              );
+            }}
+          </For>
+        </g>
+      </Show>
+
+      <Show when={activeGuideCol() !== null}>
+        {(() => {
+          const gx = () => BOARD_PAD + activeGuideCol()! * CELL_STRIDE - 2;
+          const gw = CELL_SIZE + 4;
+          const topOp = () => (props.side === "player" ? 0.52 : 0.26);
+          const botOp = () => (props.side === "enemy" ? 0.52 : 0.26);
+          const topW = () => (props.side === "player" ? 1.8 : 1.2);
+          const botW = () => (props.side === "enemy" ? 1.8 : 1.2);
+          return (
+            <g pointer-events="none">
+              <rect
+                x={gx()}
+                y={2}
+                width={gw}
+                height={props.vb.height - 4}
+                rx={3}
+                fill="rgba(14, 165, 233, 0.06)"
+              />
+              <line
+                x1={gx() + 6}
+                y1={2}
+                x2={gx() + gw - 6}
+                y2={2}
+                stroke="#0EA5E9"
+                stroke-width={topW()}
+                stroke-opacity={topOp()}
+                stroke-linecap="round"
+              />
+              <line
+                x1={gx() + 6}
+                y1={props.vb.height - 2}
+                x2={gx() + gw - 6}
+                y2={props.vb.height - 2}
+                stroke="#0EA5E9"
+                stroke-width={botW()}
+                stroke-opacity={botOp()}
+                stroke-linecap="round"
+              />
+            </g>
+          );
+        })()}
+      </Show>
       {/* =====================================================================
           LAYER 4: Tactile Socket-and-Nozzle Port Grammar & Joined Seams
          ===================================================================== */}
@@ -725,6 +888,133 @@ export function PcbPostOrbOverlaysLayer(props: PcbPostOrbOverlaysLayerProps) {
                             points={`${bx()},${ty()} ${bx() - 5},${ty() - upSign() * 7} ${bx() + 5},${ty() - upSign() * 7}`}
                             fill={strokeCol()}
                           />
+                        </g>
+                      );
+                    })()}
+                  </Match>
+
+                  {/* Siphon -> Board Edge dashed electric-magenta tractor preview */}
+                  <Match when={fb().kind === "siphon_out"}>
+                    {(() => {
+                      const ty = () => boardEdgeY();
+                      const strokeCol = () => (fb().hit ? PALETTE.siphon : PALETTE.ink3);
+                      return (
+                        <g>
+                          <line
+                            x1={bx()}
+                            y1={by()}
+                            x2={bx()}
+                            y2={ty()}
+                            stroke={PALETTE.slab}
+                            stroke-width={5.8}
+                            stroke-linecap="round"
+                            opacity={0.72}
+                          />
+                          <line
+                            x1={bx()}
+                            y1={by()}
+                            x2={bx()}
+                            y2={ty()}
+                            stroke={strokeCol()}
+                            stroke-width={3.2}
+                            stroke-dasharray="6 4"
+                            stroke-linecap="round"
+                            class="pcb-cryo-ghost"
+                          />
+                          <polygon
+                            points={`${bx()},${ty()} ${bx() - 5},${ty() - upSign() * 7} ${bx() + 5},${ty() - upSign() * 7}`}
+                            fill={strokeCol()}
+                          />
+                        </g>
+                      );
+                    })()}
+                  </Match>
+
+                  {/* Incoming Siphon Forecast: dashed magenta tractor beam targeting victim orb (or stopping at Armor) */}
+                  <Match when={fb().kind === "siphon_in"}>
+                    {(() => {
+                      const ey = () => boardEdgeY();
+                      const ty = () => fb().endY ?? by();
+                      const strokeCol = () => (fb().hit ? PALETTE.siphon : PALETTE.ink2);
+                      return (
+                        <g>
+                          <line
+                            x1={bx()}
+                            y1={ey()}
+                            x2={bx()}
+                            y2={ty()}
+                            stroke={PALETTE.slab}
+                            stroke-width={5.8}
+                            stroke-linecap="round"
+                            opacity={0.72}
+                          />
+                          <line
+                            x1={bx()}
+                            y1={ey()}
+                            x2={bx()}
+                            y2={ty()}
+                            stroke={strokeCol()}
+                            stroke-width={3.1}
+                            stroke-dasharray="6 4"
+                            stroke-linecap="round"
+                            class="pcb-cryo-ghost"
+                          />
+                          <Show when={fb().hit}>
+                            <circle
+                              cx={bx()}
+                              cy={ty()}
+                              r={23}
+                              fill="#E879F9"
+                              fill-opacity={0.18}
+                              stroke={PALETTE.siphon}
+                              stroke-width={2.2}
+                              stroke-dasharray="5 3"
+                            />
+                          </Show>
+                        </g>
+                      );
+                    })()}
+                  </Match>
+
+                  {/* Reflector Mirror Bounce Forecast: silver-cyan prism indicator at mirror plate */}
+                  <Match when={fb().kind === "reflect"}>
+                    {(() => {
+                      const ey = () => boardEdgeY();
+                      const my = () => fb().endY ?? by();
+                      const strokeCol = () => (fb().beamKind === "siphon" ? PALETTE.siphon : PALETTE.slow);
+                      return (
+                        <g>
+                          <line
+                            x1={bx()}
+                            y1={ey()}
+                            x2={bx()}
+                            y2={my()}
+                            stroke={PALETTE.slab}
+                            stroke-width={6}
+                            stroke-linecap="round"
+                            opacity={0.72}
+                          />
+                          <line
+                            x1={bx()}
+                            y1={ey()}
+                            x2={bx()}
+                            y2={my()}
+                            stroke={PALETTE.reflector}
+                            stroke-width={3.2}
+                            stroke-dasharray="5 4"
+                            stroke-linecap="round"
+                            class="pcb-cryo-ghost"
+                          />
+                          <line
+                            x1={bx() - 26}
+                            y1={my()}
+                            x2={bx() + 26}
+                            y2={my()}
+                            stroke={PALETTE.reflector}
+                            stroke-width={4}
+                            stroke-linecap="round"
+                          />
+                          <circle cx={bx()} cy={my()} r={6} fill="#FFFFFF" stroke={strokeCol()} stroke-width={2} />
                         </g>
                       );
                     })()}

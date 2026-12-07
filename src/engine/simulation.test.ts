@@ -8,6 +8,7 @@ import {
   flipPose,
   getFootprint,
   isPoseEquivalent,
+  isSinkKind,
   normalizeRotation,
   ports,
   rotateDir,
@@ -18,6 +19,7 @@ import {
   transformCellDef,
   transformPorts,
 } from "./geometry";
+import { validateSavedCombatState } from "./persistence";
 import { CRUCIBLE, METRONOME } from "../content/encounters";
 import { createCombatState, getBoardCellMap, simulateAhead, stepTick } from "./simulation";
 import type {
@@ -854,7 +856,7 @@ describe("slow sinks", () => {
     expect(cell(s, "enemy", 0, 3).frozenTurns).toBe(0);
   });
 
-  it("frozen sinks block incoming orbs and frozen producers skip their countdown", () => {
+  it("frozen sinks hold incoming orbs until thaw and frozen producers skip their countdown", () => {
     const state = makeState({
       player: [
         { instanceId: "core", defId: "pulse_core", x: 3, y: 0, rotation: 0 },
@@ -876,15 +878,261 @@ describe("slow sinks", () => {
     expect(cell(s1, "player", 2, 0).frozenTurns).toBe(2);
     expect(cell(s1, "player", 3, 0).frozenTurns).toBe(2);
     const coreCountdown = cell(s1, "player", 3, 0).countdown;
-    // Tick 2: send an orb into the frozen cannon → blocked.
+    // Tick 2: send an orb into the frozen cannon → moves in and is held (no orb_blocked, no damage yet).
     const s1b = setPlayerOrb(s1, "feed", 6);
     const r2 = stepTick(s1b, DEFS);
-    expect(ofType(r2.events, "orb_blocked")).toEqual([
-      expect.objectContaining({ side: "player", toX: 2, toY: 0, value: 6, reason: "frozen_sink" }),
-    ]);
+    expect(ofType(r2.events, "orb_blocked")).toEqual([]);
+    expect(ofType(r2.events, "orb_move")).toContainEqual(
+      expect.objectContaining({ side: "player", fromX: 1, fromY: 0, toX: 2, toY: 0, value: 6 }),
+    );
     expect(ofType(r2.events, "damage")).toHaveLength(0);
+    expect(orbValue(r2.nextState, "player", 2, 0)).toBe(6);
+    expect(cell(r2.nextState, "player", 2, 0).frozenTurns).toBe(1);
     expect(cell(r2.nextState, "player", 3, 0).countdown).toBe(coreCountdown);
     expect(ofType(r2.events, "produce")).toHaveLength(0);
+
+    // Tick 3: still frozen (1 → 0) — held orb waits on the cannon, does not fire yet.
+    const r3 = stepTick(r2.nextState, DEFS);
+    expect(ofType(r3.events, "damage")).toHaveLength(0);
+    expect(orbValue(r3.nextState, "player", 2, 0)).toBe(6);
+    expect(cell(r3.nextState, "player", 2, 0).frozenTurns).toBe(0);
+
+    // Tick 4 (thaw tick): cannon fires the held 6 automatically and clears its slot.
+    const r4 = stepTick(r3.nextState, DEFS);
+    expect(ofType(r4.events, "damage")).toEqual([
+      expect.objectContaining({ sourceSide: "player", x: 2, y: 0, raw: 6 }),
+    ]);
+    expect(orbValue(r4.nextState, "player", 2, 0)).toBeNull();
+  });
+
+  it("frozen Cannon is strictly single-fire on thaw: clashes if a fresh orb arrives while frozen or on thaw, fires cleanly on cadence 2+", () => {
+    // Scenario A: second orb arrives while Cannon is still frozen → orb_clash cancels both.
+    let sClash = makeState({
+      player: [
+        primed("feed", "straight_pipe", 2, 3, 6),
+        at("cannon", "rail_cannon", 2, 2),
+      ],
+    });
+    sClash = patchPlayerCell(sClash, "cannon", { frozenTurns: 2 });
+    const a1 = stepTick(sClash, DEFS);
+    expect(orbValue(a1.nextState, "player", 2, 2)).toBe(6);
+    expect(cell(a1.nextState, "player", 2, 2).frozenTurns).toBe(1);
+    expect(ofType(a1.events, "damage")).toHaveLength(0);
+
+    // Send a second orb while still frozen (frozenTurns = 1).
+    const a2 = stepTick(setPlayerOrb(a1.nextState, "feed", 3), DEFS);
+    expect(ofType(a2.events, "orb_clash")).toEqual([
+      expect.objectContaining({ side: "player", x: 2, y: 2, cancelledValues: [6, 3] }),
+    ]);
+    expect(ofType(a2.events, "damage")).toHaveLength(0);
+    expect(orbValue(a2.nextState, "player", 2, 2)).toBeNull();
+    // On the next (thaw) tick nothing remains to fire.
+    const a3 = stepTick(a2.nextState, DEFS);
+    expect(ofType(a3.events, "damage")).toHaveLength(0);
+
+    // Scenario B: second orb arrives ON the thaw tick while held orb 6 is still occupying Cannon →
+    // single-fire rule: orb_clash cancels both rather than firing one Cannon twice in one tick!
+    let sThawClash = makeState({
+      player: [
+        primed("feed", "straight_pipe", 2, 3, 6),
+        at("cannon", "rail_cannon", 2, 2),
+      ],
+    });
+    sThawClash = patchPlayerCell(sThawClash, "cannon", { frozenTurns: 1 });
+    const b1 = stepTick(sThawClash, DEFS);
+    expect(orbValue(b1.nextState, "player", 2, 2)).toBe(6);
+    expect(cell(b1.nextState, "player", 2, 2).frozenTurns).toBe(0);
+    expect(ofType(b1.events, "damage")).toHaveLength(0);
+
+    // Thaw tick: cannon holds 6 (frozenTurns 0), while a fresh 3 arrives from feed → clash!
+    const b2 = stepTick(setPlayerOrb(b1.nextState, "feed", 3), DEFS);
+    expect(ofType(b2.events, "orb_clash")).toEqual([
+      expect.objectContaining({ side: "player", x: 2, y: 2, cancelledValues: [6, 3] }),
+    ]);
+    expect(ofType(b2.events, "damage")).toEqual([]);
+    expect(b2.delta.playerRawDamageDealt).toBe(0);
+    expect(orbValue(b2.nextState, "player", 2, 2)).toBeNull();
+
+    // Scenario C: cadence-2+ (no fresh orb arrives on the thaw tick) → held 6 fires cleanly once,
+    // then a fresh 3 arriving the next tick fires cleanly too.
+    const c2 = stepTick(b1.nextState, DEFS);
+    expect(ofType(c2.events, "orb_clash")).toEqual([]);
+    expect(ofType(c2.events, "damage").map((e) => e.raw)).toEqual([6]);
+    expect(orbValue(c2.nextState, "player", 2, 2)).toBeNull();
+
+    const c3 = stepTick(setPlayerOrb(c2.nextState, "feed", 3), DEFS);
+    expect(ofType(c3.events, "damage").map((e) => e.raw)).toEqual([3]);
+    expect(orbValue(c3.nextState, "player", 2, 2)).toBeNull();
+  });
+
+  it("frozen Aegis Clamp and frozen Cryo Rail hold their orb while frozen and fire cleanly on thaw", () => {
+    let state = makeState({
+      player: [
+        primed("feed-shd", "straight_pipe", 1, 3, 4),
+        at("clamp", "aegis_clamp", 1, 2),
+        primed("feed-cryo", "straight_pipe", 3, 3, 5),
+        at("cryo", "cryo_rail", 3, 2),
+      ],
+      enemy: [at("e-pipe", "enemy_conduit", 3, 4)],
+    });
+    state = patchPlayerCell(state, "clamp", { frozenTurns: 1 });
+    state = patchPlayerCell(state, "cryo", { frozenTurns: 1 });
+
+    // Tick 1 (frozen): both orbs move in and pause on the frozen sinks.
+    const r1 = stepTick(state, DEFS);
+    expect(ofType(r1.events, "orb_blocked")).toEqual([]);
+    expect(ofType(r1.events, "shield")).toEqual([]);
+    expect(ofType(r1.events, "slow_hit")).toEqual([]);
+    expect(orbValue(r1.nextState, "player", 1, 2)).toBe(4);
+    expect(orbValue(r1.nextState, "player", 3, 2)).toBe(5);
+    expect(cell(r1.nextState, "player", 1, 2).frozenTurns).toBe(0);
+    expect(cell(r1.nextState, "player", 3, 2).frozenTurns).toBe(0);
+    expect(cell(r1.nextState, "enemy", 3, 4).frozenTurns).toBe(0);
+
+    // Tick 2 (thaw): both fire cleanly!
+    const r2 = stepTick(r1.nextState, DEFS);
+    expect(ofType(r2.events, "shield")).toEqual([
+      expect.objectContaining({ side: "player", x: 1, y: 2, value: 4, totalShield: 4 }),
+    ]);
+    expect(r2.nextState.player.shield).toBe(4);
+    expect(ofType(r2.events, "slow_hit")).toEqual([
+      expect.objectContaining({ sourceSide: "player", targetSide: "enemy", fromX: 3, fromY: 2, targetX: 3, targetY: 4, duration: 2, orbValue: 5 }),
+    ]);
+    expect(cell(r2.nextState, "enemy", 3, 4).frozenTurns).toBe(2);
+    expect(orbValue(r2.nextState, "player", 1, 2)).toBeNull();
+    expect(orbValue(r2.nextState, "player", 3, 2)).toBeNull();
+  });
+
+  it("uniform end-of-tick Cryo: Booster, Doubler, Producer, and Retaliation Core finish Tick T normally, then freeze for exact d ticks", () => {
+    const verifyForDuration = (cryoOrbValue: number, expectedFreeze: 1 | 2) => {
+      // Column 1: Booster (+2), fed from col 0 via rotated booster (W -> E).
+      // Column 2: Doubler (2x), fed from col 3 via rotated doubler (E -> W) — wait: keep feeds out of beam cols!
+      // Instead, test each tile in its own column fed from an adjacent non-frozen column:
+      //   Col 0: Booster (rot 1: W->E? No, rot 3: E->W, fed from col 1 pipe? Keep it super clean:
+      //          feed at (1, 1) rot 3 (out W) → Booster at (0, 1) rot 3 (in E → out W)
+      //          feed at (1, 3) rot 1 (out E) → Doubler at (2, 3) rot 1 (in W → out E)
+      //          Pulse Core at (3, 4) (countdown = 1 → produces on Tick 1)
+      //          Retaliation Core at (4, 4) (enemy cannon hits player for 3 on Tick 1 → reacts on Tick 1!)
+      // Enemy fires Cryo down cols 0, 2, 3, 4 on Tick 1 (with `cryoOrbValue`), and cannon in col 1 (deals 3 dmg).
+      let state = makeState({
+        player: [
+          at("boost", "booster_coil", 0, 1, 3), // in E, out W
+          primed("f-boost", "straight_pipe", 1, 1, 3, 3), // out W → (0,1)
+          primed("f-dbl", "straight_pipe", 1, 3, 3, 1), // out E → (2,3)
+          at("dbl", "doubler", 2, 3, 1), // in W, out E
+          at("core", "pulse_core", 3, 4, 0),
+          at("ret", "retaliation_core", 4, 4, 0),
+        ],
+        enemy: [
+          primed("ec0", "enemy_conduit", 0, 3, cryoOrbValue),
+          at("cryo0", "enemy_cryo", 0, 4),
+          primed("edmg", "enemy_conduit", 1, 3, 3),
+          at("ecannon", "enemy_cannon", 1, 4),
+          primed("ec2", "enemy_conduit", 2, 3, cryoOrbValue),
+          at("cryo2", "enemy_cryo", 2, 4),
+          primed("ec3", "enemy_conduit", 3, 3, cryoOrbValue),
+          at("cryo3", "enemy_cryo", 3, 4),
+          primed("ec4", "enemy_conduit", 4, 3, cryoOrbValue),
+          at("cryo4", "enemy_cryo", 4, 4),
+        ],
+      });
+      state = patchPlayerCell(state, "core", { countdown: 1 });
+
+      // Tick 1 (impact tick): ALL four unfrozen player tiles finish Tick 1 normally, then freeze for `expectedFreeze`.
+      const t1 = stepTick(state, DEFS);
+      expect(ofType(t1.events, "transform")).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ side: "player", x: 0, y: 1, fromValue: 3, toValue: 5 }),
+          expect.objectContaining({ side: "player", x: 2, y: 3, fromValue: 3, toValue: 6 }),
+        ]),
+      );
+      expect(ofType(t1.events, "produce")).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ side: "player", x: 3, y: 4, value: 2 }),
+          expect.objectContaining({ side: "player", x: 4, y: 4, value: 3, source: "retaliation" }),
+        ]),
+      );
+      expect(orbValue(t1.nextState, "player", 0, 1)).toBe(5);
+      expect(orbValue(t1.nextState, "player", 2, 3)).toBe(6);
+      expect(orbValue(t1.nextState, "player", 3, 4)).toBe(2);
+      expect(orbValue(t1.nextState, "player", 4, 4)).toBe(3);
+      for (const [x, y] of [[0, 1], [2, 3], [3, 4], [4, 4]] as const) {
+        expect(cell(t1.nextState, "player", x, y).frozenTurns).toBe(expectedFreeze);
+      }
+
+      // Next `expectedFreeze` ticks: ALL four tiles stay frozen — orbs do not exit, core countdown stays 2,
+      // and new damage does not trigger Retaliation Core.
+      let cur = t1.nextState;
+      for (let f = 0; f < expectedFreeze; f++) {
+        // Clear orbs on Booster & Doubler before the last frozen tick? Better: keep them resting and verify they stay frozen!
+        // Also deal damage on frozen tick to verify Retaliation Core stays frozen (even if empty).
+        if (f === 0) {
+          cur = patchPlayerCell(cur, "ret", { orb: null });
+          cell(cur, "enemy", 1, 3).orb = { id: 950 + f, value: 2 };
+        }
+        const rf = stepTick(cur, DEFS);
+        expect(ofType(rf.events, "produce").filter((e) => e.side === "player")).toEqual([]);
+        expect(orbValue(rf.nextState, "player", 0, 1)).toBe(5);
+        expect(orbValue(rf.nextState, "player", 2, 3)).toBe(6);
+        expect(orbValue(rf.nextState, "player", 3, 4)).toBe(2);
+        expect(orbValue(rf.nextState, "player", 4, 4)).toBeNull();
+        expect(cell(rf.nextState, "player", 3, 4).countdown).toBe(2);
+        const rem = expectedFreeze - 1 - f;
+        for (const [x, y] of [[0, 1], [2, 3], [3, 4], [4, 4]] as const) {
+          expect(cell(rf.nextState, "player", x, y).frozenTurns).toBe(rem);
+        }
+        cur = rf.nextState;
+      }
+
+      // Tick T + 1 + d (thaw tick): ALL four tiles are active again!
+      // Feed fresh 3-orbs into Booster & Doubler, and deal 4 dmg to trigger Retaliation Core.
+      cur = setPlayerOrb(cur, "f-boost", 3);
+      cur = setPlayerOrb(cur, "f-dbl", 3);
+      cell(cur, "enemy", 1, 3).orb = { id: 999, value: 4 };
+      const rThaw = stepTick(cur, DEFS);
+      expect(ofType(rThaw.events, "transform")).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ side: "player", x: 0, y: 1, fromValue: 3, toValue: 5 }),
+          expect.objectContaining({ side: "player", x: 2, y: 3, fromValue: 3, toValue: 6 }),
+        ]),
+      );
+      expect(cell(rThaw.nextState, "player", 3, 4).countdown).toBe(1);
+      expect(ofType(rThaw.events, "produce")).toContainEqual(
+        expect.objectContaining({ side: "player", x: 4, y: 4, value: 4, source: "retaliation" }),
+      );
+    };
+
+    verifyForDuration(2, 1);
+    verifyForDuration(4, 2);
+  });
+
+  it("cadence-2 Pulse Core (1, 3, 5, 7) hit by Cryo on Tick 1 shifts cleanly by +1 (base) or +2 (boosted)", () => {
+    const productionTicks = (cryoOrbValue: number | null, totalTicks: number): number[] => {
+      let state = makeState({
+        player: [at("core", "pulse_core", 2, 4)],
+        enemy:
+          cryoOrbValue !== null
+            ? [primed("ec", "enemy_conduit", 2, 3, cryoOrbValue), at("cryo", "enemy_cryo", 2, 4)]
+            : [],
+      });
+      state = patchPlayerCell(state, "core", { countdown: 1 });
+      const ticks: number[] = [];
+      for (let t = 1; t <= totalTicks; t++) {
+        const res = stepTick(state, DEFS);
+        if (ofType(res.events, "produce").some((e) => e.side === "player" && e.x === 2 && e.y === 4)) {
+          ticks.push(t);
+        }
+        state = res.nextState;
+      }
+      return ticks;
+    };
+
+    // Baseline (no Cryo): emits on 1, 3, 5, 7
+    expect(productionTicks(null, 8)).toEqual([1, 3, 5, 7]);
+    // Base Cryo (d = 1) on Tick 1: still emits Tick 1, pauses Tick 2, ticks 2→1 Tick 3, emits 4, 6, 8 (+1 shift!)
+    expect(productionTicks(2, 8)).toEqual([1, 4, 6, 8]);
+    // Boosted Cryo (d = 2) on Tick 1: still emits Tick 1, pauses Ticks 2 & 3, ticks 2→1 Tick 4, emits 5, 7, 9 (+2 shift!)
+    expect(productionTicks(4, 9)).toEqual([1, 5, 7, 9]);
   });
 });
 
@@ -1410,13 +1658,37 @@ describe("mana_sink (Dynamo)", () => {
     expect(r.nextState.player.mana).toBe(5);
   });
 
-  it("is a sink: a frozen Dynamo blocks the orb and grants nothing", () => {
+  it("is a sink: a frozen Dynamo holds the orb while frozen and grants mana on thaw (clashing if a second arrives while frozen)", () => {
     let state = makeState({ mana: 3, player: [primed("feed", "straight_pipe", 2, 3, 3), at("dyn", "mana_sink", 2, 2)] });
     state = patchPlayerCell(state, "dyn", { frozenTurns: 2 });
-    const r = stepTick(state, DEFS);
-    expect(ofType(r.events, "orb_blocked")).toHaveLength(1);
-    expect(ofType(r.events, "mana_gain")).toEqual([]);
-    expect(r.nextState.player.mana).toBe(3);
+    // Tick 1 (frozenTurns 2 → 1): orb moves in and rests on Dynamo, no mana yet.
+    const r1 = stepTick(state, DEFS);
+    expect(ofType(r1.events, "orb_blocked")).toEqual([]);
+    expect(ofType(r1.events, "mana_gain")).toEqual([]);
+    expect(orbValue(r1.nextState, "player", 2, 2)).toBe(3);
+    expect(r1.nextState.player.mana).toBe(3);
+
+    // Branch A: second orb arriving while still frozen clashes and grants nothing.
+    const rClash = stepTick(setPlayerOrb(r1.nextState, "feed", 4), DEFS);
+    expect(ofType(rClash.events, "orb_clash")).toEqual([
+      expect.objectContaining({ side: "player", x: 2, y: 2, cancelledValues: [3, 4] }),
+    ]);
+    expect(ofType(rClash.events, "mana_gain")).toEqual([]);
+    expect(orbValue(rClash.nextState, "player", 2, 2)).toBeNull();
+
+    // Branch B: wait out freeze, then Dynamo fires automatically on thaw.
+    const r2 = stepTick(r1.nextState, DEFS);
+    expect(ofType(r2.events, "mana_gain")).toEqual([]);
+    expect(orbValue(r2.nextState, "player", 2, 2)).toBe(3);
+    expect(cell(r2.nextState, "player", 2, 2).frozenTurns).toBe(0);
+
+    const r3 = stepTick(r2.nextState, DEFS);
+    expect(ofType(r3.events, "mana_gain")).toEqual([
+      expect.objectContaining({ side: "player", x: 2, y: 2, amount: 1, orbValue: 3 }),
+    ]);
+    expect(r3.delta.playerManaGained).toBe(1);
+    expect(r3.nextState.player.mana).toBe(4);
+    expect(orbValue(r3.nextState, "player", 2, 2)).toBeNull();
   });
 });
 
@@ -1570,6 +1842,91 @@ describe("reactive producers", () => {
     const state = makeState({ player: [at("core", "pulse_core", 2, 4)] });
     const { results } = run(state, 2);
     expect(ofType(results[1].events, "produce")[0]).not.toHaveProperty("source");
+  });
+
+  it("freezing an enemy Retaliation Core on Tick 1 and dealing damage on Tick 2 emits reactive_suppressed with zero produce", () => {
+    // Tick 1: player Cryo in col 2 freezes enemy_retaliation_core at (2, 3) for 1 turn (takes effect after Tick 1).
+    //         Meanwhile a 5-orb travels along col 0 straight_pipe (0, 2) -> (0, 1) -> rail_cannon (0, 0) on Tick 2!
+    const state = makeState({
+      player: [
+        primed("cryo-feed", "straight_pipe", 2, 1, 2),
+        at("cryo", "cryo_rail", 2, 0),
+        primed("dmg-feed-1", "straight_pipe", 0, 2, 5),
+        at("dmg-feed-2", "straight_pipe", 0, 1),
+        at("cannon", "rail_cannon", 0, 0),
+      ],
+      enemy: [at("e-ret", "enemy_retaliation_core", 2, 3)],
+    });
+
+    // Tick 1: Cryo hits enemy Retaliation Core at (2, 3); no damage dealt yet.
+    const t1 = stepTick(state, DEFS);
+    expect(ofType(t1.events, "slow_hit")).toEqual([
+      expect.objectContaining({ sourceSide: "player", targetSide: "enemy", targetX: 2, targetY: 3, duration: 1 }),
+    ]);
+    expect(cell(t1.nextState, "enemy", 2, 3).frozenTurns).toBe(1);
+    expect(ofType(t1.events, "reactive_suppressed")).toEqual([]);
+    expect(ofType(t1.events, "produce")).toEqual([]);
+
+    // Tick 2: 5 damage lands on enemy while Retaliation Core at (2, 3) is frozen → silenced!
+    const t2 = stepTick(t1.nextState, DEFS);
+    expect(ofType(t2.events, "damage")).toEqual([
+      expect.objectContaining({ sourceSide: "player", targetSide: "enemy", raw: 5, hpLoss: 5 }),
+    ]);
+    expect(ofType(t2.events, "produce")).toEqual([]);
+    expect(ofType(t2.events, "reactive_suppressed")).toEqual([
+      {
+        type: "reactive_suppressed",
+        side: "enemy",
+        x: 2,
+        y: 3,
+        trigger: "damage_taken",
+        suppressedValue: 5,
+      },
+    ]);
+    expect(orbValue(t2.nextState, "enemy", 2, 3)).toBeNull();
+    expect(cell(t2.nextState, "enemy", 2, 3).frozenTurns).toBe(0);
+  });
+
+  it("freezing an enemy Overflow Core emits reactive_suppressed (unused_shield) when rival raises unused shield", () => {
+    const state = makeState({
+      player: [primed("cryo-feed", "straight_pipe", 2, 1, 2), at("cryo", "cryo_rail", 2, 0)],
+      enemy: [
+        at("e-ovf", "enemy_overflow_core", 2, 3),
+        primed("e-shd-feed-1", "enemy_conduit", 4, 2, 4),
+        at("e-shd-feed-2", "enemy_conduit", 4, 3),
+        at("e-shd", "enemy_barrier", 4, 4),
+      ],
+    });
+
+    const t1 = stepTick(state, DEFS);
+    expect(cell(t1.nextState, "enemy", 2, 3).frozenTurns).toBe(1);
+    expect(ofType(t1.events, "reactive_suppressed")).toEqual([]);
+
+    const t2 = stepTick(t1.nextState, DEFS);
+    expect(t2.delta).toMatchObject({ enemyShieldGained: 4, enemyDamageBlocked: 0 });
+    expect(ofType(t2.events, "produce")).toEqual([]);
+    expect(ofType(t2.events, "reactive_suppressed")).toEqual([
+      {
+        type: "reactive_suppressed",
+        side: "enemy",
+        x: 2,
+        y: 3,
+        trigger: "unused_shield",
+        suppressedValue: 4,
+      },
+    ]);
+    expect(orbValue(t2.nextState, "enemy", 2, 3)).toBeNull();
+    // Persistence validates CombatState carrying reactive_suppressed in lastTickEvents.
+    const enc = makeEncounter({
+      player: [primed("cryo-feed", "straight_pipe", 2, 1, 2), at("cryo", "cryo_rail", 2, 0)],
+      enemy: [
+        at("e-ovf", "enemy_overflow_core", 2, 3),
+        primed("e-shd-feed-1", "enemy_conduit", 4, 2, 4),
+        at("e-shd-feed-2", "enemy_conduit", 4, 3),
+        at("e-shd", "enemy_barrier", 4, 4),
+      ],
+    });
+    expect(validateSavedCombatState(t2.nextState, enc, DEFS)).not.toBeNull();
   });
 });
 
@@ -2813,5 +3170,1133 @@ describe("Arc 3 welds (Fuse Cannon, Tuning Fork) & rival twins", () => {
       [3, 4],
     ]);
     expect(results[2].delta.enemyRawDamageDealt).toBe(12);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Siphon & Reflector
+// ---------------------------------------------------------------------------
+
+describe("Siphon & Reflector", () => {
+  it("defines siphon / enemy_siphon and reflector / enemy_reflector as honest 180° twins across all 8 poses", () => {
+    expect(isSinkKind("siphon_sink")).toBe(true);
+    expect(isSinkKind("reflector")).toBe(false);
+    expect(DEFS.siphon).toMatchObject({ name: "Siphon", shortLabel: "SPH", cost: 3, owner: "player" });
+    expect(DEFS.siphon.cells[0]).toMatchObject({ kind: "siphon_sink", ports: ports({ S: "input", E: "output" }) });
+    expect(DEFS.reflector).toMatchObject({ name: "Reflector", shortLabel: "RFL", cost: 3, owner: "player" });
+    expect(DEFS.reflector.cells[0]).toMatchObject({ kind: "reflector", ports: ports({ E: "output" }) });
+
+    const TWINS: Array<[string, string]> = [
+      ["siphon", "enemy_siphon"],
+      ["reflector", "enemy_reflector"],
+    ];
+    const ROTATIONS: Rotation[] = [0, 1, 2, 3];
+    for (const [playerId, rivalId] of TWINS) {
+      const base = DEFS[playerId];
+      const twin = DEFS[rivalId];
+      expect(twin).toMatchObject({ name: base.name, shortLabel: base.shortLabel, owner: "enemy", cost: 0 });
+      for (const rotation of ROTATIONS) {
+        for (const flipped of [false, true]) {
+          const twinCells = twin.cells.map((c) => {
+            const t = transformCellDef(c, rotation, flipped);
+            return { dx: t.dx, dy: t.dy, kind: t.kind, ports: t.ports };
+          });
+          const baseCells = base.cells.map((c) => {
+            const t = transformCellDef(c, addRotation(rotation, 2), flipped);
+            return { dx: t.dx, dy: t.dy, kind: t.kind, ports: t.ports };
+          });
+          expect(twinCells, `${rivalId} r${rotation}${flipped ? " flipped" : ""}`).toEqual(baseCells);
+        }
+      }
+    }
+  });
+
+  it("Siphon steals the first resting opposing orb WHOLE (uncapped), passes through empty tiles, and emits it out E next tick", () => {
+    // Player Siphon at (1,2) triggered by a 1-orb from (1,3), routed East into Rail Cannon at (2,2) rot 3 (W in).
+    // Enemy column 1 has an empty conduit at (1,4), an orb-holding conduit (value 32) at (1,2), and another (value 5) at (1,0).
+    const state = makeState({
+      player: [
+        primed("trig", "straight_pipe", 1, 3, 1),
+        at("siph", "siphon", 1, 2),
+        at("cannon", "rail_cannon", 2, 2, 1), // S → W input when rotated 90° CW
+      ],
+      enemy: [
+        at("e-front-empty", "enemy_conduit", 1, 4),
+        primed("e-mid", "enemy_conduit", 1, 1, 32), // moves to (1,2) in Step 2!
+        at("e-mid-dest", "enemy_conduit", 1, 2),
+        at("e-back", "enemy_emitter", 1, 0), // produces a 2-orb in Step 6
+      ],
+    });
+    const r1 = stepTick(state, DEFS);
+    // Step 2 moves enemy's 32-orb from (1,1) → (1,2); Step 6 produces 2 at (1,0).
+    // Step 6b scans enemy col 1 front-to-back: (1,4) empty → (1,2) has 32 → STEAL whole 32!
+    expect(ofType(r1.events, "siphon_tap")).toEqual([
+      {
+        type: "siphon_tap",
+        sourceSide: "player",
+        targetSide: "enemy",
+        receiverSide: "player",
+        fromX: 1,
+        fromY: 2,
+        targetX: 1,
+        targetY: 2,
+        receiverX: 1,
+        receiverY: 2,
+        value: 32,
+        triggerValue: 1,
+        column: 1,
+      },
+    ]);
+    expect(orbValue(r1.nextState, "enemy", 1, 2)).toBeNull();
+    expect(orbValue(r1.nextState, "enemy", 1, 0)).toBe(2); // behind the stolen orb: untouched
+    expect(orbValue(r1.nextState, "player", 1, 2)).toBe(32);
+
+    // Tick 2: stolen 32-orb departs Siphon's E port into the Rail Cannon for 32 damage!
+    const r2 = stepTick(r1.nextState, DEFS);
+    expect(ofType(r2.events, "damage")).toEqual([
+      expect.objectContaining({ sourceSide: "player", targetSide: "enemy", x: 2, y: 2, raw: 32 }),
+    ]);
+    expect(orbValue(r2.nextState, "player", 1, 2)).toBeNull();
+  });
+
+  it("stolen orb gets a fresh orb ID clean of momentumStreak and echoedFromPieceId", () => {
+    const state = makeState({
+      player: [primed("trig", "straight_pipe", 1, 3, 1), at("siph", "siphon", 1, 2)],
+      enemy: [
+        primed("e-mom-feed", "enemy_conduit", 1, 1, 4),
+        at("e-mom", "enemy_momentum_straight", 1, 2),
+      ],
+    });
+    const r1 = stepTick(state, DEFS);
+    // Enemy 4-orb entered momentum rail at (1,2) → became 5 with momentumStreak 1, then stolen by Siphon.
+    expect(ofType(r1.events, "siphon_tap")).toEqual([
+      expect.objectContaining({ value: 5, targetX: 1, targetY: 2 }),
+    ]);
+    const stolenOrb = cell(r1.nextState, "player", 1, 2).orb;
+    expect(stolenOrb).toEqual({ id: expect.any(Number), value: 5 });
+    expect(stolenOrb?.momentumStreak).toBeUndefined();
+    expect(stolenOrb?.echoedFromPieceId).toBeUndefined();
+  });
+
+  it("enemy Siphon steals a player orb whole and emits it out W next tick", () => {
+    // Put a resting 11-orb on player col 2 (step 2 moves it from (2,4) to (2,3))
+    const rig = makeState({
+      player: [primed("p-feed", "straight_pipe", 2, 4, 11), at("p-mid", "straight_pipe", 2, 3)],
+      enemy: [
+        primed("e-trig", "enemy_conduit", 2, 1, 2),
+        at("e-siph", "enemy_siphon", 2, 2), // N in, W out
+        at("e-cannon", "enemy_cannon", 1, 2, 1), // N rotated 90° CW → E input!
+      ],
+    });
+    const r1 = stepTick(rig, DEFS);
+    expect(ofType(r1.events, "siphon_tap")).toEqual([
+      {
+        type: "siphon_tap",
+        sourceSide: "enemy",
+        targetSide: "player",
+        receiverSide: "enemy",
+        fromX: 2,
+        fromY: 2,
+        targetX: 2,
+        targetY: 3,
+        receiverX: 2,
+        receiverY: 2,
+        value: 11,
+        triggerValue: 2,
+        column: 2,
+      },
+    ]);
+    expect(orbValue(r1.nextState, "player", 2, 3)).toBeNull();
+    expect(orbValue(r1.nextState, "enemy", 2, 2)).toBe(11);
+
+    const r2 = stepTick(r1.nextState, DEFS);
+    expect(ofType(r2.events, "damage")).toEqual([
+      expect.objectContaining({ sourceSide: "enemy", targetSide: "player", x: 1, y: 2, raw: 11 }),
+    ]);
+  });
+
+  it("Capacitor vault immunity: Siphon NEVER steals storedValue, but CAN steal a Capacitor's released orb", () => {
+    // Enemy Capacitor at (0,3) (N & E in, S out, releaseEvery 3).
+    // Tick 1: 5-orb enters Capacitor → storedValue = 5, orb = null, countdown 3 → 2.
+    //   Player Siphon fires on Tick 1 → passes right through Capacitor and misses (no orb behind it).
+    // Tick 2: Capacitor counts 2 → 1 (storedValue = 5, orb = null).
+    // Tick 3: Capacitor releases 5 into state.orb! Player Siphon fires on Tick 3 → steals the released 5!
+    const state = makeState({
+      player: [
+        primed("p-feed1", "straight_pipe", 0, 2, 1), // fires Siphon on tick 1
+        at("p-siph", "siphon", 0, 1),
+        at("p-wait1", "straight_pipe", 0, 3),
+        primed("p-feed3", "straight_pipe", 0, 4, 1), // t1→(0,3), t2→(0,2), t3→Siphon!
+      ],
+      enemy: [
+        primed("e-cap-feed", "enemy_conduit", 0, 2, 5), // enters Capacitor on tick 1
+        at("e-cap", "enemy_capacitor", 0, 3), // N/E in, S out
+      ],
+    });
+    const { results } = run(state, 3);
+
+    // Tick 1: Capacitor banks 5 (vaulted); Siphon misses and storedValue stays 5!
+    expect(ofType(results[0].events, "accumulate_charge")).toEqual([
+      expect.objectContaining({ side: "enemy", x: 0, y: 3, storedValue: 5 }),
+    ]);
+    expect(ofType(results[0].events, "siphon_miss")).toEqual([
+      { type: "siphon_miss", sourceSide: "player", targetSide: "enemy", fromX: 0, fromY: 1, column: 0 },
+    ]);
+    expect(cell(results[0].nextState, "enemy", 0, 3).storedValue).toBe(5);
+    expect(orbValue(results[0].nextState, "enemy", 0, 3)).toBeNull();
+
+    // Tick 2: still vaulted (storedValue = 5).
+    expect(cell(results[1].nextState, "enemy", 0, 3).storedValue).toBe(5);
+
+    // Tick 3: Capacitor releases 5 into state.orb (Step 5), and Siphon steals it whole (Step 6b)!
+    expect(ofType(results[2].events, "accumulate_release")).toEqual([
+      expect.objectContaining({ side: "enemy", x: 0, y: 3, value: 5 }),
+    ]);
+    expect(ofType(results[2].events, "siphon_tap")).toEqual([
+      expect.objectContaining({ sourceSide: "player", targetSide: "enemy", targetX: 0, targetY: 3, value: 5 }),
+    ]);
+    expect(orbValue(results[2].nextState, "enemy", 0, 3)).toBeNull();
+    expect(orbValue(results[2].nextState, "player", 0, 1)).toBe(5);
+  });
+
+  it("Siphon can fire EVERY consecutive tick with zero self-clash (departing loot clears before trigger arrives)", () => {
+    const state = makeState({
+      player: [
+        primed("f1", "straight_pipe", 1, 2, 1), // arrives tick 1
+        primed("f2", "straight_pipe", 1, 3, 1), // t1→(1,2), arrives tick 2
+        primed("f3", "straight_pipe", 1, 4, 1), // t1→(1,3), t2→(1,2), arrives tick 3
+        at("siph", "siphon", 1, 1),
+        at("cannon", "rail_cannon", 2, 1, 1), // W input
+      ],
+      enemy: [
+        // Three enemy orbs staged in col 1 so one rests on (1,3) on each of ticks 1, 2, 3.
+        primed("e1", "enemy_conduit", 1, 2, 4), // t1→(1,3) stolen t1
+        primed("e2", "enemy_conduit", 1, 1, 6), // t1→(1,2), t2→(1,3) stolen t2
+        primed("e3", "enemy_conduit", 1, 0, 8), // t1→(1,1), t2→(1,2), t3→(1,3) stolen t3
+        at("e-catch", "enemy_conduit", 1, 3),
+      ],
+    });
+    const { results } = run(state, 4);
+    expect(results.flatMap((r) => ofType(r.events, "orb_clash"))).toEqual([]);
+    expect(results.map((r) => ofType(r.events, "siphon_tap").map((e) => e.value))).toEqual([[4], [6], [8], []]);
+    expect(results.map((r) => ofType(r.events, "damage").map((e) => e.raw))).toEqual([[], [4], [6], [8]]);
+  });
+
+  it("Armor stops Siphon beams (stoppedByArmor) and protects orbs behind it, while orbs in front are still stolen", () => {
+    const blocked = stepTick(
+      makeState({
+        player: [primed("trig", "straight_pipe", 0, 2, 2), at("siph", "siphon", 0, 1)],
+        enemy: [
+          at("e-armor", "enemy_spacer", 0, 3),
+          at("e-core", "enemy_emitter", 0, 1), // produces 2 behind Armor on tick 1
+        ],
+      }),
+      DEFS,
+    );
+    expect(ofType(blocked.events, "siphon_tap")).toEqual([]);
+    expect(ofType(blocked.events, "siphon_miss")).toEqual([
+      {
+        type: "siphon_miss",
+        sourceSide: "player",
+        targetSide: "enemy",
+        fromX: 0,
+        fromY: 1,
+        column: 0,
+        stoppedByArmor: true,
+        stopX: 0,
+        stopY: 3,
+      },
+    ]);
+    expect(orbValue(blocked.nextState, "enemy", 0, 1)).toBe(2);
+
+    // An orb IN FRONT of Armor is stolen before the beam reaches the Armor.
+    const inFront = stepTick(
+      makeState({
+        player: [primed("trig", "straight_pipe", 0, 2, 2), at("siph", "siphon", 0, 1)],
+        enemy: [
+          at("e-armor", "enemy_spacer", 0, 2),
+          at("e-front", "enemy_emitter", 0, 4), // produces 2 in front of Armor
+        ],
+      }),
+      DEFS,
+    );
+    expect(ofType(inFront.events, "siphon_tap")).toEqual([
+      expect.objectContaining({ targetX: 0, targetY: 4, value: 2 }),
+    ]);
+    expect(ofType(inFront.events, "siphon_miss")).toEqual([]);
+    expect(orbValue(inFront.nextState, "player", 0, 1)).toBe(2);
+  });
+
+  it("Siphon checks Crossover lane A first, then lane B (and two Siphons can drain both lanes cleanly)", () => {
+    // Enemy Crossover at (1,2): lane A N→S, lane B E→W.
+    // Tick 1: 3 enters lane A from N (1,1); 7 enters lane B from E (2,2).
+    const oneSiphon = stepTick(
+      makeState({
+        player: [primed("trig", "straight_pipe", 1, 2, 1), at("siph", "siphon", 1, 1)],
+        enemy: [
+          primed("e-north", "enemy_conduit", 1, 1, 3),
+          primed("e-east", "enemy_conduit", 2, 2, 7, 1), // S rotated 90° CW → W output!
+          at("e-xov", "enemy_crossover", 1, 2),
+        ],
+      }),
+      DEFS,
+    );
+    expect(ofType(oneSiphon.events, "siphon_tap")).toEqual([
+      expect.objectContaining({ targetX: 1, targetY: 2, value: 3 }),
+    ]);
+    expect(cell(oneSiphon.nextState, "enemy", 1, 2).orb).toBeNull();
+    expect(cell(oneSiphon.nextState, "enemy", 1, 2).secondaryOrb?.value).toBe(7);
+
+    // Only lane B populated → Siphon steals lane B directly.
+    const laneBOnly = stepTick(
+      makeState({
+        player: [primed("trig", "straight_pipe", 1, 2, 1), at("siph", "siphon", 1, 1)],
+        enemy: [
+          primed("e-east", "enemy_conduit", 2, 2, 7, 1),
+          at("e-xov", "enemy_crossover", 1, 2),
+        ],
+      }),
+      DEFS,
+    );
+    expect(ofType(laneBOnly.events, "siphon_tap")).toEqual([
+      expect.objectContaining({ targetX: 1, targetY: 2, value: 7 }),
+    ]);
+    expect(cell(laneBOnly.nextState, "enemy", 1, 2).secondaryOrb).toBeNull();
+
+    // Two player Siphons in column 1 drain BOTH lane A (3) and lane B (7) on the same tick!
+    const twoSiphons = stepTick(
+      makeState({
+        player: [
+          primed("trig1", "straight_pipe", 1, 1, 1),
+          at("siph1", "siphon", 1, 0),
+          primed("trig2", "straight_pipe", 1, 4, 1),
+          at("siph2", "siphon", 1, 3),
+        ],
+        enemy: [
+          primed("e-north", "enemy_conduit", 1, 1, 3),
+          primed("e-east", "enemy_conduit", 2, 2, 7, 1),
+          at("e-xov", "enemy_crossover", 1, 2),
+        ],
+      }),
+      DEFS,
+    );
+    expect(ofType(twoSiphons.events, "siphon_tap").map((e) => [e.receiverY, e.value])).toEqual([
+      [0, 3],
+      [3, 7],
+    ]);
+    expect(orbValue(twoSiphons.nextState, "player", 1, 0)).toBe(3);
+    expect(orbValue(twoSiphons.nextState, "player", 1, 3)).toBe(7);
+    expect(cell(twoSiphons.nextState, "enemy", 1, 2).orb).toBeNull();
+    expect(cell(twoSiphons.nextState, "enemy", 1, 2).secondaryOrb).toBeNull();
+  });
+
+  it("simultaneous Siphon vs. Siphon settles from ONE shared post-step-6 snapshot (never steals freshly delivered loot)", () => {
+    // Only Enemy has a resting 9-orb in col 2 (Player has no resting orb).
+    // Both sides fire Siphon in col 2 on Tick 1.
+    // Player steals 9; Enemy MUST miss rather than stealing the 9 just delivered to Player's Siphon!
+    const oneSided = stepTick(
+      makeState({
+        player: [primed("p-trig", "straight_pipe", 2, 3, 1), at("p-siph", "siphon", 2, 2)],
+        enemy: [
+          primed("e-trig", "enemy_conduit", 2, 2, 1),
+          at("e-siph", "enemy_siphon", 2, 3),
+          primed("e-orb-src", "enemy_conduit", 2, 0, 9),
+          at("e-orb-dst", "enemy_conduit", 2, 1),
+        ],
+      }),
+      DEFS,
+    );
+    expect(ofType(oneSided.events, "siphon_tap")).toEqual([
+      expect.objectContaining({ sourceSide: "player", targetSide: "enemy", receiverSide: "player", value: 9 }),
+    ]);
+    expect(ofType(oneSided.events, "siphon_miss")).toEqual([
+      expect.objectContaining({ sourceSide: "enemy", targetSide: "player", column: 2 }),
+    ]);
+    expect(orbValue(oneSided.nextState, "player", 2, 2)).toBe(9);
+    expect(orbValue(oneSided.nextState, "enemy", 2, 3)).toBeNull();
+
+    // Both sides have a resting orb → clean swap!
+    const swap = stepTick(
+      makeState({
+        player: [
+          primed("p-trig", "straight_pipe", 2, 2, 1),
+          at("p-siph", "siphon", 2, 1),
+          primed("p-orb-src", "straight_pipe", 2, 4, 5),
+          at("p-orb-dst", "straight_pipe", 2, 3),
+        ],
+        enemy: [
+          primed("e-trig", "enemy_conduit", 2, 2, 1),
+          at("e-siph", "enemy_siphon", 2, 3),
+          primed("e-orb-src", "enemy_conduit", 2, 0, 7),
+          at("e-orb-dst", "enemy_conduit", 2, 1),
+        ],
+      }),
+      DEFS,
+    );
+    expect(ofType(swap.events, "siphon_tap").map((e) => [e.sourceSide, e.targetSide, e.value])).toEqual([
+      ["player", "enemy", 7],
+      ["enemy", "player", 5],
+    ]);
+    expect(orbValue(swap.nextState, "player", 2, 1)).toBe(7);
+    expect(orbValue(swap.nextState, "enemy", 2, 3)).toBe(5);
+  });
+
+  it("frozen Siphon holds incoming trigger orb (heldSinkTrigger) and fires its beam on thaw without leaking out East", () => {
+    const state = makeState({
+      player: [
+        primed("p-trig", "straight_pipe", 0, 3, 2),
+        at("p-siph", "siphon", 0, 2),
+        at("p-east", "straight_pipe", 1, 2, 1), // E-facing pipe receiving from Siphon's E output
+      ],
+      enemy: [
+        at("e-core", "enemy_emitter", 0, 1),
+        at("e-pipe", "enemy_conduit", 0, 2),
+      ],
+    });
+    // Pre-freeze the Siphon for 1 turn.
+    cell(state, "player", 0, 2).frozenTurns = 1;
+    // Tick 1 (frozen): trigger orb moves into Siphon and is held; Siphon does not fire yet.
+    const r1 = stepTick(state, DEFS);
+    expect(ofType(r1.events, "orb_blocked")).toEqual([]);
+    expect(ofType(r1.events, "siphon_tap")).toEqual([]);
+    expect(ofType(r1.events, "siphon_miss")).toEqual([]);
+    expect(orbValue(r1.nextState, "player", 0, 2)).toBe(2);
+    expect(cell(r1.nextState, "player", 0, 2).heldSinkTrigger).toBe(true);
+    expect(cell(r1.nextState, "player", 0, 2).frozenTurns).toBe(0);
+    expect(orbValue(r1.nextState, "enemy", 0, 1)).toBe(2); // enemy emitter produced 2
+
+    // Tick 2 (thaw): enemy 2 advances to (0, 2); held trigger fires Siphon beam (does NOT exit East!), stealing it!
+    const r2 = stepTick(r1.nextState, DEFS);
+    expect(ofType(r2.events, "orb_move").filter((e) => e.side === "player" && e.fromX === 0 && e.fromY === 2)).toEqual([]);
+    expect(ofType(r2.events, "siphon_tap")).toEqual([
+      expect.objectContaining({
+        sourceSide: "player",
+        targetSide: "enemy",
+        receiverSide: "player",
+        fromX: 0,
+        fromY: 2,
+        targetX: 0,
+        targetY: 2,
+        value: 2,
+        triggerValue: 2,
+      }),
+    ]);
+    // Stolen loot 2 now sits on the Siphon WITHOUT heldSinkTrigger, ready to exit East next tick!
+    expect(orbValue(r2.nextState, "player", 0, 2)).toBe(2);
+    expect(cell(r2.nextState, "player", 0, 2).heldSinkTrigger).toBeUndefined();
+    expect(orbValue(r2.nextState, "player", 1, 2)).toBeNull();
+
+    // Tick 3: stolen loot exits East into p-east cleanly.
+    const r3 = stepTick(r2.nextState, DEFS);
+    expect(ofType(r3.events, "orb_move")).toContainEqual(
+      expect.objectContaining({ side: "player", fromX: 0, fromY: 2, toX: 1, toY: 2, value: 2 }),
+    );
+    expect(orbValue(r3.nextState, "player", 1, 2)).toBe(2);
+  });
+
+  it("frozen Siphon distinguishes stolen loot (exits East on thaw) from trigger orbs, and clashes if a trigger hits frozen stolen loot", () => {
+    // Stage stolen loot (value 7, no heldSinkTrigger) on a frozen Siphon.
+    let base = makeState({
+      player: [
+        at("p-trig", "straight_pipe", 0, 3),
+        at("p-siph", "siphon", 0, 2),
+        at("p-east", "straight_pipe", 1, 2, 1),
+      ],
+      enemy: [at("e-pipe", "enemy_conduit", 0, 4)],
+    });
+    base = patchPlayerCell(base, "p-siph", { orb: { id: 901, value: 7 }, frozenTurns: 1 });
+    cell(base, "enemy", 0, 4).orb = { id: 902, value: 5 };
+
+    // Case 1: no trigger arrives → loot stays paused while frozen, then exits East on thaw (never fires a beam).
+    const c1t1 = stepTick(base, DEFS);
+    expect(orbValue(c1t1.nextState, "player", 0, 2)).toBe(7);
+    expect(cell(c1t1.nextState, "player", 0, 2).frozenTurns).toBe(0);
+    expect(ofType(c1t1.events, "siphon_tap")).toEqual([]);
+    expect(ofType(c1t1.events, "siphon_miss")).toEqual([]);
+
+    const c1t2 = stepTick(c1t1.nextState, DEFS);
+    expect(ofType(c1t2.events, "siphon_tap")).toEqual([]);
+    expect(ofType(c1t2.events, "siphon_miss")).toEqual([]);
+    expect(ofType(c1t2.events, "orb_move")).toContainEqual(
+      expect.objectContaining({ side: "player", fromX: 0, fromY: 2, toX: 1, toY: 2, value: 7 }),
+    );
+    expect(orbValue(c1t2.nextState, "player", 1, 2)).toBe(7);
+    expect(orbValue(c1t2.nextState, "player", 0, 2)).toBeNull();
+
+    // Case 2: trigger orb arrives while stolen loot 7 is sitting frozen on the Siphon → orb_clash cancels both!
+    const withTrigger = setPlayerOrb(base, "p-trig", 3);
+    const c2 = stepTick(withTrigger, DEFS);
+    expect(ofType(c2.events, "orb_clash")).toEqual([
+      expect.objectContaining({ side: "player", x: 0, y: 2, cancelledValues: [7, 3] }),
+    ]);
+    expect(ofType(c2.events, "siphon_tap")).toEqual([]);
+    expect(ofType(c2.events, "siphon_miss")).toEqual([]);
+    expect(orbValue(c2.nextState, "player", 0, 2)).toBeNull();
+    expect(cell(c2.nextState, "player", 0, 2).heldSinkTrigger).toBeUndefined();
+
+    // Case 3: stolen loot (no heldSinkTrigger) exits East on the thaw tick, so a fresh trigger
+    // arriving on that same thaw tick enters cleanly and fires the Siphon!
+    const c3Start = setPlayerOrb(c1t1.nextState, "p-trig", 3);
+    cell(c3Start, "enemy", 0, 4).orb = { id: 905, value: 5 };
+    // Freeze the enemy conduit so its 5-orb stays at (0, 4) for the Siphon to steal.
+    cell(c3Start, "enemy", 0, 4).frozenTurns = 1;
+    const c3 = stepTick(c3Start, DEFS);
+    expect(ofType(c3.events, "orb_clash")).toEqual([]);
+    expect(ofType(c3.events, "orb_move")).toContainEqual(
+      expect.objectContaining({ side: "player", fromX: 0, fromY: 2, toX: 1, toY: 2, value: 7 }),
+    );
+    expect(orbValue(c3.nextState, "player", 1, 2)).toBe(7);
+    expect(ofType(c3.events, "siphon_tap")).toEqual([
+      expect.objectContaining({ sourceSide: "player", targetSide: "enemy", targetX: 0, targetY: 4, value: 5, triggerValue: 3 }),
+    ]);
+    expect(orbValue(c3.nextState, "player", 0, 2)).toBe(5);
+    expect(cell(c3.nextState, "player", 0, 2).heldSinkTrigger).toBeUndefined();
+
+    // Case 4: held trigger orb (`heldSinkTrigger: true`) on thaw + fresh trigger arriving on thaw →
+    // single-fire rule: orb_clash cancels both rather than firing one Siphon twice!
+    let heldTrig = patchPlayerCell(c1t1.nextState, "p-siph", { orb: { id: 910, value: 4 }, heldSinkTrigger: true });
+    heldTrig = setPlayerOrb(heldTrig, "p-trig", 3);
+    const c4 = stepTick(heldTrig, DEFS);
+    expect(ofType(c4.events, "orb_clash")).toEqual([
+      expect.objectContaining({ side: "player", x: 0, y: 2, cancelledValues: [4, 3] }),
+    ]);
+    expect(ofType(c4.events, "siphon_tap")).toEqual([]);
+    expect(ofType(c4.events, "siphon_miss")).toEqual([]);
+    expect(orbValue(c4.nextState, "player", 0, 2)).toBeNull();
+    expect(cell(c4.nextState, "player", 0, 2).heldSinkTrigger).toBeUndefined();
+  });
+
+  it("rival Siphon can steal a held trigger orb off a frozen sink and clears heldSinkTrigger", () => {
+    let state = makeState({
+      player: [
+        primed("p-trig", "straight_pipe", 2, 3, 6),
+        at("p-siph", "siphon", 2, 2),
+      ],
+      enemy: [
+        at("e-trig", "enemy_conduit", 2, 1),
+        at("e-siph", "enemy_siphon", 2, 2),
+      ],
+    });
+    // Freeze player Siphon for 1 turn; trigger 6 arrives on tick 1 and is held.
+    state = patchPlayerCell(state, "p-siph", { frozenTurns: 1 });
+    // Enemy Siphon fires on tick 1 (Step 6b runs after Step 3 catches player's 6 on the frozen Siphon!).
+    cell(state, "enemy", 2, 1).orb = { id: 801, value: 1 };
+
+    const r1 = stepTick(state, DEFS);
+    expect(ofType(r1.events, "siphon_tap")).toEqual([
+      expect.objectContaining({
+        sourceSide: "enemy",
+        targetSide: "player",
+        targetX: 2,
+        targetY: 2,
+        value: 6,
+      }),
+    ]);
+    expect(orbValue(r1.nextState, "player", 2, 2)).toBeNull();
+    expect(cell(r1.nextState, "player", 2, 2).heldSinkTrigger).toBeUndefined();
+    expect(orbValue(r1.nextState, "enemy", 2, 2)).toBe(6);
+
+    // Tick 2 (thaw): player Siphon has nothing left to fire.
+    const r2 = stepTick(r1.nextState, DEFS);
+    expect(ofType(r2.events, "siphon_tap")).toEqual([]);
+    expect(ofType(r2.events, "siphon_miss")).toEqual([]);
+  });
+
+  it("Reflector bounces Cryo back onto the sender: front enemy tiles freeze, Reflector & tiles behind never freeze, sender's column freezes", () => {
+    // Player fires boosted Cryo (value 4 → 2-tick freeze) up col 1.
+    // Enemy col 1: conduit at (1,4) IN FRONT of Reflector at (1,2), emitter at (1,0) BEHIND Reflector.
+    // Player col 1: pipe at (1,0), Cryo at (1,2), feed pipe at (1,3).
+    const state = makeState({
+      player: [
+        at("p-front", "straight_pipe", 1, 0),
+        at("p-cryo", "cryo_rail", 1, 2),
+        primed("p-feed", "straight_pipe", 1, 3, 4),
+      ],
+      enemy: [
+        at("e-front", "enemy_conduit", 1, 4),
+        at("e-refl", "enemy_reflector", 1, 2),
+        at("e-back", "enemy_emitter", 1, 0),
+      ],
+    });
+    const r = stepTick(state, DEFS);
+
+    // 1. Enemy front tile freezes (no piercedThrough); Reflector & back emitter do NOT freeze!
+    expect(cell(r.nextState, "enemy", 1, 4).frozenTurns).toBe(2);
+    expect(cell(r.nextState, "enemy", 1, 2).frozenTurns).toBe(0);
+    expect(cell(r.nextState, "enemy", 1, 0).frozenTurns).toBe(0);
+    expect(orbValue(r.nextState, "enemy", 1, 0)).toBe(2); // back emitter stayed live and produced!
+
+    // 2. beam_reflect emitted for Cryo
+    expect(ofType(r.events, "beam_reflect")).toEqual([
+      {
+        type: "beam_reflect",
+        beamKind: "cryo",
+        sourceSide: "player",
+        reflectorSide: "enemy",
+        fromX: 1,
+        fromY: 2,
+        reflectorX: 1,
+        reflectorY: 2,
+        column: 1,
+      },
+    ]);
+
+    // 3. Player's own column freezes front-to-back (including the Cryo Rail and feed pipe!) with duration 2
+    for (const y of [0, 2, 3]) expect(cell(r.nextState, "player", 1, y).frozenTurns).toBe(2);
+
+    expect(ofType(r.events, "slow_hit")).toEqual([
+      {
+        type: "slow_hit",
+        sourceSide: "player",
+        targetSide: "enemy",
+        fromX: 1,
+        fromY: 2,
+        targetX: 1,
+        targetY: 4,
+        duration: 2,
+        orbValue: 4,
+      },
+      {
+        type: "slow_hit",
+        sourceSide: "enemy",
+        targetSide: "player",
+        fromX: 1,
+        fromY: 2,
+        targetX: 1,
+        targetY: 0,
+        duration: 2,
+        orbValue: 4,
+        piercedThrough: true,
+        reflected: true,
+        reflectorX: 1,
+        reflectorY: 2,
+      },
+      {
+        type: "slow_hit",
+        sourceSide: "enemy",
+        targetSide: "player",
+        fromX: 1,
+        fromY: 2,
+        targetX: 1,
+        targetY: 2,
+        duration: 2,
+        orbValue: 4,
+        piercedThrough: true,
+        reflected: true,
+        reflectorX: 1,
+        reflectorY: 2,
+      },
+      {
+        type: "slow_hit",
+        sourceSide: "enemy",
+        targetSide: "player",
+        fromX: 1,
+        fromY: 2,
+        targetX: 1,
+        targetY: 3,
+        duration: 2,
+        orbValue: 4,
+        piercedThrough: true,
+        reflected: true,
+        reflectorX: 1,
+        reflectorY: 2,
+      },
+    ]);
+  });
+
+  it("Reflector vs. Cryo: 1-bounce max (second Reflector stops without freezing or bouncing) and Armor stops bounced Cryo", () => {
+    // Two Reflectors facing each other in col 0: Player Reflector at (0,0) in front of Player Cryo at (0,2),
+    // Enemy Reflector at (0,4).
+    const doubleMirror = stepTick(
+      makeState({
+        player: [
+          at("p-refl", "reflector", 0, 0),
+          at("p-cryo", "cryo_rail", 0, 2),
+          primed("p-feed", "straight_pipe", 0, 3, 2),
+        ],
+        enemy: [at("e-refl", "enemy_reflector", 0, 4)],
+      }),
+      DEFS,
+    );
+    // Only ONE beam_reflect; NEITHER reflector freezes; Player Cryo behind Player Reflector stays unfrozen!
+    expect(ofType(doubleMirror.events, "beam_reflect")).toHaveLength(1);
+    expect(ofType(doubleMirror.events, "slow_hit")).toEqual([]);
+    expect(ofType(doubleMirror.events, "slow_miss")).toEqual([
+      {
+        type: "slow_miss",
+        sourceSide: "enemy",
+        targetSide: "player",
+        fromX: 0,
+        fromY: 4,
+        column: 0,
+        reflected: true,
+        reflectorX: 0,
+        reflectorY: 4,
+      },
+    ]);
+    expect(cell(doubleMirror.nextState, "enemy", 0, 4).frozenTurns).toBe(0);
+    expect(cell(doubleMirror.nextState, "player", 0, 0).frozenTurns).toBe(0);
+    expect(cell(doubleMirror.nextState, "player", 0, 2).frozenTurns).toBe(0);
+
+    // Enemy Cryo bounced off Player Reflector is stopped by Enemy Armor in front of Enemy Cryo.
+    const armorStop = stepTick(
+      makeState({
+        player: [at("p-refl", "reflector", 2, 0)],
+        enemy: [
+          primed("e-feed", "enemy_conduit", 2, 1, 2),
+          at("e-cryo", "enemy_cryo", 2, 2),
+          at("e-armor", "enemy_spacer", 2, 4),
+        ],
+      }),
+      DEFS,
+    );
+    expect(ofType(armorStop.events, "beam_reflect")).toEqual([
+      expect.objectContaining({ beamKind: "cryo", sourceSide: "enemy", reflectorSide: "player", reflectorX: 2, reflectorY: 0 }),
+    ]);
+    expect(ofType(armorStop.events, "slow_hit")).toEqual([
+      expect.objectContaining({
+        sourceSide: "player",
+        targetSide: "enemy",
+        targetX: 2,
+        targetY: 4,
+        stoppedByArmor: true,
+        reflected: true,
+        reflectorX: 2,
+        reflectorY: 0,
+      }),
+    ]);
+    expect(cell(armorStop.nextState, "enemy", 2, 4).frozenTurns).toBe(1);
+    expect(cell(armorStop.nextState, "enemy", 2, 2).frozenTurns).toBe(0); // shielded behind armor
+    expect(cell(armorStop.nextState, "player", 2, 0).frozenTurns).toBe(0);
+  });
+
+  it("Reflector bounces Siphon back onto sender, steals sender's resting orb, and emits it out Reflector's side port next tick", () => {
+    // Player fires Siphon at (2,1) with a resting 12-orb at (2,3) behind it.
+    // Enemy has Reflector at (2,3) (W out) feeding Enemy Rail Cannon at (1,3) (E in = rot 1).
+    const state = makeState({
+      player: [
+        primed("p-trig", "straight_pipe", 2, 2, 2),
+        at("p-siph", "siphon", 2, 1),
+        primed("p-orb-src", "straight_pipe", 2, 4, 12),
+        at("p-orb-dst", "straight_pipe", 2, 3), // holds 12 after Step 2!
+      ],
+      enemy: [
+        at("e-refl", "enemy_reflector", 2, 3), // W output
+        at("e-cannon", "enemy_cannon", 1, 3, 1), // N rotated 90° CW → E input
+        at("e-back", "enemy_emitter", 2, 0), // behind Reflector: protected!
+      ],
+    });
+    const r1 = stepTick(state, DEFS);
+    expect(ofType(r1.events, "beam_reflect")).toEqual([
+      {
+        type: "beam_reflect",
+        beamKind: "siphon",
+        sourceSide: "player",
+        reflectorSide: "enemy",
+        fromX: 2,
+        fromY: 1,
+        reflectorX: 2,
+        reflectorY: 3,
+        column: 2,
+      },
+    ]);
+    expect(ofType(r1.events, "siphon_tap")).toEqual([
+      {
+        type: "siphon_tap",
+        sourceSide: "player",
+        targetSide: "player",
+        receiverSide: "enemy",
+        fromX: 2,
+        fromY: 1,
+        targetX: 2,
+        targetY: 3,
+        receiverX: 2,
+        receiverY: 3,
+        value: 12,
+        triggerValue: 2,
+        column: 2,
+        reflected: true,
+        reflectorX: 2,
+        reflectorY: 3,
+      },
+    ]);
+    // Player lost the 12-orb; Enemy Reflector now holds it; Enemy emitter behind Reflector kept its 2-orb!
+    expect(orbValue(r1.nextState, "player", 2, 3)).toBeNull();
+    expect(orbValue(r1.nextState, "player", 2, 1)).toBeNull();
+    expect(orbValue(r1.nextState, "enemy", 2, 3)).toBe(12);
+    expect(orbValue(r1.nextState, "enemy", 2, 0)).toBe(2);
+
+    // Tick 2: Enemy Reflector emits the stolen 12-orb West into Enemy Rail Cannon → 12 dmg to Player!
+    const r2 = stepTick(r1.nextState, DEFS);
+    expect(ofType(r2.events, "damage")).toEqual([
+      expect.objectContaining({ sourceSide: "enemy", targetSide: "player", x: 1, y: 3, raw: 12 }),
+    ]);
+    expect(orbValue(r2.nextState, "enemy", 2, 3)).toBeNull();
+  });
+
+  it("Player Reflector bounces Enemy Siphon and delivers stolen enemy orb out East next tick", () => {
+    const state = makeState({
+      player: [
+        at("p-refl", "reflector", 1, 1), // E output
+        at("p-cannon", "rail_cannon", 2, 1, 1), // S rotated 90° CW → W input
+      ],
+      enemy: [
+        primed("e-trig", "enemy_conduit", 1, 2, 1),
+        at("e-siph", "enemy_siphon", 1, 3),
+        at("e-core", "enemy_emitter", 1, 0), // produces 2 in Step 6
+      ],
+    });
+    const r1 = stepTick(state, DEFS);
+    expect(ofType(r1.events, "beam_reflect")).toEqual([
+      expect.objectContaining({ beamKind: "siphon", sourceSide: "enemy", reflectorSide: "player", reflectorX: 1, reflectorY: 1 }),
+    ]);
+    expect(ofType(r1.events, "siphon_tap")).toEqual([
+      expect.objectContaining({
+        sourceSide: "enemy",
+        targetSide: "enemy",
+        receiverSide: "player",
+        targetX: 1,
+        targetY: 0,
+        receiverX: 1,
+        receiverY: 1,
+        value: 2,
+        reflected: true,
+      }),
+    ]);
+    expect(orbValue(r1.nextState, "player", 1, 1)).toBe(2);
+
+    const r2 = stepTick(r1.nextState, DEFS);
+    expect(ofType(r2.events, "damage")).toEqual([
+      expect.objectContaining({ sourceSide: "player", targetSide: "enemy", x: 2, y: 1, raw: 2 }),
+    ]);
+  });
+
+  it("Reflector vs. Siphon edge cases: 1-bounce max, sender Armor stop, orb in front of Reflector, and double reflected delivery clash", () => {
+    // 1. 1-bounce max: Player Siphon hits Enemy Reflector, bounces back, hits Player Reflector → stops with siphon_miss (no second bounce).
+    const doubleMirror = stepTick(
+      makeState({
+        player: [
+          at("p-refl", "reflector", 0, 0),
+          at("p-siph", "siphon", 0, 2),
+          primed("p-trig", "straight_pipe", 0, 3, 1),
+          at("p-core", "pulse_core", 0, 4), // behind player reflector (would be safe even if it had an orb)
+        ],
+        enemy: [at("e-refl", "enemy_reflector", 0, 4)],
+      }),
+      DEFS,
+    );
+    expect(ofType(doubleMirror.events, "beam_reflect")).toHaveLength(1);
+    expect(ofType(doubleMirror.events, "siphon_tap")).toEqual([]);
+    expect(ofType(doubleMirror.events, "siphon_miss")).toEqual([
+      {
+        type: "siphon_miss",
+        sourceSide: "player",
+        targetSide: "player",
+        fromX: 0,
+        fromY: 2,
+        column: 0,
+        stopX: 0,
+        stopY: 0,
+        reflected: true,
+        reflectorX: 0,
+        reflectorY: 4,
+      },
+    ]);
+
+    // 2. Sender Armor stops bounced Siphon and protects sender's resting orb behind it.
+    const senderArmor = stepTick(
+      makeState({
+        player: [
+          at("p-armor", "armor_block", 1, 0),
+          at("p-siph", "siphon", 1, 1),
+          primed("p-trig", "straight_pipe", 1, 2, 1),
+          primed("p-orb-src", "straight_pipe", 1, 4, 8),
+          at("p-orb-dst", "straight_pipe", 1, 3),
+        ],
+        enemy: [at("e-refl", "enemy_reflector", 1, 4)],
+      }),
+      DEFS,
+    );
+    expect(ofType(senderArmor.events, "siphon_miss")).toEqual([
+      expect.objectContaining({
+        sourceSide: "player",
+        targetSide: "player",
+        stoppedByArmor: true,
+        stopX: 1,
+        stopY: 0,
+        reflected: true,
+        reflectorX: 1,
+        reflectorY: 4,
+      }),
+    ]);
+    expect(orbValue(senderArmor.nextState, "player", 1, 3)).toBe(8);
+
+    // 3. Orb IN FRONT of Reflector is stolen normally without reflecting.
+    const inFront = stepTick(
+      makeState({
+        player: [primed("p-trig", "straight_pipe", 1, 2, 1), at("p-siph", "siphon", 1, 1)],
+        enemy: [
+          at("e-refl", "enemy_reflector", 1, 2),
+          at("e-front", "enemy_emitter", 1, 4), // produces 2 in front of Reflector
+        ],
+      }),
+      DEFS,
+    );
+    expect(ofType(inFront.events, "beam_reflect")).toEqual([]);
+    expect(ofType(inFront.events, "siphon_tap")).toEqual([
+      expect.objectContaining({ sourceSide: "player", targetSide: "enemy", receiverSide: "player", value: 2 }),
+    ]);
+
+    // 4. Two player Siphons in col 1 both reflect off ONE Enemy Reflector and steal two distinct player orbs → clash on the Enemy Reflector!
+    const clashRig = stepTick(
+      makeState({
+        height: 6,
+        player: [
+          primed("t1", "straight_pipe", 1, 1, 1),
+          at("s1", "siphon", 1, 0),
+          primed("t2", "straight_pipe", 1, 3, 1),
+          at("s2", "siphon", 1, 2),
+          primed("orbA-src", "straight_pipe", 1, 5, 3),
+          at("xov", "crossover_bridge", 1, 4), // lane A S→N gets 3; lane B W→E gets 5
+          primed("orbB-src", "straight_pipe", 0, 4, 5, 1), // S→N rotated 90° CW → W→E!
+        ],
+        enemy: [at("e-refl", "enemy_reflector", 1, 5)],
+      }),
+      DEFS,
+    );
+    expect(ofType(clashRig.events, "siphon_tap").map((e) => e.value)).toEqual([3, 5]);
+    expect(ofType(clashRig.events, "orb_clash")).toEqual([
+      { type: "orb_clash", side: "enemy", x: 1, y: 5, cancelledValues: [3, 5] },
+    ]);
+    expect(orbValue(clashRig.nextState, "enemy", 1, 5)).toBeNull();
+  });
+
+  it("persists and re-validates CombatState containing Siphon, Reflector, and their new TickEvents", () => {
+    const enc: EncounterDefinition = {
+      id: "test-siphon-persist",
+      name: "Siphon Persist",
+      subtitle: "",
+      difficulty: 1,
+      description: "",
+      boardWidth: 5,
+      boardHeight: 5,
+      playerMaxHp: 20,
+      enemyMaxHp: 20,
+      playerMaxMana: 3,
+      playerStarterPieces: [
+        primed("p-trig", "straight_pipe", 2, 2, 2),
+        at("p-siph", "siphon", 2, 1),
+        primed("p-orb-src", "straight_pipe", 2, 4, 7),
+        at("p-orb-dst", "straight_pipe", 2, 3),
+      ],
+      playerTrayDefIds: ["siphon", "reflector"],
+      enemyInitialPieces: [at("e-refl", "enemy_reflector", 2, 3)],
+      scriptedEvents: [],
+    };
+    const start = createCombatState(enc, DEFS);
+    const { nextState } = stepTick(start, DEFS, enc);
+    expect(nextState.lastTickEvents.some((e) => e.type === "beam_reflect")).toBe(true);
+    expect(nextState.lastTickEvents.some((e) => e.type === "siphon_tap")).toBe(true);
+    const roundTripped = validateSavedCombatState(JSON.parse(JSON.stringify(nextState)), enc, DEFS);
+    expect(roundTripped).not.toBeNull();
+    expect(roundTripped?.lastTickEvents).toEqual(nextState.lastTickEvents);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Arc 4 Welds: Hijack Cannon & Lightning Rod
+// ---------------------------------------------------------------------------
+
+describe("Arc 4 welds (Hijack Cannon, Lightning Rod) & rival twins", () => {
+  it("defines hijack_cannon / enemy_hijack_cannon and lightning_rod / enemy_lightning_rod as honest 180° twins across all 8 poses", () => {
+    expect(DEFS.hijack_cannon).toMatchObject({ name: "Hijack Cannon", shortLabel: "H-SPH", cost: 4, owner: "player" });
+    expect(DEFS.lightning_rod).toMatchObject({ name: "Lightning Rod", shortLabel: "L-ROD", cost: 4, owner: "player" });
+
+    const ARC4_TWINS: Array<[string, string]> = [
+      ["hijack_cannon", "enemy_hijack_cannon"],
+      ["lightning_rod", "enemy_lightning_rod"],
+    ];
+    const ROTATIONS: Rotation[] = [0, 1, 2, 3];
+    const shape = (c: ReturnType<typeof transformCellDef>) => ({
+      dx: c.dx,
+      dy: c.dy,
+      kind: c.kind,
+      ports: c.ports,
+      slowSink: c.slowSink,
+      reactiveProducer: c.reactiveProducer,
+    });
+    for (const [playerId, rivalId] of ARC4_TWINS) {
+      const base = DEFS[playerId];
+      const twin = DEFS[rivalId];
+      expect(twin).toMatchObject({ name: base.name, shortLabel: base.shortLabel, owner: "enemy", cost: 0 });
+      for (const rotation of ROTATIONS) {
+        for (const flipped of [false, true]) {
+          const twinCells = twin.cells.map((c) => shape(transformCellDef(c, rotation, flipped)));
+          const baseCells = base.cells.map((c) => shape(transformCellDef(c, addRotation(rotation, 2), flipped)));
+          expect(twinCells, `${rivalId} r${rotation}${flipped ? " flipped" : ""}`).toEqual(baseCells);
+        }
+      }
+    }
+  });
+
+  it("Hijack Cannon steals a rival orb on Tick T and fires it East out its welded Rail Cannon on Tick T+1", () => {
+    const state = makeState({
+      player: [
+        primed("p-trig", "straight_pipe", 2, 3, 2),
+        at("p-hijack", "hijack_cannon", 2, 2), // siphon_sink at (2,2), damage_sink at (3,2)
+      ],
+      enemy: [
+        primed("e-src", "enemy_conduit", 2, 1, 6),
+        at("e-dst", "enemy_conduit", 2, 2),
+      ],
+    });
+    const { results } = run(state, 2);
+
+    // Tick 1: trigger enters siphon_sink (2,2), steals enemy 6-orb from (2,2), stages 6 on (2,2).
+    expect(ofType(results[0].events, "siphon_tap")).toEqual([
+      expect.objectContaining({
+        sourceSide: "player",
+        targetSide: "enemy",
+        receiverSide: "player",
+        receiverX: 2,
+        receiverY: 2,
+        value: 6,
+      }),
+    ]);
+    expect(orbValue(results[0].nextState, "player", 2, 2)).toBe(6);
+    expect(orbValue(results[0].nextState, "enemy", 2, 2)).toBeNull();
+    expect(ofType(results[0].events, "damage")).toEqual([]);
+
+    // Tick 2: stolen 6-orb exits East from (2,2) into welded Rail Cannon (3,2) and hits for 6!
+    expect(ofType(results[1].events, "damage")).toEqual([
+      expect.objectContaining({ sourceSide: "player", targetSide: "enemy", x: 3, y: 2, raw: 6, hpLoss: 6 }),
+    ]);
+    expect(results[1].nextState.enemy.hp).toBe(94);
+  });
+
+  it("enemy_hijack_cannon steals a player orb on Tick T and fires it West out its welded Rail Cannon on Tick T+1", () => {
+    const state = makeState({
+      player: [
+        primed("p-src", "straight_pipe", 2, 3, 5),
+        at("p-dst", "straight_pipe", 2, 2),
+      ],
+      enemy: [
+        primed("e-trig", "enemy_conduit", 2, 0, 2),
+        at("e-hijack", "enemy_hijack_cannon", 2, 1), // siphon_sink at (2,1), damage_sink at (1,1)
+      ],
+    });
+    const { results } = run(state, 2);
+
+    expect(ofType(results[0].events, "siphon_tap")).toEqual([
+      expect.objectContaining({
+        sourceSide: "enemy",
+        targetSide: "player",
+        receiverSide: "enemy",
+        receiverX: 2,
+        receiverY: 1,
+        value: 5,
+      }),
+    ]);
+    expect(orbValue(results[0].nextState, "enemy", 2, 1)).toBe(5);
+    expect(orbValue(results[0].nextState, "player", 2, 2)).toBeNull();
+
+    // Tick 2: stolen 5-orb exits West into welded enemy_cannon (1,1) and hits player for 5!
+    expect(ofType(results[1].events, "damage")).toEqual([
+      expect.objectContaining({ sourceSide: "enemy", targetSide: "player", x: 1, y: 1, raw: 5, hpLoss: 5 }),
+    ]);
+    expect(results[1].nextState.player.hp).toBe(95);
+  });
+
+  it("Lightning Rod converts unblocked HP loss on T into Cryo on T+1 that freezes the rival column on T+2", () => {
+    const state = makeState({
+      player: [at("p-rod", "lightning_rod", 2, 1)], // slow_sink (2,1), reactive_producer (2,2)
+      enemy: [
+        primed("e-src", "enemy_conduit", 2, 2, 3),
+        at("e-gun", "enemy_cannon", 2, 3),
+        at("e-back", "enemy_emitter", 2, 0),
+      ],
+    });
+    const { results } = run(state, 3);
+
+    // Tick 1: rival deals 3 unblocked HP -> reactive_producer (2,2) emits a 3-orb on T1.
+    expect(ofType(results[0].events, "produce")).toContainEqual(
+      expect.objectContaining({ side: "player", x: 2, y: 2, value: 3, source: "retaliation" }),
+    );
+    expect(orbValue(results[0].nextState, "player", 2, 2)).toBe(3);
+
+    // Tick 2: 3-orb moves into slow_sink (2,1) -> 1-tick Cryo beam pierces col 2 on enemy board!
+    const hits = ofType(results[1].events, "slow_hit");
+    expect(hits.length).toBeGreaterThanOrEqual(2);
+    expect(hits.every((h) => h.sourceSide === "player" && h.targetSide === "enemy" && h.targetX === 2 && h.duration === 1)).toBe(
+      true,
+    );
+    expect(cell(results[1].nextState, "enemy", 2, 3).frozenTurns).toBe(1);
+    expect(cell(results[1].nextState, "enemy", 2, 0).frozenTurns).toBe(1);
+
+    // Tick 3: enemy col 2 was frozen during Tick 3 (emitter did NOT produce, timers decrement 1 -> 0).
+    expect(ofType(results[2].events, "produce").filter((e) => e.side === "enemy")).toEqual([]);
+    expect(cell(results[2].nextState, "enemy", 2, 3).frozenTurns).toBe(0);
+  });
+
+  it("Lightning Rod sums simultaneous multi-hit damage >= 4 into a boosted 2-tick freeze, and enemy_lightning_rod mirrors it South", () => {
+    // Two rival cannons deal 2 + 2 = 4 unblocked HP on the same tick -> boosted 2-tick freeze!
+    const multiHit = makeState({
+      player: [at("p-rod", "lightning_rod", 2, 1)],
+      enemy: [
+        primed("e-s1", "enemy_conduit", 1, 2, 2),
+        at("e-g1", "enemy_cannon", 1, 3),
+        primed("e-s2", "enemy_conduit", 3, 2, 2),
+        at("e-g2", "enemy_cannon", 3, 3),
+        at("e-target", "enemy_conduit", 2, 3),
+      ],
+    });
+    const { results } = run(multiHit, 3);
+    expect(ofType(results[0].events, "produce")).toContainEqual(
+      expect.objectContaining({ side: "player", x: 2, y: 2, value: 4, source: "retaliation" }),
+    );
+    expect(ofType(results[1].events, "slow_hit")).toEqual([
+      expect.objectContaining({ sourceSide: "player", targetSide: "enemy", targetX: 2, targetY: 3, duration: 2, orbValue: 4 }),
+    ]);
+    // Still frozen entering Tick 3 (2 -> 1 at end of Tick 3)!
+    expect(cell(results[1].nextState, "enemy", 2, 3).frozenTurns).toBe(2);
+    expect(cell(results[2].nextState, "enemy", 2, 3).frozenTurns).toBe(1);
+
+    // Honest rival twin: enemy_lightning_rod anchored at (2,2) -> slow_sink (2,2), reactive_producer (2,1).
+    const rivalRod = makeState({
+      player: [
+        primed("p-src", "straight_pipe", 1, 3, 4),
+        at("p-gun", "rail_cannon", 1, 2),
+        at("p-target", "straight_pipe", 2, 0),
+      ],
+      enemy: [at("e-rod", "enemy_lightning_rod", 2, 2)],
+    });
+    const rivalRes = run(rivalRod, 2).results;
+    expect(ofType(rivalRes[0].events, "produce")).toContainEqual(
+      expect.objectContaining({ side: "enemy", x: 2, y: 1, value: 4, source: "retaliation" }),
+    );
+    expect(ofType(rivalRes[1].events, "slow_hit")).toEqual([
+      expect.objectContaining({ sourceSide: "enemy", targetSide: "player", targetX: 2, targetY: 0, duration: 2, orbValue: 4 }),
+    ]);
+    expect(cell(rivalRes[1].nextState, "player", 2, 0).frozenTurns).toBe(2);
+  });
+
+  it("Lightning Rod does not fire a follow-up Cryo shot if the triggering hit is lethal", () => {
+    const state = makeState({
+      playerHp: 4,
+      player: [at("p-rod", "lightning_rod", 2, 1)],
+      enemy: [
+        primed("e-src", "enemy_conduit", 2, 2, 4),
+        at("e-gun", "enemy_cannon", 2, 3),
+      ],
+    });
+    const t1 = stepTick(state, DEFS);
+    expect(t1.nextState.outcome).toBe("defeat");
+    expect(t1.nextState.player.hp).toBe(0);
+
+    // Subsequent stepTick is a no-op because combat already ended — no Cryo shot fires!
+    const t2 = stepTick(t1.nextState, DEFS);
+    expect(t2.events).toEqual([]);
+    expect(ofType(t2.events, "slow_hit")).toEqual([]);
+    expect(cell(t2.nextState, "enemy", 2, 3).frozenTurns).toBe(0);
   });
 });

@@ -106,9 +106,23 @@ function scheduleOffenseBeat(
     }
   }
 
+  if (b.reflects > 0) {
+    const reflectCount = Math.min(2, b.reflects);
+    for (let i = 0; i < reflectCount; i++) player.playReflect(at(INTRA.reflect + i * 0.025));
+  }
+
   if (b.slows.length > 0) {
     const orderedSlows = [...b.slows].sort((x, y) => Number(y.hit) - Number(x.hit)).slice(0, 2);
     orderedSlows.forEach((slow, idx) => player.playSlow(slow.hit, at(INTRA.slow + idx * 0.028)));
+  }
+
+  if (b.siphons.length > 0) {
+    const orderedSiphons = [...b.siphons]
+      .sort((x, y) => Number(y.hit) - Number(x.hit) || (y.value ?? 0) - (x.value ?? 0))
+      .slice(0, 2);
+    orderedSiphons.forEach((s, idx) =>
+      player.playSiphon(s.hit, s.value ?? 4, at(INTRA.siphon + idx * 0.03)),
+    );
   }
 }
 
@@ -243,6 +257,8 @@ export function scheduleTickBatch(
     shields: [...(summary.shields ?? [])],
     damages: [...(summary.damages ?? [])],
     slows: [...(summary.slows ?? [])],
+    siphons: [...(summary.siphons ?? [])],
+    reflects: summary.reflects ?? 0,
     overheats: summary.overheats ?? 0,
     spills: summary.spills ?? 0,
     clashes: Math.max(summary.clashes ?? 0, summary.clashTotals?.length ?? 0),
@@ -418,6 +434,23 @@ export function scheduleTickBatch(
           });
           break;
 
+        case "siphon_tap":
+        case "siphon":
+          (isRivalSide(ev) ? rivalOffense : b).siphons.push({
+            hit: true,
+            value: ev.value ?? ev.amount ?? 4,
+          });
+          break;
+
+        case "siphon_miss":
+          (isRivalSide(ev) ? rivalOffense : b).siphons.push({ hit: false, value: 0 });
+          break;
+
+        case "beam_reflect":
+        case "reflect":
+          (isRivalSide(ev) ? rivalOffense : b).reflects += 1;
+          break;
+
         case "overheat":
         case "overload":
         case "short_circuit":
@@ -505,6 +538,8 @@ export function scheduleTickBatch(
       ...emptySideBatch(),
       damages: [...all.damages, ...rivalOffense.damages],
       slows: [...all.slows, ...rivalOffense.slows],
+      siphons: [...all.siphons, ...rivalOffense.siphons],
+      reflects: all.reflects + rivalOffense.reflects,
     };
     scheduleOffenseBeat(player, merged, (intra) =>
       at(beats.offensePlayer, intra, "offense_player"),

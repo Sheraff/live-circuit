@@ -27,7 +27,7 @@ import {
 import type { Point } from "../svgHelpers";
 import { isOffensePhaseFor, offensePhaseProgress, phaseIncluded } from "../uiTypes";
 import type { PcbBoardProps, TickAnimationState } from "../uiTypes";
-import { formatClashCallout, formatClashForecastLabel, manaGainPhase } from "./pcbTypes";
+import { BEAM_TIMING, formatClashCallout, formatClashForecastLabel, manaGainPhase } from "./pcbTypes";
 import type {
   BeatFxItem,
   CausalBeamFxItem,
@@ -283,16 +283,35 @@ export function computeBeatFxItems(
   } else if (isOffensePhaseFor(anim, side)) {
     const t = clamp01(anim.phaseProgress);
     const seenSlowSources = new Set<string>();
+    const seenSiphonSources = new Set<string>();
     anim.events.forEach((ev, idx) => {
       if (ev.type === "damage" && ev.sourceSide === side) {
         const c = cellCenter(ev.x, ev.y);
         items.push({ id: `fx-sf-dm-${idx}`, kind: "sink_flash", x: c.x, y: c.y, accent: PALETTE.dmg, t });
-      } else if ((ev.type === "slow_hit" || ev.type === "slow_miss") && ev.sourceSide === side) {
+      } else if ((ev.type === "slow_hit" || ev.type === "slow_miss") && !ev.reflected && ev.sourceSide === side) {
         const srcKey = cellKey(ev.fromX, ev.fromY);
         if (!seenSlowSources.has(srcKey)) {
           seenSlowSources.add(srcKey);
           const c = cellCenter(ev.fromX, ev.fromY);
           items.push({ id: `fx-sf-sl-${srcKey}`, kind: "sink_flash", x: c.x, y: c.y, accent: PALETTE.slow, t });
+        }
+      } else if (ev.type === "beam_reflect" && ev.sourceSide === side) {
+        const srcKey = cellKey(ev.fromX, ev.fromY);
+        if (ev.beamKind === "cryo" && !seenSlowSources.has(srcKey)) {
+          seenSlowSources.add(srcKey);
+          const c = cellCenter(ev.fromX, ev.fromY);
+          items.push({ id: `fx-sf-sl-${srcKey}`, kind: "sink_flash", x: c.x, y: c.y, accent: PALETTE.slow, t });
+        } else if (ev.beamKind === "siphon" && !seenSiphonSources.has(srcKey)) {
+          seenSiphonSources.add(srcKey);
+          const c = cellCenter(ev.fromX, ev.fromY);
+          items.push({ id: `fx-sf-sp-${srcKey}`, kind: "sink_flash", x: c.x, y: c.y, accent: PALETTE.siphon, t });
+        }
+      } else if ((ev.type === "siphon_tap" || ev.type === "siphon_miss") && ev.sourceSide === side) {
+        const srcKey = cellKey(ev.fromX, ev.fromY);
+        if (!seenSiphonSources.has(srcKey)) {
+          seenSiphonSources.add(srcKey);
+          const c = cellCenter(ev.fromX, ev.fromY);
+          items.push({ id: `fx-sf-sp-${srcKey}`, kind: "sink_flash", x: c.x, y: c.y, accent: PALETTE.siphon, t });
         }
       }
     });
@@ -552,6 +571,19 @@ export function computeResonatorWaveFx(
   return out;
 }
 
+function isReflectedSiphonMiss(events: readonly TickEvent[], sourceSide: "player" | "enemy", column: number): boolean {
+  let sawMiss = false;
+  for (const e of events) {
+    if (e.type === "siphon_tap" && e.reflected && e.sourceSide === sourceSide && e.column === column) {
+      return false;
+    }
+    if (e.type === "siphon_miss" && e.reflected && e.sourceSide === sourceSide && e.column === column) {
+      sawMiss = true;
+    }
+  }
+  return sawMiss;
+}
+
 export function computeCausalBeamsFx(
   anim: TickAnimationState | null,
   side: "player" | "enemy",
@@ -559,6 +591,11 @@ export function computeCausalBeamsFx(
 ): CausalBeamFxItem[] {
   if (!anim) return [];
   const out: CausalBeamFxItem[] = [];
+  const rst = BEAM_TIMING.reflectedSiphonTap;
+  const rsm = BEAM_TIMING.reflectedSiphonMiss;
+  const rc = BEAM_TIMING.reflectedCryo;
+  const ns = BEAM_TIMING.normalSiphon;
+  const nc = BEAM_TIMING.normalCryo;
 
   // 1. Shield Sink -> Barrier cobalt beam during `shields` beat
   if (anim.phase === "shields") {
@@ -582,16 +619,28 @@ export function computeCausalBeamsFx(
     });
   }
 
-  // 2. Outgoing Rail Cannon & Cryo Frost Lance on THIS board during own offense beat
+  // 2. Outgoing Rail Cannon, Cryo Frost Lance, Siphon Tractor Beam & Reflected Return Beams during own offense beat
   const ownOffT = offensePhaseProgress(anim, side);
   if (ownOffT >= 0) {
     const dmgSweepT = easeOutCubic(clamp01(ownOffT / 0.24));
     const dmgFlareT = clamp01((ownOffT - 0.16) / 0.84);
     const dmgOpacity = ownOffT < 0.05 ? clamp01(ownOffT / 0.05) : ownOffT > 0.78 ? clamp01((1 - ownOffT) / 0.22) : 1;
-    const sweepT = easeOutCubic(clamp01(ownOffT / 0.28));
+    const sweepT = easeOutCubic(clamp01(ownOffT / nc.outSweepDur));
     const flareT = clamp01((ownOffT - 0.22) / 0.78);
-    const opacity = ownOffT < 0.06 ? clamp01(ownOffT / 0.06) : ownOffT > 0.78 ? clamp01((1 - ownOffT) / 0.22) : 1;
+    const opacity =
+      ownOffT < 0.06
+        ? clamp01(ownOffT / 0.06)
+        : ownOffT > nc.fadeStart
+          ? clamp01((1 - ownOffT) / (1 - nc.fadeStart))
+          : 1;
     const seenCryoOut = new Set<string>();
+    const seenSiphonOut = new Set<string>();
+    const reflectedCryoSources = new Set<string>();
+    for (const ev of anim.events) {
+      if (ev.type === "beam_reflect" && ev.beamKind === "cryo" && ev.sourceSide === side) {
+        reflectedCryoSources.add(cellKey(ev.fromX, ev.fromY));
+      }
+    }
     anim.events.forEach((ev, idx) => {
       if (ev.type === "damage" && ev.sourceSide === side) {
         const c = cellCenter(ev.x, ev.y);
@@ -604,23 +653,44 @@ export function computeCausalBeamsFx(
           flareT: dmgFlareT,
           opacity: dmgOpacity,
         });
-      } else if (ev.type === "slow_hit" && ev.sourceSide === side) {
+      } else if (ev.type === "slow_hit" && !ev.reflected && ev.sourceSide === side) {
         const srcKey = cellKey(ev.fromX, ev.fromY);
         if (!seenCryoOut.has(srcKey)) {
           seenCryoOut.add(srcKey);
           const c = cellCenter(ev.fromX, ev.fromY);
-          out.push({
-            id: `cb-co-h-${srcKey}`,
-            kind: "cryo_out",
-            x: c.x,
-            y: c.y,
-            sweepT,
-            flareT,
-            opacity,
-            hit: true,
-          });
+          if (reflectedCryoSources.has(srcKey)) {
+            const rfOp =
+              ownOffT < 0.04
+                ? clamp01(ownOffT / 0.04)
+                : ownOffT > rc.inboundFadeStart
+                  ? clamp01((rc.inboundFadeEnd - ownOffT) / (rc.inboundFadeEnd - rc.inboundFadeStart))
+                  : 1;
+            if (rfOp > 0.005) {
+              out.push({
+                id: `cb-co-rf-${srcKey}`,
+                kind: "cryo_out",
+                x: c.x,
+                y: c.y,
+                sweepT: easeOutCubic(clamp01(ownOffT / rc.outSweepDur)),
+                flareT: clamp01((ownOffT - 0.1) / (rc.inboundFadeEnd - 0.1)),
+                opacity: rfOp,
+                hit: true,
+              });
+            }
+          } else {
+            out.push({
+              id: `cb-co-h-${srcKey}`,
+              kind: "cryo_out",
+              x: c.x,
+              y: c.y,
+              sweepT,
+              flareT,
+              opacity,
+              hit: true,
+            });
+          }
         }
-      } else if (ev.type === "slow_miss" && ev.sourceSide === side) {
+      } else if (ev.type === "slow_miss" && !ev.reflected && ev.sourceSide === side) {
         const srcKey = cellKey(ev.fromX, ev.fromY);
         if (!seenCryoOut.has(srcKey)) {
           seenCryoOut.add(srcKey);
@@ -636,25 +706,280 @@ export function computeCausalBeamsFx(
             hit: false,
           });
         }
+      } else if (ev.type === "beam_reflect" && ev.sourceSide === side) {
+        const srcKey = cellKey(ev.fromX, ev.fromY);
+        const c = cellCenter(ev.fromX, ev.fromY);
+        if (ev.beamKind === "cryo" && !seenCryoOut.has(srcKey)) {
+          seenCryoOut.add(srcKey);
+          const rfOp =
+            ownOffT < 0.04
+              ? clamp01(ownOffT / 0.04)
+              : ownOffT > rc.inboundFadeStart
+                ? clamp01((rc.inboundFadeEnd - ownOffT) / (rc.inboundFadeEnd - rc.inboundFadeStart))
+                : 1;
+          if (rfOp > 0.005) {
+            out.push({
+              id: `cb-co-rf-${srcKey}`,
+              kind: "cryo_out",
+              x: c.x,
+              y: c.y,
+              sweepT: easeOutCubic(clamp01(ownOffT / rc.outSweepDur)),
+              flareT: clamp01((ownOffT - 0.1) / (rc.inboundFadeEnd - 0.1)),
+              opacity: rfOp,
+              hit: true,
+            });
+          }
+        } else if (ev.beamKind === "siphon" && !seenSiphonOut.has(srcKey)) {
+          seenSiphonOut.add(srcKey);
+          const st = isReflectedSiphonMiss(anim.events, side, ev.column) ? rsm : rst;
+          const rfOp =
+            ownOffT < 0.04
+              ? clamp01(ownOffT / 0.04)
+              : ownOffT > st.inboundFadeStart
+                ? clamp01((st.inboundFadeEnd - ownOffT) / (st.inboundFadeEnd - st.inboundFadeStart))
+                : 1;
+          if (rfOp > 0.005) {
+            out.push({
+              id: `cb-so-rf-${srcKey}`,
+              kind: "siphon_out",
+              x: c.x,
+              y: c.y,
+              sweepT: easeOutCubic(clamp01(ownOffT / st.outSweepDur)),
+              flareT: clamp01((ownOffT - 0.08) / (st.inboundFadeEnd - 0.08)),
+              opacity: rfOp,
+              hit: true,
+            });
+          }
+        }
+      } else if (ev.type === "siphon_tap" && !ev.reflected && ev.sourceSide === side) {
+        const srcKey = cellKey(ev.fromX, ev.fromY);
+        if (!seenSiphonOut.has(srcKey)) {
+          seenSiphonOut.add(srcKey);
+          const c = cellCenter(ev.fromX, ev.fromY);
+          const sphSweep = easeOutCubic(clamp01(ownOffT / ns.outSweepDur));
+          const sphOp =
+            ownOffT < 0.04
+              ? clamp01(ownOffT / 0.04)
+              : ownOffT > ns.outFadeStart
+                ? clamp01((1 - ownOffT) / (1 - ns.outFadeStart))
+                : 1;
+          const pullT = clamp01((ownOffT - ns.outPullStart) / ns.outPullDur);
+          out.push({
+            id: `cb-so-h-${srcKey}`,
+            kind: "siphon_out",
+            x: c.x,
+            y: c.y,
+            sweepT: sphSweep,
+            flareT: clamp01((ownOffT - 0.1) / 0.84),
+            opacity: sphOp,
+            hit: true,
+            pullT,
+            stolenValue: ev.value,
+          });
+        }
+      } else if (ev.type === "siphon_miss" && !ev.reflected && ev.sourceSide === side) {
+        const srcKey = cellKey(ev.fromX, ev.fromY);
+        if (!seenSiphonOut.has(srcKey)) {
+          seenSiphonOut.add(srcKey);
+          const c = cellCenter(ev.fromX, ev.fromY);
+          out.push({
+            id: `cb-so-m-${srcKey}`,
+            kind: "siphon_out",
+            x: c.x,
+            y: c.y,
+            sweepT: easeOutCubic(clamp01(ownOffT / ns.missOutSweepDur)),
+            flareT: clamp01((ownOffT - 0.12) / 0.88),
+            opacity:
+              ownOffT < 0.04
+                ? clamp01(ownOffT / 0.04)
+                : ownOffT > ns.missFadeStart
+                  ? clamp01((1 - ownOffT) / (1 - ns.missFadeStart))
+                  : 1,
+            hit: false,
+          });
+        }
       }
     });
+
+    // 2b. Reflected Cryo & Siphon beams bouncing BACK onto `side`'s board during `side`'s own offense beat!
+    const entryY = side === "player" ? 0 : vbHeight;
+    const dirSign = side === "player" ? 1 : -1;
+
+    if (ownOffT >= rc.bounceInStart && ownOffT < 1) {
+      const rSweepT = easeOutCubic(clamp01((ownOffT - rc.bounceInStart) / rc.bounceInSweepDur));
+      const rTailT = clamp01((ownOffT - 0.8) / 0.2);
+      const rOp =
+        ownOffT < rc.bounceInStart + 0.03
+          ? clamp01((ownOffT - rc.bounceInStart) / 0.03)
+          : ownOffT > rc.bounceInFadeStart
+            ? clamp01((1 - ownOffT) / (1 - rc.bounceInFadeStart))
+            : 1;
+
+      const reflectedCryoShots = new Map<string, Array<Extract<TickEvent, { type: "slow_hit" }>>>();
+      for (const ev of anim.events) {
+        if (ev.type === "slow_hit" && ev.reflected && ev.targetSide === side) {
+          const shotKey = `${ev.sourceSide}:${ev.fromX}:${ev.fromY}:${ev.targetX}:ref`;
+          const list = reflectedCryoShots.get(shotKey);
+          if (list) list.push(ev);
+          else reflectedCryoShots.set(shotKey, [ev]);
+        }
+      }
+      for (const [shotKey, list] of reflectedCryoShots) {
+        const sorted = [...list].sort((a, b) => (side === "player" ? a.targetY - b.targetY : b.targetY - a.targetY));
+        const last = sorted[sorted.length - 1];
+        const stoppedByArmor = Boolean(last.stoppedByArmor);
+        const piercedThrough = Boolean(last.piercedThrough);
+        const bx = columnCenterX(last.targetX);
+        const lastCenterY = cellCenter(last.targetX, last.targetY).y;
+        const endY = stoppedByArmor
+          ? lastCenterY - dirSign * (CELL_SIZE / 2 - 6)
+          : piercedThrough
+            ? side === "player"
+              ? vbHeight + 18
+              : -18
+            : lastCenterY;
+        const span = Math.max(1, Math.abs(endY - entryY));
+        const targets: CryoHitTarget[] = sorted.map((hit) => {
+          const c = cellCenter(hit.targetX, hit.targetY);
+          const reachFrac = hit.stoppedByArmor ? 0.92 : clamp01(Math.abs(c.y - entryY) / span);
+          const uReach = 1 - Math.cbrt(Math.max(0, 1 - reachFrac));
+          const hitAtT = rc.bounceInStart + rc.bounceInSweepDur * uReach;
+          const tileFlareT = clamp01((ownOffT - hitAtT) / Math.max(0.14, 1 - hitAtT));
+          return {
+            key: cellKey(hit.targetX, hit.targetY),
+            x: c.x,
+            y: c.y,
+            stoppedByArmor: Boolean(hit.stoppedByArmor),
+            flareT: tileFlareT,
+          };
+        });
+        out.push({
+          id: `cb-ci-${shotKey}`,
+          kind: "cryo_in",
+          x: bx,
+          y: lastCenterY,
+          endY,
+          sweepT: rSweepT,
+          flareT: stoppedByArmor ? targets[targets.length - 1]?.flareT ?? 0 : rTailT,
+          opacity: rOp,
+          hit: true,
+          piercedThrough,
+          stoppedByArmor,
+          reflected: true,
+          targets,
+        });
+      }
+
+      anim.events.forEach((ev, idx) => {
+        if (ev.type === "slow_miss" && ev.reflected && ev.targetSide === side) {
+          out.push({
+            id: `cb-cmp-ref-${idx}`,
+            kind: "cryo_miss_pass",
+            x: columnCenterX(ev.column),
+            y: 0,
+            sweepT: rSweepT,
+            flareT: rTailT,
+            opacity: rOp,
+            hit: false,
+            reflected: true,
+          });
+        }
+      });
+    }
+
+    // Reflected Siphon Tap arriving back on attacker's board (Beat 2 lock-on [0.48..0.66] + Beat 3 pull-out [0.66..0.78])
+    if (ownOffT >= rst.bounceInStart && ownOffT < rst.bounceInFadeEnd) {
+      const rsSweep = easeOutCubic(clamp01((ownOffT - rst.bounceInStart) / rst.bounceInSweepDur));
+      const rsOp =
+        ownOffT < rst.bounceInStart + 0.03
+          ? clamp01((ownOffT - rst.bounceInStart) / 0.03)
+          : ownOffT > rst.bounceInFadeStart
+            ? clamp01((rst.bounceInFadeEnd - ownOffT) / (rst.bounceInFadeEnd - rst.bounceInFadeStart))
+            : 1;
+      if (rsOp > 0.005) {
+        anim.events.forEach((ev, idx) => {
+          if (ev.type === "siphon_tap" && ev.reflected && ev.targetSide === side) {
+            const tc = cellCenter(ev.targetX, ev.targetY);
+            const pullT = clamp01((ownOffT - rst.orbPullStart) / (rst.orbPullEnd - rst.orbPullStart));
+            out.push({
+              id: `cb-si-ref-${idx}`,
+              kind: "siphon_in",
+              x: tc.x,
+              y: tc.y,
+              endY: tc.y,
+              sweepT: rsSweep,
+              flareT: clamp01((ownOffT - rst.lockFlareStart) / rst.lockFlareDur),
+              opacity: rsOp,
+              hit: true,
+              reflected: true,
+              pullT,
+              stolenValue: ev.value,
+            });
+          }
+        });
+      }
+    }
+
+    // Reflected Siphon Miss arriving back on attacker's board (Beat 2 [0.62..1.00])
+    if (ownOffT >= rsm.bounceInStart && ownOffT < 1) {
+      const rmSweep = easeOutCubic(clamp01((ownOffT - rsm.bounceInStart) / rsm.bounceInSweepDur));
+      const rmOp =
+        ownOffT < rsm.bounceInStart + 0.03
+          ? clamp01((ownOffT - rsm.bounceInStart) / 0.03)
+          : ownOffT > rsm.bounceFadeStart
+            ? clamp01((1 - ownOffT) / (1 - rsm.bounceFadeStart))
+            : 1;
+      anim.events.forEach((ev, idx) => {
+        if (ev.type === "siphon_miss" && ev.reflected && ev.targetSide === side) {
+          const hasStop = ev.stopX !== undefined && ev.stopY !== undefined;
+          const stopC = hasStop ? cellCenter(ev.stopX!, ev.stopY!) : null;
+          const endY = stopC
+            ? stopC.y - dirSign * (CELL_SIZE / 2 - 6)
+            : side === "player"
+              ? vbHeight + 18
+              : -18;
+          out.push({
+            id: `cb-sim-ref-${idx}`,
+            kind: "siphon_in",
+            x: columnCenterX(ev.column),
+            y: stopC ? stopC.y : endY,
+            endY,
+            sweepT: rmSweep,
+            flareT: clamp01((ownOffT - rsm.armorFlareStart) / rsm.armorFlareDur),
+            opacity: rmOp,
+            hit: false,
+            reflected: true,
+            stoppedByArmor: Boolean(ev.stoppedByArmor),
+            piercedThrough: !hasStop,
+          });
+        }
+      });
+    }
   }
 
-  // 3. Incoming Cryo Frost Lance on THIS board during OPPOSING side's offense beat (synced with EngagementBus!)
+  // 3. Incoming Cryo, Siphon & Reflector Bounce on THIS board during OPPOSING side's offense beat (synced with EngagementBus!)
   const opposingSide = side === "player" ? "enemy" : "player";
   const oppOffT = offensePhaseProgress(anim, opposingSide);
-  if (oppOffT >= 0.24 && oppOffT < 1) {
-    // Hits (`slow_hit`): group per piercing shot into ONE continuous column beam!
-    if (oppOffT >= 0.26) {
-      const sweepT = easeOutCubic(clamp01((oppOffT - 0.26) / 0.36));
-      const tailT = clamp01((oppOffT - 0.54) / 0.46);
-      const opacity = oppOffT < 0.32 ? clamp01((oppOffT - 0.26) / 0.06) : oppOffT > 0.8 ? clamp01((1 - oppOffT) / 0.2) : 1;
-      const entryY = side === "player" ? 0 : vbHeight;
-      const dirSign = side === "player" ? 1 : -1;
+  if (oppOffT >= rst.inSweepStart && oppOffT < 1) {
+    const entryY = side === "player" ? 0 : vbHeight;
+    const dirSign = side === "player" ? 1 : -1;
 
+    // Collect reflectors hit on THIS board during opposing offense so Cryo stops cleanly at the mirror!
+    const cryoReflectByCol = new Map<number, Extract<TickEvent, { type: "beam_reflect" }>>();
+    const siphonReflectByCol = new Map<number, Extract<TickEvent, { type: "beam_reflect" }>>();
+    for (const ev of anim.events) {
+      if (ev.type === "beam_reflect" && ev.reflectorSide === side && ev.sourceSide === opposingSide) {
+        if (ev.beamKind === "cryo") cryoReflectByCol.set(ev.column, ev);
+        else siphonReflectByCol.set(ev.column, ev);
+      }
+    }
+
+    // 3a. Direct Cryo Hits (`slow_hit`, non-reflected) & Cryo hitting front-row Reflector
+    if (oppOffT >= rc.inSweepStart) {
       const shotGroups = new Map<string, Array<Extract<TickEvent, { type: "slow_hit" }>>>();
+      const handledReflectCols = new Set<number>();
       for (const ev of anim.events) {
-        if (ev.type === "slow_hit" && ev.targetSide === side) {
+        if (ev.type === "slow_hit" && !ev.reflected && ev.targetSide === side) {
           const shotKey = `${ev.sourceSide}:${ev.fromX}:${ev.fromY}:${ev.targetX}`;
           const list = shotGroups.get(shotKey);
           if (list) list.push(ev);
@@ -665,22 +990,47 @@ export function computeCausalBeamsFx(
       for (const [shotKey, list] of shotGroups) {
         const sorted = [...list].sort((a, b) => (side === "player" ? a.targetY - b.targetY : b.targetY - a.targetY));
         const last = sorted[sorted.length - 1];
+        const refl = cryoReflectByCol.get(last.targetX);
+        if (refl) handledReflectCols.add(last.targetX);
+        const sweepStart = refl ? rc.inSweepStart : nc.inSweepStart;
+        const sweepDur = refl ? rc.inSweepDur : nc.inSweepDur;
+        if (oppOffT < sweepStart) continue;
+        const sweepT = easeOutCubic(clamp01((oppOffT - sweepStart) / sweepDur));
+        const tailT = clamp01(
+          (oppOffT - (sweepStart + sweepDur * 0.8)) / Math.max(0.18, 1 - (sweepStart + sweepDur * 0.8)),
+        );
+        const opacity = refl
+          ? oppOffT < sweepStart + 0.04
+            ? clamp01((oppOffT - sweepStart) / 0.04)
+            : oppOffT > rc.inboundFadeStart
+              ? clamp01((rc.inboundFadeEnd - oppOffT) / (rc.inboundFadeEnd - rc.inboundFadeStart))
+              : 1
+          : oppOffT < sweepStart + 0.06
+            ? clamp01((oppOffT - sweepStart) / 0.06)
+            : oppOffT > nc.inFadeStart
+              ? clamp01((1 - oppOffT) / (1 - nc.inFadeStart))
+              : 1;
+        if (opacity <= 0.005) continue;
         const stoppedByArmor = Boolean(last.stoppedByArmor);
-        const piercedThrough = !stoppedByArmor;
+        const piercedThrough = !stoppedByArmor && !refl;
         const bx = columnCenterX(last.targetX);
         const lastCenterY = cellCenter(last.targetX, last.targetY).y;
-        const endY = stoppedByArmor
-          ? lastCenterY - dirSign * (CELL_SIZE / 2 - 6)
-          : side === "player"
-            ? vbHeight + 18
-            : -18;
+        const endY = refl
+          ? cellCenter(refl.reflectorX, refl.reflectorY).y - dirSign * (CELL_SIZE / 2 - 8)
+          : stoppedByArmor
+            ? lastCenterY - dirSign * (CELL_SIZE / 2 - 6)
+            : side === "player"
+              ? vbHeight + 18
+              : -18;
         const span = Math.max(1, Math.abs(endY - entryY));
         const targets: CryoHitTarget[] = sorted.map((hit) => {
           const c = cellCenter(hit.targetX, hit.targetY);
           const reachFrac = hit.stoppedByArmor ? 0.92 : clamp01(Math.abs(c.y - entryY) / span);
           const uReach = 1 - Math.cbrt(Math.max(0, 1 - reachFrac));
-          const hitAtT = 0.26 + 0.36 * uReach;
-          const tileFlareT = clamp01((oppOffT - hitAtT) / Math.max(0.24, 1 - hitAtT));
+          const hitAtT = sweepStart + sweepDur * uReach;
+          const tileFlareT = clamp01(
+            (oppOffT - hitAtT) / Math.max(0.22, (refl ? rc.inboundFadeEnd : 1) - hitAtT),
+          );
           return {
             key: cellKey(hit.targetX, hit.targetY),
             x: c.x,
@@ -705,27 +1055,240 @@ export function computeCausalBeamsFx(
           targets,
         });
       }
-    }
 
-    // Misses (`slow_miss`): sweep ALL THE WAY across the empty column & cleanly off the far back edge!
-    const missSweepT = easeOutCubic(clamp01((oppOffT - 0.24) / 0.48));
-    const missTailT = clamp01((oppOffT - 0.48) / 0.52);
-    const missOpacity =
-      oppOffT < 0.3 ? clamp01((oppOffT - 0.24) / 0.06) : oppOffT > 0.74 ? clamp01((1 - oppOffT) / 0.26) : 1;
-    anim.events.forEach((ev, idx) => {
-      if (ev.type === "slow_miss" && ev.targetSide === side) {
+      // Front-row Reflector hit by Cryo (zero tiles frozen in front of it!)
+      for (const [col, refl] of cryoReflectByCol) {
+        if (handledReflectCols.has(col)) continue;
+        const op =
+          oppOffT < rc.inSweepStart + 0.04
+            ? clamp01((oppOffT - rc.inSweepStart) / 0.04)
+            : oppOffT > rc.inboundFadeStart
+              ? clamp01((rc.inboundFadeEnd - oppOffT) / (rc.inboundFadeEnd - rc.inboundFadeStart))
+              : 1;
+        if (op <= 0.005) continue;
+        const rcPos = cellCenter(refl.reflectorX, refl.reflectorY);
+        const mirrorY = rcPos.y - dirSign * (CELL_SIZE / 2 - 8);
+        const sweepT = easeOutCubic(clamp01((oppOffT - rc.inSweepStart) / rc.inSweepDur));
         out.push({
-          id: `cb-cmp-${idx}`,
-          kind: "cryo_miss_pass",
-          x: columnCenterX(ev.column),
-          y: 0,
-          sweepT: missSweepT,
-          flareT: missTailT,
-          opacity: missOpacity,
-          hit: false,
+          id: `cb-ci-refl-${col}`,
+          kind: "cryo_in",
+          x: rcPos.x,
+          y: rcPos.y,
+          endY: mirrorY,
+          sweepT,
+          flareT: 0,
+          opacity: op,
+          hit: true,
+          piercedThrough: false,
+          stoppedByArmor: false,
+          targets: [],
         });
       }
-    });
+    }
+
+    // 3b. Direct Cryo Misses (`slow_miss`, non-reflected)
+    if (oppOffT >= nc.missSweepStart) {
+      const missSweepT = easeOutCubic(clamp01((oppOffT - nc.missSweepStart) / nc.missSweepDur));
+      const missTailT = clamp01((oppOffT - 0.48) / 0.52);
+      const missOpacity =
+        oppOffT < nc.missSweepStart + 0.06
+          ? clamp01((oppOffT - nc.missSweepStart) / 0.06)
+          : oppOffT > nc.missFadeStart
+            ? clamp01((1 - oppOffT) / (1 - nc.missFadeStart))
+            : 1;
+      anim.events.forEach((ev, idx) => {
+        if (ev.type === "slow_miss" && !ev.reflected && ev.targetSide === side) {
+          out.push({
+            id: `cb-cmp-${idx}`,
+            kind: "cryo_miss_pass",
+            x: columnCenterX(ev.column),
+            y: 0,
+            sweepT: missSweepT,
+            flareT: missTailT,
+            opacity: missOpacity,
+            hit: false,
+          });
+        }
+      });
+    }
+
+    // 3c. Direct Siphon incoming (`siphon_tap` / `siphon_miss`, non-reflected) on THIS board
+    if (oppOffT >= ns.inSweepStart) {
+      const sphSweep = easeOutCubic(clamp01((oppOffT - ns.inSweepStart) / ns.inSweepDur));
+      const sphOp =
+        oppOffT < ns.inSweepStart + 0.04
+          ? clamp01((oppOffT - ns.inSweepStart) / 0.04)
+          : oppOffT > ns.inFadeStart
+            ? clamp01((ns.inFadeEnd - oppOffT) / (ns.inFadeEnd - ns.inFadeStart))
+            : 1;
+      anim.events.forEach((ev, idx) => {
+        if (ev.type === "siphon_tap" && !ev.reflected && ev.targetSide === side) {
+          if (sphOp <= 0.005) return;
+          const tc = cellCenter(ev.targetX, ev.targetY);
+          const pullT = clamp01((oppOffT - ns.orbPullStart) / (ns.orbPullEnd - ns.orbPullStart));
+          out.push({
+            id: `cb-si-h-${idx}`,
+            kind: "siphon_in",
+            x: tc.x,
+            y: tc.y,
+            endY: tc.y,
+            sweepT: sphSweep,
+            flareT: clamp01((oppOffT - ns.lockFlareStart) / ns.lockFlareDur),
+            opacity: sphOp,
+            hit: true,
+            pullT,
+            stolenValue: ev.value,
+          });
+        } else if (ev.type === "siphon_miss" && !ev.reflected && ev.targetSide === side) {
+          const hasStop = ev.stopX !== undefined && ev.stopY !== undefined;
+          const stopC = hasStop ? cellCenter(ev.stopX!, ev.stopY!) : null;
+          const endY = stopC
+            ? stopC.y - dirSign * (CELL_SIZE / 2 - 6)
+            : side === "player"
+              ? vbHeight + 18
+              : -18;
+          out.push({
+            id: `cb-si-m-${idx}`,
+            kind: "siphon_in",
+            x: columnCenterX(ev.column),
+            y: stopC ? stopC.y : endY,
+            endY,
+            sweepT: easeOutCubic(clamp01((oppOffT - ns.inSweepStart) / ns.missInSweepDur)),
+            flareT: clamp01((oppOffT - 0.44) / 0.36),
+            opacity:
+              oppOffT < ns.inSweepStart + 0.04
+                ? clamp01((oppOffT - ns.inSweepStart) / 0.04)
+                : oppOffT > ns.missFadeStart
+                  ? clamp01((1 - oppOffT) / (1 - ns.missFadeStart))
+                  : 1,
+            hit: false,
+            stoppedByArmor: Boolean(ev.stoppedByArmor),
+            piercedThrough: !hasStop,
+          });
+        }
+      });
+    }
+
+    // 3d. Incoming Siphon hitting Reflector + Mirror-Spark Flash + Reflected Outgoing Leg (Cryo & Siphon!)
+    for (const [col, refl] of siphonReflectByCol) {
+      const rcPos = cellCenter(refl.reflectorX, refl.reflectorY);
+      const mirrorY = rcPos.y - dirSign * (CELL_SIZE / 2 - 8);
+      const isMiss = isReflectedSiphonMiss(anim.events, opposingSide, col);
+      const st = isMiss ? rsm : rst;
+
+      // Beat 1: Inbound Siphon beam hitting mirror face (fades cleanly after reflection)
+      if (oppOffT >= st.inSweepStart && oppOffT < st.inboundFadeEnd) {
+        const inOp =
+          oppOffT < st.inSweepStart + 0.03
+            ? clamp01((oppOffT - st.inSweepStart) / 0.03)
+            : oppOffT > st.inboundFadeStart
+              ? clamp01((st.inboundFadeEnd - oppOffT) / (st.inboundFadeEnd - st.inboundFadeStart))
+              : 1;
+        if (inOp > 0.005) {
+          out.push({
+            id: `cb-si-refl-${col}`,
+            kind: "siphon_in",
+            x: rcPos.x,
+            y: rcPos.y,
+            endY: mirrorY,
+            sweepT: easeOutCubic(clamp01((oppOffT - st.inSweepStart) / st.inSweepDur)),
+            flareT: 0,
+            opacity: inOp,
+            hit: true,
+          });
+        }
+      }
+
+      // Beat 1 → Beat 2 transition: Bright silver-cyan optical prism flash on the mirror face!
+      if (oppOffT >= st.flashStart && oppOffT < st.flashStart + st.flashDur) {
+        const ft = clamp01((oppOffT - st.flashStart) / st.flashDur);
+        const flashOp = ft < 0.14 ? clamp01(ft / 0.14) : 1 - clamp01((ft - 0.52) / 0.48);
+        out.push({
+          id: `cb-rf-sp-${col}`,
+          kind: "reflect_flash",
+          x: rcPos.x,
+          y: mirrorY,
+          sweepT: 1,
+          flareT: ft,
+          opacity: flashOp,
+          beamKind: "siphon",
+        });
+      }
+
+      // Beat 2 (& Beat 3 pull-in on tap): Reflected Siphon tractor beam firing back up column!
+      if (oppOffT >= st.bounceOutStart) {
+        const refTap = anim.events.find(
+          (e): e is Extract<TickEvent, { type: "siphon_tap" }> =>
+            e.type === "siphon_tap" &&
+            Boolean(e.reflected) &&
+            e.receiverSide === side &&
+            e.receiverX === refl.reflectorX &&
+            e.receiverY === refl.reflectorY,
+        );
+        const fadeStart = isMiss ? rsm.bounceFadeStart : rst.bounceOutFadeStart;
+        const outSweep = easeOutCubic(clamp01((oppOffT - st.bounceOutStart) / st.bounceOutSweepDur));
+        const outOp =
+          oppOffT < st.bounceOutStart + 0.03
+            ? clamp01((oppOffT - st.bounceOutStart) / 0.03)
+            : oppOffT > fadeStart
+              ? clamp01((1 - oppOffT) / (1 - fadeStart))
+              : 1;
+        out.push({
+          id: `cb-so-bounce-${col}`,
+          kind: "siphon_out",
+          x: rcPos.x,
+          y: rcPos.y,
+          sweepT: outSweep,
+          flareT: clamp01((oppOffT - st.bounceOutStart) / 0.28),
+          opacity: outOp,
+          hit: Boolean(refTap),
+          reflected: true,
+          pullT: refTap
+            ? clamp01((oppOffT - rst.bounceOutPullStart) / rst.bounceOutPullDur)
+            : 0,
+          stolenValue: refTap?.value,
+        });
+      }
+    }
+
+    for (const [col, refl] of cryoReflectByCol) {
+      const rcPos = cellCenter(refl.reflectorX, refl.reflectorY);
+      const mirrorY = rcPos.y - dirSign * (CELL_SIZE / 2 - 8);
+      if (oppOffT >= rc.flashStart && oppOffT < rc.flashStart + rc.flashDur) {
+        const ft = clamp01((oppOffT - rc.flashStart) / rc.flashDur);
+        const flashOp = ft < 0.14 ? clamp01(ft / 0.14) : 1 - clamp01((ft - 0.52) / 0.48);
+        out.push({
+          id: `cb-rf-cr-${col}`,
+          kind: "reflect_flash",
+          x: rcPos.x,
+          y: mirrorY,
+          sweepT: 1,
+          flareT: ft,
+          opacity: flashOp,
+          beamKind: "cryo",
+        });
+      }
+      if (oppOffT >= rc.bounceOutStart) {
+        const outSweep = easeOutCubic(clamp01((oppOffT - rc.bounceOutStart) / rc.bounceOutSweepDur));
+        const outOp =
+          oppOffT < rc.bounceOutStart + 0.03
+            ? clamp01((oppOffT - rc.bounceOutStart) / 0.03)
+            : oppOffT > rc.bounceFadeStart
+              ? clamp01((1 - oppOffT) / (1 - rc.bounceFadeStart))
+              : 1;
+        out.push({
+          id: `cb-co-bounce-${col}`,
+          kind: "cryo_out",
+          x: rcPos.x,
+          y: rcPos.y,
+          sweepT: outSweep,
+          flareT: clamp01((oppOffT - rc.bounceOutStart) / 0.38),
+          opacity: outOp,
+          hit: true,
+          reflected: true,
+        });
+      }
+    }
   }
 
   return out;
@@ -810,6 +1373,7 @@ export function computeForecastBeams(
   const dirSign = side === "player" ? 1 : -1;
   const out: ForecastBeamItem[] = [];
   const seenCryoOut = new Set<string>();
+  const seenSiphonOut = new Set<string>();
   const cryoInShots = new Map<string, Array<Extract<TickEvent, { type: "slow_hit" }>>>();
 
   nextTickPreview.events.forEach((ev, idx) => {
@@ -847,6 +1411,73 @@ export function computeForecastBeams(
       const list = cryoInShots.get(shotKey);
       if (list) list.push(ev);
       else cryoInShots.set(shotKey, [ev]);
+    } else if (ev.type === "beam_reflect") {
+      if (ev.reflectorSide === side) {
+        const rc = cellCenter(ev.reflectorX, ev.reflectorY);
+        out.push({
+          id: `fb-rf-${idx}`,
+          kind: "reflect",
+          x: rc.x,
+          y: rc.y,
+          endY: rc.y - dirSign * (CELL_SIZE / 2 - 8),
+          beamKind: ev.beamKind,
+          label: "⇄",
+        });
+      }
+      if (ev.sourceSide === side) {
+        const srcKey = cellKey(ev.fromX, ev.fromY);
+        const sc = cellCenter(ev.fromX, ev.fromY);
+        if (ev.beamKind === "cryo" && !seenCryoOut.has(srcKey)) {
+          seenCryoOut.add(srcKey);
+          out.push({ id: `fb-co-rf-${srcKey}`, kind: "cryo_out", x: sc.x, y: sc.y, hit: true });
+        } else if (ev.beamKind === "siphon" && !seenSiphonOut.has(srcKey)) {
+          seenSiphonOut.add(srcKey);
+          out.push({ id: `fb-so-rf-${srcKey}`, kind: "siphon_out", x: sc.x, y: sc.y, hit: true });
+        }
+      }
+    } else if (ev.type === "siphon_tap") {
+      if (ev.sourceSide === side && !ev.reflected) {
+        const srcKey = cellKey(ev.fromX, ev.fromY);
+        if (!seenSiphonOut.has(srcKey)) {
+          seenSiphonOut.add(srcKey);
+          const sc = cellCenter(ev.fromX, ev.fromY);
+          out.push({ id: `fb-so-${srcKey}`, kind: "siphon_out", x: sc.x, y: sc.y, hit: true, label: `⤒+${ev.value}` });
+        }
+      }
+      if (ev.targetSide === side) {
+        const tc = cellCenter(ev.targetX, ev.targetY);
+        out.push({
+          id: `fb-si-${idx}`,
+          kind: "siphon_in",
+          x: tc.x,
+          y: tc.y,
+          endY: tc.y,
+          hit: true,
+          label: `⤒−${ev.value}`,
+        });
+      }
+    } else if (ev.type === "siphon_miss") {
+      if (ev.sourceSide === side && !ev.reflected) {
+        const srcKey = cellKey(ev.fromX, ev.fromY);
+        if (!seenSiphonOut.has(srcKey)) {
+          seenSiphonOut.add(srcKey);
+          const sc = cellCenter(ev.fromX, ev.fromY);
+          out.push({ id: `fb-sm-${srcKey}`, kind: "siphon_out", x: sc.x, y: sc.y, hit: false });
+        }
+      }
+      if (ev.targetSide === side && ev.stoppedByArmor && ev.stopX !== undefined && ev.stopY !== undefined) {
+        const sc = cellCenter(ev.stopX, ev.stopY);
+        out.push({
+          id: `fb-sim-${idx}`,
+          kind: "siphon_in",
+          x: sc.x,
+          y: sc.y,
+          endY: sc.y - dirSign * (CELL_SIZE / 2 - 6),
+          hit: false,
+          stoppedByArmor: true,
+          label: "🛡⤒",
+        });
+      }
     }
   });
 
@@ -904,6 +1535,13 @@ export function computePhaseCalloutsAndBursts(snap: {
   const clampX = (x: number, halfW = 30) => Math.max(halfW, Math.min(w - halfW, x));
   const batch: Array<Omit<FloatingCallout, "id">> = [];
   const burstBatch: Array<Omit<ClashBurstItem, "id">> = [];
+
+  const phaseWin = anim.phaseWindows[phase];
+  const phaseMs =
+    phaseWin && anim.durationMs > 0
+      ? Math.max(120, Math.round((phaseWin.end - phaseWin.start) * anim.durationMs))
+      : 420;
+  const delayAt = (t: number) => Math.round(clamp01(t) * phaseMs);
 
   const portalWarpDestKeys = new Set<string>();
   const flowMoveDestKeys = new Set<string>();
@@ -1016,7 +1654,7 @@ export function computePhaseCalloutsAndBursts(snap: {
             color: PALETTE.slab,
           });
         }
-      } else if (ev.type === "slow_hit" && ev.targetSide === side) {
+      } else if (ev.type === "slow_hit" && !ev.reflected && ev.targetSide === side) {
         const c = cellCenter(ev.targetX, ev.targetY);
         batch.push({
           x: clampX(c.x),
@@ -1025,6 +1663,120 @@ export function computePhaseCalloutsAndBursts(snap: {
           bg: ev.stoppedByArmor ? "#334155" : PALETTE.slow,
           border: ev.stoppedByArmor ? PALETTE.ice : PALETTE.slab,
           color: PALETTE.slab,
+        });
+      } else if (ev.type === "beam_reflect" && ev.reflectorSide === side && ev.sourceSide === opposingSide) {
+        const c = cellCenter(ev.reflectorX, ev.reflectorY);
+        const flashT =
+          ev.beamKind === "cryo"
+            ? BEAM_TIMING.reflectedCryo.flashStart + 0.02
+            : isReflectedSiphonMiss(anim.events, opposingSide, ev.column)
+              ? BEAM_TIMING.reflectedSiphonMiss.flashStart + 0.02
+              : BEAM_TIMING.reflectedSiphonTap.flashStart + 0.02;
+        batch.push({
+          x: clampX(c.x),
+          y: c.y - 24,
+          text: "⇄",
+          bg: PALETTE.reflector,
+          border: "#A5F3FC",
+          color: PALETTE.slab,
+          delayMs: delayAt(flashT),
+        });
+      } else if (ev.type === "siphon_tap" && !ev.reflected && ev.targetSide === side) {
+        const c = cellCenter(ev.targetX, ev.targetY);
+        batch.push({
+          x: clampX(c.x),
+          y: c.y - 24,
+          text: `⤒−${ev.value}`,
+          bg: PALETTE.siphon,
+          border: "#F5D0FE",
+          color: PALETTE.slab,
+          delayMs: delayAt(BEAM_TIMING.normalSiphon.lockFlareStart + 0.04),
+        });
+      } else if (ev.type === "siphon_tap" && ev.reflected && ev.receiverSide === side) {
+        const c = cellCenter(ev.receiverX, ev.receiverY);
+        batch.push({
+          x: clampX(c.x),
+          y: c.y - 24,
+          text: `⤒+${ev.value}`,
+          bg: PALETTE.siphon,
+          border: "#F5D0FE",
+          color: PALETTE.slab,
+          delayMs: delayAt(BEAM_TIMING.reflectedSiphonTap.orbArriveEnd - 0.02),
+        });
+      } else if (
+        ev.type === "siphon_miss" &&
+        !ev.reflected &&
+        ev.stoppedByArmor &&
+        ev.targetSide === side &&
+        ev.stopX !== undefined &&
+        ev.stopY !== undefined
+      ) {
+        const c = cellCenter(ev.stopX, ev.stopY);
+        batch.push({
+          x: clampX(c.x),
+          y: c.y - 24,
+          text: "🛡⤒",
+          bg: "#334155",
+          border: "#E879F9",
+          color: PALETTE.slab,
+          delayMs: delayAt(0.46),
+        });
+      }
+    }
+  }
+
+  if (isOffensePhaseFor(anim, side)) {
+    for (const ev of anim.events) {
+      if (ev.type === "siphon_tap" && !ev.reflected && ev.receiverSide === side) {
+        const c = cellCenter(ev.receiverX, ev.receiverY);
+        batch.push({
+          x: clampX(c.x),
+          y: c.y - 24,
+          text: `⤒+${ev.value}`,
+          bg: PALETTE.siphon,
+          border: "#F5D0FE",
+          color: PALETTE.slab,
+          delayMs: delayAt(BEAM_TIMING.normalSiphon.orbArriveEnd - 0.02),
+        });
+      } else if (ev.type === "siphon_tap" && ev.reflected && ev.targetSide === side) {
+        const c = cellCenter(ev.targetX, ev.targetY);
+        batch.push({
+          x: clampX(c.x),
+          y: c.y - 24,
+          text: `⤒−${ev.value}`,
+          bg: PALETTE.siphon,
+          border: "#F5D0FE",
+          color: PALETTE.slab,
+          delayMs: delayAt(BEAM_TIMING.reflectedSiphonTap.lockFlareStart + 0.03),
+        });
+      } else if (ev.type === "slow_hit" && ev.reflected && ev.targetSide === side) {
+        const c = cellCenter(ev.targetX, ev.targetY);
+        batch.push({
+          x: clampX(c.x),
+          y: c.y - 24,
+          text: ev.stoppedByArmor ? `🛡❄${ev.duration}` : `❄${ev.duration}`,
+          bg: ev.stoppedByArmor ? "#334155" : PALETTE.slow,
+          border: ev.stoppedByArmor ? PALETTE.ice : "#A5F3FC",
+          color: PALETTE.slab,
+          delayMs: delayAt(BEAM_TIMING.reflectedCryo.bounceInStart + 0.06),
+        });
+      } else if (
+        ev.type === "siphon_miss" &&
+        ev.reflected &&
+        ev.stoppedByArmor &&
+        ev.targetSide === side &&
+        ev.stopX !== undefined &&
+        ev.stopY !== undefined
+      ) {
+        const c = cellCenter(ev.stopX, ev.stopY);
+        batch.push({
+          x: clampX(c.x),
+          y: c.y - 24,
+          text: "🛡⤒",
+          bg: "#334155",
+          border: "#E879F9",
+          color: PALETTE.slab,
+          delayMs: delayAt(BEAM_TIMING.reflectedSiphonMiss.armorFlareStart),
         });
       }
     }

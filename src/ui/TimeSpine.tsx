@@ -377,9 +377,48 @@ function freezeBadge(shot: GroupedCryoShot): BadgeText {
   const armorSuffix = shot.stoppedByArmor ? "🛡" : "";
   const armorNote = shot.stoppedByArmor ? ", stopped by Armor" : "";
   return {
-    label: `${sideArrow(shot.targetSide)} ❄${columnLabel(shot.column)}${countSuffix}${armorSuffix}`,
+    label: `${sideArrow(shot.targetSide)} ❄ ${columnLabel(shot.column)}${countSuffix}${armorSuffix}`,
     tone: "ice",
     title: `${possessive(shot.targetSide)} ${columnLabel(shot.column)} frozen (${countNoun(count, "tile")}${armorNote} · ${shot.duration}t)`,
+  };
+}
+
+function siphonTapBadge(ev: Extract<TickEvent, { type: "siphon_tap" }>): BadgeText {
+  const arrow = sideArrow(ev.receiverSide);
+  const reflectedTag = ev.reflected ? "⇄" : "";
+  const who = ev.receiverSide === "player" ? "You" : "Rival";
+  const victim = ev.targetSide === "player" ? "your" : "Rival";
+  return {
+    label: `${arrow} ⤒ ${columnLabel(ev.column)}·${ev.value}${reflectedTag}`,
+    tone: ev.receiverSide === "player" ? "mult" : "dmg",
+    title: `${who} ${ev.reflected ? "reflected Siphon and " : ""}stole ${ev.value}-orb from ${victim} ${columnLabel(ev.column)}`,
+  };
+}
+
+function siphonMissBadge(ev: Extract<TickEvent, { type: "siphon_miss" }>): BadgeText {
+  const who = ev.sourceSide === "player" ? "Your" : "Rival";
+  if (ev.stoppedByArmor) {
+    return {
+      label: `🛡⤒ ${columnLabel(ev.column)}`,
+      tone: "shd",
+      title: `Armor blocked ${who.toLowerCase()} Siphon on ${columnLabel(ev.column)}`,
+    };
+  }
+  return {
+    label: `⤒⊘ ${columnLabel(ev.column)}`,
+    tone: "neutral",
+    title: `${who} Siphon found no resting orb on ${columnLabel(ev.column)}`,
+  };
+}
+
+function beamReflectBadge(ev: Extract<TickEvent, { type: "beam_reflect" }>): BadgeText {
+  const arrow = sideArrow(ev.reflectorSide);
+  const who = ev.reflectorSide === "player" ? "Your Reflector" : "Rival Reflector";
+  const kind = ev.beamKind === "siphon" ? "Siphon" : "Cryo";
+  return {
+    label: `${arrow} ⇄ ${columnLabel(ev.column)}`,
+    tone: "shd",
+    title: `${who} bounced ${kind} back along ${columnLabel(ev.column)}`,
   };
 }
 
@@ -458,6 +497,24 @@ export function produceSourceBadge(side: Side, source: SpecialProduceSource, val
   }
 }
 
+/** A frozen Retaliation Core or Overflow Core had its counter silenced this tick. */
+export function reactiveSuppressedBadge(
+  side: Side,
+  trigger: "damage_taken" | "unused_shield",
+  suppressedValue: number,
+  count = 1,
+): BadgeText {
+  const arrow = sideArrow(side);
+  const who = side === "player" ? "Your " : "Rival ";
+  const coreName = trigger === "damage_taken" ? "Retaliation Core" : "Overflow Core";
+  const many = count > 1 ? ` (${count} cores)` : "";
+  return {
+    label: `${arrow} ❄⊘${suppressedValue}`,
+    tone: "ice",
+    title: `${who}${coreName} counter suppressed ❄ (${suppressedValue} silenced)${many}`,
+  };
+}
+
 const CLASH_BADGE: BadgeText = { label: "⚡", tone: "warn", title: "Orbs clashed and cancelled" };
 
 /** Outcome tags: `★` win, `✕` loss, `=` draw. */
@@ -496,6 +553,8 @@ const KIND_NOUN: Record<TileKind, string> = {
   wrapper_out: "echo frame",
   harmonic: "harmonic",
   shuttle_doubler: "shuttle 2×",
+  siphon_sink: "Siphon",
+  reflector: "Reflector",
 };
 
 /** Glyph for a tile kind, for the iconic rival-shift badges (`+ ×2`, `+ ⛨`, `− +2`). */
@@ -526,6 +585,8 @@ const KIND_ICON: Record<TileKind, string> = {
   wrapper_out: "⟲",
   harmonic: "≈",
   shuttle_doubler: "⇄2×",
+  siphon_sink: "⤒",
+  reflector: "⇄",
 };
 
 /** Most meaningful kinds first: a piece is named after its highest-signal cell. */
@@ -536,6 +597,8 @@ const KIND_PRIORITY: readonly TileKind[] = [
   "shield_sink",
   "damage_sink",
   "slow_sink",
+  "siphon_sink",
+  "reflector",
   "mana_sink",
   "resonator",
   "reactive_producer",
@@ -815,7 +878,53 @@ export function deriveOutcomeChips(
       const value = made.reduce((m, e) => Math.max(m, e.value), 0);
       push(`src-${source}-${side}`, produceSourceBadge(side, source, value, made.length), fb);
     }
+    for (const trigger of ["damage_taken", "unused_shield"] as const) {
+      const suppressed = ofSide("reactive_suppressed", side, (e) => e.side).filter((e) => e.trigger === trigger);
+      if (suppressed.length === 0) continue;
+      const fb = new FocusBuilder(lineage, events);
+      for (const e of suppressed) {
+        for (const k of pieceCellsAt(record.nextState[side].board, pieceDefs, e.x, e.y)) fb.cell(side, k.x, k.y);
+        fb.cell(side, e.x, e.y).column(e.x);
+      }
+      if (trigger === "damage_taken") {
+        for (const h of events) {
+          if (h.type === "damage" && h.targetSide === side && h.hpLoss > 0) fb.arrivalsAt(h.sourceSide, h.x, h.y).column(h.x);
+        }
+      } else {
+        for (const sh of events) if (sh.type === "shield" && sh.side === side) fb.arrivalsAt(side, sh.x, sh.y);
+      }
+      const value = suppressed.reduce((m, e) => Math.max(m, e.suppressedValue), 0);
+      push(`sup-${trigger}-${side}`, reactiveSuppressedBadge(side, trigger, value, suppressed.length), fb);
+    }
   }
+
+  // Reflector bounces.
+  events.forEach((ev, idx) => {
+    if (ev.type !== "beam_reflect") return;
+    const fb = new FocusBuilder(lineage, events)
+      .arrivalsAt(ev.sourceSide, ev.fromX, ev.fromY)
+      .cell(ev.reflectorSide, ev.reflectorX, ev.reflectorY)
+      .column(ev.column);
+    push(`refl-${idx}`, beamReflectBadge(ev), fb);
+  });
+
+  // Siphon steals & misses.
+  events.forEach((ev, idx) => {
+    if (ev.type === "siphon_tap") {
+      const fb = new FocusBuilder(lineage, events)
+        .arrivalsAt(ev.sourceSide, ev.fromX, ev.fromY)
+        .cell(ev.targetSide, ev.targetX, ev.targetY)
+        .cell(ev.receiverSide, ev.receiverX, ev.receiverY)
+        .column(ev.column);
+      push(`sph-tap-${idx}`, siphonTapBadge(ev), fb);
+    } else if (ev.type === "siphon_miss" && !ev.reflected) {
+      const fb = new FocusBuilder(lineage, events)
+        .arrivalsAt(ev.sourceSide, ev.fromX, ev.fromY)
+        .column(ev.column);
+      if (ev.stopX !== undefined && ev.stopY !== undefined) fb.cell(ev.targetSide, ev.stopX, ev.stopY);
+      push(`sph-miss-${idx}`, siphonMissBadge(ev), fb);
+    }
+  });
 
   // Freezes (grouped per piercing shot; hovering highlights every frozen tile in the column).
   for (const shot of groupCryoShots(events)) {
@@ -939,6 +1048,15 @@ export function deriveForecastTags(
       const value = made.reduce((m, e) => Math.max(m, e.value), 0);
       add(`src-${source}-${side}`, produceSourceBadge(side, source, value, made.length));
     }
+    for (const trigger of ["damage_taken", "unused_shield"] as const) {
+      const suppressed = events.filter(
+        (e): e is Extract<TickEvent, { type: "reactive_suppressed" }> =>
+          e.type === "reactive_suppressed" && e.side === side && e.trigger === trigger,
+      );
+      if (suppressed.length === 0) continue;
+      const value = suppressed.reduce((m, e) => Math.max(m, e.suppressedValue), 0);
+      add(`sup-${trigger}-${side}`, reactiveSuppressedBadge(side, trigger, value, suppressed.length));
+    }
   }
 
   let spill = 0;
@@ -955,6 +1073,11 @@ export function deriveForecastTags(
     if (e.type === "overheat") hot[e.side] += 1;
     if (e.type === "orb_blocked") blockedOrbs[e.side] += 1;
   }
+  events.forEach((e, idx) => {
+    if (e.type === "beam_reflect") add(`refl-${idx}`, beamReflectBadge(e));
+    else if (e.type === "siphon_tap") add(`sph-tap-${idx}`, siphonTapBadge(e));
+    else if (e.type === "siphon_miss" && !e.reflected) add(`sph-miss-${idx}`, siphonMissBadge(e));
+  });
   for (const shot of groupCryoShots(events)) {
     add(`ice-${shot.key}`, freezeBadge(shot));
   }
@@ -1044,7 +1167,11 @@ function orbFate(tick: TickResult | undefined, side: Side, orbId: number): OrbBr
   for (const ev of tick.events) {
     if (ev.type === "damage" && ev.sourceSide === side && at(ev.x, ev.y)) return "dmg";
     if (ev.type === "shield" && ev.side === side && at(ev.x, ev.y)) return "shd";
-    if ((ev.type === "slow_hit" || ev.type === "slow_miss") && ev.sourceSide === side && at(ev.fromX, ev.fromY)) return "ice";
+    if ((ev.type === "slow_hit" || ev.type === "slow_miss") && !ev.reflected && ev.sourceSide === side && at(ev.fromX, ev.fromY)) return "ice";
+    if (ev.type === "beam_reflect" && ev.sourceSide === side && at(ev.fromX, ev.fromY)) {
+      return ev.beamKind === "siphon" ? "siphon" : "ice";
+    }
+    if ((ev.type === "siphon_tap" || ev.type === "siphon_miss") && ev.sourceSide === side && at(ev.fromX, ev.fromY)) return "siphon";
   }
   return "move";
 }

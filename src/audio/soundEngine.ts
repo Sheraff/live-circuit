@@ -38,7 +38,9 @@ import {
 import {
   playDamageCue,
   playOverheatCue,
+  playReflectCue,
   playShieldCue,
+  playSiphonCue,
   playSlowCue,
 } from "./cues/combatCues";
 import {
@@ -514,6 +516,14 @@ export class SoundEngine {
 
   playSlow(hit: boolean, offsetSec = 0): void {
     playSlowCue(this.bus, hit, offsetSec);
+  }
+
+  playSiphon(hit: boolean, value = 4, offsetSec = 0): void {
+    playSiphonCue(this.bus, hit, value, offsetSec);
+  }
+
+  playReflect(offsetSec = 0): void {
+    playReflectCue(this.bus, offsetSec);
   }
 
   playBlocked(offsetSec = 0): void {

@@ -1,8 +1,9 @@
-import { cellKey, DIRECTIONS, DIR_DELTA } from "../../engine/geometry";
+import { cellKey, DIRECTIONS, DIR_DELTA, isSinkKind } from "../../engine/geometry";
 import { getBoardCellMap } from "../../engine/simulation";
 import type { BoardCellRef } from "../../engine/simulation";
 import type { PieceDefs, TickEvent } from "../../engine/types";
 import {
+  boardSvgHeight,
   cellCenter,
   clamp01,
   crossoverDualOrbSeat,
@@ -15,6 +16,7 @@ import {
 } from "../svgHelpers";
 import type { OrbHeadingForecast } from "../svgHelpers";
 import {
+  offensePhasePassed,
   offensePhaseProgress,
   offensePhaseReached,
   phaseIncluded,
@@ -23,6 +25,7 @@ import {
 } from "../uiTypes";
 import type { TickAnimationState } from "../uiTypes";
 import {
+  BEAM_TIMING,
   flowOrbRadius,
   MACHINE_ORB_R,
   manaGainPhase,
@@ -589,7 +592,12 @@ export function computeRenderOrbs(params: ComputeRenderOrbsParams): RenderOrb[] 
       shieldSinkCellKeys.add(cellKey(ev.x, ev.y));
     } else if (ev.type === "damage" && ev.sourceSide === side) {
       offenseSinkCellKeys.add(cellKey(ev.x, ev.y));
-    } else if ((ev.type === "slow_hit" || ev.type === "slow_miss") && ev.sourceSide === side) {
+    } else if ((ev.type === "slow_hit" || ev.type === "slow_miss") && !ev.reflected && ev.sourceSide === side) {
+      offenseSinkCellKeys.add(cellKey(ev.fromX, ev.fromY));
+    } else if (
+      (ev.type === "beam_reflect" || ev.type === "siphon_tap" || ev.type === "siphon_miss") &&
+      ev.sourceSide === side
+    ) {
       offenseSinkCellKeys.add(cellKey(ev.fromX, ev.fromY));
     }
   });
@@ -603,6 +611,7 @@ export function computeRenderOrbs(params: ComputeRenderOrbsParams): RenderOrb[] 
 
   // Hide newly produced / capacitor-released orbs until `machine` beat begins;
   // hide portal-warped orbs from normal `portal_out` until `machine` finishes so our vortex anim owns them!
+  // Also hide Siphon-delivered stolen orbs until their tractor pull-back finishes!
   const skipBeforeMachine = new Set<number>();
   if (!machineStarted) {
     for (const id of producedIds) skipBeforeMachine.add(id);
@@ -611,6 +620,29 @@ export function computeRenderOrbs(params: ComputeRenderOrbsParams): RenderOrb[] 
   if (!machineFinished) {
     for (const id of portalWarpOrbIds) skipBeforeMachine.add(id);
   }
+  const activeSiphonDeliveries: Array<{
+    ev: Extract<TickEvent, { type: "siphon_tap" }>;
+    idx: number;
+    orbId: number | null;
+  }> = [];
+  const activeSiphonVictims: Array<{
+    ev: Extract<TickEvent, { type: "siphon_tap" }>;
+    idx: number;
+  }> = [];
+  anim.events.forEach((ev, idx) => {
+    if (ev.type !== "siphon_tap") return;
+    if (ev.receiverSide === side) {
+      const rRef = cellMap.get(cellKey(ev.receiverX, ev.receiverY));
+      const deliveredId = rRef?.state.orb?.id ?? null;
+      if (!offensePhasePassed(anim, ev.sourceSide)) {
+        if (deliveredId !== null) skipBeforeMachine.add(deliveredId);
+        activeSiphonDeliveries.push({ ev, idx, orbId: deliveredId });
+      }
+    }
+    if (ev.targetSide === side && !offensePhasePassed(anim, ev.sourceSide)) {
+      activeSiphonVictims.push({ ev, idx });
+    }
+  });
 
   const producedLocalT = (id: number): number => {
     const src = producedSourceById.get(id);
@@ -730,42 +762,49 @@ export function computeRenderOrbs(params: ComputeRenderOrbsParams): RenderOrb[] 
   const offT = offensePhaseProgress(anim, side);
   const offStarted = offensePhaseReached(anim, side);
 
-  anim.events.forEach((ev, idx) => {
-    if (ev.type !== "orb_move" || ev.side !== side) return;
-    const destKey = cellKey(ev.toX, ev.toY);
-    const c = cellCenter(ev.toX, ev.toY);
+  const pushSinkChamberOrb = (
+    destKey: string,
+    x: number,
+    y: number,
+    orbId: number,
+    value: number,
+    tagKey: string,
+  ): boolean => {
+    const c = cellCenter(x, y);
     const dimOp = cellDimOpacity(destKey);
-    const carriedStreak = prevStreakByOrbId.get(ev.orbId);
+    const carriedStreak = prevStreakByOrbId.get(orbId);
 
     // 1. Shield Sink breech consumption during `shields` phase
-    if (shieldSinkCellKeys.has(destKey) && anim.phase === "shields") {
-      const dive = sinkBreechDive(anim.phaseProgress);
-      if (dive) {
-        orbs.push({
-          key: `sh-dive-${ev.orbId}-${idx}`,
-          cellKeyStr: destKey,
-          x: c.x,
-          y: c.y,
-          value: ev.value,
-          radius: dive.radius,
-          scale: 1,
-          opacity: dive.opacity * dimOp,
-          headings: null,
-          momentumStreak: carriedStreak,
-        });
+    if (shieldSinkCellKeys.has(destKey)) {
+      if (anim.phase === "shields") {
+        const dive = sinkBreechDive(anim.phaseProgress);
+        if (dive) {
+          orbs.push({
+            key: `sh-dive-${tagKey}`,
+            cellKeyStr: destKey,
+            x: c.x,
+            y: c.y,
+            value,
+            radius: dive.radius,
+            scale: 1,
+            opacity: dive.opacity * dimOp,
+            headings: null,
+            momentumStreak: carriedStreak,
+          });
+        }
       }
-      return;
+      return true;
     }
 
-    // 2. Damage / Cryo Sink breech: waits visibly chambered until side's offense beat, then dives in!
+    // 2. Damage / Cryo / Siphon Sink breech: waits visibly chambered until side's offense beat, then dives in!
     if (offenseSinkCellKeys.has(destKey)) {
       if (!offStarted) {
         orbs.push({
-          key: `off-wait-${ev.orbId}-${idx}`,
+          key: `off-wait-${tagKey}`,
           cellKeyStr: destKey,
           x: c.x,
           y: c.y,
-          value: ev.value,
+          value,
           radius: MACHINE_ORB_R,
           scale: 1,
           opacity: dimOp,
@@ -776,11 +815,11 @@ export function computeRenderOrbs(params: ComputeRenderOrbsParams): RenderOrb[] 
         const dive = sinkBreechDive(offT);
         if (dive) {
           orbs.push({
-            key: `off-dive-${ev.orbId}-${idx}`,
+            key: `off-dive-${tagKey}`,
             cellKeyStr: destKey,
             x: c.x,
             y: c.y,
-            value: ev.value,
+            value,
             radius: dive.radius,
             scale: 1,
             opacity: dive.opacity * dimOp,
@@ -789,7 +828,7 @@ export function computeRenderOrbs(params: ComputeRenderOrbsParams): RenderOrb[] 
           });
         }
       }
-      return;
+      return true;
     }
 
     // 3. Dynamo (mana_sink) breech consumption during manaGainPhase!
@@ -797,11 +836,11 @@ export function computeRenderOrbs(params: ComputeRenderOrbsParams): RenderOrb[] 
       const mgPhase = manaGainPhase(anim);
       if (!phaseReached(anim, mgPhase)) {
         orbs.push({
-          key: `mn-wait-${ev.orbId}-${idx}`,
+          key: `mn-wait-${tagKey}`,
           cellKeyStr: destKey,
           x: c.x,
           y: c.y,
-          value: ev.value,
+          value,
           radius: MACHINE_ORB_R,
           scale: 1,
           opacity: dimOp,
@@ -812,11 +851,11 @@ export function computeRenderOrbs(params: ComputeRenderOrbsParams): RenderOrb[] 
         const dive = sinkBreechDive(anim.phaseProgress);
         if (dive) {
           orbs.push({
-            key: `mn-dive-${ev.orbId}-${idx}`,
+            key: `mn-dive-${tagKey}`,
             cellKeyStr: destKey,
             x: c.x,
             y: c.y,
-            value: ev.value,
+            value,
             radius: dive.radius,
             scale: 1,
             opacity: dive.opacity * dimOp,
@@ -825,11 +864,27 @@ export function computeRenderOrbs(params: ComputeRenderOrbsParams): RenderOrb[] 
           });
         }
       }
+      return true;
+    }
+
+    return false;
+  };
+
+  const freshSinkMoveKeys = new Set<string>();
+  anim.events.forEach((ev, idx) => {
+    if (ev.type !== "orb_move" || ev.side !== side) return;
+    const destKey = cellKey(ev.toX, ev.toY);
+
+    if (pushSinkChamberOrb(destKey, ev.toX, ev.toY, ev.orbId, ev.value, `${ev.orbId}-${idx}`)) {
+      freshSinkMoveKeys.add(destKey);
       return;
     }
 
     // 4. Capacitor absorption: waits in chamber until `machine` beat, then drains into reservoir!
     if (accumChargeCellKeys.has(destKey)) {
+      const c = cellCenter(ev.toX, ev.toY);
+      const dimOp = cellDimOpacity(destKey);
+      const carriedStreak = prevStreakByOrbId.get(ev.orbId);
       if (!machineStarted) {
         orbs.push({
           key: `ac-wait-${ev.orbId}-${idx}`,
@@ -862,6 +917,20 @@ export function computeRenderOrbs(params: ComputeRenderOrbsParams): RenderOrb[] 
       }
     }
   });
+
+  // Thawed held sink triggers: orbs that rested on a frozen sink and fire immediately upon thaw
+  // have no `orb_move` this tick, so chamber/dive them from `prevState` cleanly.
+  if (shieldSinkCellKeys.size > 0 || offenseSinkCellKeys.size > 0 || manaSinkCellKeys.size > 0) {
+    const prevMap = getBoardCellMap(anim.prevState[side].board, pieceDefs);
+    for (const ref of prevMap.values()) {
+      if (!ref.state.orb || ref.state.frozenTurns > 0) continue;
+      if (!isSinkKind(ref.cellDef.kind)) continue;
+      if (ref.cellDef.kind === "siphon_sink" && !ref.state.heldSinkTrigger) continue;
+      const k = cellKey(ref.x, ref.y);
+      if (freshSinkMoveKeys.has(k)) continue;
+      pushSinkChamberOrb(k, ref.x, ref.y, ref.state.orb.id, ref.state.orb.value, `thaw-${ref.state.orb.id}`);
+    }
+  }
 
   // 5. Portal Warp orb vortex: shrinks into portal_in [0..0.44], expands out of portal_out [0.52..1.0]!
   if (!machineFinished && portalWarps.length > 0) {
@@ -1042,6 +1111,101 @@ export function computeRenderOrbs(params: ComputeRenderOrbsParams): RenderOrb[] 
             headings: null,
           });
         }
+      }
+    }
+  }
+
+  // 6. Siphon Victim Pull-Out & Receiver Pull-In along the column tractor beam!
+  if (activeSiphonVictims.length > 0 || activeSiphonDeliveries.length > 0) {
+    const edgeY = side === "player" ? 0 : boardSvgHeight(anim.nextState[side].board.height);
+
+    // 6a. Victim orb: stays visibly seated until tractor beam locks on, then pulls smoothly to board edge!
+    for (const { ev, idx } of activeSiphonVictims) {
+      const srcOffT = offensePhaseProgress(anim, ev.sourceSide);
+      const srcReached = offensePhaseReached(anim, ev.sourceSide);
+      const pullStart = ev.reflected
+        ? BEAM_TIMING.reflectedSiphonTap.orbPullStart
+        : BEAM_TIMING.normalSiphon.orbPullStart;
+      const pullEnd = ev.reflected
+        ? BEAM_TIMING.reflectedSiphonTap.orbPullEnd
+        : BEAM_TIMING.normalSiphon.orbPullEnd;
+      const c = cellCenter(ev.targetX, ev.targetY);
+      const tk = cellKey(ev.targetX, ev.targetY);
+      const ref = cellMap.get(tk);
+      const baseR = ref && isMachineTile(ref.cellDef.kind) ? MACHINE_ORB_R : ORB_R;
+
+      if (!srcReached || (srcOffT >= 0 && srcOffT < pullStart)) {
+        orbs.push({
+          key: `sph-vic-hold-${idx}`,
+          cellKeyStr: tk,
+          x: c.x,
+          y: c.y,
+          value: ev.value,
+          radius: baseR,
+          scale: 1,
+          opacity: cellDimOpacity(tk),
+          headings: null,
+        });
+      } else if (srcOffT >= pullStart && srcOffT <= pullEnd) {
+        const u = clamp01((srcOffT - pullStart) / (pullEnd - pullStart));
+        const eased = easeInOutQuad(u);
+        const fade = u > 0.86 ? clamp01((1 - u) / 0.14) : 1;
+        const liftPop = u < 0.18 ? lerp(1, 1.12, u / 0.18) : lerp(1.12, 0.86, (u - 0.18) / 0.82);
+        orbs.push({
+          key: `sph-vic-pull-${idx}`,
+          cellKeyStr: tk,
+          x: c.x,
+          y: lerp(c.y, edgeY, eased),
+          value: ev.value,
+          radius: baseR,
+          scale: liftPop,
+          opacity: fade * cellDimOpacity(tk),
+          headings: null,
+        });
+      }
+    }
+
+    // 6b. Receiver orb: glides smoothly from board edge into Siphon / Reflector bay, then settles with a crisp pop!
+    for (const { ev, idx, orbId } of activeSiphonDeliveries) {
+      if (orbId === null) continue;
+      const srcOffT = offensePhaseProgress(anim, ev.sourceSide);
+      if (srcOffT < 0) continue;
+      const arriveStart = ev.reflected
+        ? BEAM_TIMING.reflectedSiphonTap.orbArriveStart
+        : BEAM_TIMING.normalSiphon.orbArriveStart;
+      const arriveEnd = ev.reflected
+        ? BEAM_TIMING.reflectedSiphonTap.orbArriveEnd
+        : BEAM_TIMING.normalSiphon.orbArriveEnd;
+      if (srcOffT < arriveStart) continue;
+      const c = cellCenter(ev.receiverX, ev.receiverY);
+      const rk = cellKey(ev.receiverX, ev.receiverY);
+      if (srcOffT < arriveEnd) {
+        const u = clamp01((srcOffT - arriveStart) / (arriveEnd - arriveStart));
+        const eased = easeOutCubic(u);
+        orbs.push({
+          key: `sph-rcv-in-${idx}`,
+          cellKeyStr: rk,
+          x: c.x,
+          y: lerp(edgeY, c.y, eased),
+          value: ev.value,
+          radius: MACHINE_ORB_R,
+          scale: lerp(0.86, 1.08, eased),
+          opacity: clamp01(u / 0.16) * cellDimOpacity(rk),
+          headings: null,
+        });
+      } else {
+        const settleT = clamp01((srcOffT - arriveEnd) / Math.max(0.02, 1 - arriveEnd));
+        orbs.push({
+          key: `sph-rcv-settle-${idx}`,
+          cellKeyStr: rk,
+          x: c.x,
+          y: c.y,
+          value: ev.value,
+          radius: MACHINE_ORB_R,
+          scale: lerp(1.14, 1, easeOutCubic(settleT)),
+          opacity: cellDimOpacity(rk),
+          headings: null,
+        });
       }
     }
   }

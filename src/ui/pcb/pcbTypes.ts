@@ -260,7 +260,15 @@ export interface CryoHitTarget {
 
 export interface CausalBeamFxItem {
   id: string;
-  kind: "shield_beam" | "damage_out" | "cryo_out" | "cryo_in" | "cryo_miss_pass";
+  kind:
+    | "shield_beam"
+    | "damage_out"
+    | "cryo_out"
+    | "cryo_in"
+    | "cryo_miss_pass"
+    | "siphon_out"
+    | "siphon_in"
+    | "reflect_flash";
   x: number;
   y: number;
   sweepT: number;
@@ -270,6 +278,10 @@ export interface CausalBeamFxItem {
   endY?: number;
   piercedThrough?: boolean;
   stoppedByArmor?: boolean;
+  reflected?: boolean;
+  beamKind?: "cryo" | "siphon";
+  pullT?: number;
+  stolenValue?: number;
   targets?: CryoHitTarget[];
 }
 
@@ -321,7 +333,7 @@ export interface ForecastClashCell {
 
 export interface ForecastBeamItem {
   id: string;
-  kind: "shield" | "damage" | "cryo_out" | "cryo_in" | "clash";
+  kind: "shield" | "damage" | "cryo_out" | "cryo_in" | "siphon_out" | "siphon_in" | "reflect" | "clash";
   x: number;
   y: number;
   label?: string;
@@ -329,6 +341,7 @@ export interface ForecastBeamItem {
   endY?: number;
   piercedThrough?: boolean;
   stoppedByArmor?: boolean;
+  beamKind?: "cryo" | "siphon";
   targets?: CryoHitTarget[];
 }
 
@@ -451,10 +464,23 @@ export function buildPreShiftEnemyBoard(
         if (ev.side === "enemy") consumedCells.add(cellKey(ev.x, ev.y));
         break;
       case "slow_hit":
-        if (ev.sourceSide === "enemy") consumedCells.add(cellKey(ev.fromX, ev.fromY));
+        if (ev.sourceSide === "enemy" && !ev.reflected) consumedCells.add(cellKey(ev.fromX, ev.fromY));
         if (ev.targetSide === "enemy") newlyFrozenCells.add(cellKey(ev.targetX, ev.targetY));
         break;
       case "slow_miss":
+        if (ev.sourceSide === "enemy" && !ev.reflected) consumedCells.add(cellKey(ev.fromX, ev.fromY));
+        break;
+      case "beam_reflect":
+        if (ev.sourceSide === "enemy") consumedCells.add(cellKey(ev.fromX, ev.fromY));
+        break;
+      case "siphon_tap":
+        if (ev.sourceSide === "enemy") consumedCells.add(cellKey(ev.fromX, ev.fromY));
+        if (ev.targetSide === "enemy") consumedCells.add(cellKey(ev.targetX, ev.targetY));
+        if (ev.receiverSide === "enemy") {
+          arrivedByCell.set(cellKey(ev.receiverX, ev.receiverY), { id: -1, value: ev.value });
+        }
+        break;
+      case "siphon_miss":
         if (ev.sourceSide === "enemy") consumedCells.add(cellKey(ev.fromX, ev.fromY));
         break;
       case "orb_clash":
@@ -623,6 +649,8 @@ export function trailAccentColor(kind: OrbBreadcrumbTrail["kind"]): string {
       return PALETTE.shield;
     case "ice":
       return PALETTE.slow;
+    case "siphon":
+      return PALETTE.siphon;
     case "spill":
       return PALETTE.orbHot;
     case "move":
@@ -664,3 +692,152 @@ export function cellsBoundingBox(cells: ReadonlyArray<{ x: number; y: number }>,
   }
   return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 }
+
+/**
+ * Shared normalized `[0, 1]` offense-phase beat windows for Cryo, Siphon, and Reflected beams.
+ * Consumed by `pcbFxCompute.ts`, `pcbOrbs.ts`, `pcbBoardCompute.ts`, and `EngagementBus.tsx`
+ * so attacker board, center bus, and defender board stay frame-locked across every leg.
+ */
+export const BEAM_TIMING = {
+  /**
+   * Reflected Siphon Tap — 3 sequential beats (~720ms):
+   *   Beat 1 [0.00, 0.34]: Inbound strike → mirror flash (peak 0.24..0.38)
+   *   Beat 2 [0.34, 0.66]: Reflected tractor bounce → lock-on pulse (peak 0.60..0.68)
+   *   Beat 3 [0.66, 1.00]: Stolen orb lift-off → bus crossing → settle on Reflector (>= 0.98)
+   */
+  reflectedSiphonTap: {
+    outSweepStart: 0.0,
+    outSweepDur: 0.12,
+    busInStart: 0.08,
+    busInSweepDur: 0.1,
+    inSweepStart: 0.16,
+    inSweepDur: 0.12,
+    inboundFadeStart: 0.34,
+    inboundFadeEnd: 0.44,
+    flashStart: 0.24,
+    flashDur: 0.2,
+
+    bounceOutStart: 0.34,
+    bounceOutSweepDur: 0.1,
+    busBounceStart: 0.42,
+    busBounceSweepDur: 0.08,
+    bounceInStart: 0.48,
+    bounceInSweepDur: 0.13,
+    lockFlareStart: 0.59,
+    lockFlareDur: 0.15,
+
+    orbPullStart: 0.66,
+    orbPullEnd: 0.78,
+    orbBusStart: 0.76,
+    orbBusEnd: 0.88,
+    orbArriveStart: 0.86,
+    orbArriveEnd: 0.98,
+    bounceInFadeStart: 0.82,
+    bounceInFadeEnd: 0.94,
+    busBounceFadeStart: 0.92,
+    bounceOutFadeStart: 0.94,
+    bounceOutPullStart: 0.84,
+    bounceOutPullDur: 0.14,
+  },
+
+  /**
+   * Reflected Siphon Miss — 2 sequential beats:
+   *   Beat 1 [0.00, 0.42]: Inbound strike hits mirror
+   *   Beat 2 [0.42, 1.00]: Bounced tractor beam misses or hits Armor
+   */
+  reflectedSiphonMiss: {
+    outSweepStart: 0.0,
+    outSweepDur: 0.14,
+    busInStart: 0.1,
+    busInSweepDur: 0.12,
+    inSweepStart: 0.2,
+    inSweepDur: 0.14,
+    inboundFadeStart: 0.42,
+    inboundFadeEnd: 0.52,
+    flashStart: 0.3,
+    flashDur: 0.22,
+
+    bounceOutStart: 0.42,
+    bounceOutSweepDur: 0.12,
+    busBounceStart: 0.52,
+    busBounceSweepDur: 0.12,
+    bounceInStart: 0.62,
+    bounceInSweepDur: 0.22,
+    armorFlareStart: 0.78,
+    armorFlareDur: 0.22,
+    bounceFadeStart: 0.86,
+  },
+
+  /**
+   * Reflected Cryo — 2 sequential beats (~560ms):
+   *   Beat 1 [0.00, 0.46]: Inbound Cryo freezes front tiles → mirror flash (peak 0.36..0.52)
+   *   Beat 2 [0.46, 1.00]: Bounced Cryo crosses bus & freezes attacker tiles (t >= 0.62)
+   */
+  reflectedCryo: {
+    outSweepStart: 0.0,
+    outSweepDur: 0.14,
+    busInStart: 0.1,
+    busInSweepDur: 0.12,
+    inSweepStart: 0.2,
+    inSweepDur: 0.2,
+    inboundFadeStart: 0.46,
+    inboundFadeEnd: 0.58,
+    flashStart: 0.36,
+    flashDur: 0.22,
+
+    bounceOutStart: 0.46,
+    bounceOutSweepDur: 0.12,
+    busBounceStart: 0.54,
+    busBounceSweepDur: 0.11,
+    busBounceBurstStart: 0.64,
+    bounceInStart: 0.62,
+    bounceInSweepDur: 0.24,
+    bounceFadeStart: 0.86,
+    bounceInFadeStart: 0.88,
+  },
+
+  /**
+   * Normal (non-reflected) Siphon — clean 2-step:
+   *   Beat 1 [0.00, 0.50]: Tractor beam extends & locks on
+   *   Beat 2 [0.50, 1.00]: Stolen orb pulls home across the divider
+   */
+  normalSiphon: {
+    outSweepDur: 0.16,
+    missOutSweepDur: 0.18,
+    busStart: 0.12,
+    busSweepDur: 0.14,
+    inSweepStart: 0.22,
+    inSweepDur: 0.22,
+    missInSweepDur: 0.3,
+    lockFlareStart: 0.42,
+    lockFlareDur: 0.16,
+    orbPullStart: 0.5,
+    orbPullEnd: 0.66,
+    orbBusStart: 0.64,
+    orbBusEnd: 0.8,
+    orbArriveStart: 0.78,
+    orbArriveEnd: 0.94,
+    inFadeStart: 0.84,
+    inFadeEnd: 0.96,
+    busFadeStart: 0.9,
+    outFadeStart: 0.92,
+    outPullStart: 0.76,
+    outPullDur: 0.2,
+    missFadeStart: 0.76,
+  },
+
+  /** Normal (non-reflected) Cryo — crisp & snappy */
+  normalCryo: {
+    outSweepDur: 0.28,
+    busStart: 0.14,
+    busSweepDur: 0.22,
+    busBurstStart: 0.34,
+    inSweepStart: 0.26,
+    inSweepDur: 0.36,
+    missSweepStart: 0.24,
+    missSweepDur: 0.48,
+    fadeStart: 0.78,
+    inFadeStart: 0.8,
+    missFadeStart: 0.74,
+  },
+} as const;

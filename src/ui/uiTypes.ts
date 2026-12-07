@@ -175,7 +175,7 @@ export interface OrbBreadcrumbTrail {
   orbId: number;
   points: Array<{ x: number; y: number }>;
   finalValue: number;
-  kind: "move" | "dmg" | "shd" | "ice" | "spill";
+  kind: "move" | "dmg" | "shd" | "ice" | "siphon" | "spill";
 }
 
 export interface LastTickRecord {
@@ -191,6 +191,8 @@ export interface CellEcho {
   tone: "neutral" | "dmg" | "shd" | "ice" | "mult" | "warn";
 }
 
+export type ColumnThreatKind = "cryo" | "siphon" | "both";
+
 export interface PcbBoardProps {
   side: Side;
   board: BoardState;
@@ -202,6 +204,10 @@ export interface PcbBoardProps {
   justFlippedSeq?: number;
   rotatingHint?: RotatingHint | null;
   hoveredCell?: { x: number; y: number } | null;
+  /** Shared cross-divider active column (hovered or drag-targeted on either board). */
+  highlightColumn?: number | null;
+  /** Rival beam threat columns mapped to their incoming beam kind (player board only). */
+  threatColumns?: ReadonlyMap<number, ColumnThreatKind> | null;
   ghostFootprint?: GhostFootprint | null;
   /** Single upcoming tick forecast from the currently displayed board (never stacked multi-turn ghosts). */
   nextTickPreview?: TickResult | null;
@@ -232,6 +238,8 @@ export interface EngagementBusProps {
   width: number;
   nextTickPreview?: TickResult | null;
   animation?: TickAnimationState | null;
+  /** Shared cross-divider active column (hovered or drag-targeted on either board). */
+  highlightColumn?: number | null;
   hoveredColumn?: number | null;
   highlightedColumns?: ReadonlySet<number> | null;
   /** Optional upcoming scripted column indicator (e.g. Frost Jammer shifting onto a column). */

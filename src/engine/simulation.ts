@@ -31,6 +31,7 @@ import {
   getFootprint,
   validateFootprint,
 } from "./geometry";
+import { getMirrorLag, isMirrorModeActive, syncMirroredEnemyBoard } from "./mirror";
 import type {
   BoardState,
   CellRuntimeState,
@@ -315,7 +316,12 @@ export function createCombatState(encounter: EncounterDefinition, pieceDefs: Pie
     turnStartSnapshot: takeSnapshot(base),
   };
   // Scripted events for turn 1 (if any) fire before the first action phase.
-  return applyScriptsForTurn(state, pieceDefs, encounter, 1, []).state;
+  let initialState = applyScriptsForTurn(state, pieceDefs, encounter, 1, []).state;
+  if (encounter.mirrorPlayerFromTurn !== undefined && encounter.mirrorPlayerFromTurn <= 1) {
+    initialState = syncMirroredEnemyBoard(initialState, pieceDefs, encounter, { copyPlayerOrbsOnFresh: true });
+    initialState.turnStartSnapshot = takeSnapshot(initialState);
+  }
+  return initialState;
 }
 
 // ---------------------------------------------------------------------------
@@ -610,9 +616,15 @@ export function stepTick(
     return { nextState: state, events: [], delta: zeroDelta() };
   }
 
+  // Sync any pending player edits onto the rival board when instant live-mirror mode (lag === 0) is active.
+  const syncedState =
+    !freeRun && getMirrorLag(encounter) === 0 && isMirrorModeActive(state, encounter)
+      ? syncMirroredEnemyBoard(state, pieceDefs, encounter)
+      : state;
+
   const fighters: Record<Side, FighterState> = {
-    player: cloneFighter(state.player),
-    enemy: cloneFighter(state.enemy),
+    player: cloneFighter(syncedState.player),
+    enemy: cloneFighter(syncedState.enemy),
   };
   const maps: Record<Side, Map<string, BoardCellRef>> = {
     player: getBoardCellMap(fighters.player.board, pieceDefs),
@@ -620,7 +632,7 @@ export function stepTick(
   };
   const events: TickEvent[] = [];
   const delta = zeroDelta();
-  let nextOrbId = state.nextOrbId;
+  let nextOrbId = syncedState.nextOrbId;
   const newlyFrozen = new Set<string>();
   const tag = (side: Side, key: string) => `${side}|${key}`;
 
@@ -694,6 +706,15 @@ export function stepTick(
     for (const ref of map.values()) {
       const st = ref.state;
       if (st.frozenTurns > 0) continue;
+      if (
+        st.orb !== null &&
+        isSinkKind(ref.cellDef.kind) &&
+        (ref.cellDef.kind !== "siphon_sink" || st.heldSinkTrigger)
+      ) {
+        // Leave thawed held sink triggers in `st.orb` through Step 3 so a fresh arrival on
+        // the thaw tick clashes rather than double-firing one sink in a single tick.
+        continue;
+      }
       for (const { orb: moving, dir } of collectExits(ref, side, events, allocOrbId, syncReady)) {
         const nx = ref.x + DIR_DELTA[dir].dx;
         const ny = ref.y + DIR_DELTA[dir].dy;
@@ -730,20 +751,6 @@ export function stepTick(
             spill("port_mismatch");
             continue;
           }
-        }
-        if (isSinkKind(dest.cellDef.kind) && dest.state.frozenTurns > 0) {
-          events.push({
-            type: "orb_blocked",
-            side,
-            orbId: moving.id,
-            value: moving.value,
-            fromX: ref.x,
-            fromY: ref.y,
-            toX: nx,
-            toY: ny,
-            reason: "frozen_sink",
-          });
-          continue;
         }
         const list = arrivals[side].get(key);
         const arrival: Arrival = { orb: moving, fromX: ref.x, fromY: ref.y, dir, ...(lane ? { lane } : {}) };
@@ -796,13 +803,15 @@ export function stepTick(
       if (total >= 2) {
         const cancelledValues = [...(st.orb ? [st.orb.value] : []), ...list.map((a) => a.orb.value)];
         st.orb = null;
+        delete st.heldSinkTrigger;
         arrivals[side].delete(key);
         events.push({ type: "orb_clash", side, x: ref.x, y: ref.y, cancelledValues });
         continue;
       }
       if (st.frozenTurns > 0) {
-        // A frozen (non-sink) cell catches the orb and holds it untouched.
+        // A frozen cell (conduit, transformer, or sink) catches the orb and holds it untouched.
         st.orb = withEntryDir(settleOrb(ref.cellDef.kind, list[0].orb), ref.cellDef, opposite(list[0].dir));
+        if (ref.cellDef.kind === "siphon_sink") st.heldSinkTrigger = true;
         arrivals[side].delete(key);
       }
     }
@@ -813,10 +822,28 @@ export function stepTick(
       .map(([key, list]) => ({ key, list, ref: maps[side].get(key) as BoardCellRef }))
       .filter((a) => a.ref.cellDef.kind === kind);
 
+  const sinkTriggersOfKind = (side: Side, kind: PieceCellDef["kind"]): Array<{ ref: BoardCellRef; orb: Orb }> => {
+    const triggers: Array<{ ref: BoardCellRef; orb: Orb }> = [];
+    for (const ref of maps[side].values()) {
+      if (ref.cellDef.kind !== kind) continue;
+      const st = ref.state;
+      if (st.frozenTurns > 0 || st.orb === null) continue;
+      if (kind === "siphon_sink" && !st.heldSinkTrigger) continue;
+      const held = st.orb;
+      st.orb = null;
+      delete st.heldSinkTrigger;
+      triggers.push({ ref, orb: held });
+    }
+    for (const { ref, list } of arrivalsOfKind(side, kind)) {
+      triggers.push({ ref, orb: list[0].orb });
+    }
+    return triggers;
+  };
+
   // 4a. Shield sinks (both sides).
   for (const side of SIDES) {
-    for (const { ref, list } of arrivalsOfKind(side, "shield_sink")) {
-      const value = list[0].orb.value;
+    for (const { ref, orb } of sinkTriggersOfKind(side, "shield_sink")) {
+      const value = orb.value;
       const f = fighters[side];
       f.shield += value;
       delta[side === "player" ? "playerShieldGained" : "enemyShieldGained"] += value;
@@ -827,8 +854,8 @@ export function stepTick(
   // 4b. Damage sinks — player hits resolve strictly before rival hits (PvE tie-win).
   for (const side of ["player", "enemy"] as const satisfies readonly Side[]) {
     const targetSide = opposingSide(side);
-    for (const { ref, list } of arrivalsOfKind(side, "damage_sink")) {
-      const raw = list[0].orb.value;
+    for (const { ref, orb } of sinkTriggersOfKind(side, "damage_sink")) {
+      const raw = orb.value;
       const target = fighters[targetSide];
       const blocked = Math.min(target.shield, raw);
       target.shield -= blocked;
@@ -858,37 +885,49 @@ export function stepTick(
   // 4c. Slow sinks (both sides) — piercing Cryo beam fired along the shared column into the
   // opposing board, from its front edge (the edge facing the center gap) to its back edge. Every
   // occupied tile on the way freezes; an Armor (`spacer`) tile freezes too but stops the beam,
-  // shielding every tile behind it.
+  // shielding every tile behind it. A Reflector (`reflector`) never freezes — it bounces the
+  // remaining beam back along the same column once (stopping on Armor or a second Reflector).
+  const frontToBackY = (board: BoardState, boardSide: Side, step: number): number =>
+    boardSide === "player" ? step : board.height - 1 - step;
+  const pendingFreezes: Array<{ side: Side; key: string; ref: BoardCellRef; duration: number }> = [];
+
   for (const side of SIDES) {
     const targetSide = opposingSide(side);
     const targetBoard = fighters[targetSide].board;
     const targetMap = maps[targetSide];
-    for (const { ref, list } of arrivalsOfKind(side, "slow_sink")) {
-      const orbValue = list[0].orb.value;
+    const ownBoard = fighters[side].board;
+    const ownMap = maps[side];
+    for (const { ref, orb } of sinkTriggersOfKind(side, "slow_sink")) {
+      const orbValue = orb.value;
       const column = ref.x;
+      const duration = slowFreezeDuration(ref.cellDef, orbValue);
       const hits: BoardCellRef[] = [];
-      let stopped = false;
+      let stoppedByArmor = false;
+      let reflector: BoardCellRef | null = null;
       if (column >= 0 && column < targetBoard.width) {
         for (let i = 0; i < targetBoard.height; i++) {
-          const y = side === "player" ? targetBoard.height - 1 - i : i;
+          const y = frontToBackY(targetBoard, targetSide, i);
           const candidate = targetMap.get(cellKey(column, y));
           if (!candidate) continue;
+          if (candidate.cellDef.kind === "reflector") {
+            reflector = candidate;
+            break;
+          }
           hits.push(candidate);
           if (candidate.cellDef.kind === "spacer") {
-            stopped = true;
+            stoppedByArmor = true;
             break;
           }
         }
       }
-      if (hits.length === 0) {
+      if (hits.length === 0 && !reflector) {
         events.push({ type: "slow_miss", sourceSide: side, targetSide, fromX: ref.x, fromY: ref.y, column });
         continue;
       }
-      const duration = slowFreezeDuration(ref.cellDef, orbValue);
+      const inboundStopped = stoppedByArmor || reflector !== null;
       for (const hit of hits) {
-        hit.state.frozenTurns = Math.max(hit.state.frozenTurns, duration);
-        newlyFrozen.add(tag(targetSide, cellKey(hit.x, hit.y)));
-        const stoppedHere = stopped && hit === hits[hits.length - 1];
+        pendingFreezes.push({ side: targetSide, key: cellKey(hit.x, hit.y), ref: hit, duration });
+        const stoppedHere = stoppedByArmor && hit === hits[hits.length - 1];
         events.push({
           type: "slow_hit",
           sourceSide: side,
@@ -900,21 +939,96 @@ export function stepTick(
           duration,
           orbValue,
           ...(stoppedHere ? { stoppedByArmor: true } : {}),
-          ...(stopped ? {} : { piercedThrough: true }),
+          ...(inboundStopped ? {} : { piercedThrough: true }),
         });
+      }
+      if (reflector) {
+        events.push({
+          type: "beam_reflect",
+          beamKind: "cryo",
+          sourceSide: side,
+          reflectorSide: targetSide,
+          fromX: ref.x,
+          fromY: ref.y,
+          reflectorX: reflector.x,
+          reflectorY: reflector.y,
+          column,
+        });
+        const bounceHits: BoardCellRef[] = [];
+        let bounceStoppedByArmor = false;
+        let bounceStoppedByReflector = false;
+        if (column >= 0 && column < ownBoard.width) {
+          for (let i = 0; i < ownBoard.height; i++) {
+            const y = frontToBackY(ownBoard, side, i);
+            const candidate = ownMap.get(cellKey(column, y));
+            if (!candidate) continue;
+            if (candidate.cellDef.kind === "reflector") {
+              bounceStoppedByReflector = true;
+              break;
+            }
+            bounceHits.push(candidate);
+            if (candidate.cellDef.kind === "spacer") {
+              bounceStoppedByArmor = true;
+              break;
+            }
+          }
+        }
+        if (bounceHits.length === 0) {
+          events.push({
+            type: "slow_miss",
+            sourceSide: targetSide,
+            targetSide: side,
+            fromX: reflector.x,
+            fromY: reflector.y,
+            column,
+            reflected: true,
+            reflectorX: reflector.x,
+            reflectorY: reflector.y,
+          });
+        } else {
+          const bounceStopped = bounceStoppedByArmor || bounceStoppedByReflector;
+          for (const hit of bounceHits) {
+            pendingFreezes.push({ side, key: cellKey(hit.x, hit.y), ref: hit, duration });
+            const stoppedHere = bounceStoppedByArmor && hit === bounceHits[bounceHits.length - 1];
+            events.push({
+              type: "slow_hit",
+              sourceSide: targetSide,
+              targetSide: side,
+              fromX: reflector.x,
+              fromY: reflector.y,
+              targetX: hit.x,
+              targetY: hit.y,
+              duration,
+              orbValue,
+              ...(stoppedHere ? { stoppedByArmor: true } : {}),
+              ...(bounceStopped ? {} : { piercedThrough: true }),
+              reflected: true,
+              reflectorX: reflector.x,
+              reflectorY: reflector.y,
+            });
+          }
+        }
       }
     }
   }
 
   // 4d. Dynamos (mana sinks): bank bonus mana for the owner's next action phase.
   for (const side of SIDES) {
-    for (const { ref, list } of arrivalsOfKind(side, "mana_sink")) {
-      const orbValue = list[0].orb.value;
+    for (const { ref, orb } of sinkTriggersOfKind(side, "mana_sink")) {
+      const orbValue = orb.value;
       if (orbValue < 1) continue;
       const amount = getManaSinkConfig(ref.cellDef).manaGain;
       fighters[side].bonusManaNextTurn = (fighters[side].bonusManaNextTurn ?? 0) + amount;
       delta[side === "player" ? "playerManaGained" : "enemyManaGained"] += amount;
       events.push({ type: "mana_gain", side, x: ref.x, y: ref.y, amount, orbValue });
+    }
+  }
+
+  // 4e. Queue Siphon triggers (consumed now; settled in Step 6b against the post-step-6 board).
+  const pendingSiphons: Array<{ side: Side; ref: BoardCellRef; triggerValue: number }> = [];
+  for (const side of SIDES) {
+    for (const { ref, orb } of sinkTriggersOfKind(side, "siphon_sink")) {
+      pendingSiphons.push({ side, ref, triggerValue: orb.value });
     }
   }
 
@@ -1305,7 +1419,32 @@ export function stepTick(
     for (const ref of maps[side].values()) {
       const kind = ref.cellDef.kind;
       const st = ref.state;
-      if (st.frozenTurns > 0) continue;
+      if (st.frozenTurns > 0) {
+        if (kind === "reactive_producer" && st.orb === null) {
+          const { trigger } = getReactiveProducerConfig(ref.cellDef);
+          const isPlayer = side === "player";
+          const value =
+            trigger === "damage_taken"
+              ? -(isPlayer ? delta.playerHpDelta : delta.enemyHpDelta)
+              : Math.max(
+                  0,
+                  isPlayer
+                    ? delta.playerShieldGained - delta.playerDamageBlocked
+                    : delta.enemyShieldGained - delta.enemyDamageBlocked,
+                );
+          if (value > 0) {
+            events.push({
+              type: "reactive_suppressed",
+              side,
+              x: ref.x,
+              y: ref.y,
+              trigger: trigger === "damage_taken" ? "damage_taken" : "unused_shield",
+              suppressedValue: value,
+            });
+          }
+        }
+        continue;
+      }
       if (kind === "resonator") {
         if (st.orb !== null) continue;
         const sum = getResonatorWings(ref.def, ref.cellIndex).reduce(
@@ -1355,6 +1494,216 @@ export function stepTick(
     }
   }
 
+  // 6b. Siphons — settle all queued Siphons against ONE shared post-step-6 snapshot before
+  // writing newly stolen orbs into receivers' `state.orb`, so simultaneous Siphons cannot steal
+  // freshly-delivered loot on the same tick.
+  if (pendingSiphons.length > 0) {
+    const deliveriesByReceiver = new Map<string, { side: Side; ref: BoardCellRef; values: number[] }>();
+    const queueDelivery = (receiverSide: Side, receiverRef: BoardCellRef, value: number) => {
+      const rKey = tag(receiverSide, cellKey(receiverRef.x, receiverRef.y));
+      const existing = deliveriesByReceiver.get(rKey);
+      if (existing) existing.values.push(value);
+      else deliveriesByReceiver.set(rKey, { side: receiverSide, ref: receiverRef, values: [value] });
+    };
+
+    const claimRestingOrb = (candidate: BoardCellRef): Orb | null => {
+      if (candidate.state.orb !== null) {
+        const stolen = candidate.state.orb;
+        candidate.state.orb = null;
+        delete candidate.state.heldSinkTrigger;
+        return stolen;
+      }
+      if (candidate.cellDef.kind === "crossover" && candidate.state.secondaryOrb !== null) {
+        const stolen = candidate.state.secondaryOrb;
+        candidate.state.secondaryOrb = null;
+        return stolen;
+      }
+      return null;
+    };
+
+    for (const { side, ref, triggerValue } of pendingSiphons) {
+      const oppSide = opposingSide(side);
+      const column = ref.x;
+
+      const scanColumn = (
+        scanSide: Side,
+        allowReflect: boolean,
+      ):
+        | { kind: "hit"; target: BoardCellRef; orb: Orb }
+        | { kind: "reflect"; reflector: BoardCellRef }
+        | { kind: "armor"; stop: BoardCellRef }
+        | { kind: "second_reflector"; stop: BoardCellRef }
+        | { kind: "miss" } => {
+        const scanBoard = fighters[scanSide].board;
+        const scanMap = maps[scanSide];
+        if (column < 0 || column >= scanBoard.width) return { kind: "miss" };
+        for (let i = 0; i < scanBoard.height; i++) {
+          const y = frontToBackY(scanBoard, scanSide, i);
+          const candidate = scanMap.get(cellKey(column, y));
+          if (!candidate) continue;
+          if (candidate.cellDef.kind === "spacer") {
+            return { kind: "armor", stop: candidate };
+          }
+          if (candidate.cellDef.kind === "reflector") {
+            return allowReflect
+              ? { kind: "reflect", reflector: candidate }
+              : { kind: "second_reflector", stop: candidate };
+          }
+          const stolen = claimRestingOrb(candidate);
+          if (stolen !== null) {
+            return { kind: "hit", target: candidate, orb: stolen };
+          }
+        }
+        return { kind: "miss" };
+      };
+
+      const first = scanColumn(oppSide, true);
+      if (first.kind === "hit") {
+        queueDelivery(side, ref, first.orb.value);
+        events.push({
+          type: "siphon_tap",
+          sourceSide: side,
+          targetSide: oppSide,
+          receiverSide: side,
+          fromX: ref.x,
+          fromY: ref.y,
+          targetX: first.target.x,
+          targetY: first.target.y,
+          receiverX: ref.x,
+          receiverY: ref.y,
+          value: first.orb.value,
+          triggerValue,
+          column,
+        });
+      } else if (first.kind === "armor") {
+        events.push({
+          type: "siphon_miss",
+          sourceSide: side,
+          targetSide: oppSide,
+          fromX: ref.x,
+          fromY: ref.y,
+          column,
+          stoppedByArmor: true,
+          stopX: first.stop.x,
+          stopY: first.stop.y,
+        });
+      } else if (first.kind === "miss") {
+        events.push({
+          type: "siphon_miss",
+          sourceSide: side,
+          targetSide: oppSide,
+          fromX: ref.x,
+          fromY: ref.y,
+          column,
+        });
+      } else if (first.kind === "reflect") {
+        const reflector = first.reflector;
+        events.push({
+          type: "beam_reflect",
+          beamKind: "siphon",
+          sourceSide: side,
+          reflectorSide: oppSide,
+          fromX: ref.x,
+          fromY: ref.y,
+          reflectorX: reflector.x,
+          reflectorY: reflector.y,
+          column,
+        });
+        const bounce = scanColumn(side, false);
+        if (bounce.kind === "hit") {
+          queueDelivery(oppSide, reflector, bounce.orb.value);
+          events.push({
+            type: "siphon_tap",
+            sourceSide: side,
+            targetSide: side,
+            receiverSide: oppSide,
+            fromX: ref.x,
+            fromY: ref.y,
+            targetX: bounce.target.x,
+            targetY: bounce.target.y,
+            receiverX: reflector.x,
+            receiverY: reflector.y,
+            value: bounce.orb.value,
+            triggerValue,
+            column,
+            reflected: true,
+            reflectorX: reflector.x,
+            reflectorY: reflector.y,
+          });
+        } else if (bounce.kind === "armor") {
+          events.push({
+            type: "siphon_miss",
+            sourceSide: side,
+            targetSide: side,
+            fromX: ref.x,
+            fromY: ref.y,
+            column,
+            stoppedByArmor: true,
+            stopX: bounce.stop.x,
+            stopY: bounce.stop.y,
+            reflected: true,
+            reflectorX: reflector.x,
+            reflectorY: reflector.y,
+          });
+        } else if (bounce.kind === "second_reflector") {
+          events.push({
+            type: "siphon_miss",
+            sourceSide: side,
+            targetSide: side,
+            fromX: ref.x,
+            fromY: ref.y,
+            column,
+            stopX: bounce.stop.x,
+            stopY: bounce.stop.y,
+            reflected: true,
+            reflectorX: reflector.x,
+            reflectorY: reflector.y,
+          });
+        } else {
+          events.push({
+            type: "siphon_miss",
+            sourceSide: side,
+            targetSide: side,
+            fromX: ref.x,
+            fromY: ref.y,
+            column,
+            reflected: true,
+            reflectorX: reflector.x,
+            reflectorY: reflector.y,
+          });
+        }
+      }
+    }
+
+    for (const { side: receiverSide, ref: receiverRef, values } of deliveriesByReceiver.values()) {
+      const existing = receiverRef.state.orb;
+      const total = values.length + (existing !== null ? 1 : 0);
+      if (total === 1 && existing === null) {
+        receiverRef.state.orb = { id: nextOrbId++, value: values[0] };
+        delete receiverRef.state.heldSinkTrigger;
+      } else if (total >= 2) {
+        const cancelledValues = [...(existing ? [existing.value] : []), ...values];
+        receiverRef.state.orb = null;
+        delete receiverRef.state.heldSinkTrigger;
+        events.push({
+          type: "orb_clash",
+          side: receiverSide,
+          x: receiverRef.x,
+          y: receiverRef.y,
+          cancelledValues,
+        });
+      }
+    }
+  }
+
+  // 6c. Apply Cryo freezes queued in Step 4c at end-of-tick so every tile that started this
+  // tick unfrozen completes the entire tick normally, then freezes for exactly `duration` full
+  // ticks starting next tick.
+  for (const { side, key, ref, duration } of pendingFreezes) {
+    ref.state.frozenTurns = Math.max(ref.state.frozenTurns, duration);
+    newlyFrozen.add(tag(side, key));
+  }
+
   // 7. Status timers, outcome, turn advance, scripts, mana refresh.
   for (const side of SIDES) {
     for (const [key, ref] of maps[side]) {
@@ -1393,6 +1742,62 @@ export function stepTick(
   nextState.turnStartSnapshot = takeSnapshot(nextState);
   if (outcome === "ongoing" && !freeRun) {
     nextState = applyScriptsForTurn(nextState, pieceDefs, encounter, turn, events).state;
+
+    // HP-threshold Phase 2 Mirror Trigger: activates only while combat is still ongoing
+    // (no artificial damage cap — a lethal burst from above the threshold to 0 HP wins cleanly).
+    let hpMirrorJustActivated = false;
+    if (
+      !nextState.mirrorActive &&
+      encounter?.mirrorPlayerBelowHp !== undefined &&
+      !fighters.enemy.infiniteHp &&
+      fighters.enemy.hp > 0 &&
+      fighters.enemy.hp <= encounter.mirrorPlayerBelowHp
+    ) {
+      hpMirrorJustActivated = true;
+      nextState = { ...nextState, mirrorActive: true };
+    }
+
+    if (isMirrorModeActive(nextState, encounter)) {
+      const beforePieces = nextState.enemy.board.pieces;
+      const mirrored = syncMirroredEnemyBoard(nextState, pieceDefs, encounter);
+      if (hpMirrorJustActivated) {
+        const announcement =
+          encounter?.mirrorAnnouncement ?? "The Reflection activates! Copying your machine 1 turn behind.";
+        const afterPieces = mirrored.enemy.board.pieces;
+        const afterIds = new Set(afterPieces.map((p) => p.instanceId));
+        const beforeIds = new Set(beforePieces.map((p) => p.instanceId));
+        const actions: ScriptedChange[] = [
+          ...beforePieces
+            .filter((p) => !afterIds.has(p.instanceId))
+            .map((p) => ({
+              kind: "remove" as const,
+              instanceId: p.instanceId,
+              defId: p.defId,
+              x: p.x,
+              y: p.y,
+              rotation: p.rotation,
+              ...(p.flipped ? { flipped: true } : {}),
+            })),
+          ...afterPieces
+            .filter((p) => !beforeIds.has(p.instanceId))
+            .map((p) => ({
+              kind: "place" as const,
+              instanceId: p.instanceId,
+              defId: p.defId,
+              x: p.x,
+              y: p.y,
+              rotation: p.rotation,
+              ...(p.flipped ? { flipped: true } : {}),
+            })),
+        ];
+        events.push({ type: "script_event", turn, announcement, actions });
+        nextState = { ...mirrored, lastAnnouncement: announcement };
+        nextState.turnStartSnapshot = takeSnapshot(nextState);
+      } else if (mirrored !== nextState) {
+        nextState = mirrored;
+        nextState.turnStartSnapshot = takeSnapshot(nextState);
+      }
+    }
   }
   nextState.lastTickEvents = events;
 
