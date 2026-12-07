@@ -360,6 +360,7 @@ export function mapBoard(side: BoardSide, board: BoardState, pieceDefs: PieceDef
         flipped: match.pose.flipped,
         locked: !!piece.locked,
         dimmed: group.cells.some(frozen),
+        groupId: `${side}:${piece.instanceId}`,
       };
       tiles.push(tile);
       for (const i of group.cells) {
@@ -386,6 +387,7 @@ export function mapBoard(side: BoardSide, board: BoardState, pieceDefs: PieceDef
         flipped: m.pose.flipped,
         locked: !!piece.locked,
         dimmed: frozen(c.cellIndex),
+        groupId: `${side}:${piece.instanceId}`,
       };
       tiles.push(tile);
       cells.set(`${c.x},${c.y}`, {
@@ -410,8 +412,29 @@ export function mapBoard(side: BoardSide, board: BoardState, pieceDefs: PieceDef
 }
 
 /**
- * The 3D placements a piece WOULD stand as (placement ghost): its hero model or its first cell's model,
- * at `(x, y)` with the engine pose `(rotation, flipped)`.
+ * All 3D tile placements a piece WOULD stand as (placement ghost or thumbnail): hero model or every
+ * welded cell at `(x, y)` with engine pose `(rotation, flipped)`.
+ */
+export function ghostTilesFor(
+  def: PieceDefinition,
+  x: number,
+  y: number,
+  rotation: 0 | 1 | 2 | 3,
+  flipped: boolean,
+): { assetId: TileAssetId; x: number; y: number; quarterTurnsCCW: number; flipped: boolean }[] {
+  const piece: PlacedPiece = { instanceId: "__ghost__", defId: def.id, x, y, rotation, flipped, cellStates: def.cells.map(() => emptyCellState()) };
+  const mapped = mapBoard("player", { width: 64, height: 64, pieces: [piece] }, { [def.id]: def });
+  return mapped.tiles.map((t) => ({
+    assetId: t.assetId,
+    x: t.x,
+    y: t.y,
+    quarterTurnsCCW: normalizeQuarterTurns(t.quarterTurnsCCW),
+    flipped: !!t.flipped,
+  }));
+}
+
+/**
+ * Legacy single-tile ghost helper (first non-blank placement). Prefer `ghostTilesFor()` for full welds.
  */
 export function ghostTileFor(
   def: PieceDefinition,
@@ -420,10 +443,8 @@ export function ghostTileFor(
   rotation: 0 | 1 | 2 | 3,
   flipped: boolean,
 ): { assetId: TileAssetId; x: number; y: number; quarterTurnsCCW: number; flipped: boolean } | null {
-  const piece: PlacedPiece = { instanceId: "__ghost__", defId: def.id, x, y, rotation, flipped, cellStates: def.cells.map(() => emptyCellState()) };
-  const mapped = mapBoard("player", { width: 64, height: 64, pieces: [piece] }, { [def.id]: def });
-  const t = mapped.tiles.find((tile) => tile.assetId !== "empty_ceramic") ?? mapped.tiles[0];
-  return t ? { assetId: t.assetId, x: t.x, y: t.y, quarterTurnsCCW: normalizeQuarterTurns(t.quarterTurnsCCW), flipped: !!t.flipped } : null;
+  const list = ghostTilesFor(def, x, y, rotation, flipped);
+  return list.find((tile) => tile.assetId !== "empty_ceramic") ?? list[0] ?? null;
 }
 
 function emptyCellState() {

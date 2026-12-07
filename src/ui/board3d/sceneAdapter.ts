@@ -289,7 +289,7 @@ export class SceneAdapter {
     const t: Timing | null = anim ? { anim, dur: Math.max(0.05, anim.durationMs / 1000) } : null;
     const time = input.time;
     const settled = !!input.settled;
-    const dt = this.lastTime !== null && time >= this.lastTime ? Math.min(time - this.lastTime, 0.1) : 0;
+    const dt = this.lastTime !== null && time >= this.lastTime ? time - this.lastTime : 0;
     if (this.lastTime !== null && time < this.lastTime - 1e-3) {
       // Clock stepped backwards (test harness / reset): drop stale wall-clock tails.
       this.clearTransientTails();

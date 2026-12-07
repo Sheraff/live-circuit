@@ -34,10 +34,13 @@ import { CAMERA_PRESETS, ProceduralBoards, cameraDirection, fitOrthoFrustum, fra
 import { QuadDrawer } from "./quad";
 import { StaticBatcher, TileLibrary } from "./tileLibrary";
 import type { TileInstance } from "./tileLibrary";
+import { PieceThumbnailRenderer } from "./thumbRenderer";
 import type {
-  Board3DEngine, Board3DOptions, Board3DSpec, Board3DStats, BoardSide, BoardSize, CameraPresetId, CameraReadout, CombatFx3D, Ghost3D, Orb3D, PickedCell, PlacedTile3D, ScreenPoint,
+  Board3DEngine, Board3DOptions, Board3DSpec, Board3DStats, BoardSide, BoardSize, CameraPresetId, CameraReadout, CombatFx3D, Ghost3D, GhostTile3D, Orb3D, PickedCell, PlacedTile3D, ScreenPoint,
   TileAssetId, TileMechanismState, TileMeta, ViewInsets,
 } from "./types";
+import { WeldBridges } from "./weldBridges";
+import type { WeldSeam } from "./weldBridges";
 
 const GTAO_DEFAULTS: GtaoSettings = {
   radius: 0.13, thickness: 0.30, distanceExponent: 1.0, distanceFallOff: 1.0, scale: 1.0, samples: 16, intensity: 0.80,
@@ -115,9 +118,11 @@ class Engine implements Board3DEngine {
   private readonly tilesGroup = new THREE.Group();
   private readonly batcher: StaticBatcher;
   private readonly bolts: LockBolts;
+  private readonly welds: WeldBridges;
   private readonly marbles: MarblePool;
   private readonly combatFx: CombatFxLayer;
   private readonly ghost: GhostLayer;
+  private readonly thumbs: PieceThumbnailRenderer;
   private readonly controllerContext: ControllerContext;
   /** Never in the shadow map nor in the buffer the GTAO is traced in (GtaoBaker). */
   private readonly excluded = new Set<THREE.Object3D>();
@@ -240,7 +245,8 @@ class Engine implements Board3DEngine {
     this.tilesGroup.name = "Tiles";
     this.batcher = new StaticBatcher(this.tilesGroup, this.excluded);
     this.bolts = new LockBolts(kit);
-    scene.add(...this.ground.objects, this.boards.group, this.tilesGroup, this.bolts.group);
+    this.welds = new WeldBridges(kit, this.spec);
+    scene.add(...this.ground.objects, this.boards.group, this.tilesGroup, this.bolts.group, this.welds.group);
 
     // ---- marbles ------------------------------------------------------------------------------------------
     this.glowTexture = createGlowTexture();
@@ -266,6 +272,9 @@ class Engine implements Board3DEngine {
     this.ghost = new GhostLayer(this.library, keyDir);
     scene.add(this.ghost.group);
     this.excluded.add(this.ghost.group);
+
+    // ---- offscreen studio 3D thumbnails for the Parts Bin -----------------------------------------------
+    this.thumbs = new PieceThumbnailRenderer(renderer, this.library, this.quad, this.spec, this.envMap, keyDir, keyColor, rig.key.strength);
 
     // ---- camera -------------------------------------------------------------------------------------------
     this.touchAction = canvas.style.touchAction;
@@ -382,17 +391,41 @@ class Engine implements Board3DEngine {
       this.occupied.clear();
       this.moverParts = [];
       const locked: [number, number, number, number][] = [];
+      const weldedGroups = new Map<string, { side: BoardSide; tileId: string; x: number; y: number }[]>();
       for (const p of this.placements.values()) {
         let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
         for (const c of p.cells) {
           this.occupied.set(cellKey(p.tile.side, c.x, c.y), p.tile.id);
           const w = cellToWorld(this.size, p.tile.side, c.x, c.y);
           x0 = Math.min(x0, w.x - 0.5); x1 = Math.max(x1, w.x + 0.5); z0 = Math.min(z0, w.z - 0.5); z1 = Math.max(z1, w.z + 0.5);
+          if (p.tile.groupId) {
+            let list = weldedGroups.get(p.tile.groupId);
+            if (!list) weldedGroups.set(p.tile.groupId, (list = []));
+            list.push({ side: p.tile.side, tileId: p.tile.id, x: c.x, y: c.y });
+          }
         }
         if (p.tile.locked) locked.push([x0, x1, z0, z1]);
         for (const part of p.inst.solid) this.moverParts.push(part);
       }
+      // Build ceramic weld bridges ONLY across internal seams between distinct sibling tiles of a welded piece
+      // (native multi-cell hero models like Resonator/Shuttle share one tileId so they never get synthetic bridges).
+      const weldSeams: WeldSeam[] = [];
+      for (const list of weldedGroups.values()) {
+        if (list.length < 2) continue;
+        for (let i = 0; i < list.length; i++) {
+          for (let j = i + 1; j < list.length; j++) {
+            const a = list[i], b = list[j];
+            if (a.tileId === b.tileId || a.side !== b.side) continue;
+            const dx = b.x - a.x, dy = b.y - a.y;
+            if (Math.abs(dx) + Math.abs(dy) !== 1) continue;
+            const wa = cellToWorld(this.size, a.side, a.x, a.y);
+            const wb = cellToWorld(this.size, b.side, b.x, b.y);
+            weldSeams.push({ x: (wa.x + wb.x) * 0.5, z: (wa.z + wb.z) * 0.5, orientation: dx !== 0 ? "horizontal" : "vertical" });
+          }
+        }
+      }
       this.bolts.set(locked, this.spec.trayH);
+      this.welds.set(weldSeams);
       this.movers.invalidate();
       this.stale.shadow = this.stale.ao = true;
       this.mechDirty = true;
@@ -477,20 +510,30 @@ class Engine implements Board3DEngine {
 
   private applyGhost(): void {
     const g = this.ghostState, layer = this.ghost;
-    if (!g) { layer.setTile(null); layer.setFrame(null); return; }
+    if (!g) { layer.setTiles([]); layer.setFrames([]); return; }
     layer.setValid(g.valid);
-    if (g.tile) {
-      const t = g.tile, at = cellToWorld(this.size, t.side ?? "player", t.x, t.y), m = this.tmp.m;
-      m.makeRotationY((normalizeQuarterTurns(t.quarterTurnsCCW) * Math.PI) / 2);
-      if (t.flipped) m.scale(this.tmp.v.set(-1, 1, 1));
-      m.setPosition(at.x, GHOST_LIFT, at.z);
-      layer.setTile(t.assetId, m);
-    } else layer.setTile(null);
-    const h = g.hoverCell;
-    if (h) {
-      const side = h.side ?? "player", at = cellToWorld(this.size, side, h.x, h.y);
-      layer.setFrame({ x: at.x, y: this.occupied.has(cellKey(side, h.x, h.y)) ? this.spec.trayH + GHOST_LIFT : GHOST_LIFT, z: at.z });
-    } else layer.setFrame(null);
+    const tileList = g.tiles ?? (g.tile ? [g.tile] : []);
+    if (tileList.length > 0) {
+      const entries = tileList.map((t) => {
+        const at = cellToWorld(this.size, t.side ?? "player", t.x, t.y);
+        const m = new THREE.Matrix4().makeRotationY((normalizeQuarterTurns(t.quarterTurnsCCW) * Math.PI) / 2);
+        if (t.flipped) m.scale(this.tmp.v.set(-1, 1, 1));
+        m.setPosition(at.x, GHOST_LIFT, at.z);
+        return { type: t.assetId, matrix: m };
+      });
+      layer.setTiles(entries);
+    } else layer.setTiles([]);
+
+    const hoverList = g.hoverCells ?? (g.hoverCell ? [g.hoverCell] : []);
+    if (hoverList.length > 0) {
+      const anyOccupied = hoverList.some((h) => this.occupied.has(cellKey(h.side ?? "player", h.x, h.y)));
+      const y = anyOccupied && tileList.length === 0 ? this.spec.trayH + GHOST_LIFT : GHOST_LIFT;
+      layer.setFrames(hoverList.map((h) => {
+        const side = h.side ?? "player";
+        const at = cellToWorld(this.size, side, h.x, h.y);
+        return { gx: h.x, gy: h.y, x: at.x, y, z: at.z };
+      }));
+    } else layer.setFrames([]);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -740,6 +783,11 @@ class Engine implements Board3DEngine {
     return this.library.get(assetId).meta as unknown as TileMeta<K>;
   }
 
+  renderPieceThumbnail(tiles: readonly GhostTile3D[], cacheKey: string): string | null {
+    if (this.disposed || this.contextLost) return null;
+    return this.thumbs.render(tiles, cacheKey);
+  }
+
   // ---------------------------------------------------------------------------------------------
   // size
   // ---------------------------------------------------------------------------------------------
@@ -929,7 +977,7 @@ class Engine implements Board3DEngine {
     this.canvas.style.touchAction = this.touchAction;
     this.batcher.release();
     for (const p of [...this.placements.values()]) this.removePlacement(p);
-    this.ghost.dispose(); this.combatFx.dispose(); this.marbles.dispose(); this.bolts.dispose(); this.library.dispose(); this.boards.dispose(); this.ground.dispose();
+    this.ghost.dispose(); this.thumbs.dispose(); this.combatFx.dispose(); this.marbles.dispose(); this.bolts.dispose(); this.welds.dispose(); this.library.dispose(); this.boards.dispose(); this.ground.dispose();
     this.movers.dispose(); this.bloom.dispose(); this.gtao.dispose(); this.finish.material.dispose(); this.quad.dispose();
     this.sceneRT.dispose(); this.tiny.dispose(); this.nullMaterial.dispose();
     this.key.shadow.dispose(); this.key.dispose(); this.fxLight.dispose(); this.shuttleLight.dispose();

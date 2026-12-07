@@ -1,5 +1,5 @@
 import { createMemo, For, Show } from "solid-js";
-import type { PieceDefs, Rotation, TrayItem } from "../engine/types";
+import type { PieceDefinition, PieceDefs, Rotation, TrayItem } from "../engine/types";
 import { PieceMiniSvg } from "./PieceMiniSvg";
 
 /** Number of parts reachable with the `1`–`8` hotkeys. */
@@ -40,6 +40,8 @@ export interface PieceDockProps {
   removeCost?: number;
   /** Tick animation in progress or combat over. */
   locked: boolean;
+  /** Optional custom thumbnail renderer (used in 3D mode to show offscreen-rendered 3D part cards). */
+  renderIcon?: (def: PieceDefinition, rotation: Rotation, flipped: boolean) => string | null;
   railRef?: (el: HTMLElement) => void;
   onItemPointerDown: (trayId: string, defId: string, e: PointerEvent) => void;
   onItemHover: (info: DockHoverInfo | null) => void;
@@ -113,6 +115,10 @@ export function PieceDock(props: PieceDockProps) {
             const iconRotation = (): Rotation => (isPicked() || isDragging() ? (props.carriedRotation ?? 0) : 0);
             const iconFlipped = (): boolean => (isPicked() || isDragging() ? Boolean(props.carriedFlipped) : false);
             const costSegs = () => Array.from({ length: def()?.cost ?? 0 }, (_, i) => i);
+            const thumbUrl = () => {
+              const d = def();
+              return d ? (props.renderIcon?.(d, iconRotation(), iconFlipped()) ?? null) : null;
+            };
             return (
               <Show when={def()}>
                 {(d) => (
@@ -147,7 +153,12 @@ export function PieceDock(props: PieceDockProps) {
                       </span>
                     </Show>
                     <span class="part-card-icon">
-                      <PieceMiniSvg def={d()} rotation={iconRotation()} flipped={iconFlipped()} size={CARD_ICON_SIZE} />
+                      <Show
+                        when={thumbUrl()}
+                        fallback={<PieceMiniSvg def={d()} rotation={iconRotation()} flipped={iconFlipped()} size={CARD_ICON_SIZE} />}
+                      >
+                        {(url) => <img class="part-card-thumb3d" src={url()} alt="" draggable={false} />}
+                      </Show>
                     </span>
                     <span class="part-card-footer" aria-hidden="true">
                       <span class="part-cost-segs">

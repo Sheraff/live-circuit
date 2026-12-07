@@ -311,6 +311,8 @@ export interface PlacedTile3D {
   readonly locked?: boolean;
   /** Drawn darker and greyer (an inactive / unpowered tile). */
   readonly dimmed?: boolean;
+  /** Piece instance id shared by sibling cells of a welded multi-cell piece (drives ceramic weld bridges). */
+  readonly groupId?: string;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -514,21 +516,27 @@ export interface Orb3D {
 // ghost
 // ---------------------------------------------------------------------------------------------
 
+export interface GhostTile3D {
+  readonly assetId: TileAssetId;
+  /** Default "player". */
+  readonly side?: BoardSide;
+  readonly x: number;
+  readonly y: number;
+  readonly quarterTurnsCCW: number;
+  readonly flipped?: boolean;
+}
+
 export interface Ghost3D {
   /** Emerald when the placement is legal, crimson when it is not. */
   readonly valid: boolean;
-  /** The translucent tile. Leave out to show only the cell frame. */
-  readonly tile?: {
-    readonly assetId: TileAssetId;
-    /** Default "player". */
-    readonly side?: BoardSide;
-    readonly x: number;
-    readonly y: number;
-    readonly quarterTurnsCCW: number;
-    readonly flipped?: boolean;
-  };
-  /** A frame drawn round this cell (the hovered one). */
+  /** Single translucent tile (legacy shortcut; prefer `tiles` for multi-cell welds). */
+  readonly tile?: GhostTile3D;
+  /** All translucent 3D tiles of a placement ghost (including every cell of a welded piece). */
+  readonly tiles?: readonly GhostTile3D[];
+  /** A frame drawn round a single hovered cell. */
   readonly hoverCell?: { readonly side?: BoardSide; readonly x: number; readonly y: number } | null;
+  /** Unified outer-perimeter frame drawn around an entire hovered or dragged multi-cell piece. */
+  readonly hoverCells?: readonly { readonly side?: BoardSide; readonly x: number; readonly y: number }[];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -719,6 +727,12 @@ export interface Board3DEngine {
 
   getSpec(): Board3DSpec;
   getTileMeta<K extends TileAssetId>(assetId: K): TileMeta<K>;
+  /** Renders (and caches) a crisp offscreen studio 3D thumbnail data-URL of a piece at the given pose. */
+  renderPieceThumbnail(
+    tiles: readonly GhostTile3D[],
+    cacheKey: string,
+    sizePx?: number,
+  ): string | null;
 
   /** New canvas size in CSS pixels. */
   resize(width: number, height: number): void;

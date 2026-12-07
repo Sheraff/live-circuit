@@ -4,7 +4,7 @@ import { DIRECTIONS, transformOffset, transformPorts } from "../../engine/geomet
 import type { BoardState, Direction, PieceDefinition, PlacedPiece, Ports, Rotation } from "../../engine/types";
 import { TILE_METAS } from "./assetMeta";
 import { tileFootprintCells } from "./boardCoords";
-import { HERO_TILE_IDS, SINGLE_TILE_PORTS, heroCells, mapBoard, posePorts } from "./pieceMapping";
+import { HERO_TILE_IDS, SINGLE_TILE_PORTS, ghostTilesFor, heroCells, mapBoard, posePorts } from "./pieceMapping";
 import type { HeroTileAssetId, SingleTileAssetId } from "./pieceMapping";
 import { sampleSegments } from "./trackMath";
 import type { PortSide, TileAssetId } from "./types";
@@ -195,5 +195,22 @@ describe("pieceMapping: welded and unmodelled hardware", () => {
     const mapped = mapBoard("player", board, PIECE_DEFS, { hiddenInstanceId: "p1" });
     expect(mapped.tiles.map((t) => t.assetId)).toEqual(["empty_ceramic", "empty_ceramic"]);
     expect([...mapped.cells.values()].every((c) => c.kind === "pylon" && !c.fallback && c.badge === null)).toBe(true);
+  });
+
+  it("assigns a shared groupId across welded cells and returns every cell in ghostTilesFor()", () => {
+    for (const defId of ["core_elbow", "boost_cannon", "t_regulator", "split_guard"]) {
+      const def = PIECE_DEFS[defId];
+      const mapped = mapBoard("player", boardWith(def, 0, false), PIECE_DEFS);
+      expect(mapped.tiles.length, defId).toBe(def.cells.length);
+      expect(new Set(mapped.tiles.map((t) => t.groupId)), defId).toEqual(new Set(["player:p1"]));
+      const ghost = ghostTilesFor(def, 2, 3, 1, true);
+      expect(ghost.length, `${defId} ghost tile count`).toBe(def.cells.length);
+    }
+    // Native multi-cell hero models emit a single tile in both mapBoard and ghostTilesFor
+    for (const defId of ["resonator", "shuttle_doubler"]) {
+      const def = PIECE_DEFS[defId];
+      const ghost = ghostTilesFor(def, 2, 2, 0, false);
+      expect(ghost.length, `${defId} hero ghost`).toBe(1);
+    }
   });
 });

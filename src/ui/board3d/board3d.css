@@ -603,3 +603,24 @@
   color: var(--slab);
   border-color: var(--ink);
 }
+
+/* 3D studio-rendered Parts Bin & drag-cursor thumbnails */
+.part-card-thumb3d {
+  width: 68px;
+  height: 68px;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+  filter: drop-shadow(0 2px 3px rgba(29, 28, 26, 0.16));
+}
+
+.drag-ghost-thumb3d {
+  width: 76px;
+  height: 76px;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+  filter: drop-shadow(0 4px 8px rgba(29, 28, 26, 0.24));
+}

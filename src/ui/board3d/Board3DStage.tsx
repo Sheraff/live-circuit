@@ -9,13 +9,14 @@
 // Rendering is on demand: nothing is drawn while nothing changes (0 fps idle); during a tick the
 // animation signal drives one engine frame per animation frame.
 import { createEffect, createMemo, createSignal, onSettled, Show } from "solid-js";
-import type { BoardState, PieceDefs, Side, TickEvent, TickResult } from "../../engine/types";
+import { getFootprint, getPieceCells } from "../../engine/geometry";
+import type { BoardState, PieceDefinition, PieceDefs, Rotation, Side, TickEvent, TickResult } from "../../engine/types";
 import type { GhostFootprint, TickAnimationState } from "../uiTypes";
 import { KIT_SPEC } from "./assetMeta";
 import { Board3DOverlay } from "./Board3DOverlay";
 import { cellToWorld } from "./boardCoords";
 import { createBoard3DEngine } from "./engine";
-import { ghostTileFor } from "./pieceMapping";
+import { ghostTilesFor } from "./pieceMapping";
 import { SceneAdapter } from "./sceneAdapter";
 import type { SceneFrame } from "./sceneAdapter";
 import type { Board3DEngine, CameraPresetId, Ghost3D, PickedCell } from "./types";
@@ -44,6 +45,8 @@ export interface Board3DHostApi {
   overStage(clientX: number, clientY: number): boolean;
   /** Client rect of a cell's top face (tooltip anchor). */
   cellClientRect(side: Side, x: number, y: number): { left: number; top: number; right: number; bottom: number } | null;
+  /** Offscreen studio-rendered 3D thumbnail PNG data URL for a Parts Bin card or drag cursor (cached). */
+  renderPieceThumbnail(def: PieceDefinition, rotation: Rotation, flipped: boolean): string | null;
 }
 
 export interface Board3DStageProps {
@@ -111,10 +114,30 @@ export default function Board3DStage(props: Board3DStageProps) {
     const g = props.ghost, hover = props.hoverCell;
     if (g) {
       const def = props.pieceDefs[g.defId];
-      const tile = def ? ghostTileFor(def, g.x, g.y, g.rotation, !!g.flipped) : null;
-      return { valid: g.valid, tile: tile ? { ...tile, side: "player" } : undefined, hoverCell: { side: "player", x: g.x, y: g.y } };
+      const tiles = def
+        ? ghostTilesFor(def, g.x, g.y, g.rotation, !!g.flipped).map((t) => ({ ...t, side: "player" as const }))
+        : [];
+      const hoverCells = def
+        ? getFootprint(def, g.x, g.y, g.rotation, !!g.flipped).map((c) => ({ side: "player" as const, x: c.x, y: c.y }))
+        : [{ side: "player" as const, x: g.x, y: g.y }];
+      return { valid: g.valid, tiles, hoverCells };
     }
-    if (hover && !props.animation) return { valid: true, hoverCell: { side: hover.side, x: hover.x, y: hover.y } };
+    if (hover && !props.animation) {
+      const board = props.boards[hover.side];
+      for (const piece of board.pieces) {
+        if (hover.side === "player" && piece.instanceId === props.hiddenInstanceId) continue;
+        const def = props.pieceDefs[piece.defId];
+        if (!def) continue;
+        const cells = getPieceCells(piece, def);
+        if (cells.some((c) => c.x === hover.x && c.y === hover.y)) {
+          return {
+            valid: true,
+            hoverCells: cells.map((c) => ({ side: hover.side, x: c.x, y: c.y })),
+          };
+        }
+      }
+      return { valid: true, hoverCells: [{ side: hover.side, x: hover.x, y: hover.y }] };
+    }
     return null;
   });
 
@@ -192,6 +215,11 @@ export default function Board3DStage(props: Board3DStageProps) {
           left = Math.min(left, p.x); right = Math.max(right, p.x); top = Math.min(top, p.y); bottom = Math.max(bottom, p.y);
         }
         return { left: r.left + left, top: r.top + top, right: r.left + right, bottom: r.top + bottom };
+      },
+      renderPieceThumbnail: (def, rotation, flipped) => {
+        if (!live) return null;
+        const tiles = ghostTilesFor(def, 0, 0, rotation, flipped).map((t) => ({ ...t, side: "player" as const }));
+        return live.renderPieceThumbnail(tiles, `${def.id}:${rotation}:${flipped ? 1 : 0}`);
       },
     };
     createBoard3DEngine(el, {

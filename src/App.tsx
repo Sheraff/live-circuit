@@ -704,6 +704,7 @@ export function App() {
   const [viewMode, viewModeNow, setViewModeRaw] = createMirror<ViewMode>(loadViewMode());
   /** Pointer geometry of the 3D stage once its engine is up (null in 2D or while it loads). */
   let board3d: Board3DHostApi | null = null;
+  const [board3dReady, setBoard3dReady] = createSignal<Board3DHostApi | null>(null);
   function setViewMode(mode: ViewMode) {
     if (mode === viewModeNow()) return;
     setHover(null);
@@ -2603,6 +2604,11 @@ export function App() {
           removeZone={isBoardDrag()}
           removeCost={dragRemoveCost()}
           locked={locked()}
+          renderIcon={
+            viewMode() === "3d" && board3dReady()
+              ? (def, rot, flip) => board3dReady()!.renderPieceThumbnail(def, rot, flip)
+              : undefined
+          }
           onItemPointerDown={(trayId, defId, e) => onDockPointerDown(trayId, defId, e)}
           onItemHover={(info: DockHoverInfo | null) => {
             if (info) {
@@ -2805,6 +2811,7 @@ export function App() {
                   }}
                   onReady={(api) => {
                     board3d = api;
+                    setBoard3dReady(api);
                   }}
                   onFallback2D={() => setViewMode("2d")}
                 />
@@ -2973,7 +2980,12 @@ export function App() {
               opacity: gh().overCell ? 0.24 : 1,
             }}
           >
-            <PieceMiniSvg def={gh().def} rotation={gh().rotation} flipped={gh().flipped} size={GHOST_SIZE} />
+            <Show
+              when={viewMode() === "3d" ? board3dReady()?.renderPieceThumbnail(gh().def, gh().rotation, gh().flipped) ?? null : null}
+              fallback={<PieceMiniSvg def={gh().def} rotation={gh().rotation} flipped={gh().flipped} size={GHOST_SIZE} />}
+            >
+              {(url) => <img class="drag-ghost-thumb3d" src={url()} alt="" draggable={false} />}
+            </Show>
           </div>
         )}
       </Show>
