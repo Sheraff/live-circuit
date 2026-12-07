@@ -91,6 +91,16 @@ export function Board3DOverlay(props: Board3DOverlayProps) {
     return out;
   });
 
+  const shiftTags = createMemo<Array<Placed & { kind: string; label: string; live: boolean }>>(() => {
+    props.viewVersion;
+    const e = props.engine, out: Array<Placed & { kind: string; label: string; live: boolean }> = [];
+    for (const s of props.frame.shiftBadges) {
+      const p = e.projectWorldToScreen(s.x, s.y, s.z);
+      if (p.visible) out.push({ key: s.key, kind: s.kind, label: s.label, x: p.x, y: p.y, live: s.live });
+    }
+    return out;
+  });
+
   /** Open engagement-lane anchors (strictly in the open corridor between boards so callouts never obscure front-row tiles). */
   const lane = createMemo(() => {
     props.viewVersion;
@@ -230,6 +240,17 @@ export function Board3DOverlay(props: Board3DOverlayProps) {
             <Show when={t().streak > 0}>
               <span class="b3d-orb-tag-streak">»{t().streak}</span>
             </Show>
+          </div>
+        )}
+      </For>
+
+      <For each={shiftTags()} keyed={(s) => s.key}>
+        {(s) => (
+          <div
+            class={["b3d-shift-tag", `b3d-shift-tag--${s().kind}`, { "b3d-shift-tag--live": s().live }]}
+            style={{ transform: `translate(${s().x}px, ${s().y}px) translate(-50%, -100%)` }}
+          >
+            {s().label}
           </div>
         )}
       </For>

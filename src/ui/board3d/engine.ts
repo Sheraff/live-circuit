@@ -32,12 +32,13 @@ import { MARBLE_POOL, MarblePool } from "./marbles";
 import { MoverShadow } from "./moverShadow";
 import { CAMERA_PRESETS, ProceduralBoards, cameraDirection, fitOrthoFrustum, frameDualBoard, framePerspectiveDualBoard, shadowFrustum } from "./proceduralBoard";
 import { QuadDrawer } from "./quad";
+import { ShiftFxLayer } from "./shiftFx";
 import { StaticBatcher, TileLibrary } from "./tileLibrary";
 import type { TileInstance } from "./tileLibrary";
 import { PieceThumbnailRenderer } from "./thumbRenderer";
 import type {
   Board3DEngine, Board3DOptions, Board3DSpec, Board3DStats, BoardSide, BoardSize, CameraPresetId, CameraReadout, CombatFx3D, Ghost3D, GhostTile3D, Orb3D, PickedCell, PlacedTile3D, ScreenPoint,
-  TileAssetId, TileMechanismState, TileMeta, ViewInsets,
+  ShiftFx3D, TileAssetId, TileMechanismState, TileMeta, ViewInsets,
 } from "./types";
 import { WeldBridges } from "./weldBridges";
 import type { WeldSeam } from "./weldBridges";
@@ -121,6 +122,7 @@ class Engine implements Board3DEngine {
   private readonly welds: WeldBridges;
   private readonly marbles: MarblePool;
   private readonly combatFx: CombatFxLayer;
+  private readonly shiftFx: ShiftFxLayer;
   private readonly ghost: GhostLayer;
   private readonly thumbs: PieceThumbnailRenderer;
   private readonly controllerContext: ControllerContext;
@@ -268,6 +270,11 @@ class Engine implements Board3DEngine {
     scene.add(this.combatFx.group);
     for (const o of this.combatFx.excluded) this.excluded.add(o);
 
+    // ---- rival shift fx (3D lift/drop/spin choreography + violet-amber change highlights) ---------------
+    this.shiftFx = new ShiftFxLayer(this.library);
+    scene.add(this.shiftFx.group);
+    this.excluded.add(this.shiftFx.group);
+
     // ---- ghost ------------------------------------------------------------------------------------------
     this.ghost = new GhostLayer(this.library, keyDir);
     scene.add(this.ghost.group);
@@ -334,6 +341,7 @@ class Engine implements Board3DEngine {
     const { halfX, halfZ } = dualBoardHalfExtents(size);
     this.ground.setRect(halfX, halfZ);
     this.combatFx.setBoardSize(size);
+    this.shiftFx.setBoardSize(size);
     this.marbles.decals.setArea(0, 0, Math.max(halfX, halfZ) + 0.3); // the grid in which metals find the marbles near them
 
     // The shadow frustum follows the boards. Texel density is kept that of the prototype's views (or what a
@@ -500,6 +508,10 @@ class Engine implements Board3DEngine {
     this.camera.getWorldDirection(this.viewDir).negate();
     this.combatFx.sync(fx, this.viewDir);
     this.invalidate();
+  }
+
+  syncShiftFx(fx: ShiftFx3D): void {
+    if (this.shiftFx.sync(fx)) this.invalidate();
   }
 
   setGhost(ghost: Ghost3D | null): void {
@@ -977,7 +989,7 @@ class Engine implements Board3DEngine {
     this.canvas.style.touchAction = this.touchAction;
     this.batcher.release();
     for (const p of [...this.placements.values()]) this.removePlacement(p);
-    this.ghost.dispose(); this.thumbs.dispose(); this.combatFx.dispose(); this.marbles.dispose(); this.bolts.dispose(); this.welds.dispose(); this.library.dispose(); this.boards.dispose(); this.ground.dispose();
+    this.ghost.dispose(); this.thumbs.dispose(); this.combatFx.dispose(); this.shiftFx.dispose(); this.marbles.dispose(); this.bolts.dispose(); this.welds.dispose(); this.library.dispose(); this.boards.dispose(); this.ground.dispose();
     this.movers.dispose(); this.bloom.dispose(); this.gtao.dispose(); this.finish.material.dispose(); this.quad.dispose();
     this.sceneRT.dispose(); this.tiny.dispose(); this.nullMaterial.dispose();
     this.key.shadow.dispose(); this.key.dispose(); this.fxLight.dispose(); this.shuttleLight.dispose();

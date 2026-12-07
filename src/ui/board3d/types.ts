@@ -587,6 +587,49 @@ export interface CombatFx3D {
 }
 
 // ---------------------------------------------------------------------------------------------
+// rival shift fx: 3D choreographed lift/drop/spin tiles + violet-amber change highlights
+// ---------------------------------------------------------------------------------------------
+
+export type ShiftChangeKind = "place" | "remove" | "rotate" | "upgrade";
+
+/** One Rival Shift tile mesh choreographed in 3D during the live `shift` beat. */
+export interface ShiftMovingTile3D {
+  readonly assetId: TileAssetId;
+  /** World-space position of this tile (anchor cell center + vertical lift). */
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  /** World-space Y rotation in radians (Three.js CCW convention). */
+  readonly rotY: number;
+  /** Signed X scale (negative when mirrored, or smoothly animated across a flip). */
+  readonly scaleX: number;
+  /** Uniform scale (0..1.06; pops in on drop, shrinks out on remove). */
+  readonly scale: number;
+  /** Height above tabletop (world units, drives the soft hover drop shadow disc underneath). */
+  readonly lift: number;
+}
+
+/** Unified outer-perimeter highlight for a rival piece that is shifting or just shifted. */
+export interface ShiftHighlightGroup3D {
+  readonly id: string;
+  readonly kind: ShiftChangeKind;
+  readonly cells: readonly { readonly x: number; readonly y: number }[];
+  /** World height of the border (tile top for live/placed/rotated tiles, slab surface for vacated removals). */
+  readonly elevation: number;
+  /** 0..1 intensity (bright & pulsing during live `shift`, calm & steady during post-shift build phase). */
+  readonly intensity: number;
+  /** Live `shift` beat (`true`) vs persistent post-shift build-phase indicator (`false`). */
+  readonly live: boolean;
+  /** Optional 0..1 expanding beacon pulse phase during the live `shift` beat. */
+  readonly pulseT?: number;
+}
+
+export interface ShiftFx3D {
+  readonly movingTiles: readonly ShiftMovingTile3D[];
+  readonly highlights: readonly ShiftHighlightGroup3D[];
+}
+
+// ---------------------------------------------------------------------------------------------
 // engine
 // ---------------------------------------------------------------------------------------------
 
@@ -704,6 +747,9 @@ export interface Board3DEngine {
 
   /** Board-edge holographic shield barriers and cross-lane crimson laser lances. Never rebuilds static bake. */
   syncCombatFx(fx: CombatFx3D): void;
+
+  /** Live Rival Shift 3D tile choreography + persistent post-shift highlight outlines. Never rebuilds static bake. */
+  syncShiftFx(fx: ShiftFx3D): void;
 
   /** The placement ghost and / or the hovered-cell frame. Never rebuilds the static bake. */
   setGhost(ghost: Ghost3D | null): void;

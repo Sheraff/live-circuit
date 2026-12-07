@@ -12,20 +12,34 @@
 //   shift           (scripted rival changes: the rival board swaps to its new layout)
 // The adapter keeps a little memory between frames (orb spin, the Alternator cam's turn count, which orbs
 // the Shuttle grew), so motion carries over from one tick to the next without a snap.
-import { DIR_DELTA, OPPOSITE, getCrossoverConfig, getPieceCells, isBidirectionalCell, transformDir } from "../../engine/geometry";
-import type { BoardState, Direction, Orb, PieceCellDef, PieceDefs, TickEvent } from "../../engine/types";
-import { buildPreShiftEnemyBoard } from "../pcb/pcbTypes";
+import { DIR_DELTA, OPPOSITE, getCrossoverConfig, getFootprint, getPieceCells, isBidirectionalCell, transformDir } from "../../engine/geometry";
+import type { BoardState, Direction, Orb, PieceCellDef, PieceDefs, ScriptedChange, TickEvent } from "../../engine/types";
+import { buildPreShiftEnemyBoard, shiftRotationEase, shortestRotationDeltaDeg } from "../pcb/pcbTypes";
 import { offensePhaseFor, phaseIndex, phasePassed, phaseReached } from "../uiTypes";
 import type { GhostFootprint, TickAnimationPhase, TickAnimationState } from "../uiTypes";
 import { KIT_SPEC, tileMeta } from "./assetMeta";
-import { DUEL_GAP, advanceRoll, cellToWorld } from "./boardCoords";
+import { DUEL_GAP, advanceRoll, cellToWorld, normalizeQuarterTurns } from "./boardCoords";
 import type { Quat } from "./boardCoords";
-import { alternatorActiveDir, mapBoard, worldSide } from "./pieceMapping";
+import { alternatorActiveDir, ghostTilesFor, mapBoard, worldSide } from "./pieceMapping";
 import type { BoardMapping, CellMapping } from "./pieceMapping";
 import { cellRoute, flowMove, moveAt, restPoint } from "./tileStations";
 import type { CellRoute, FlowLeg, FlowMove, MovePoint } from "./tileStations";
 import { clamp01, easeOutBack, easeOutCubic, lerp, proximityPulse, rideZ, rollRadius, smooth } from "./trackMath";
-import type { BoardHitFlash3D, BoardShield3D, BoardSide, BoardSize, CombatFx3D, LaserBeam3D, Orb3D, PlacedTile3D, TileMechanismState } from "./types";
+import type {
+  BoardHitFlash3D,
+  BoardShield3D,
+  BoardSide,
+  BoardSize,
+  CombatFx3D,
+  LaserBeam3D,
+  Orb3D,
+  PlacedTile3D,
+  ShiftChangeKind,
+  ShiftFx3D,
+  ShiftHighlightGroup3D,
+  ShiftMovingTile3D,
+  TileMechanismState,
+} from "./types";
 
 // ---------------------------------------------------------------------------------------------
 // inputs / outputs
@@ -83,6 +97,17 @@ export interface TileBadge {
   readonly label: string;
 }
 
+/** A Rival Shift change tag anchored cleanly above a shifting or recently-shifted rival piece. */
+export interface ShiftBadge {
+  readonly key: string;
+  readonly kind: ShiftChangeKind;
+  readonly label: string;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly live: boolean;
+}
+
 export interface SceneFrame {
   readonly tiles: readonly PlacedTile3D[];
   /** Changes only when a board's layout does (same array otherwise: cheap to diff). */
@@ -93,6 +118,10 @@ export interface SceneFrame {
   readonly tileBadges: readonly TileBadge[];
   /** Board-edge holographic shield barriers + cross-lane elevated crimson laser lances. */
   readonly combatFx: CombatFx3D;
+  /** Rival Shift 3D choreography (during `shift` beat) + persistent violet-amber change highlights (build phase). */
+  readonly shiftFx: ShiftFx3D;
+  /** Crisp HUD change chips (`＋ NEW`, `＋ SWAP`, `↻ TURN`, `⇄ FLIP`, `− OUT`) anchored over shifted rival pieces. */
+  readonly shiftBadges: readonly ShiftBadge[];
   /** Mismatched port seams (ONLY where two adjacent ports touch in the wrong direction; zero open-end clutter). */
   readonly mismatchSeams: readonly MismatchBadge[];
   /** Anything in the frame moves on its own (the host keeps drawing frames while true). */
@@ -301,10 +330,21 @@ export class SceneAdapter {
     const mappings = {} as Record<BoardSide, BoardMapping>;
     for (const side of SIDES) mappings[side] = this.mapping(side, this.displayBoard(side, input), input);
 
-    const tilesKey = SIDES.map((s) => mappings[s].tiles.map((p) => `${p.id}|${p.assetId}|${p.x},${p.y}|${p.quarterTurnsCCW}|${p.flipped ? 1 : 0}|${p.locked ? 1 : 0}|${p.dimmed ? 1 : 0}`).join(";")).join("#");
+    const { shiftFx, shiftBadges, hiddenEnemyGroups, dimStaticEnemy, orbLiftByCell } = this.computeShiftFx(input, t);
+    const displayedTilesBySide: Record<BoardSide, readonly PlacedTile3D[]> = {
+      player: mappings.player.tiles,
+      enemy:
+        hiddenEnemyGroups.size > 0 || dimStaticEnemy
+          ? mappings.enemy.tiles
+              .filter((p) => !p.groupId || !hiddenEnemyGroups.has(p.groupId))
+              .map((p) => (dimStaticEnemy ? { ...p, dimmed: true } : p))
+          : mappings.enemy.tiles,
+    };
+
+    const tilesKey = SIDES.map((s) => displayedTilesBySide[s].map((p) => `${p.id}|${p.assetId}|${p.x},${p.y}|${p.quarterTurnsCCW}|${p.flipped ? 1 : 0}|${p.locked ? 1 : 0}|${p.dimmed ? 1 : 0}`).join(";")).join("#");
     if (tilesKey !== this.lastTilesKey) {
       this.lastTilesKey = tilesKey;
-      this.lastTiles = SIDES.flatMap((s) => mappings[s].tiles);
+      this.lastTiles = SIDES.flatMap((s) => displayedTilesBySide[s]);
       this.pruneStaleTails(new Set(this.lastTiles.map((p) => p.id)));
     }
 
@@ -314,16 +354,25 @@ export class SceneAdapter {
     for (const side of SIDES) {
       const ctx: Ctx = { side, mapping: mappings[side], t, orbs, badges, onTile: new Map(), dt, hasTail: false };
       if (t && anim && anim.phase === "flow") this.flowOrbs(ctx, input, t);
-      else this.restingOrbs(ctx, input);
+      else this.restingOrbs(ctx, input, side === "enemy" ? orbLiftByCell : undefined);
       this.mechanisms(ctx, input, mechanisms);
+      if (side === "enemy" && hiddenEnemyGroups.size > 0) {
+        for (const tile of mappings.enemy.tiles) {
+          if (tile.groupId && hiddenEnemyGroups.has(tile.groupId)) mechanisms.delete(tile.id);
+        }
+      }
       if (ctx.hasTail) anyTail = true;
-      for (const m of mappings[side].cells.values()) if (m.badge) tileBadges.push({ key: `${side}:${m.x},${m.y}`, side, x: m.x, y: m.y, label: m.badge });
+      for (const m of mappings[side].cells.values()) {
+        if (m.badge && !(side === "enemy" && m.tile.groupId && hiddenEnemyGroups.has(m.tile.groupId))) {
+          tileBadges.push({ key: `${side}:${m.x},${m.y}`, side, x: m.x, y: m.y, label: m.badge });
+        }
+      }
     }
     const { fx: combatFx, activeTail: fxTail } = this.computeCombatFx(input, t);
     if (fxTail) anyTail = true;
     const mismatchSeams = anim ? [] : findMismatchedSeams(this.displayBoard("player", input), input.pieceDefs, input.size, input.hiddenInstanceId ?? null, input.ghost ?? null);
     if (!anim) this.settleSpins();
-    return { tiles: this.lastTiles, tilesKey, mechanisms, orbs, orbBadges: badges, tileBadges, combatFx, mismatchSeams, animating: !settled && (!!anim || anyTail) };
+    return { tiles: this.lastTiles, tilesKey, mechanisms, orbs, orbBadges: badges, tileBadges, combatFx, shiftFx, shiftBadges, mismatchSeams, animating: !settled && (!!anim || anyTail) };
   }
 
   private clearTransientTails(): void {
@@ -454,9 +503,9 @@ export class SceneAdapter {
 
   private pushOrb(ctx: Ctx, input: SceneInput, o: {
     id: number; key: string; value: number; streak?: number; x: number; y: number; route: CellRoute; s: number; scale: number; opacity: number; q: Quat;
-    glow?: number; hot?: number; seated?: number;
+    glow?: number; hot?: number; seated?: number; liftY?: number;
   }): void {
-    const z = this.height(o.route, o.s, o.scale);
+    const z = this.height(o.route, o.s, o.scale) + (o.liftY ?? 0);
     const w = this.world(ctx.side, o.x, o.y, z, input);
     const seat = o.route.seat;
     const seated = o.seated ?? (seat ? clamp01(1 - Math.abs(o.s - o.route.seatS) / 0.1) : 0);
@@ -549,7 +598,7 @@ export class SceneAdapter {
   }
 
   /** Orbs at rest on the shown board (and, after `flow`, the tick's late choreography). */
-  private restingOrbs(ctx: Ctx, input: SceneInput): void {
+  private restingOrbs(ctx: Ctx, input: SceneInput, orbLiftByCell?: ReadonlyMap<string, number>): void {
     const { side, mapping, t } = ctx;
     const anim = t?.anim ?? null;
     // what this tick did, by orb (only after flow)
@@ -650,7 +699,8 @@ export class SceneAdapter {
         let s = route.restS;
         if (m.kind === "crossover" && lane === "B" && st.orb) s = route.length * 0.3; // two orbs on a crossover: apart
         const p = restPoint({ ...route, restS: s });
-        this.pushOrb(ctx, input, { id: orb.id, key: `${side}:${orb.id}`, value, streak, x: p.x, y: p.y, route, s, scale, opacity, q: this.restQuat(orb.id) });
+        const liftY = orbLiftByCell?.get(key2(m.x, m.y)) ?? 0;
+        this.pushOrb(ctx, input, { id: orb.id, key: `${side}:${orb.id}`, value, streak, x: p.x, y: p.y, route, s, scale, opacity, q: this.restQuat(orb.id), liftY });
         this.note(ctx, m, { s, route, moving: false, scale, opacity });
       }
     }
@@ -1527,6 +1577,336 @@ export class SceneAdapter {
     }
 
     return { fx: { shields, beams, edgeHits, time }, activeTail };
+  }
+
+  /**
+   * Computes 3D Rival Shift choreography during the live `shift` beat (dropping/lifting/spinning
+   * rival tiles + pulsing violet-amber highlights + spotlight dim on static rival tiles) AND
+   * persistent post-shift change outlines + tags during the following build phase (0 fps idle).
+   */
+  private computeShiftFx(
+    input: SceneInput,
+    t: Timing | null,
+  ): {
+    shiftFx: ShiftFx3D;
+    shiftBadges: ShiftBadge[];
+    hiddenEnemyGroups: Set<string>;
+    dimStaticEnemy: boolean;
+    orbLiftByCell: Map<string, number>;
+  } {
+    const empty = {
+      shiftFx: { movingTiles: [], highlights: [] } as ShiftFx3D,
+      shiftBadges: [] as ShiftBadge[],
+      hiddenEnemyGroups: new Set<string>(),
+      dimStaticEnemy: false,
+      orbLiftByCell: new Map<string, number>(),
+    };
+
+    const anim = t?.anim ?? null;
+    const isLiveShift = Boolean(anim && anim.hasShift && anim.phase === "shift");
+    const sourceEvents = isLiveShift
+      ? anim!.events
+      : !anim && !input.settled && input.lastTickEvents
+        ? input.lastTickEvents
+        : null;
+    if (!sourceEvents || sourceEvents.length === 0) return empty;
+
+    const changes: ScriptedChange[] = [];
+    for (const ev of sourceEvents) {
+      if (ev.type === "script_event" && ev.actions?.length) {
+        for (const act of ev.actions) changes.push(act);
+      }
+    }
+    if (changes.length === 0) return empty;
+
+    const { pieceDefs, size } = input;
+    const cellsForChange = (ch: ScriptedChange): { x: number; y: number }[] => {
+      const def = pieceDefs[ch.defId];
+      if (!def) return [{ x: ch.x, y: ch.y }];
+      const rot = ch.kind === "rotate" ? ch.toRotation : ch.rotation;
+      const flip = ch.kind === "rotate" ? Boolean(ch.toFlipped) : Boolean(ch.flipped);
+      return getFootprint(def, ch.x, ch.y, rot, flip).map((c) => ({ x: c.x, y: c.y }));
+    };
+
+    // Detect upgrades: a `remove` whose footprint overlaps a `place` in the same shift beat.
+    const removedCellKeys = new Set<string>();
+    const placedCellKeys = new Set<string>();
+    for (const ch of changes) {
+      const cells = cellsForChange(ch);
+      if (ch.kind === "remove") for (const c of cells) removedCellKeys.add(key2(c.x, c.y));
+      else if (ch.kind === "place") for (const c of cells) placedCellKeys.add(key2(c.x, c.y));
+    }
+
+    const movingTiles: ShiftMovingTile3D[] = [];
+    const highlights: ShiftHighlightGroup3D[] = [];
+    const shiftBadges: ShiftBadge[] = [];
+    const hiddenEnemyGroups = new Set<string>();
+    const orbLiftByCell = new Map<string, number>();
+
+    const centroidOf = (cells: readonly { x: number; y: number }[], worldY: number): { x: number; y: number; z: number } => {
+      let sx = 0, sz = 0;
+      for (const c of cells) {
+        const w = cellToWorld(size, "enemy", c.x, c.y);
+        sx += w.x;
+        sz += w.z;
+      }
+      const n = Math.max(1, cells.length);
+      return { x: sx / n, y: worldY, z: sz / n };
+    };
+
+    // --- Idle / build-phase persistent indicator (0 fps!) ---
+    if (!isLiveShift) {
+      for (const ch of changes) {
+        const cells = cellsForChange(ch);
+        if (ch.kind === "remove") {
+          // If an upgrade replaced these cells, let the new piece show "＋ SWAP" instead of doubling up.
+          const replaced = cells.some((c) => placedCellKeys.has(key2(c.x, c.y)));
+          if (replaced) continue;
+          highlights.push({
+            id: `recent-rm-${ch.instanceId}`,
+            kind: "remove",
+            cells,
+            elevation: 0.008,
+            intensity: 0.85,
+            live: false,
+          });
+          const c = centroidOf(cells, 0.14);
+          shiftBadges.push({ key: `sb-rm-${ch.instanceId}`, kind: "remove", label: "− OUT", x: c.x, y: c.y, z: c.z, live: false });
+          continue;
+        }
+        if (ch.kind === "place") {
+          const isUpgrade = cells.some((c) => removedCellKeys.has(key2(c.x, c.y)));
+          const kind: ShiftChangeKind = isUpgrade ? "upgrade" : "place";
+          highlights.push({
+            id: `recent-pl-${ch.instanceId}`,
+            kind,
+            cells,
+            elevation: SPEC.trayH + 0.009,
+            intensity: 0.88,
+            live: false,
+          });
+          const c = centroidOf(cells, SPEC.trayH + 0.22);
+          shiftBadges.push({
+            key: `sb-pl-${ch.instanceId}`,
+            kind,
+            label: isUpgrade ? "＋ SWAP" : "＋ NEW",
+            x: c.x,
+            y: c.y,
+            z: c.z,
+            live: false,
+          });
+          continue;
+        }
+        if (ch.kind === "rotate") {
+          const isFlip = Boolean(ch.fromFlipped) !== Boolean(ch.toFlipped);
+          highlights.push({
+            id: `recent-rot-${ch.instanceId}`,
+            kind: "rotate",
+            cells,
+            elevation: SPEC.trayH + 0.009,
+            intensity: 0.88,
+            live: false,
+          });
+          const c = centroidOf(cells, SPEC.trayH + 0.22);
+          shiftBadges.push({
+            key: `sb-rot-${ch.instanceId}`,
+            kind: "rotate",
+            label: isFlip ? "⇄ FLIP" : "↻ TURN",
+            x: c.x,
+            y: c.y,
+            z: c.z,
+            live: false,
+          });
+        }
+      }
+      return { shiftFx: { movingTiles, highlights }, shiftBadges, hiddenEnemyGroups, dimStaticEnemy: false, orbLiftByCell };
+    }
+
+    // --- Live `shift` beat choreography (1380 ms window) ---
+    const sp = clamp01(anim!.phaseProgress);
+    const pulseWave = 0.5 + 0.5 * Math.sin(sp * Math.PI * 4);
+    const beaconT = (sp * 1.65) % 1;
+
+    for (const ch of changes) {
+      const def = pieceDefs[ch.defId];
+      if (!def) continue;
+      const cells = cellsForChange(ch);
+
+      if (ch.kind === "remove") {
+        const replaced = cells.some((c) => placedCellKeys.has(key2(c.x, c.y)));
+        const rmDur = replaced ? 0.44 : 0.62;
+        const u = clamp01(sp / rmDur);
+        if (u < 1) {
+          const easeU = u * u;
+          const lift = lerp(0, 0.58, easeU);
+          const scale = lerp(1, 0.06, clamp01((u - 0.28) / 0.72));
+          for (const gt of ghostTilesFor(def, ch.x, ch.y, ch.rotation, Boolean(ch.flipped))) {
+            const w = cellToWorld(size, "enemy", gt.x, gt.y);
+            movingTiles.push({
+              assetId: gt.assetId,
+              x: w.x,
+              y: lift,
+              z: w.z,
+              rotY: (normalizeQuarterTurns(gt.quarterTurnsCCW) * Math.PI) / 2,
+              scaleX: gt.flipped ? -1 : 1,
+              scale,
+              lift,
+            });
+          }
+        }
+        if (!replaced) {
+          highlights.push({
+            id: `live-rm-${ch.instanceId}`,
+            kind: "remove",
+            cells,
+            elevation: 0.008,
+            intensity: lerp(0.7, 1.0, pulseWave),
+            live: true,
+            pulseT: beaconT,
+          });
+          const c = centroidOf(cells, 0.18);
+          shiftBadges.push({ key: `sb-rm-${ch.instanceId}`, kind: "remove", label: "− OUT", x: c.x, y: c.y, z: c.z, live: true });
+        }
+        continue;
+      }
+
+      if (ch.kind === "place") {
+        hiddenEnemyGroups.add(`enemy:${ch.instanceId}`);
+        const isUpgrade = cells.some((c) => removedCellKeys.has(key2(c.x, c.y)));
+        const kind: ShiftChangeKind = isUpgrade ? "upgrade" : "place";
+        const start = isUpgrade ? 0.40 : 0.10;
+        const dur = isUpgrade ? 0.52 : 0.72;
+        const u = clamp01((sp - start) / dur);
+
+        if (u > 0) {
+          let lift: number;
+          if (u < 0.78) {
+            const drop = easeOutCubic(u / 0.78);
+            lift = lerp(0.64, 0, drop);
+          } else {
+            // Subtle mechanical seat bounce on landing
+            const b = (u - 0.78) / 0.22;
+            lift = Math.sin(b * Math.PI) * 0.026;
+          }
+          const scale = u < 0.22 ? lerp(0.78, 1, easeOutCubic(u / 0.22)) : 1;
+          for (const gt of ghostTilesFor(def, ch.x, ch.y, ch.rotation, Boolean(ch.flipped))) {
+            const w = cellToWorld(size, "enemy", gt.x, gt.y);
+            movingTiles.push({
+              assetId: gt.assetId,
+              x: w.x,
+              y: lift,
+              z: w.z,
+              rotY: (normalizeQuarterTurns(gt.quarterTurnsCCW) * Math.PI) / 2,
+              scaleX: gt.flipped ? -1 : 1,
+              scale,
+              lift,
+            });
+          }
+        }
+        highlights.push({
+          id: `live-pl-${ch.instanceId}`,
+          kind,
+          cells,
+          elevation: u > 0.72 ? SPEC.trayH + 0.009 : 0.008,
+          intensity: lerp(0.72, 1.0, pulseWave),
+          live: true,
+          pulseT: beaconT,
+        });
+        const c = centroidOf(cells, SPEC.trayH + 0.24);
+        shiftBadges.push({
+          key: `sb-pl-${ch.instanceId}`,
+          kind,
+          label: isUpgrade ? "＋ SWAP" : "＋ NEW",
+          x: c.x,
+          y: c.y,
+          z: c.z,
+          live: true,
+        });
+        continue;
+      }
+
+      if (ch.kind === "rotate") {
+        hiddenEnemyGroups.add(`enemy:${ch.instanceId}`);
+        const fromFlip = Boolean(ch.fromFlipped);
+        const toFlip = Boolean(ch.toFlipped);
+        const isFlip = fromFlip !== toFlip;
+        const rotT = shiftRotationEase(clamp01((sp - 0.08) / 0.76));
+        const lift = 0.18 * Math.sin(Math.PI * clamp01((sp - 0.03) / 0.88));
+        for (const cell of cells) orbLiftByCell.set(key2(cell.x, cell.y), lift);
+
+        const pivot = cellToWorld(size, "enemy", ch.x, ch.y);
+        if (!isFlip) {
+          const deltaDeg = shortestRotationDeltaDeg(ch.fromRotation, ch.toRotation);
+          // Engine rotation is CW (+90°); Three.js rotation.y is CCW (+Y up), so negate angle.
+          const dYaw = (-(deltaDeg * Math.PI) / 180) * rotT;
+          const cos = Math.cos(dYaw), sin = Math.sin(dYaw);
+          for (const gt of ghostTilesFor(def, ch.x, ch.y, ch.fromRotation, fromFlip)) {
+            const w0 = cellToWorld(size, "enemy", gt.x, gt.y);
+            const ox = w0.x - pivot.x, oz = w0.z - pivot.z;
+            const rx = pivot.x + ox * cos + oz * sin;
+            const rz = pivot.z - ox * sin + oz * cos;
+            movingTiles.push({
+              assetId: gt.assetId,
+              x: rx,
+              y: lift,
+              z: rz,
+              rotY: (normalizeQuarterTurns(gt.quarterTurnsCCW) * Math.PI) / 2 + dYaw,
+              scaleX: gt.flipped ? -1 : 1,
+              scale: 1,
+              lift,
+            });
+          }
+        } else {
+          // Flip transition: squeeze across X to midpoint, swap to mirrored target pose, expand cleanly.
+          const useTo = rotT >= 0.5;
+          const halfK = useTo ? (rotT - 0.5) / 0.5 : 1 - rotT / 0.5;
+          const squash = lerp(0.08, 1, clamp01(halfK));
+          const poseRot = useTo ? ch.toRotation : ch.fromRotation;
+          const poseFlip = useTo ? toFlip : fromFlip;
+          for (const gt of ghostTilesFor(def, ch.x, ch.y, poseRot, poseFlip)) {
+            const w = cellToWorld(size, "enemy", gt.x, gt.y);
+            movingTiles.push({
+              assetId: gt.assetId,
+              x: pivot.x + (w.x - pivot.x) * squash,
+              y: lift,
+              z: w.z,
+              rotY: (normalizeQuarterTurns(gt.quarterTurnsCCW) * Math.PI) / 2,
+              scaleX: (gt.flipped ? -1 : 1) * squash,
+              scale: 1,
+              lift,
+            });
+          }
+        }
+
+        highlights.push({
+          id: `live-rot-${ch.instanceId}`,
+          kind: "rotate",
+          cells,
+          elevation: SPEC.trayH + 0.009,
+          intensity: lerp(0.75, 1.0, pulseWave),
+          live: true,
+          pulseT: beaconT,
+        });
+        const c = centroidOf(cells, SPEC.trayH + 0.24 + lift * 0.5);
+        shiftBadges.push({
+          key: `sb-rot-${ch.instanceId}`,
+          kind: "rotate",
+          label: isFlip ? "⇄ FLIP" : "↻ TURN",
+          x: c.x,
+          y: c.y,
+          z: c.z,
+          live: true,
+        });
+      }
+    }
+
+    return {
+      shiftFx: { movingTiles, highlights },
+      shiftBadges,
+      hiddenEnemyGroups,
+      dimStaticEnemy: true,
+      orbLiftByCell,
+    };
   }
 }
 

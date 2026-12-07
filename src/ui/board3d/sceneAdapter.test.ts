@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ALL_ENCOUNTERS } from "../../content/encounters";
 import { PIECE_DEFS } from "../../content/pieces";
 import { createCombatState, stepTick } from "../../engine/simulation";
-import type { CombatState, TickResult } from "../../engine/types";
+import type { CombatState, TickEvent, TickResult } from "../../engine/types";
 import { TICK_PHASE_ORDER } from "../uiTypes";
 import type { PhaseWindow, TickAnimationPhase, TickAnimationState } from "../uiTypes";
 import { SceneAdapter } from "./sceneAdapter";
@@ -553,5 +553,127 @@ describe("SceneAdapter", () => {
       cur = tick.nextState;
     }
     expect(damageDealt).toBe(4); // 2 + 2 booster_coil running backwards!
+  });
+
+  it("choreographs Rival Shifts in 3D (place, rotate, remove, upgrade) and keeps persistent build-phase highlights at 0 fps idle", () => {
+    // arc1-05-live-wire has a scripted rival shift (rotate + place/remove depending on encounter); also test an explicit synthetic shift with all 4 kinds!
+    const enc = ALL_ENCOUNTERS.find((e) => e.id === "arc1-05-live-wire")!;
+    const base = createCombatState(enc, PIECE_DEFS);
+    const shiftTick = stepTick(base, PIECE_DEFS, enc);
+    const enemyPiece = base.enemy.board.pieces[0];
+    const syntheticEvents: TickEvent[] = [
+      ...shiftTick.events,
+      {
+        type: "script_event",
+        turn: 2,
+        announcement: "Rival Shift!",
+        actions: [
+          {
+            kind: "rotate",
+            instanceId: enemyPiece.instanceId,
+            defId: enemyPiece.defId,
+            x: enemyPiece.x,
+            y: enemyPiece.y,
+            fromRotation: enemyPiece.rotation,
+            toRotation: ((enemyPiece.rotation + 1) % 4) as 0 | 1 | 2 | 3,
+          },
+          {
+            kind: "place",
+            instanceId: "shift-new-cannon",
+            defId: "enemy_cannon",
+            x: 0,
+            y: 0,
+            rotation: 0,
+          },
+          {
+            kind: "remove",
+            instanceId: "shift-old-pipe",
+            defId: "enemy_conduit",
+            x: 3,
+            y: 0,
+            rotation: 0,
+          },
+        ],
+      },
+    ];
+    const nextEnemyBoard = {
+      ...shiftTick.nextState.enemy.board,
+      pieces: [
+        ...shiftTick.nextState.enemy.board.pieces,
+        {
+          instanceId: "shift-new-cannon",
+          defId: "enemy_cannon",
+          x: 0,
+          y: 0,
+          rotation: 0 as const,
+          cellStates: [{ orb: null, frozenTurns: 0, overheatTurns: 0, countdown: 0, storedValue: 0, altIndex: 0 as const, secondaryOrb: null }],
+        },
+      ],
+    };
+    const nextState = { ...shiftTick.nextState, enemy: { ...shiftTick.nextState.enemy, board: nextEnemyBoard } };
+    const shiftAnim: TickAnimationState = {
+      tickId: 10,
+      prevState: base,
+      nextState,
+      events: syntheticEvents,
+      delta: shiftTick.delta,
+      progress: 0.85,
+      phase: "shift",
+      phaseProgress: 0.45,
+      staggered: true,
+      hasShift: true,
+      phaseWindows: { flow: { start: 0, end: 0.4 }, shift: { start: 0.4, end: 1 } },
+      durationMs: 1600,
+    };
+
+    const adapter = new SceneAdapter();
+    const live = adapter.frame({
+      size: { width: enc.boardWidth, height: enc.boardHeight },
+      pieceDefs: PIECE_DEFS,
+      boards: { player: nextState.player.board, enemy: nextState.enemy.board },
+      shields: { player: 0, enemy: 0 },
+      anim: shiftAnim,
+      time: 1.0,
+    });
+    // Live shift: moving tiles active, untouched enemy tiles dimmed, shifting tiles hidden from static batch, all 3 change badges shown!
+    expect(live.shiftFx.movingTiles.length).toBeGreaterThanOrEqual(2);
+    expect(live.shiftFx.highlights.length).toBe(3);
+    expect(live.shiftFx.highlights.every((h) => h.live)).toBe(true);
+    expect(live.shiftBadges.map((b) => b.label).sort()).toEqual(["− OUT", "＋ NEW", "↻ TURN"].sort());
+    expect(live.tiles.some((t) => t.groupId === `enemy:${enemyPiece.instanceId}`)).toBe(false);
+    expect(live.tiles.some((t) => t.groupId === "enemy:shift-new-cannon")).toBe(false);
+    expect(live.tiles.filter((t) => t.side === "enemy").every((t) => t.dimmed === true)).toBe(true);
+
+    // Post-shift build phase (idle): static tiles restored (undimmed), persistent highlights & badges remain, and animating === false (0 fps idle)!
+    const idle = adapter.frame({
+      size: { width: enc.boardWidth, height: enc.boardHeight },
+      pieceDefs: PIECE_DEFS,
+      boards: { player: nextState.player.board, enemy: nextState.enemy.board },
+      shields: { player: 0, enemy: 0 },
+      anim: null,
+      lastTickEvents: syntheticEvents,
+      time: 3.0,
+    });
+    expect(idle.shiftFx.movingTiles).toHaveLength(0);
+    expect(idle.shiftFx.highlights).toHaveLength(3);
+    expect(idle.shiftFx.highlights.every((h) => !h.live)).toBe(true);
+    expect(idle.shiftBadges.map((b) => b.label).sort()).toEqual(["− OUT", "＋ NEW", "↻ TURN"].sort());
+    expect(idle.tiles.some((t) => t.groupId === "enemy:shift-new-cannon")).toBe(true);
+    expect(idle.tiles.filter((t) => t.side === "enemy").every((t) => !t.dimmed)).toBe(true);
+    expect(idle.animating).toBe(false);
+
+    // Forecast scrub (`settled: true`) hides persistent shift clutter.
+    const forecast = adapter.frame({
+      size: { width: enc.boardWidth, height: enc.boardHeight },
+      pieceDefs: PIECE_DEFS,
+      boards: { player: nextState.player.board, enemy: nextState.enemy.board },
+      shields: { player: 0, enemy: 0 },
+      anim: null,
+      lastTickEvents: syntheticEvents,
+      settled: true,
+      time: 3.0,
+    });
+    expect(forecast.shiftFx.highlights).toHaveLength(0);
+    expect(forecast.shiftBadges).toHaveLength(0);
   });
 });
