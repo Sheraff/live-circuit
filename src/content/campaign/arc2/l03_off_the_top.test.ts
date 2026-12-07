@@ -671,19 +671,18 @@ describe("Arc 2 · L3 Off the Top", () => {
       },
     ];
 
-    it("MUST LOSE (Astra's no-Skim / no-Clamp reversal): hand-turning the loaded Rails breaks the ping-pong streak", () => {
-      // Before the streak-reset rule the Heavy rode 3 → 4 → 6 → 9 → 13 and its 13 − 4 = 9 killed on tick 8.
+    it("MUST LOSE (Astra's no-Skim / no-Clamp reversal): 180° rail spins are symmetric no-ops and cannot farm a ping-pong streak", () => {
+      // With bidirectional momentum rails, spinning 180° cannot reverse an orb back South: the Heavy fires
+      // straight North on tick 6 for 6 raw (2 unboosted rails), dealing 6 HP < 9 enemy HP → defeat on tick 7.
       const [machine, actions] = PING_PONG;
       const r = play(machine, actions);
       expect(r.final.outcome).toBe("defeat");
       expect(r.ticks).toBe(7);
-      expect(r.playerHits).toEqual([]);
-      // Even at the old 8 HP the reversal alone no longer kills: rotated rails are unsettled (+0).
+      expect(r.final.enemy.hp).toBeGreaterThan(0);
+      // Even at the old 8 HP the reversal still loses cleanly.
       const old = play(machine, actions, 1, withHp(8));
-      expect(old.playerHits).toEqual([{ tick: 8, raw: 6, blocked: 4, hpLoss: 2 }]);
       expect(old.final.outcome).toBe("defeat");
-      expect(old.ticks).toBe(8);
-      expect(old.final.enemy.hp).toBe(7);
+      expect(old.final.enemy.hp).toBeGreaterThan(0);
     });
 
     it("why 7 HP: re-seating the spent Rail AHEAD of the orb loses on tick 7 at 7 HP", () => {

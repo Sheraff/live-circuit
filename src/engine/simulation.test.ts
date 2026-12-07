@@ -1714,7 +1714,7 @@ describe("momentum rails", () => {
       ],
     });
     const { results } = run(state, 4);
-    expect(cell(results[1].nextState, "player", 2, 2).orb).toEqual({ id: expect.any(Number), value: 3 });
+    expect(cell(results[1].nextState, "player", 2, 2).orb).toEqual({ id: expect.any(Number), value: 3, enteredFrom: "S" });
     expect(results.flatMap((r) => ofType(r.events, "transform")).map((t) => [t.fromValue, t.toValue, t.momentumStreak])).toEqual([
       [2, 3, 1],
       [3, 4, 1],
@@ -2049,11 +2049,14 @@ describe("flip geometry", () => {
     }
   });
 
-  it("a sideways symmetric piece still flips for real (the screen mirror reverses its flow)", () => {
-    // Straight Pipe at rotation 1 flows W → E; its screen mirror flows E → W (same as rotating 180°).
+  it("a sideways directional piece still flips for real while bidirectional symmetric pipes stay equivalent", () => {
+    // Doubler at rotation 1 flows W → E; its screen mirror flows E → W (same as rotating 180°).
     const m = flipPose(1, false);
-    expect(isPoseEquivalent(DEFS.straight_pipe, 1, false, m.rotation, m.flipped)).toBe(false);
-    expect(isPoseEquivalent(DEFS.straight_pipe, m.rotation, m.flipped, 3, false)).toBe(true);
+    expect(isPoseEquivalent(DEFS.doubler, 1, false, m.rotation, m.flipped)).toBe(false);
+    expect(isPoseEquivalent(DEFS.doubler, m.rotation, m.flipped, 3, false)).toBe(true);
+    // Bidirectional Straight Pipe is equivalent across 180° reversal and horizontal mirror.
+    expect(isPoseEquivalent(DEFS.straight_pipe, 1, false, m.rotation, m.flipped)).toBe(true);
+    expect(isPoseEquivalent(DEFS.straight_pipe, 0, false, 2, false)).toBe(true);
     // A port-less spacer is symmetric in every pose.
     for (const r of ROTATIONS) {
       const n = flipPose(r, false);
@@ -2072,10 +2075,12 @@ describe("flip geometry", () => {
 
   it("isPoseEquivalent: identical poses match, distinct rotations of a directed piece do not", () => {
     expect(isPoseEquivalent(DEFS.elbow_pipe, 2, true, 2, true)).toBe(true);
-    expect(isPoseEquivalent(DEFS.straight_pipe, 0, false, 2, false)).toBe(false);
+    expect(isPoseEquivalent(DEFS.doubler, 0, false, 2, false)).toBe(false);
     expect(isPoseEquivalent(DEFS.armor_block, 0, false, 3, true)).toBe(true);
-    // A flipped elbow at rotation 1 (S → W rotated: W → N) differs from every unflipped pose.
-    for (const r of ROTATIONS) expect(isPoseEquivalent(DEFS.elbow_pipe, 1, true, r, false)).toBe(false);
+    // Bidirectional elbow_pipe loses chirality: (rot 1, flipped) = W↔N matches unflipped rot 2 (N↔W).
+    expect(isPoseEquivalent(DEFS.elbow_pipe, 1, true, 2, false)).toBe(true);
+    // A genuinely chiral piece (alternator_gate) differs from every unflipped pose when flipped.
+    for (const r of ROTATIONS) expect(isPoseEquivalent(DEFS.alternator_gate, 0, true, r, false)).toBe(false);
   });
 
   it("isPoseEquivalent compares splitter outputs as an unordered pair", () => {
@@ -2495,32 +2500,30 @@ describe("Arc 2 rival twins", () => {
 
 describe("re-orienting loaded momentum tiles", () => {
   it("breaks an orb's momentum streak (while preserving its value) when its tile is rotated or flipped before stepping", () => {
-    // Primed core (2,4) → Rail A (2,3) → Rail B (2,2) → Rail C (2,1).
+    // Primed core (2,4) → Rail A (2,3) → Momentum Elbow B (2,2, S↔E) → Rail C (3,2, E↔W) & Rail D (1,2, E↔W).
     let s = makeState({
       player: [
         primed("core", "straight_pipe", 2, 4, 2),
         at("r1", "momentum_straight", 2, 3),
-        at("r2", "momentum_straight", 2, 2),
-        at("r3", "momentum_straight", 2, 1),
+        at("r2", "momentum_elbow", 2, 2),
+        at("r3", "momentum_straight", 1, 2, 1),
       ],
     });
     // Tick 1: orb 2 enters r1 → 3 (streak 1).
     s = stepTick(s, DEFS).nextState;
     expect(orbValue(s, "player", 2, 3)).toBe(3);
-    // Tick 2: orb 3 enters r2 → 5 (streak 2).
+    // Tick 2: orb 3 enters r2 (S↔E) → 5 (streak 2).
     s = stepTick(s, DEFS).nextState;
     expect(orbValue(s, "player", 2, 2)).toBe(5);
-    // Rotate r1 and r2 180° to try ping-ponging the streaking orb back into r1!
-    let a = rotatePiece(s, DEFS, "r1", 1);
-    a = rotatePiece(a.state, DEFS, "r1", 1);
-    a = rotatePiece(a.state, DEFS, "r2", 1);
-    a = rotatePiece(a.state, DEFS, "r2", 1);
+    // Rotate loaded r2 CW (S↔E → W↔S) so it re-aims West into r3, AND rotate r3 before stepping!
+    let a = rotatePiece(s, DEFS, "r2", 1);
     expect(a.ok).toBe(true);
-    // Tick 3: r2 was re-oriented (streak reset) AND r1 was rotated this turn (unsettled → +0),
-    // so the orb keeps its 5 value with zero momentum boost!
+    // Tick 3: r2 was re-oriented so its orb's streak reset to 0 before entering r3 (so r3 boosts +1 to 6, not +3 to 8!).
     const t3 = stepTick(a.state, DEFS);
-    expect(orbValue(t3.nextState, "player", 2, 3)).toBe(5);
-    expect(ofType(t3.events, "transform")).toEqual([]);
+    expect(orbValue(t3.nextState, "player", 1, 2)).toBe(6);
+    expect(ofType(t3.events, "transform")).toEqual([
+      expect.objectContaining({ side: "player", x: 1, y: 2, fromValue: 5, toValue: 6, momentumStreak: 1 }),
+    ]);
   });
 
   it("preserves the momentum streak if the player rotates a loaded tile and rotates it back before stepping", () => {

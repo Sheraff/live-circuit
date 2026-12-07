@@ -101,9 +101,9 @@ describe("Arc 1 Level 2 — Right Turn", () => {
     expect(final.outcome).toBe("defeat");
     expect(final.enemy.hp).toBe(ARC1_L02_RIGHT_TURN.enemyMaxHp);
 
-    // Tick 1 visibly spills the player's primed orb due to port mismatch.
-    const tick1Spills = results[0].events.filter((e) => e.type === "orb_spill" && e.side === "player");
-    expect(tick1Spills.length).toBeGreaterThan(0);
+    // Bidirectional S↔E catches the orb from E on tick 1 and visibly spills it South on tick 2.
+    const allSpills = results.flatMap((r) => r.events).filter((e) => e.type === "orb_spill" && e.side === "player");
+    expect(allSpills.length).toBeGreaterThan(0);
   });
 
   it("wins cleanly in 4–8 ticks with the intended non-default rotated Elbow Pipe (rot 3, flipped: false)", () => {
@@ -124,16 +124,18 @@ describe("Arc 1 Level 2 — Right Turn", () => {
     expect(allSpills).toEqual([]);
   });
 
-  it("still recovers to win if the player drops unrotated on Turn 1, sees the spill, and rotates on Turn 2", () => {
+  it("still recovers to win if the player drops misaligned (rot 1, W↔S) on Turn 1, sees the spill, and rotates on Turn 2", () => {
     const initial = createCombatState(ARC1_L02_RIGHT_TURN, PIECE_DEFS);
-    const placed = placePiece(initial, PIECE_DEFS, initial.tray[0].trayId, 1, 1, 0, false);
+    const placed = placePiece(initial, PIECE_DEFS, initial.tray[0].trayId, 1, 1, 1, false);
     expect(placed.ok).toBe(true);
 
     const tick1 = stepTick(placed.state, PIECE_DEFS, ARC1_L02_RIGHT_TURN);
     expect(tick1.events.some((e) => e.type === "orb_spill" && e.side === "player")).toBe(true);
 
     const elbow = tick1.nextState.player.board.pieces.find((p) => p.defId === "elbow_pipe")!;
-    const rotated = rotatePiece(tick1.nextState, PIECE_DEFS, elbow.instanceId, 3);
+    const r1 = rotatePiece(tick1.nextState, PIECE_DEFS, elbow.instanceId, 1);
+    expect(r1.ok).toBe(true);
+    const rotated = rotatePiece(r1.state, PIECE_DEFS, elbow.instanceId, 1);
     expect(rotated.ok).toBe(true);
 
     const { final, results } = runUntilDone(rotated.state);
@@ -142,7 +144,7 @@ describe("Arc 1 Level 2 — Right Turn", () => {
     expect(final.player.hp).toBeGreaterThan(0);
   });
 
-  it("exhaustively verifies ONLY (1, 1, rot 3, flipped: false) wins across every legal Turn-1 cell × D4 pose", () => {
+  it("exhaustively verifies ONLY (1, 1) E↔N corner poses win across every legal Turn-1 cell × D4 pose", () => {
     const base = createCombatState(ARC1_L02_RIGHT_TURN, PIECE_DEFS);
     const trayId = base.tray[0].trayId;
 
@@ -171,9 +173,15 @@ describe("Arc 1 Level 2 — Right Turn", () => {
     }
 
     // 3×3 board minus 2 locked starter pieces = 7 empty cells × 8 D4 poses = 56 legal placements.
+    // Both E↔N bidirectional poses at (1, 1) — (rot 3, false) and (rot 2, true) — win in 6 ticks.
     expect(legalCount).toBe(56);
-    expect(winners).toEqual([{ x: 1, y: 1, rotation: 3, flipped: false, ticks: 6 }]);
-    // Every other legal Turn-1 placement (all 55, including all 28 flipped poses) loses cleanly.
-    expect(nonDefeats).toEqual([{ x: 1, y: 1, rotation: 3, flipped: false, outcome: "victory" }]);
+    expect(winners).toEqual([
+      { x: 1, y: 1, rotation: 3, flipped: false, ticks: 6 },
+      { x: 1, y: 1, rotation: 2, flipped: true, ticks: 6 },
+    ]);
+    expect(nonDefeats).toEqual([
+      { x: 1, y: 1, rotation: 3, flipped: false, outcome: "victory" },
+      { x: 1, y: 1, rotation: 2, flipped: true, outcome: "victory" },
+    ]);
   });
 });

@@ -82,6 +82,12 @@ export interface Orb {
    * second pass through the wrapped socket. Cleared when the orb reaches `wrapper_out` a second time.
    */
   echoedFromPieceId?: string;
+  /**
+   * World-frame port side through which this orb entered its current bidirectional tile
+   * (`conduit`, `adder`, `momentum`). Absent on directional tiles and on pre-placed initial orbs
+   * (which fall back to the cell's canonical `"output"` port).
+   */
+  enteredFrom?: Direction;
 }
 
 export interface ProducerConfig {

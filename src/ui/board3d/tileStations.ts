@@ -13,7 +13,7 @@
 //
 // Coordinates: routes are polylines in GRID space (`x` east, `y` south, cell centres on integers), the
 // space `cellToWorld()` takes fractional cells in. Heights are added by the scene adapter.
-import { DIR_DELTA, OPPOSITE } from "../../engine/geometry";
+import { DIR_DELTA, OPPOSITE, isBidirectionalCell } from "../../engine/geometry";
 import type { Direction, TileKind } from "../../engine/types";
 import { KIT_SPEC, tileMeta } from "./assetMeta";
 import { tileLocalToGrid } from "./boardCoords";
@@ -167,9 +167,18 @@ export function cellRoute(m: CellMapping, inDir: Direction | null, outDir: Direc
   let model: CellRoute["model"] = null;
   const t = m.tile;
   const ins = m.ports.ins, outs = m.ports.outs;
-  inDir = inDir ?? (ins.length ? ins[0] : null);
-  outDir = outDir ?? (outs.length ? outs[0] : null);
-  if (inDir && ins.length && !ins.includes(inDir) && ins.length === 1) inDir = ins[0];
+  const bidir = m.cellDef ? isBidirectionalCell(m.cellDef) : false;
+  const reversed =
+    bidir &&
+    ((inDir !== null && outs.includes(inDir)) || (inDir === null && outDir !== null && ins.includes(outDir)));
+  if (reversed) {
+    inDir = inDir ?? (outs.length ? outs[0] : null);
+    outDir = outDir ?? (ins.length ? ins[0] : null);
+  } else {
+    inDir = inDir ?? (ins.length ? ins[0] : null);
+    outDir = outDir ?? (outs.length ? outs[0] : null);
+    if (inDir && ins.length && !ins.includes(inDir) && ins.length === 1) inDir = ins[0];
+  }
 
   switch (m.assetId) {
     case "pulse_core":
@@ -212,6 +221,7 @@ export function cellRoute(m: CellMapping, inDir: Direction | null, outDir: Direc
       const wing = meta.anchors.wings.find((w) => w.cell[0] === i && w.cell[1] === j);
       if (wing) {
         points = modelToGrid(m, wing.path);
+        if (reversed) points.reverse();
         model = "wing";
       } else {
         points = prependRun(modelToGrid(m, meta.anchors.core.path), 0.5);
@@ -235,6 +245,7 @@ export function cellRoute(m: CellMapping, inDir: Direction | null, outDir: Direc
     case "booster_coil":
     case "momentum_bend": {
       points = modelToGrid(m, tileMeta(m.assetId).path);
+      if (reversed) points.reverse();
       model = "path";
       break;
     }

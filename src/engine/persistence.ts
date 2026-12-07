@@ -251,12 +251,24 @@ function validateOrb(raw: unknown): Orb | null | undefined {
   if (!isPositiveInt(raw.id) || !isFiniteNonNegNumber(raw.value)) return undefined;
   if (raw.momentumStreak !== undefined && !isFiniteNonNegInt(raw.momentumStreak)) return undefined;
   if (raw.echoedFromPieceId !== undefined && !isNonEmptyString(raw.echoedFromPieceId)) return undefined;
+  if (
+    raw.enteredFrom !== undefined &&
+    raw.enteredFrom !== "N" &&
+    raw.enteredFrom !== "E" &&
+    raw.enteredFrom !== "S" &&
+    raw.enteredFrom !== "W"
+  ) {
+    return undefined;
+  }
   const orb: Orb = { id: raw.id, value: raw.value };
   if (typeof raw.momentumStreak === "number" && raw.momentumStreak > 0) {
     orb.momentumStreak = raw.momentumStreak;
   }
   if (typeof raw.echoedFromPieceId === "string") {
     orb.echoedFromPieceId = raw.echoedFromPieceId;
+  }
+  if (raw.enteredFrom !== undefined) {
+    orb.enteredFrom = raw.enteredFrom;
   }
   return orb;
 }

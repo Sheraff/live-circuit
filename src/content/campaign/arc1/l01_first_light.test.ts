@@ -155,8 +155,8 @@ describe("Arc 1 · Level 1 — First Light", () => {
     });
   });
 
-  it("visibly spills and loses when the Straight Pipe is placed misaligned (sideways or upside-down)", () => {
-    for (const badRot of [1, 2, 3] as const) {
+  it("visibly spills and loses when the Straight Pipe is placed sideways (rot 1 or 3)", () => {
+    for (const badRot of [1, 3] as const) {
       const initial = createCombatState(FIRST_LIGHT, PIECE_DEFS);
       const placed = placePiece(initial, PIECE_DEFS, initial.tray[0].trayId, 1, 1, badRot, false);
       expect(placed.ok).toBe(true);
@@ -249,9 +249,9 @@ describe("Arc 1 · Level 1 — First Light", () => {
       }
     }
 
-    // 7 empty cells × 8 D4 poses = 56 legal placements; only (1, 1) with rot 0 (flipped false/true, mirror-equivalent) wins.
+    // 7 empty cells × 8 D4 poses = 56 legal placements; only (1, 1) vertical (rot 0 or 2, either flip) wins.
     expect(legalCount).toBe(56);
-    expect(winners).toHaveLength(2);
-    expect(winners.every((w) => w.x === 1 && w.y === 1 && w.rotation === 0)).toBe(true);
+    expect(winners).toHaveLength(4);
+    expect(winners.every((w) => w.x === 1 && w.y === 1 && (w.rotation === 0 || w.rotation === 2))).toBe(true);
   });
 });

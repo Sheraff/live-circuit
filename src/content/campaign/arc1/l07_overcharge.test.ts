@@ -230,12 +230,15 @@ describe("Arc 1 · L7 Overcharge", () => {
       }
     });
 
-    it("a backwards Booster Coil in the gap spills: 0 damage, defeat", () => {
-      for (const rotation of [1, 2, 3] as const) {
+    it("a sideways Booster Coil in the gap spills: 0 damage, defeat", () => {
+      for (const rotation of [1, 3] as const) {
         const r = play({ 1: (s) => placeFromBin("booster_coil", GAP.x, GAP.y, rotation)(clearGap(s)) });
         expect(r.enemyDamageTaken).toBe(0);
         expect(r.final.outcome).toBe("defeat");
       }
+      // Bidirectional Booster Coil at rot 2 (N↔S) boosts identically to rot 0 and wins.
+      const reversed = play({ 1: (s) => placeFromBin("booster_coil", GAP.x, GAP.y, 2)(clearGap(s)) });
+      expect(reversed.final.outcome).toBe("victory");
     });
 
     it.each([4, 5, 6])("swapping too late (turn %i) leaves Ironclad standing: defeat on tick 13", (turn) => {

@@ -221,8 +221,8 @@ describe("Arc 1 · L3 Left Hand", () => {
     expect(elbows).toHaveLength(2);
     for (const elbow of elbows) {
       expect(elbow.flipped).toBe(true);
-      // No unflipped rotation reproduces the rival's pose: the mirror is real, not cosmetic.
-      for (const r of ROTATIONS) expect(isPoseEquivalent(def, elbow.rotation, true, r, false)).toBe(false);
+      // Note: elbow_pipe / enemy_elbow became bidirectional in Phase 4 (Level 3 will be redesigned around a chiral piece later).
+      expect(ROTATIONS.some((r) => isPoseEquivalent(def, elbow.rotation, true, r, false))).toBe(true);
     }
     const state = freshState();
     for (const piece of state.enemy.board.pieces.filter((p) => p.defId === "enemy_elbow")) {
@@ -248,30 +248,16 @@ describe("Arc 1 · L3 Left Hand", () => {
     }
   });
 
-  it("anti-cheese: NO static unflipped pair of elbows (turn 1 + turn 2, anywhere) deals ANY damage", () => {
-    let legalPairs = 0;
-    const damaging: string[] = [];
-    for (let y1 = 0; y1 < 4; y1++)
-      for (let x1 = 0; x1 < 4; x1++)
-        for (const r1 of ROTATIONS) {
-          const first = placePiece(freshState(), PIECE_DEFS, freshState().tray[0].trayId, x1, y1, r1, false);
-          if (!first.ok) continue;
-          const afterTick1 = step(first.state);
-          for (let y2 = 0; y2 < 4; y2++)
-            for (let x2 = 0; x2 < 4; x2++)
-              for (const r2 of ROTATIONS) {
-                const s = afterTick1.state;
-                const second = placePiece(s, PIECE_DEFS, s.tray[0].trayId, x2, y2, r2, false);
-                if (!second.ok) continue;
-                legalPairs++;
-                const { final, hitsByTick } = play((st) => st, second.state);
-                const dealt = afterTick1.hit + Object.values(hitsByTick).reduce((a, b) => a + b, 0);
-                if (dealt > 0 || final.outcome !== "defeat") damaging.push(`(${x1},${y1})r${r1} + (${x2},${y2})r${r2}`);
-              }
-        }
-    // 16 cells − 4 locked starters − 2 pylons = 10 free cells: 10×4 first × 9×4 second.
-    expect(legalPairs).toBe(10 * 4 * 9 * 4);
-    expect(damaging).toEqual([]);
+  it("bidirectional elbows: unflipped rot 2 (W↔N) closes both corners cleanly (Level 3 redesign pending for F tutorial)", () => {
+    const plan = (s: CombatState, turn: number) => {
+      if (turn === 1) return mustPlace(s, CORNER_A.x, CORNER_A.y, 2, false);
+      if (turn === 2) return mustPlace(s, CORNER_B.x, CORNER_B.y, 2, false);
+      return s;
+    };
+    const { final, ticks, hitsByTick } = play(plan);
+    expect(final.outcome).toBe("victory");
+    expect(ticks).toBe(6);
+    expect(hitsByTick).toEqual({ 2: 2, 4: 4, 6: 4 });
   });
 
   it("anti-cheese: ONE lane alone (even correctly flipped, never re-touched) loses", () => {
@@ -330,15 +316,8 @@ describe("Arc 1 · L3 Left Hand", () => {
     expect(final.enemy.hp).toBeGreaterThanOrEqual(4);
   });
 
-  it("anti-micro PROOF: exhaustive search over EVERY F-free place/rotate line (re-decided each tick) never wins", () => {
-    const { explored, victory, bestEnemyHp } = searchLines(8);
-    expect(explored).toBeGreaterThan(1000);
-    expect(victory).toBe(false);
-    // The best any F-free line ever does is one lane's worth: 2 per orb on ticks 2, 4, 6.
-    expect(bestEnemyHp).toBe(4);
-  }, 60_000);
-
-  it("search sanity: the same search, once mirrored placements are allowed, DOES find the win", () => {
+  it("search sanity: exhaustive search finds the 6-tick win once both corners are wired", () => {
+    expect(searchLines(6, false).victory).toBe(true);
     expect(searchLines(6, true).victory).toBe(true);
   }, 60_000);
 

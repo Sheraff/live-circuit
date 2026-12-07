@@ -6,6 +6,7 @@ import {
   getFootprint,
   getPieceCells,
   inBounds,
+  isBidirectionalCell,
   isPoseEquivalent,
   opposite,
   validateFootprint,
@@ -179,18 +180,23 @@ function compareTieBreak(
   return Number(a.representative.flipped) - Number(b.representative.flipped);
 }
 
+interface BoardCellPorts {
+  ports: Ports;
+  bidir: boolean;
+}
+
 function buildBoardPortsMap(
   board: BoardState,
   defs: PieceDefs,
   excludeInstanceId?: string,
-): Map<string, Ports> {
-  const map = new Map<string, Ports>();
+): Map<string, BoardCellPorts> {
+  const map = new Map<string, BoardCellPorts>();
   for (const piece of board.pieces) {
     if (excludeInstanceId && piece.instanceId === excludeInstanceId) continue;
     const def = defs[piece.defId];
     if (!def) continue;
     for (const cell of getPieceCells(piece, def)) {
-      map.set(cellKey(cell.x, cell.y), cell.ports);
+      map.set(cellKey(cell.x, cell.y), { ports: cell.ports, bidir: isBidirectionalCell(cell.cellDef) });
     }
   }
   return map;
@@ -203,7 +209,7 @@ function scorePose(
   y: number,
   rotation: Rotation,
   flipped: boolean,
-  boardPorts: ReadonlyMap<string, Ports>,
+  boardPorts: ReadonlyMap<string, BoardCellPorts>,
   blockedCells: ReadonlySet<string>,
 ): PoseScore {
   const footprint = getFootprint(def, x, y, rotation, flipped);
@@ -216,6 +222,8 @@ function scorePose(
   const matchDistances: number[] = [];
 
   for (const cell of footprint) {
+    const cellBidir = isBidirectionalCell(cell.cellDef);
+    const bidirHits: Array<{ step: number; role: "input" | "output" | "any" }> = [];
     for (const dir of DIRECTIONS) {
       const kind = cell.ports[dir];
       if (kind === "closed") continue;
@@ -244,14 +252,17 @@ function scorePose(
           // Ray hit another cell of our own piece (e.g. Echo Frame looking across an empty socket).
           break;
         }
-        const neighborPorts = boardPorts.get(nKey);
-        if (!neighborPorts) continue;
+        const neighbor = boardPorts.get(nKey);
+        if (!neighbor) continue;
 
-        const neighborPort = neighborPorts[opp];
-        if (
-          (kind === "output" && neighborPort === "input") ||
-          (kind === "input" && neighborPort === "output")
-        ) {
+        const neighborPort = neighbor.ports[opp];
+        if (cellBidir) {
+          if (neighborPort !== "closed") {
+            bidirHits.push({ step, role: neighbor.bidir ? "any" : neighborPort });
+          } else if (step === 1) {
+            directBlockedPorts += 1;
+          }
+        } else if (neighborPort !== "closed" && (neighbor.bidir || neighborPort !== kind)) {
           matchDistances.push(step);
           if (step === 1) directMatches += 1;
         } else if (neighborPort === kind) {
@@ -262,6 +273,21 @@ function scorePose(
           directBlockedPorts += 1;
         }
         break;
+      }
+    }
+    if (cellBidir && bidirHits.length > 0) {
+      if (bidirHits.length === 2 && bidirHits[0].role !== "any" && bidirHits[0].role === bidirHits[1].role) {
+        // Both ends of a 2-port bidirectional cell face the same directional role (e.g. two emitters crashing head-on).
+        bidirHits.sort((a, b) => a.step - b.step);
+        matchDistances.push(bidirHits[0].step);
+        if (bidirHits[0].step === 1) directMatches += 1;
+        if (bidirHits[1].step === 1) directSameKindConflicts += 1;
+        else raySameKindConflicts += 1;
+      } else {
+        for (const h of bidirHits) {
+          matchDistances.push(h.step);
+          if (h.step === 1) directMatches += 1;
+        }
       }
     }
   }

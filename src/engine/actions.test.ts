@@ -223,31 +223,36 @@ describe("unified per-piece turn edits: rotations", () => {
   it("charges 1M for the first rotate, 0M for follow-ups (even at 0 mana) and refunds on return", () => {
     let s = fresh();
     expect(s.turnEdits).toEqual({});
-    expect(canRotatePiece(s, DEFS, "starter-pipe")).toEqual({ ok: true, cost: 1, nextRotation: 1 });
-    s = ok(rotatePiece(s, DEFS, "starter-pipe"));
+    expect(canRotatePiece(s, DEFS, "starter-cannon")).toEqual({ ok: true, cost: 1, nextRotation: 1 });
+    s = ok(rotatePiece(s, DEFS, "starter-cannon"));
     expect(s.player.mana).toBe(2);
-    expect(s.turnEdits).toEqual({ "starter-pipe": { kind: "rotated", origRotation: 0, paidCost: 1 } });
+    expect(s.turnEdits).toEqual({ "starter-cannon": { kind: "rotated", origRotation: 0, paidCost: 1 } });
 
     // Drain the remaining mana: follow-up rotations of the same piece stay free.
     s = { ...s, player: { ...s.player, mana: 0 } };
-    expect(canRotatePiece(s, DEFS, "starter-pipe")).toEqual({ ok: true, cost: 0, nextRotation: 2 });
-    s = ok(rotatePiece(s, DEFS, "starter-pipe"));
+    expect(canRotatePiece(s, DEFS, "starter-cannon")).toEqual({ ok: true, cost: 0, nextRotation: 2 });
+    s = ok(rotatePiece(s, DEFS, "starter-cannon"));
     expect(s.player.mana).toBe(0);
-    expect(canRotatePiece(s, DEFS, "starter-pipe")).toEqual({ ok: true, cost: 0, nextRotation: 3 });
-    s = ok(rotatePiece(s, DEFS, "starter-pipe"));
-    expect(piece(s, "starter-pipe").rotation).toBe(3);
+    expect(canRotatePiece(s, DEFS, "starter-cannon")).toEqual({ ok: true, cost: 0, nextRotation: 3 });
+    s = ok(rotatePiece(s, DEFS, "starter-cannon"));
+    expect(piece(s, "starter-cannon").rotation).toBe(3);
     expect(s.player.mana).toBe(0);
-    expect(s.turnEdits).toEqual({ "starter-pipe": { kind: "rotated", origRotation: 0, paidCost: 1 } });
+    expect(s.turnEdits).toEqual({ "starter-cannon": { kind: "rotated", origRotation: 0, paidCost: 1 } });
 
     // 4th rotate lands back on the starting orientation: refund 1M and forget the piece.
-    expect(canRotatePiece(s, DEFS, "starter-pipe")).toEqual({ ok: true, cost: -1, nextRotation: 0 });
-    s = ok(rotatePiece(s, DEFS, "starter-pipe"));
-    expect(piece(s, "starter-pipe").rotation).toBe(0);
+    expect(canRotatePiece(s, DEFS, "starter-cannon")).toEqual({ ok: true, cost: -1, nextRotation: 0 });
+    s = ok(rotatePiece(s, DEFS, "starter-cannon"));
+    expect(piece(s, "starter-cannon").rotation).toBe(0);
     expect(s.player.mana).toBe(1);
     expect(s.turnEdits).toEqual({});
 
     // Starting over on the same piece costs 1M again.
-    expect(canRotatePiece(s, DEFS, "starter-pipe")).toMatchObject({ ok: true, cost: 1 });
+    expect(canRotatePiece(s, DEFS, "starter-cannon")).toMatchObject({ ok: true, cost: 1 });
+
+    // Bidirectional straight_pipe is 180°-symmetric: its 2nd rotate refunds immediately.
+    let sp = ok(rotatePiece(fresh(), DEFS, "starter-pipe"));
+    expect(sp.player.mana).toBe(2);
+    expect(canRotatePiece(sp, DEFS, "starter-pipe")).toEqual({ ok: true, cost: -1, nextRotation: 2 });
   });
 
   it("counter-clockwise back-rotation refunds immediately", () => {
@@ -276,7 +281,7 @@ describe("unified per-piece turn edits: rotations", () => {
     const third = canRotatePiece(broke, DEFS, "starter-core");
     expect(third.ok).toBe(false);
     if (!third.ok) expect(third.reason).toMatch(/mana/i);
-    expect(canRotatePiece(broke, DEFS, "starter-pipe")).toMatchObject({ ok: true, cost: 0 });
+    expect(canRotatePiece(broke, DEFS, "starter-cannon")).toMatchObject({ ok: true, cost: 0 });
   });
 
   it("rotate-then-move costs 1M total and upgrades the entry to `moved`", () => {
@@ -321,18 +326,18 @@ describe("unified per-piece turn edits: rotations", () => {
 
   it("undo and reset restore turnEdits together with mana", () => {
     const s0 = fresh();
-    const s1 = ok(rotatePiece(s0, DEFS, "starter-pipe"));
-    const s2 = ok(rotatePiece(s1, DEFS, "starter-pipe"));
-    const s3 = ok(rotatePiece(s2, DEFS, "starter-cannon"));
+    const s1 = ok(rotatePiece(s0, DEFS, "starter-cannon"));
+    const s2 = ok(rotatePiece(s1, DEFS, "starter-cannon"));
+    const s3 = ok(rotatePiece(s2, DEFS, "starter-pipe"));
     expect(s3.player.mana).toBe(1);
     expect(Object.keys(s3.turnEdits).sort()).toEqual(["starter-cannon", "starter-pipe"]);
 
     const u2 = undoAction(s3);
     expect(u2.player.mana).toBe(2);
-    expect(Object.keys(u2.turnEdits)).toEqual(["starter-pipe"]);
+    expect(Object.keys(u2.turnEdits)).toEqual(["starter-cannon"]);
     const u1 = undoAction(u2);
-    expect(piece(u1, "starter-pipe").rotation).toBe(1);
-    expect(Object.keys(u1.turnEdits)).toEqual(["starter-pipe"]);
+    expect(piece(u1, "starter-cannon").rotation).toBe(1);
+    expect(Object.keys(u1.turnEdits)).toEqual(["starter-cannon"]);
     const u0 = undoAction(u1);
     expect(u0.player.mana).toBe(3);
     expect(u0.turnEdits).toEqual({});
@@ -343,8 +348,8 @@ describe("unified per-piece turn edits: rotations", () => {
     expect(canRotatePiece(reset, DEFS, "starter-pipe")).toMatchObject({ ok: true, cost: 1 });
     // Snapshots are isolated: later edits never leak into earlier history entries.
     expect(s3.actionHistory[0].turnEdits).toEqual({});
-    expect(s3.actionHistory[1].turnEdits).toEqual({ "starter-pipe": { kind: "rotated", origRotation: 0, paidCost: 1 } });
-    expect(s3.actionHistory[1].turnEdits["starter-pipe"]).not.toBe(s3.turnEdits["starter-pipe"]);
+    expect(s3.actionHistory[1].turnEdits).toEqual({ "starter-cannon": { kind: "rotated", origRotation: 0, paidCost: 1 } });
+    expect(s3.actionHistory[1].turnEdits["starter-cannon"]).not.toBe(s3.turnEdits["starter-cannon"]);
   });
 
   it("stepTick clears turnEdits so the next turn pays again", () => {
@@ -827,12 +832,13 @@ describe("flipPiece", () => {
   it("rotate + flip + move on the same piece costs 1M total, and returning home refunds it", () => {
     let s = setup();
     s = ok(rotatePiece(s, DEFS, "elbow"));
+    s = ok(rotatePiece(s, DEFS, "elbow"));
     expect(s.player.mana).toBe(2);
     s = { ...s, player: { ...s.player, mana: 0 } };
     s = ok(flipPiece(s, DEFS, "elbow"));
-    expect(piece(s, "elbow")).toMatchObject({ rotation: 3, flipped: true });
+    expect(piece(s, "elbow")).toMatchObject({ rotation: 2, flipped: true });
     s = ok(movePiece(s, DEFS, "elbow", 1, 2));
-    expect(piece(s, "elbow")).toMatchObject({ x: 1, y: 2, rotation: 3, flipped: true });
+    expect(piece(s, "elbow")).toMatchObject({ x: 1, y: 2, rotation: 2, flipped: true });
     expect(s.player.mana).toBe(0);
     expect(s.turnEdits.elbow).toEqual({ kind: "moved", origX: 2, origY: 2, origRotation: 0, paidCost: 1 });
     // Home position + the turn-start pose: refund.

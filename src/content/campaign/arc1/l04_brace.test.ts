@@ -227,7 +227,10 @@ describe("Arc 1 · L4 Brace", () => {
     }
     // 16 cells − 3 locked starters = 13 free cells × 4 rotations.
     expect(legal).toBe(13 * 4);
-    expect(wins).toEqual([`clamp(${BEAT.x},${BEAT.y})r0+pipe(${NOSE.x},${NOSE.y})r0`]);
+    expect(wins).toEqual([
+      `clamp(${BEAT.x},${BEAT.y})r0+pipe(${NOSE.x},${NOSE.y})r0`,
+      `clamp(${BEAT.x},${BEAT.y})r0+pipe(${NOSE.x},${NOSE.y})r2`,
+    ]);
   });
 
   it("learning room: one or two misaligned hits are survivable, then fixing the phase still wins", () => {

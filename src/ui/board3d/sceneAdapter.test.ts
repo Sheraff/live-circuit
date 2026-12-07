@@ -470,18 +470,29 @@ describe("SceneAdapter", () => {
     });
     expect(clean.mismatchSeams).toHaveLength(0);
 
-    // Placing a straight_pipe rotated 180° (in N, out S) right above the player's pulse_core (out N) creates an out_out mismatch.
+    // Placing a reversed bidirectional straight_pipe (rot 2: N↔S) or elbow_pipe (rot 2: N↔W) right above pulse_core
+    // produces ZERO mismatches because symmetric 2-port tiles accept flow in either direction.
     const core = state.player.board.pieces.find((p) => p.defId === "pulse_core")!;
-    const backwardsGhost = adapter.frame({
+    const reversedPipeGhost = adapter.frame({
       size: { width: enc.boardWidth, height: enc.boardHeight }, pieceDefs: PIECE_DEFS,
       boards: { player: state.player.board, enemy: state.enemy.board },
       shields: { player: 0, enemy: 0 }, anim: null,
       ghost: { defId: "straight_pipe", x: core.x, y: core.y - 1, rotation: 2, flipped: false, valid: true, mode: "place" },
       time: 0,
     });
-    expect(backwardsGhost.mismatchSeams.some((m) => m.kind === "out_out" && m.preview)).toBe(true);
+    expect(reversedPipeGhost.mismatchSeams).toHaveLength(0);
 
-    // Same cell oriented properly (rotation 0: in S, out N) produces ZERO mismatches (even if its N output is open!).
+    // Placing a directional pulse_core rotated 180° (out S) right above pulse_core (out N) creates a genuine out_out mismatch.
+    const opposingCoreGhost = adapter.frame({
+      size: { width: enc.boardWidth, height: enc.boardHeight }, pieceDefs: PIECE_DEFS,
+      boards: { player: state.player.board, enemy: state.enemy.board },
+      shields: { player: 0, enemy: 0 }, anim: null,
+      ghost: { defId: "pulse_core", x: core.x, y: core.y - 1, rotation: 2, flipped: false, valid: true, mode: "place" },
+      time: 0,
+    });
+    expect(opposingCoreGhost.mismatchSeams.some((m) => m.kind === "out_out" && m.preview)).toBe(true);
+
+    // Same cell with an oriented straight_pipe (rotation 0) produces ZERO mismatches (even if its N port is open).
     const validGhost = adapter.frame({
       size: { width: enc.boardWidth, height: enc.boardHeight }, pieceDefs: PIECE_DEFS,
       boards: { player: state.player.board, enemy: state.enemy.board },
@@ -490,5 +501,57 @@ describe("SceneAdapter", () => {
       time: 0,
     });
     expect(validGhost.mismatchSeams).toHaveLength(0);
+  });
+
+  it("animates orbs smoothly backwards through reversed elbow_pipe, booster_coil, and momentum_elbow with zero mismatches", () => {
+    const enc = ALL_ENCOUNTERS.find((e) => e.id === "arc1-01-first-light")!;
+    const base = createCombatState(enc, PIECE_DEFS);
+    // Core (0,2, out E) -> reversed elbow_pipe (1,2, rot 2: N↔W, canonical in N / out W) -> reversed booster_coil (1,1, rot 2) -> rail_cannon (1,0)
+    const state = {
+      ...base,
+      player: {
+        ...base.player,
+        board: {
+          width: 4,
+          height: 4,
+          pieces: [
+            { instanceId: "c", defId: "pulse_core", x: 0, y: 2, rotation: 1 as const, cellStates: [{ orb: { id: 10, value: 2 }, frozenTurns: 0, overheatTurns: 0, countdown: 1, storedValue: 0, altIndex: 0 as const, secondaryOrb: null }] },
+            { instanceId: "e", defId: "elbow_pipe", x: 1, y: 2, rotation: 2 as const, cellStates: [{ orb: null, frozenTurns: 0, overheatTurns: 0, countdown: 0, storedValue: 0, altIndex: 0 as const, secondaryOrb: null }] },
+            { instanceId: "b", defId: "booster_coil", x: 1, y: 1, rotation: 2 as const, cellStates: [{ orb: null, frozenTurns: 0, overheatTurns: 0, countdown: 0, storedValue: 0, altIndex: 0 as const, secondaryOrb: null }] },
+            { instanceId: "k", defId: "rail_cannon", x: 1, y: 0, rotation: 0 as const, cellStates: [{ orb: null, frozenTurns: 0, overheatTurns: 0, countdown: 0, storedValue: 0, altIndex: 0 as const, secondaryOrb: null }] },
+          ],
+        },
+      },
+    };
+    const adapter = new SceneAdapter();
+    let cur: typeof base = state;
+    let damageDealt = 0;
+    for (let tickIdx = 0; tickIdx < 3; tickIdx++) {
+      const idle = adapter.frame({
+        size: { width: 4, height: 4 }, pieceDefs: PIECE_DEFS,
+        boards: { player: cur.player.board, enemy: cur.enemy.board },
+        shields: { player: 0, enemy: 0 }, anim: null, time: tickIdx * 2,
+      });
+      expect(idle.mismatchSeams).toHaveLength(0);
+      const tick = stepTick(cur, PIECE_DEFS);
+      for (const ev of tick.events) if (ev.type === "damage" && ev.sourceSide === "player") damageDealt += ev.raw;
+      let prevPos: { x: number; z: number } | null = null;
+      for (let i = 0; i <= 10; i++) {
+        const p = i / 10;
+        const f = adapter.frame({
+          size: { width: 4, height: 4 }, pieceDefs: PIECE_DEFS,
+          boards: { player: cur.player.board, enemy: cur.enemy.board },
+          shields: { player: 0, enemy: 0 }, anim: animAt(tick, cur, p * 0.45, tickIdx + 1), time: tickIdx * 2 + p * 0.5,
+        });
+        checkFrame(f, `rev t${tickIdx} i${i}`);
+        const firstOrb = f.orbs[0];
+        if (firstOrb && prevPos) {
+          expect(Math.hypot(firstOrb.x - prevPos.x, firstOrb.z - prevPos.z), `smooth motion t${tickIdx} i${i}`).toBeLessThan(0.35);
+        }
+        if (firstOrb) prevPos = { x: firstOrb.x, z: firstOrb.z };
+      }
+      cur = tick.nextState;
+    }
+    expect(damageDealt).toBe(4); // 2 + 2 booster_coil running backwards!
   });
 });

@@ -1,4 +1,5 @@
 import {
+  canEnterPort,
   cellKey,
   crossoverLaneForEntry,
   DEFAULT_CROSSOVER,
@@ -6,11 +7,13 @@ import {
   DIRECTIONS,
   DIR_DELTA,
   getAlternatorOutputs,
+  getBidirectionalExit,
   getCrossoverConfig,
   getPortalChannel,
   getResonatorWings,
   getSkimmerConfig,
   getSplitterOutputs,
+  isBidirectionalCell,
   opposite,
   transformDir,
 } from "../engine/geometry";
@@ -383,7 +386,7 @@ export function computePoweredCells(
   const map = getBoardCellMap(board, pieceDefs);
   const powered = new Set<string>();
   const visited = new Set<string>();
-  const queue: Array<{ ref: BoardCellRef; lane?: CrossoverLaneId }> = [];
+  const queue: Array<{ ref: BoardCellRef; lane?: CrossoverLaneId; enteredFrom?: Direction }> = [];
 
   // Map portal channels to their first matching portal_out (piece order, matching engine)
   const portalOutByChannel = new Map<number, BoardCellRef>();
@@ -417,12 +420,13 @@ export function computePoweredCells(
     }
   }
 
-  const enqueueCell = (ref: BoardCellRef) => {
+  const enqueueCell = (ref: BoardCellRef, enteredFrom?: Direction) => {
     const k = cellKey(ref.x, ref.y);
-    if (visited.has(k)) return;
-    visited.add(k);
+    const visitKey = enteredFrom && isBidirectionalCell(ref.cellDef) ? `${k}|${enteredFrom}` : k;
+    if (visited.has(visitKey)) return;
+    visited.add(visitKey);
     powered.add(k);
-    queue.push({ ref });
+    queue.push({ ref, ...(enteredFrom ? { enteredFrom } : {}) });
     const triggered = resonatorsByWing.get(k);
     if (triggered) {
       for (const resRef of triggered) enqueueCell(resRef);
@@ -439,7 +443,7 @@ export function computePoweredCells(
 
   let head = 0;
   while (head < queue.length) {
-    const { ref: curr, lane } = queue[head++];
+    const { ref: curr, lane, enteredFrom } = queue[head++];
 
     // Wormhole propagation: portal_in powers its matching portal_out on the same board
     if (curr.cellDef.kind === "portal_in") {
@@ -452,6 +456,9 @@ export function computePoweredCells(
       const cfg = getCrossoverConfig(curr.cellDef);
       const localOut = lane === "A" ? cfg.laneA.out : cfg.laneB.out;
       outDirs = [transformDir(localOut, curr.piece.rotation, Boolean(curr.piece.flipped))];
+    } else if (isBidirectionalCell(curr.cellDef)) {
+      const outDir = getBidirectionalExit(curr.cellDef, curr.ports, enteredFrom);
+      outDirs = outDir ? [outDir] : [];
     } else {
       outDirs = DIRECTIONS.filter((d) => curr.ports[d] === "output");
     }
@@ -463,7 +470,7 @@ export function computePoweredCells(
       const neighbor = map.get(nk);
       if (!neighbor || neighbor.piece.instanceId === hiddenInstanceId) continue;
       const entrySide = opposite(dir);
-      if (neighbor.ports[entrySide] !== "input") continue;
+      if (!canEnterPort(neighbor.cellDef, neighbor.ports, entrySide)) continue;
 
       if (neighbor.cellDef.kind === "crossover") {
         const nLane = crossoverLaneForEntry(
@@ -484,7 +491,7 @@ export function computePoweredCells(
           for (const resRef of triggered) enqueueCell(resRef);
         }
       } else {
-        enqueueCell(neighbor);
+        enqueueCell(neighbor, entrySide);
       }
     }
   }
@@ -707,6 +714,43 @@ export function computeBoardSeams(
     });
   };
 
+  const classifyTouch = (a: BoardCellRef, b: BoardCellRef, dir: "E" | "S") => {
+    const opp = opposite(dir);
+    const portA = a.ports[dir];
+    const portB = b.ports[opp];
+    if (portA === "output" && portB === "input") {
+      emitJoined(a, b, dir);
+    } else if (portB === "output" && portA === "input") {
+      emitJoined(b, a, opp);
+    } else if (portA !== "closed" && portB !== "closed") {
+      const aBidir = isBidirectionalCell(a.cellDef);
+      const bBidir = isBidirectionalCell(b.cellDef);
+      if (aBidir || bBidir) {
+        if (!aBidir) {
+          if (portA === "output") emitJoined(a, b, dir);
+          else emitJoined(b, a, opp);
+        } else if (!bBidir) {
+          if (portB === "input") emitJoined(a, b, dir);
+          else emitJoined(b, a, opp);
+        } else {
+          const aPow = poweredCells.has(cellKey(a.x, a.y));
+          const bPow = poweredCells.has(cellKey(b.x, b.y));
+          if (bPow && !aPow) emitJoined(b, a, opp);
+          else emitJoined(a, b, dir);
+        }
+      } else if (portA === "output" && portB === "output") {
+        emitMismatch(a, b, dir, "out_out");
+      } else {
+        emitMismatch(a, b, dir, "in_in");
+      }
+    } else {
+      if (portA === "output") markOpenOut(a, dir);
+      else if (portA === "input") markOpenIn(a, dir);
+      if (portB === "output") markOpenOut(b, opp);
+      else if (portB === "input") markOpenIn(b, opp);
+    }
+  };
+
   // 1. Interior seams: iterate every cell (x, y) looking East and South ONCE
   for (let y = 0; y < board.height; y++) {
     for (let x = 0; x < board.width; x++) {
@@ -715,17 +759,11 @@ export function computeBoardSeams(
       // East interior seam
       if (x + 1 < board.width) {
         const b = getCell(x + 1, y);
-        const portA = a?.ports.E ?? "closed";
-        const portB = b?.ports.W ?? "closed";
-        if (a && b && portA === "output" && portB === "input") {
-          emitJoined(a, b, "E");
-        } else if (a && b && portB === "output" && portA === "input") {
-          emitJoined(b, a, "W");
-        } else if (a && b && portA === "output" && portB === "output") {
-          emitMismatch(a, b, "E", "out_out");
-        } else if (a && b && portA === "input" && portB === "input") {
-          emitMismatch(a, b, "E", "in_in");
+        if (a && b) {
+          classifyTouch(a, b, "E");
         } else {
+          const portA = a?.ports.E ?? "closed";
+          const portB = b?.ports.W ?? "closed";
           if (a && portA === "output") markOpenOut(a, "E");
           else if (a && portA === "input") markOpenIn(a, "E");
           if (b && portB === "output") markOpenOut(b, "W");
@@ -736,17 +774,11 @@ export function computeBoardSeams(
       // South interior seam
       if (y + 1 < board.height) {
         const b = getCell(x, y + 1);
-        const portA = a?.ports.S ?? "closed";
-        const portB = b?.ports.N ?? "closed";
-        if (a && b && portA === "output" && portB === "input") {
-          emitJoined(a, b, "S");
-        } else if (a && b && portB === "output" && portA === "input") {
-          emitJoined(b, a, "N");
-        } else if (a && b && portA === "output" && portB === "output") {
-          emitMismatch(a, b, "S", "out_out");
-        } else if (a && b && portA === "input" && portB === "input") {
-          emitMismatch(a, b, "S", "in_in");
+        if (a && b) {
+          classifyTouch(a, b, "S");
         } else {
+          const portA = a?.ports.S ?? "closed";
+          const portB = b?.ports.N ?? "closed";
           if (a && portA === "output") markOpenOut(a, "S");
           else if (a && portA === "input") markOpenIn(a, "S");
           if (b && portB === "output") markOpenOut(b, "N");

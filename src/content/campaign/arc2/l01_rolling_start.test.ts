@@ -441,20 +441,14 @@ describe("Arc 2 · Level 1 — Rolling Start", () => {
         HORIZON,
         unlockedVariant,
       );
-      const t3Transform = engineCheck.eventsByTick[3].find(
-        (e): e is TransformEvent => e.type === "transform" && e.side === "player" && e.y === 3,
-      );
-      const t4Transform = engineCheck.eventsByTick[4].find(
-        (e): e is TransformEvent => e.type === "transform" && e.side === "player" && e.y === 2,
-      );
-      // Both rotated rails are unsettled on turns 3 & 4 (+0 boost, streak reset), so orb stays 5 → 0 HP dealt!
-      expect(t3Transform).toBeUndefined();
-      expect(t4Transform).toBeUndefined();
-      expect(engineCheck.playerShots[0]).toMatchObject({ tick: 6, raw: 5, blocked: 5, hpLoss: 0 });
+      // With bidirectional momentum_straight, 180° rotation is a symmetric no-op: the orb continues North
+      // cleanly instead of ping-ponging back South, hitting for 5 (blocked by ⛨ 5 → 0 HP dealt) and losing!
+      expect(engineCheck.playerShots[0]).toMatchObject({ tick: 4, raw: 5, blocked: 5, hpLoss: 0 });
+      expect(engineCheck.enemyDamageTaken).toBe(0);
       expect(engineCheck.final.outcome).toBe("defeat");
     });
 
-    it("rotating EITHER unlocked outer rail while loaded (any non-north angle, any turn) spills and loses with 0 HP", () => {
+    it("rotating EITHER unlocked outer rail sideways while loaded spills and loses with 0 HP", () => {
       // Case A: [MOM at (1,3), PIPE at (1,1)] — (1,3) is loaded on Turn 2 (orb=3, streak 1).
       // Case B: [PIPE at (1,3), MOM at (1,1)] — (1,1) is loaded on Turn 4 (orb=5, streak 2).
       const scenarios = [
@@ -473,8 +467,8 @@ describe("Arc 2 · Level 1 — Rolling Start", () => {
       ];
 
       for (const sc of scenarios) {
-        for (const badRot of [1, 2, 3] as const) {
-          // Rotate while loaded, then rotate back to north on the next turn.
+        for (const badRot of [1, 3] as const) {
+          // Rotate sideways while loaded, then rotate back to north on the next turn.
           const r = play({
             1: wireOpenSlots(sc.slots),
             [sc.loadedTurn]: (s) => {
@@ -568,9 +562,9 @@ describe("Arc 2 · Level 1 — Rolling Start", () => {
       }
     });
 
-    it("rotating either open runway rail sideways or upside-down (rot 1, 2, 3) spills and loses", () => {
+    it("rotating either open runway rail sideways (rot 1, 3) spills and loses; bidirectional rot 2 matches rot 0", () => {
       for (let slot = 0; slot < 2; slot++) {
-        for (const badRot of [1, 2, 3] as const) {
+        for (const badRot of [1, 3] as const) {
           const rots: [Rotation, Rotation] = [0, 0];
           rots[slot] = badRot;
           const r = play({

@@ -512,19 +512,20 @@ describe("Arc 2 · L2 Long Way Round", () => {
       expect(first.map((t) => t.momentumStreak)).toEqual([1, 2, 2]);
     });
 
-    it("F is required: with unflipped pieces only, no road reaches the cannon at all", () => {
-      expect(enumerateRoads(false)).toEqual([]);
-      // The intended road with right-handed (unflipped) bends steers the orb off the West edge.
+    it("misaligned bends spill and lose; bidirectional unflipped rot 3 (N↔E) closes the same Long Way Round", () => {
+      // The intended road with unflipped rot 0 bends steers the orb off the West edge.
       const unflipped = LONG_ROAD.map((t) => ({ ...t, flipped: false }));
       const r = play({ 1: placeAll(unflipped) });
       expect(r.final.outcome).toBe("defeat");
       expect(r.playerShots).toEqual([]);
       expect(r.playerSpills).toBeGreaterThan(0);
-      // No rotation of an unflipped Bend fixes it either: every pose either spills or mismatches.
-      for (const rotation of ROTATIONS) {
+      // Only rot 3 (N↔E) matches the corner at (0,2); the other 3 unflipped rotations spill.
+      for (const rotation of [0, 1, 2] as const) {
         const road = [LONG_ROAD[0], { ...LONG_ROAD[1], rotation, flipped: false }, LONG_ROAD[2], LONG_ROAD[3]];
         expect(play({ 1: placeAll(road) }).playerShots, `bend (0,2) r${rotation}`).toEqual([]);
       }
+      const bidirRoad = [LONG_ROAD[0], { ...LONG_ROAD[1], rotation: 3 as const, flipped: false }, LONG_ROAD[2], LONG_ROAD[3]];
+      expect(play({ 1: placeAll(bidirRoad) }).final.outcome).toBe("victory");
     });
 
     it("exhaustive: of every road the Bin can lay, ONLY the Long Way Round wins (too short = too weak, wider = too late)", () => {

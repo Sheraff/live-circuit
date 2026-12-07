@@ -1,12 +1,14 @@
 import {
   DIRECTIONS,
   DIR_DELTA,
+  canEnterPort,
   cellKey,
   createCellStates,
   crossoverLaneForEntry,
   getAccumulatorConfig,
   getAdderConfig,
   getAlternatorOutputs,
+  getBidirectionalExit,
   getCrossoverConfig,
   getManaSinkConfig,
   getPortalChannel,
@@ -19,6 +21,7 @@ import {
   getMultiplierConfig,
   getPieceCells,
   inBounds,
+  isBidirectionalCell,
   isSinkKind,
   opposingSide,
   opposite,
@@ -191,6 +194,18 @@ function stripEcho(orb: Orb): Orb {
 /** How a frozen cell catches an orb untouched: momentum tiles hold the streak; all other tiles decay it by 1. */
 function settleOrb(kind: PieceCellDef["kind"], orb: Orb): Orb {
   return kind === "momentum" ? orb : coastOrb(orb);
+}
+
+/** Strips per-cell bidirectional entry direction when an orb leaves its cell or lands on a directional cell. */
+function stripEntryDir(orb: Orb): Orb {
+  if (!orb.enteredFrom) return orb;
+  const { enteredFrom: _dropped, ...rest } = orb;
+  return rest;
+}
+
+/** Records the world-frame entry port when an orb lands on a bidirectional 2-port tile. */
+function withEntryDir(orb: Orb, cellDef: PieceCellDef, entrySide: Direction): Orb {
+  return isBidirectionalCell(cellDef) ? { ...orb, enteredFrom: entrySide } : stripEntryDir(orb);
 }
 
 // ---------------------------------------------------------------------------
@@ -469,6 +484,14 @@ function collectExits(
   if (st.orb === null) return [];
   // A sync gate holds its orb until every sync gate of its piece is loaded (and unfrozen).
   if (cellDef.kind === "sync_gate" && !syncReady.has(ref.piece)) return [];
+  // Bidirectional 2-port tiles (conduit, adder, momentum) exit through the opposite open port from entry.
+  if (isBidirectionalCell(cellDef)) {
+    const exitDir = getBidirectionalExit(cellDef, ref.ports, st.orb.enteredFrom);
+    if (!exitDir) return [];
+    const orb = stripEntryDir(st.orb);
+    st.orb = null;
+    return [{ orb, dir: exitDir }];
+  }
   const outputs = DIRECTIONS.filter((d) => ref.ports[d] === "output");
   if (outputs.length === 0) return []; // nowhere to go: rests
   const orb = st.orb;
@@ -624,7 +647,10 @@ export function stepTick(
     if (!edit) continue;
     if (edit.kind === "rotated") {
       for (const cell of piece.cellStates) {
-        if (cell.orb?.momentumStreak) cell.orb = plainOrb(cell.orb);
+        if (cell.orb?.momentumStreak) {
+          const { momentumStreak: _dropped, ...rest } = cell.orb;
+          cell.orb = rest;
+        }
         if (cell.secondaryOrb?.momentumStreak) cell.secondaryOrb = plainOrb(cell.secondaryOrb);
       }
       unsettledMomentumIds.add(piece.instanceId);
@@ -693,7 +719,7 @@ export function stepTick(
           continue;
         }
         const entrySide = opposite(dir);
-        if (dest.ports[entrySide] !== "input") {
+        if (!canEnterPort(dest.cellDef, dest.ports, entrySide)) {
           spill("port_mismatch");
           continue;
         }
@@ -776,7 +802,7 @@ export function stepTick(
       }
       if (st.frozenTurns > 0) {
         // A frozen (non-sink) cell catches the orb and holds it untouched.
-        st.orb = settleOrb(ref.cellDef.kind, list[0].orb);
+        st.orb = withEntryDir(settleOrb(ref.cellDef.kind, list[0].orb), ref.cellDef, opposite(list[0].dir));
         arrivals[side].delete(key);
       }
     }
@@ -979,15 +1005,16 @@ export function stepTick(
             events.push({ type: "combine", side, x: ref.x, y: ref.y, orbId, inputValues, outputValue });
             continue;
           }
+          const entrySide = opposite(list[0].dir);
           if (st.frozenTurns > 0) {
-            // Frozen by a slow hit during this very tick: it catches the orb untouched.
-            st.orb = scopeEchoToCell(settleOrb(kind, list[0].orb), key);
+            // Frozen cell catches the orb untouched.
+            st.orb = withEntryDir(scopeEchoToCell(settleOrb(kind, list[0].orb), key), ref.cellDef, entrySide);
             continue;
           }
           const orb = scopeEchoToCell(list[0].orb, key);
           if (kind === "adder") {
             const nextVal = orb.value + getAdderConfig(ref.cellDef).delta;
-            st.orb = coastOrb(orb, nextVal);
+            st.orb = withEntryDir(coastOrb(orb, nextVal), ref.cellDef, entrySide);
             events.push({ type: "transform", side, x: ref.x, y: ref.y, orbId: orb.id, fromValue: orb.value, toValue: nextVal });
           } else if (kind === "multiplier") {
             // Multipliers never overheat: mega combos (1 → 2 → 4 → … → 64) are the reward for a tight loop.
@@ -997,11 +1024,11 @@ export function stepTick(
           } else if (kind === "momentum") {
             if (side === "player" && unsettledMomentumIds.has(ref.piece.instanceId)) {
               // Unsettled Momentum tile (moved, rotated, or re-seated this turn): +0 and breaks streak.
-              st.orb = plainOrb(orb);
+              st.orb = withEntryDir(plainOrb(orb), ref.cellDef, entrySide);
             } else {
               // Each momentum tile increments momentum by +1 and boosts the orb by +momentum.
               const step = momentumStep(orb.value, orb.momentumStreak ?? 0);
-              st.orb = carryEcho(orb, { id: orb.id, value: step.value, momentumStreak: step.streak });
+              st.orb = withEntryDir(carryEcho(orb, { id: orb.id, value: step.value, momentumStreak: step.streak }), ref.cellDef, entrySide);
               events.push({
                 type: "transform",
                 side,
@@ -1049,7 +1076,7 @@ export function stepTick(
             }
           } else {
             // Conduits & routers act on emit (step 2), so they simply coast the orb here (−1 momentum).
-            st.orb = coastOrb(orb);
+            st.orb = withEntryDir(coastOrb(orb), ref.cellDef, entrySide);
           }
           continue;
         }

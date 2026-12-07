@@ -12,7 +12,7 @@
 //   shift           (scripted rival changes: the rival board swaps to its new layout)
 // The adapter keeps a little memory between frames (orb spin, the Alternator cam's turn count, which orbs
 // the Shuttle grew), so motion carries over from one tick to the next without a snap.
-import { DIR_DELTA, OPPOSITE, getCrossoverConfig, getPieceCells, transformDir } from "../../engine/geometry";
+import { DIR_DELTA, OPPOSITE, getCrossoverConfig, getPieceCells, isBidirectionalCell, transformDir } from "../../engine/geometry";
 import type { BoardState, Direction, Orb, PieceCellDef, PieceDefs, TickEvent } from "../../engine/types";
 import { buildPreShiftEnemyBoard } from "../pcb/pcbTypes";
 import { offensePhaseFor, phaseIndex, phasePassed, phaseReached } from "../uiTypes";
@@ -395,6 +395,9 @@ export class SceneAdapter {
       const cfg = getCrossoverConfig(m.cellDef), l = lane === "A" ? cfg.laneA : cfg.laneB, p = m.piece;
       return cellRoute(m, transformDir(l.in, p.rotation, !!p.flipped), transformDir(l.out, p.rotation, !!p.flipped));
     }
+    if (m.cellDef && isBidirectionalCell(m.cellDef) && inDir && m.ports.outs.includes(inDir)) {
+      return cellRoute(m, inDir, m.ports.ins[0] ?? null);
+    }
     const out = alternatorActiveDir(m) ?? m.ports.outs[0] ?? null;
     return cellRoute(m, inDir ?? m.ports.ins[0] ?? null, out);
   }
@@ -407,6 +410,9 @@ export class SceneAdapter {
         if (transformDir(l.out, p.rotation, !!p.flipped) === outDir) return cellRoute(m, transformDir(l.in, p.rotation, !!p.flipped), outDir);
       }
     }
+    if (m.cellDef && isBidirectionalCell(m.cellDef) && m.ports.ins.includes(outDir)) {
+      return cellRoute(m, m.ports.outs[0] ?? null, outDir);
+    }
     return cellRoute(m, m.ports.ins[0] ?? null, outDir);
   }
 
@@ -417,6 +423,9 @@ export class SceneAdapter {
       for (const l of [cfg.laneA, cfg.laneB]) {
         if (transformDir(l.in, p.rotation, !!p.flipped) === inDir) return cellRoute(m, inDir, transformDir(l.out, p.rotation, !!p.flipped));
       }
+    }
+    if (m.cellDef && isBidirectionalCell(m.cellDef) && m.ports.outs.includes(inDir)) {
+      return cellRoute(m, inDir, m.ports.ins[0] ?? null);
     }
     const out = alternatorActiveDir(m) ?? m.ports.outs[0] ?? null;
     return cellRoute(m, inDir, m.assetId === "rail_cannon" || m.assetId === "aegis_clamp" ? null : out);
@@ -637,7 +646,7 @@ export class SceneAdapter {
             scale *= 1 + 0.14 * pop;
           }
         }
-        const route = this.restRoute(m, enteredFrom.get(orb.id) ?? null, lane);
+        const route = this.restRoute(m, enteredFrom.get(orb.id) ?? orb.enteredFrom ?? null, lane);
         let s = route.restS;
         if (m.kind === "crossover" && lane === "B" && st.orb) s = route.length * 0.3; // two orbs on a crossover: apart
         const p = restPoint({ ...route, restS: s });
@@ -890,7 +899,8 @@ export class SceneAdapter {
       else this.coilSmooth.delete(tileId);
       return next;
     };
-    const isReversed = (m: CellMapping, o: OrbOnTile): boolean => o.route.inDir !== null && o.route.inDir !== worldSide(m.tile, "W");
+    const isReversed = (m: CellMapping, o: OrbOnTile): boolean =>
+      o.route.inDir !== null && m.ports.ins.length > 0 && o.route.inDir !== m.ports.ins[0];
     const pulseAt = (m: CellMapping, sMark: number, near: number, cool: number, mirrorReverse = false): number => {
       let best = 0;
       for (const o of passes(m.tileId)) {
@@ -1531,14 +1541,14 @@ function findMismatchedSeams(
   hiddenInstanceId: string | null,
   ghost: GhostFootprint | null,
 ): MismatchBadge[] {
-  const portsByCell = new Map<string, { ports: PieceCellDef["ports"]; preview: boolean }>();
+  const portsByCell = new Map<string, { ports: PieceCellDef["ports"]; bidir: boolean; preview: boolean }>();
 
   for (const piece of board.pieces) {
     if (piece.instanceId === hiddenInstanceId) continue;
     const def = pieceDefs[piece.defId];
     if (!def) continue;
     for (const c of getPieceCells(piece, def)) {
-      portsByCell.set(key2(c.x, c.y), { ports: c.ports, preview: false });
+      portsByCell.set(key2(c.x, c.y), { ports: c.ports, bidir: isBidirectionalCell(c.cellDef), preview: false });
     }
   }
 
@@ -1556,7 +1566,7 @@ function findMismatchedSeams(
       };
       for (const c of getPieceCells(ghostPiece, def)) {
         if (c.x >= 0 && c.y >= 0 && c.x < size.width && c.y < size.height) {
-          portsByCell.set(key2(c.x, c.y), { ports: c.ports, preview: true });
+          portsByCell.set(key2(c.x, c.y), { ports: c.ports, bidir: isBidirectionalCell(c.cellDef), preview: true });
         }
       }
     }
@@ -1571,6 +1581,8 @@ function findMismatchedSeams(
         const d = DIR_DELTA[dir];
         const b = portsByCell.get(key2(x + d.dx, y + d.dy));
         if (!b) continue;
+        // Symmetric 2-port bidirectional tiles adapt to flow in either direction: never a mismatch.
+        if (a.bidir || b.bidir) continue;
         const pa = a.ports[dir];
         const pb = b.ports[OPPOSITE[dir]];
         if (pa === "output" && pb === "output") {

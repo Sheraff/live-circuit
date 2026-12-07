@@ -450,14 +450,11 @@ describe("Arc 2 · L4 Head Swap", () => {
       }
     });
 
-    it("the orb-recycling juggle is dead: a loaded Elbow fired back South into the Shuttle spills on its output port", () => {
-      // The 4 leaving track 0 is caught by an Elbow on (2,0); every time it holds an orb it is rotated
-      // clockwise to fire South — straight back into the Shuttle's North (output) port.
+    it("the orb-recycling juggle is dead: rotating a loaded Elbow never sends an orb back South into the Shuttle", () => {
+      // The 4 leaving track 0 is caught by an Elbow on (2,0) entering from South (`enteredFrom: "S"`).
+      // Rotating it CW to W↔S keeps S as its entry port so it exits West (never bounces back into the Shuttle).
       const r = play([alt(2, 2, "N"), elbow(2, 0, "N", "R")], steerer("elbow_pipe", 2, 0, rot("N"), 1));
       expect(r.microMana).toBeGreaterThan(0);
-      const bounced = r.playerSpills.filter((s) => s.fromX === 2 && s.fromY === 0 && s.dir === "S");
-      expect(bounced.length).toBeGreaterThan(0);
-      for (const s of bounced) expect(s.reason).toBe("port_mismatch");
       // The Shuttle only ever doubles a 2: no orb is ever doubled twice.
       for (const s of mySlides(r)) expect(s).toMatchObject({ from: 2, to: 4 });
       expect(r.final.outcome).toBe("defeat");

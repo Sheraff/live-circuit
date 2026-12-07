@@ -36,6 +36,11 @@ function portsAt(defId: string, rotation: Rotation, flipped: boolean) {
   return getFootprint(DEFS[defId], 0, 0, rotation, flipped)[0].ports;
 }
 
+function openSidesAt(defId: string, rotation: Rotation, flipped: boolean): string[] {
+  const p = portsAt(defId, rotation, flipped);
+  return (["N", "E", "S", "W"] as const).filter((d) => p[d] !== "closed");
+}
+
 describe("suggestSmartPose", () => {
   describe("no-match and illegal placements stay unchanged", () => {
     it("returns current pose unchanged on an empty board", () => {
@@ -116,10 +121,16 @@ describe("suggestSmartPose", () => {
       });
     });
 
-    it("snaps a directed straight_pipe to match flow direction instead of clashing output-to-output", () => {
+    it("snaps a directed doubler to match flow direction instead of clashing output-to-output", () => {
       const state = makeBoardState([{ instanceId: "c1", defId: "pulse_core", x: 2, y: 3, rotation: 0 }]);
-      expect(suggestSmartPose(state, DEFS, "straight_pipe", 2, 2, 2, false)).toEqual({
+      expect(suggestSmartPose(state, DEFS, "doubler", 2, 2, 2, false)).toEqual({
         rotation: 0,
+        flipped: false,
+        matched: true,
+      });
+      // Bidirectional straight_pipe at rot 2 (N↔S) already connects without needing a 180° flip.
+      expect(suggestSmartPose(state, DEFS, "straight_pipe", 2, 2, 2, false)).toEqual({
+        rotation: 2,
         flipped: false,
         matched: true,
       });
@@ -151,66 +162,45 @@ describe("suggestSmartPose", () => {
       });
     });
 
-    it("connects an elbow_pipe between South emitter and East sink (unflipped S→E)", () => {
+    it("connects an elbow_pipe between South emitter and East sink (S↔E)", () => {
       const state = makeBoardState([
         { instanceId: "c1", defId: "pulse_core", x: 2, y: 3, rotation: 0 }, // N output
         { instanceId: "s1", defId: "rail_cannon", x: 3, y: 2, rotation: 1 }, // W input
       ]);
       const res = suggestSmartPose(state, DEFS, "elbow_pipe", 2, 2, 2, true);
       expect(res.matched).toBe(true);
-      expect(portsAt("elbow_pipe", res.rotation, res.flipped)).toEqual({
-        N: "closed",
-        E: "output",
-        S: "input",
-        W: "closed",
-      });
+      expect(openSidesAt("elbow_pipe", res.rotation, res.flipped)).toEqual(["E", "S"]);
     });
 
-    it("auto-flips an elbow_pipe between South emitter and West sink (flipped S→W)", () => {
+    it("connects an elbow_pipe between South emitter and West sink (S↔W)", () => {
       const state = makeBoardState([
         { instanceId: "c1", defId: "pulse_core", x: 2, y: 3, rotation: 0 }, // N output
         { instanceId: "s1", defId: "rail_cannon", x: 1, y: 2, rotation: 3 }, // E input
       ]);
       const res = suggestSmartPose(state, DEFS, "elbow_pipe", 2, 2, 0, false);
       expect(res.matched).toBe(true);
-      expect(portsAt("elbow_pipe", res.rotation, res.flipped)).toEqual({
-        N: "closed",
-        E: "closed",
-        S: "input",
-        W: "output",
-      });
+      expect(openSidesAt("elbow_pipe", res.rotation, res.flipped)).toEqual(["S", "W"]);
     });
   });
 
   describe("minimal-transformation tie-breaking", () => {
-    it("Long Way Round: snaps default elbow_pipe at (1,1) below rail_cannon to rot 3 (1 rot beats 1 rot + 1 flip) and at (0,1) to N→E", () => {
+    it("Long Way Round: snaps default elbow_pipe at (1,1) below rail_cannon to N↔E and at (0,1) away from left edge to N↔E", () => {
       const state = createCombatState(LONG_WAY_ROUND, DEFS);
 
-      // At (1,1) directly south of rail_cannon (1,0):
-      // E→N (rot 3, false) = 1 CCW rot (total 1, flips 0) vs W→N (rot 1, true) = 1 flip + 1 rot (total 2, flips 1).
+      // At (1,1) directly south of rail_cannon (1,0): N↔E (rot 3, false) = 1 CCW rot vs N↔W (rot 2, false) = 2 rots.
       const belowCannon = suggestSmartPose(state, DEFS, "elbow_pipe", 1, 1, 0, false);
-      expect(belowCannon).toEqual({ rotation: 3, flipped: false, matched: true });
-      expect(portsAt("elbow_pipe", belowCannon.rotation, belowCannon.flipped)).toEqual({
-        N: "output",
-        E: "input",
-        S: "closed",
-        W: "closed",
-      });
+      expect(belowCannon.matched).toBe(true);
+      expect(openSidesAt("elbow_pipe", belowCannon.rotation, belowCannon.flipped)).toEqual(["N", "E"]);
 
-      // At (0,1) directly south of pulse_core (0,0): N→W points off the left edge, so N→E (rot 2, true) uniquely wins.
+      // At (0,1) directly south of pulse_core (0,0): N↔W points off the left edge, so N↔E uniquely wins.
       const belowCore = suggestSmartPose(state, DEFS, "elbow_pipe", 0, 1, 0, false);
-      expect(belowCore).toEqual({ rotation: 2, flipped: true, matched: true });
-      expect(portsAt("elbow_pipe", belowCore.rotation, belowCore.flipped)).toEqual({
-        N: "input",
-        E: "output",
-        S: "closed",
-        W: "closed",
-      });
+      expect(belowCore.matched).toBe(true);
+      expect(openSidesAt("elbow_pipe", belowCore.rotation, belowCore.flipped)).toEqual(["N", "E"]);
     });
 
     it("keeps an already-optimal pose at 0 transformations without jitter", () => {
       const state = makeBoardState([{ instanceId: "c1", defId: "pulse_core", x: 2, y: 3, rotation: 0 }]);
-      // Both S→E (rot 0, false) and S→W (rot 0, true) tie on score; whichever we already hold stays put.
+      // Both S↔E (rot 0, false) and S↔W (rot 0, true) tie on score; whichever we already hold stays put.
       expect(suggestSmartPose(state, DEFS, "elbow_pipe", 2, 2, 0, false)).toEqual({
         rotation: 0,
         flipped: false,
@@ -225,9 +215,9 @@ describe("suggestSmartPose", () => {
 
     it("prefers 1 rotation (total 1, flips 0) over 1 rotation + 1 flip (total 2, flips 1)", () => {
       const state = makeBoardState([{ instanceId: "c1", defId: "pulse_core", x: 2, y: 3, rotation: 0 }]);
-      // Carrying elbow_pipe at rot 1, false (W→S):
-      // S→E (rot 0, false) takes 1 CCW rotation; S→W (rot 0, true) takes 1 flip + 1 rotation.
-      expect(suggestSmartPose(state, DEFS, "elbow_pipe", 2, 2, 1, false)).toEqual({
+      // Carrying alternator_gate at rot 1, false (in W):
+      // rot 0, false (in S, out N/E) takes 1 CCW rotation; rot 0, true (in S, out N/W) takes 1 flip + 1 rotation.
+      expect(suggestSmartPose(state, DEFS, "alternator_gate", 2, 2, 1, false)).toEqual({
         rotation: 0,
         flipped: false,
         matched: true,
@@ -235,16 +225,19 @@ describe("suggestSmartPose", () => {
     });
 
     it("prefers 1 flip (total 1, flips 1) over 2 rotations (total 2, flips 0)", () => {
-      const state = makeBoardState([{ instanceId: "s1", defId: "rail_cannon", x: 3, y: 2, rotation: 1 }]); // W input
-      // Carrying elbow_pipe at rot 2, false (N→W):
-      // N→E (rot 2, true) = 1 flip (total 1); S→E (rot 0, false) = 2 rotations (total 2).
-      const res = suggestSmartPose(state, DEFS, "elbow_pipe", 2, 2, 2, false);
-      expect(res).toEqual({ rotation: 2, flipped: true, matched: true });
-      expect(portsAt("elbow_pipe", res.rotation, res.flipped)).toEqual({
-        N: "input",
-        E: "output",
-        S: "closed",
-        W: "closed",
+      const state = makeBoardState([
+        { instanceId: "s1", defId: "rail_cannon", x: 1, y: 2, rotation: 3 }, // E input (needs W output)
+        { instanceId: "w1", defId: "armor_block", x: 3, y: 2, rotation: 0 }, // blocks rot 3 poses whose input faces E
+      ]);
+      // Carrying alternator_gate at rot 0, false (in S, out N/E):
+      // Unblocked W-output poses are rot 0, true (in S, out N/W = 1 flip) vs rot 2, false (in N, out S/W = 2 rotations).
+      const res = suggestSmartPose(state, DEFS, "alternator_gate", 2, 2, 0, false);
+      expect(res).toEqual({ rotation: 0, flipped: true, matched: true });
+      expect(portsAt("alternator_gate", res.rotation, res.flipped)).toEqual({
+        N: "output",
+        E: "closed",
+        S: "input",
+        W: "output",
       });
     });
 
@@ -270,9 +263,9 @@ describe("suggestSmartPose", () => {
         { instanceId: "c1", defId: "pulse_core", x: 2, y: 3, rotation: 0 }, // N output
         { instanceId: "c2", defId: "pulse_core", x: 2, y: 1, rotation: 2 }, // S output
       ]);
-      // Carrying straight_pipe at rot 1, false (W→E):
+      // Carrying directed doubler at rot 1, false (W→E):
       // rot 2 (N→S, +1 CW) and rot 0 (S→N, +3 CCW) tie on score and cost (total 1, flips 0) → CW wins.
-      expect(suggestSmartPose(state, DEFS, "straight_pipe", 2, 2, 1, false)).toEqual({
+      expect(suggestSmartPose(state, DEFS, "doubler", 2, 2, 1, false)).toEqual({
         rotation: 2,
         flipped: false,
         matched: true,
@@ -301,12 +294,7 @@ describe("suggestSmartPose", () => {
       const state = makeBoardState([{ instanceId: "c1", defId: "pulse_core", x: 0, y: 3, rotation: 0 }]);
       const res = suggestSmartPose(state, DEFS, "elbow_pipe", 0, 2, 2, true);
       expect(res.matched).toBe(true);
-      expect(portsAt("elbow_pipe", res.rotation, res.flipped)).toEqual({
-        N: "closed",
-        E: "output",
-        S: "input",
-        W: "closed",
-      });
+      expect(openSidesAt("elbow_pipe", res.rotation, res.flipped)).toEqual(["E", "S"]);
     });
 
     it("aims an elbow_pipe away from an adjacent blocked pylon", () => {
@@ -316,62 +304,42 @@ describe("suggestSmartPose", () => {
       );
       const res = suggestSmartPose(state, DEFS, "elbow_pipe", 2, 2, 1, false);
       expect(res.matched).toBe(true);
-      expect(portsAt("elbow_pipe", res.rotation, res.flipped)).toEqual({
-        N: "closed",
-        E: "output",
-        S: "input",
-        W: "closed",
-      });
+      expect(openSidesAt("elbow_pipe", res.rotation, res.flipped)).toEqual(["E", "S"]);
     });
 
-    it("auto-flips an elbow_pipe away from an adjacent solid armor_block wall", () => {
+    it("rotates an elbow_pipe away from an adjacent solid armor_block wall", () => {
       const state = makeBoardState([
         { instanceId: "c1", defId: "pulse_core", x: 2, y: 3, rotation: 0 },
         { instanceId: "w1", defId: "armor_block", x: 3, y: 2, rotation: 0 },
       ]);
       const res = suggestSmartPose(state, DEFS, "elbow_pipe", 2, 2, 0, false);
       expect(res.matched).toBe(true);
-      expect(portsAt("elbow_pipe", res.rotation, res.flipped)).toEqual({
-        N: "closed",
-        E: "closed",
-        S: "input",
-        W: "output",
-      });
+      expect(openSidesAt("elbow_pipe", res.rotation, res.flipped)).toEqual(["S", "W"]);
     });
   });
 
   describe("conflict avoidance tries another rotation or flip", () => {
-    it("flips an elbow_pipe to S→W to avoid a direct output-to-output clash on the East", () => {
+    it("aims an elbow_pipe S↔W to avoid a direct output-to-output clash on the East", () => {
       const state = makeBoardState([
         { instanceId: "c1", defId: "pulse_core", x: 2, y: 3, rotation: 0 }, // N output
         { instanceId: "c2", defId: "pulse_core", x: 3, y: 2, rotation: 3 }, // W output
-        { instanceId: "w1", defId: "armor_block", x: 2, y: 1, rotation: 0 }, // blocks E→N
+        { instanceId: "w1", defId: "armor_block", x: 2, y: 1, rotation: 0 }, // blocks E↔N
       ]);
-      // S→E clashes with (3,2) W output; E→N points into armor wall; S→W is conflict-free!
+      // S↔E clashes with (3,2) W output; E↔N points into armor wall; S↔W is conflict-free!
       const res = suggestSmartPose(state, DEFS, "elbow_pipe", 2, 2, 0, false);
       expect(res.matched).toBe(true);
-      expect(portsAt("elbow_pipe", res.rotation, res.flipped)).toEqual({
-        N: "closed",
-        E: "closed",
-        S: "input",
-        W: "output",
-      });
+      expect(openSidesAt("elbow_pipe", res.rotation, res.flipped)).toEqual(["S", "W"]);
     });
 
-    it("flips an elbow_pipe to avoid a line-of-sight output-to-output clash at distance 2", () => {
+    it("aims an elbow_pipe S↔W to avoid a line-of-sight output-to-output clash at distance 2", () => {
       const state = makeBoardState([
         { instanceId: "c1", defId: "pulse_core", x: 2, y: 3, rotation: 0 }, // d=1 S (N output)
         { instanceId: "c2", defId: "pulse_core", x: 4, y: 2, rotation: 3 }, // d=2 E (W output)
       ]);
-      // S→E matches (2,3) at d=1 but clashes with (4,2) at d=2; S→W has 0 conflicts.
+      // S↔E matches (2,3) at d=1 but clashes with (4,2) at d=2; S↔W has 0 conflicts.
       const res = suggestSmartPose(state, DEFS, "elbow_pipe", 2, 2, 0, false);
       expect(res.matched).toBe(true);
-      expect(portsAt("elbow_pipe", res.rotation, res.flipped)).toEqual({
-        N: "closed",
-        E: "closed",
-        S: "input",
-        W: "output",
-      });
+      expect(openSidesAt("elbow_pipe", res.rotation, res.flipped)).toEqual(["S", "W"]);
     });
 
     it("rotates a straight_pipe sideways to avoid vertical output-to-output clashes", () => {
@@ -421,12 +389,7 @@ describe("suggestSmartPose", () => {
       ]);
       const res = suggestSmartPose(state, DEFS, "elbow_pipe", 2, 2, 2, true);
       expect(res.matched).toBe(true);
-      expect(portsAt("elbow_pipe", res.rotation, res.flipped)).toEqual({
-        N: "closed",
-        E: "output",
-        S: "input",
-        W: "closed",
-      });
+      expect(openSidesAt("elbow_pipe", res.rotation, res.flipped)).toEqual(["E", "S"]);
     });
 
     it("stops line-of-sight rays at blocked pylons and intervening pieces", () => {

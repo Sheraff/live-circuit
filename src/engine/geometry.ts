@@ -37,6 +37,55 @@ export const OPPOSITE: Readonly<Record<Direction, Direction>> = { N: "S", E: "W"
 
 export const SINK_KINDS: readonly SinkKind[] = ["damage_sink", "shield_sink", "slow_sink", "mana_sink"];
 
+const BIDIRECTIONAL_KINDS: ReadonlySet<TileKind> = new Set(["conduit", "adder", "momentum"]);
+
+/**
+ * Whether a cell is a symmetric 2-port pass-through tile (`conduit`, `adder`, `momentum` with
+ * exactly 2 open ports): an orb entering through either open port exits through the other.
+ */
+export function isBidirectionalCell(cell: Pick<PieceCellDef, "kind" | "ports">): boolean {
+  if (!BIDIRECTIONAL_KINDS.has(cell.kind)) return false;
+  let open = 0;
+  for (const d of DIRECTIONS) {
+    if (cell.ports[d] !== "closed") open++;
+  }
+  return open === 2;
+}
+
+/** World-frame directions of all non-closed ports on a cell. */
+export function getOpenPortDirs(ports: Ports): Direction[] {
+  return DIRECTIONS.filter((d) => ports[d] !== "closed");
+}
+
+/**
+ * Whether `cell` (with world-frame `worldPorts`) accepts an orb entering from `entrySide`.
+ * Bidirectional 2-port cells accept entry on either open port; directional cells require `"input"`.
+ */
+export function canEnterPort(
+  cell: Pick<PieceCellDef, "kind" | "ports">,
+  worldPorts: Ports,
+  entrySide: Direction,
+): boolean {
+  return isBidirectionalCell(cell) ? worldPorts[entrySide] !== "closed" : worldPorts[entrySide] === "input";
+}
+
+/**
+ * Exit direction for an orb leaving a bidirectional 2-port cell.
+ * When `enteredFrom` is one of the cell's open ports, exits through the opposite open port;
+ * otherwise (e.g. a pre-placed initial orb or a rotated loaded tile) falls back to the canonical `"output"` port.
+ */
+export function getBidirectionalExit(
+  cell: Pick<PieceCellDef, "kind" | "ports">,
+  worldPorts: Ports,
+  enteredFrom?: Direction,
+): Direction | null {
+  if (isBidirectionalCell(cell) && enteredFrom && worldPorts[enteredFrom] !== "closed") {
+    const other = DIRECTIONS.find((d) => d !== enteredFrom && worldPorts[d] !== "closed");
+    if (other) return other;
+  }
+  return DIRECTIONS.find((d) => worldPorts[d] === "output") ?? null;
+}
+
 /** The overheat fields are deprecated and ignored by the engine: multipliers scale without limit. */
 export const DEFAULT_MULTIPLIER: Readonly<MultiplierConfig> = {
   factor: 2,
@@ -410,6 +459,15 @@ function poseCellKeys(def: PieceDefinition, rotation: Rotation, flipped: boolean
       if (cell.splitter) {
         const [a, b] = cell.splitter.outputs;
         cell.splitter = { outputs: a <= b ? [a, b] : [b, a] };
+      }
+      // Symmetric 2-port bidirectional tiles are physically identical when reversed: only which two sides are open matters.
+      if (isBidirectionalCell(cell)) {
+        cell.ports = {
+          N: cell.ports.N === "closed" ? "closed" : "input",
+          E: cell.ports.E === "closed" ? "closed" : "input",
+          S: cell.ports.S === "closed" ? "closed" : "input",
+          W: cell.ports.W === "closed" ? "closed" : "input",
+        };
       }
       return JSON.stringify(cell);
     })
