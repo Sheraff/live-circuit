@@ -1122,7 +1122,23 @@ export class SceneAdapter {
         }
         case "booster_coil": {
           const arches = tileMeta("booster_coil").anchors.arches;
-          const raw = [pulseAt(m, arches[0][0] + 0.5, 0.085, 0.24, true), pulseAt(m, arches[1][0] + 0.5, 0.085, 0.24, true)];
+          const archPulse = (sMark: number): number => {
+            let best = 0;
+            for (const o of passes(id)) {
+              if (!o.moving) continue;
+              const mark = isReversed(m, o) ? o.route.length - sMark : sMark;
+              if (!o.entering && mark < o.route.restS) continue;
+              best = Math.max(best, proximityPulse(o.s - mark, 0.085, 0.24) * clamp01(o.opacity));
+            }
+            return best;
+          };
+          const raw = [archPulse(arches[0][0] + 0.5), archPulse(arches[1][0] + 0.5)];
+          if (t && has("transform")) {
+            const mt = beatT(t, "machine");
+            const surge = mt > 0 && mt < 0.78 ? smooth(mt / 0.14) * Math.sin(Math.PI * clamp01(mt / 0.78)) : 0;
+            raw[0] = Math.max(raw[0], surge);
+            raw[1] = Math.max(raw[1], surge);
+          }
           const smoothed = smoothCoils(id, raw);
           out.set(id, { kind: "booster_coil", pulse: [smoothed[0], smoothed[1]], time });
           break;

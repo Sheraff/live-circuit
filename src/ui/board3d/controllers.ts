@@ -242,23 +242,204 @@ const heavyCore: Factory<HeavyCoreState> = (b) => {
 };
 
 // Booster Coil: each arch owns its LED strip + winding material, so they pulse one after the other
+// and crackle with HDR cyan-teal lightning arcs as orbs pass through or receive the +2 induction surge
 const boosterCoil: Factory<BoosterCoilState> = (b) => {
   const A = b.inst.entry.meta.anchors as BoosterCoilAnchors;
+  const orbY = b.ctx.spec.marbleRideZ;
   const arches = [1, 2].map((n, j) => {
     const led = b.mat(`Arch${n}Glow`), wind = b.mat(`Arch${n}Wind`), base = led.emissiveIntensity, p = A.arches[j];
     wind.emissive = new THREE.Color(1.0, 0.34, 0.07); wind.emissiveIntensity = 0;
     const halo = b.sprite([0.45, 1.0, 0.88]);
     halo.position.copy(b2t(p[0], p[1], p[2] + 0.5 * (A.archInnerR + A.archOuterR)));
-    return { led, wind, base, halo };
+    return { led, wind, base, halo, anchor: p };
   });
+  const core = b.sprite([0.75, 1.8, 1.65], 6);
+  core.position.set(0, orbY + 0.02, 0);
+
+  // Twin-layer (electric teal aura + white-hot HDR core) crossed-quad lightning ribbon meshes
+  const SEGS = 7, PTS = SEGS + 1, LAYERS = 2, PLANES = 2;
+  const STRIP_VERTS = PTS * 2;
+  const ARC_STRIPS = LAYERS * PLANES;
+  const LAYER_RGB: readonly [Rgb, Rgb] = [
+    [0.26, 0.34, 0.34], // outer teal aura (multiplied by HDR material color)
+    [1.25, 1.12, 1.10], // white-hot HDR core (multiplied by HDR material color)
+  ];
+  const hash = (n: number): number => {
+    const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+    return (x - Math.floor(x)) * 2 - 1;
+  };
+  const createArcGroup = (arcCount: number) => {
+    const totalVerts = arcCount * ARC_STRIPS * STRIP_VERTS;
+    const pos = new Float32Array(totalVerts * 3);
+    const colors = new Float32Array(totalVerts * 3);
+    const idx: number[] = [];
+    let vBase = 0;
+    for (let a = 0; a < arcCount; a++) {
+      for (let l = 0; l < LAYERS; l++) {
+        const [cr, cg, cb] = LAYER_RGB[l];
+        for (let pl = 0; pl < PLANES; pl++) {
+          for (let i = 0; i < PTS; i++) {
+            const vi = vBase + i * 2;
+            colors[vi * 3] = cr; colors[vi * 3 + 1] = cg; colors[vi * 3 + 2] = cb;
+            colors[(vi + 1) * 3] = cr; colors[(vi + 1) * 3 + 1] = cg; colors[(vi + 1) * 3 + 2] = cb;
+            if (i < SEGS) idx.push(vi, vi + 1, vi + 2, vi + 1, vi + 3, vi + 2);
+          }
+          vBase += STRIP_VERTS;
+        }
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    const posAttr = new THREE.BufferAttribute(pos, 3);
+    posAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute("position", posAttr);
+    geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    geo.setIndex(idx);
+    const mat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0.30, 2.9, 2.6),
+      vertexColors: true,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.renderOrder = 6;
+    mesh.frustumCulled = false;
+    b.fx(mesh, null);
+    return { mesh, mat, posAttr };
+  };
+
+  const archArcs = [createArcGroup(2), createArcGroup(2)];
+  const bridgeArcs = createArcGroup(2);
+
+  // Reusable scratch vectors (zero per-frame allocations)
+  const pts = Array.from({ length: PTS }, () => new THREE.Vector3());
+  const startV = new THREE.Vector3(), endV = new THREE.Vector3();
+  const chord = new THREE.Vector3(), uAxis = new THREE.Vector3(), vAxis = new THREE.Vector3();
+  const tang = new THREE.Vector3(), pu = new THREE.Vector3(), pv = new THREE.Vector3();
+
+  const writeArc = (
+    posAttr: THREE.BufferAttribute,
+    arcIndex: number,
+    start: THREE.Vector3,
+    end: THREE.Vector3,
+    p: number,
+    seed: number,
+    bowUp: number,
+  ): void => {
+    chord.subVectors(end, start);
+    const len = chord.length();
+    if (len < 1e-5) {
+      const startVert = arcIndex * ARC_STRIPS * STRIP_VERTS;
+      for (let v = 0; v < ARC_STRIPS * STRIP_VERTS; v++) posAttr.setXYZ(startVert + v, start.x, start.y, start.z);
+      return;
+    }
+    chord.multiplyScalar(1 / len);
+    if (Math.abs(chord.y) < 0.9) uAxis.set(0, 1, 0).cross(chord).normalize();
+    else uAxis.set(1, 0, 0).cross(chord).normalize();
+    vAxis.crossVectors(chord, uAxis).normalize();
+
+    pts[0].copy(start);
+    pts[SEGS].copy(end);
+    for (let i = 1; i < SEGS; i++) {
+      const u = i / SEGS;
+      const env = Math.sin(Math.PI * u);
+      const jit = (0.024 + 0.014 * p) * env;
+      pts[i].lerpVectors(start, end, u)
+        .addScaledVector(uAxis, hash(seed + i * 17.3) * jit)
+        .addScaledVector(vAxis, hash(seed + i * 31.7 + 7.1) * jit);
+      if (bowUp !== 0) pts[i].y += bowUp * env;
+    }
+
+    for (let l = 0; l < LAYERS; l++) {
+      const baseHW = l === 0 ? 0.010 + 0.007 * p : 0.0046 + 0.0038 * p;
+      const strip0 = (arcIndex * ARC_STRIPS + l * PLANES) * STRIP_VERTS;
+      const strip1 = strip0 + STRIP_VERTS;
+      for (let i = 0; i < PTS; i++) {
+        const pt = pts[i];
+        tang.subVectors(pts[Math.min(i + 1, SEGS)], pts[Math.max(i - 1, 0)]).normalize();
+        pu.copy(uAxis).addScaledVector(tang, -uAxis.dot(tang));
+        if (pu.lengthSq() < 1e-6) pu.copy(vAxis).addScaledVector(tang, -vAxis.dot(tang));
+        pu.normalize();
+        pv.crossVectors(tang, pu).normalize();
+        const hw = baseHW * (0.40 + 0.60 * Math.sin(Math.PI * (i / SEGS)));
+        const vi0 = strip0 + i * 2;
+        posAttr.setXYZ(vi0, pt.x - pu.x * hw, pt.y - pu.y * hw, pt.z - pu.z * hw);
+        posAttr.setXYZ(vi0 + 1, pt.x + pu.x * hw, pt.y + pu.y * hw, pt.z + pu.z * hw);
+        const vi1 = strip1 + i * 2;
+        posAttr.setXYZ(vi1, pt.x - pv.x * hw, pt.y - pv.y * hw, pt.z - pv.z * hw);
+        posAttr.setXYZ(vi1 + 1, pt.x + pv.x * hw, pt.y + pv.y * hw, pt.z + pv.z * hw);
+      }
+    }
+  };
+
   return {
     update(s) {
+      const p0 = clamp01(s?.pulse[0] ?? 0);
+      const p1 = clamp01(s?.pulse[1] ?? 0);
+      const pulses = [p0, p1] as const;
+      const peak = Math.max(p0, p1);
+      const both = Math.min(p0, p1);
+      const step = Math.floor((s?.time ?? 0) * 26);
+      const anchorStep = Math.floor(step / 2);
+
       arches.forEach((a, j) => {
-        const p = s?.pulse[j] ?? 0;
-        a.led.emissiveIntensity = a.base * (1.35 + 2.9 * p); // idles just above white (a soft bloom), flares as the orb passes under it
-        a.wind.emissiveIntensity = 0.42 * p; // the copper winding heats for a moment
-        opacity(a.halo, 0.22 * p); a.halo.scale.setScalar(0.40 + 0.24 * p); // wide, faint: the bloom does the near glow
+        const p = pulses[j];
+        a.led.emissiveIntensity = a.base * (1.35 + 6.8 * p); // blasts strongly into HDR bloom during boost, calm at 1.35 idle
+        a.wind.emissiveIntensity = 0.55 * p; // copper windings warm during surge
+        opacity(a.halo, 0.52 * p); a.halo.scale.setScalar(0.46 + 0.36 * p);
+
+        const grp = archArcs[j];
+        if (p > 0.04) {
+          const [ax, ay, az] = a.anchor;
+          const pOther = pulses[1 - j];
+          const solo = clamp01(1 - pOther / Math.max(p, 1e-4));
+          const targetX = ax * 0.35 * solo;
+          const innerFaceX = ax - Math.sign(ax) * 0.024;
+          for (let k = 0; k < 2; k++) {
+            const sideSign = k === 0 ? 1 : -1;
+            const ang = Math.PI * 0.5 + sideSign * (0.34 + 0.34 * (0.5 + 0.5 * hash(anchorStep * 13.7 + j * 41.3 + k * 79.1)));
+            const sx = innerFaceX + 0.014 * hash(anchorStep * 9.7 + j * 37.1 + k * 59.3);
+            startV.set(sx, az + A.archInnerR * Math.sin(ang), -(ay + A.archInnerR * Math.cos(ang)));
+            endV.set(
+              targetX + 0.022 * hash(anchorStep * 19.1 + j * 53.7 + k * 97.3),
+              orbY + 0.026 + 0.016 * hash(anchorStep * 23.3 + j * 61.1 + k * 103.9),
+              -sideSign * 0.022 + 0.015 * hash(anchorStep * 29.7 + j * 67.3 + k * 113.1),
+            );
+            writeArc(grp.posAttr, k, startV, endV, p, step * 53.1 + j * 197.3 + k * 389.7, 0);
+          }
+          grp.posAttr.needsUpdate = true;
+          grp.mat.opacity = smooth((p - 0.04) / 0.24) * (0.45 + 0.55 * p);
+          grp.mesh.visible = true;
+        } else {
+          grp.mesh.visible = false;
+        }
       });
+
+      opacity(core, 0.58 * peak * peak);
+      core.scale.setScalar(0.24 + 0.28 * peak);
+
+      const pBridge = Math.max(smooth((both - 0.15) / 0.25) * both, smooth((peak - 0.35) / 0.35) * peak * 0.85);
+      if (pBridge > 0.04) {
+        const x0 = A.arches[0][0] + 0.045;
+        const x1 = A.arches[1][0] - 0.045;
+        const az = 0.5 * (A.arches[0][2] + A.arches[1][2]);
+        const rBridge = A.archInnerR * 0.95;
+        for (let k = 0; k < 2; k++) {
+          const sideSign = k === 0 ? 1 : -1;
+          const ang0 = Math.PI * 0.5 + sideSign * (0.20 + 0.34 * (0.5 + 0.5 * hash(anchorStep * 11.3 + k * 67.7)));
+          const ang1 = Math.PI * 0.5 + sideSign * (0.20 + 0.34 * (0.5 + 0.5 * hash(anchorStep * 17.9 + k * 83.1 + 5.2)));
+          startV.set(x0, az + rBridge * Math.sin(ang0), -(rBridge * Math.cos(ang0)));
+          endV.set(x1, az + rBridge * Math.sin(ang1), -(rBridge * Math.cos(ang1)));
+          writeArc(bridgeArcs.posAttr, k, startV, endV, pBridge, step * 71.3 + k * 431.9 + 11.4, 0.012);
+        }
+        bridgeArcs.posAttr.needsUpdate = true;
+        bridgeArcs.mat.opacity = smooth((pBridge - 0.04) / 0.24) * (0.45 + 0.55 * pBridge);
+        bridgeArcs.mesh.visible = true;
+      } else {
+        bridgeArcs.mesh.visible = false;
+      }
     },
   };
 };

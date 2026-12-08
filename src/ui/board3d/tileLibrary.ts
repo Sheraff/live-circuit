@@ -62,6 +62,9 @@ const DIM_GAIN = 0.5, DIM_GREY = 0.4, DIM_ENV = 0.6;
 const LUMA = new THREE.Color(0.2126, 0.7152, 0.0722);
 /** Runtime tone shift for `CopperRail` only (non-destructive; set desat=0, gain=1 to restore full GLB copper). */
 const COPPER_RAIL_TONE: { readonly desat: number; readonly gain: number } = { desat: 0.85, gain: 0.88 };
+/** Side gears on `alternator_gate` swapped from Brass -> brushed steel so the golden cam wedge stays the sole brass focal point. */
+const ALTERNATOR_SIDE_GEARS = new Set(["GearIdler", "GearDriven", "GearPinion"]);
+const ALTERNATOR_GEAR_STEEL_GAIN = 0.72;
 
 function dimColor(c: THREE.Color): void {
   const l = c.r * LUMA.r + c.g * LUMA.g + c.b * LUMA.b;
@@ -120,17 +123,20 @@ export class TileLibrary {
     const mats: Record<string, THREE.Material> = {}, live: Record<string, THREE.Material> = {}, make: Record<string, MaterialFactory> = {};
     const liveOnly = new Set<string>(), casters = new Set(meta.casters), moverNames = new Set(meta.movers);
     let tris = 0;
-    const moving = (o: THREE.Object3D): boolean => {
-      for (let p: THREE.Object3D | null = o; p && p !== gltf.scene; p = p.parent) if (moverNames.has(p.name)) return true;
-      return false;
+    const moverOf = (o: THREE.Object3D): string | null => {
+      for (let p: THREE.Object3D | null = o; p && p !== gltf.scene; p = p.parent) if (moverNames.has(p.name)) return p.name;
+      return null;
     };
     const meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
     gltf.scene.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>);
     });
-    const staticNames = new Set(meshes.filter((o) => !moving(o)).map((o) => o.material.name));
+    const staticNames = new Set(meshes.filter((o) => !moverOf(o)).map((o) => o.material.name));
+    const steelSource = type === "alternator_gate"
+      ? meshes.find((o) => o.material.name === "Steel")?.material
+      : undefined;
     for (const o of meshes) {
-      const m = o.material, name = m.name, mover = moving(o);
+      const m = o.material, name = m.name, moverName = moverOf(o), mover = moverName !== null;
       tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
       // multi-material meshes arrive as a Group of primitives named after the node: inherit the flag
       const parent = o.parent;
@@ -138,6 +144,17 @@ export class TileLibrary {
       o.castShadow = casters.has(owner); o.receiveShadow = true;
       if (meta.emissive.includes(owner)) { o.castShadow = false; o.receiveShadow = false; }
       o.userData.live = mover; // not in the static bake, never instanced
+      if (steelSource && moverName && ALTERNATOR_SIDE_GEARS.has(moverName) && name === "Brass") {
+        let gearSteel = live.GearSteel;
+        if (!gearSteel) {
+          const copy = steelSource.clone();
+          copy.name = "GearSteel";
+          copy.color.multiplyScalar(ALTERNATOR_GEAR_STEEL_GAIN);
+          gearSteel = live.GearSteel = kit.upgrade(copy as KitMaterial, { live: true });
+        }
+        o.material = gearSteel as THREE.MeshStandardMaterial;
+        continue;
+      }
       if (name === "SparkWarm") {
         // the Splitter's glint: light, not a surface. One additive HDR star drawn over everything; its
         // controller turns it to the camera, scales it and sets its level. Hidden until a marble parts
