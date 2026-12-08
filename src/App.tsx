@@ -1569,7 +1569,8 @@ export function App() {
     }
 
     stopAuto();
-    stopVictoryLap();
+    soundEngine.stopAllSounds();
+    stopVictoryLap({ immediate: true });
     stopTickAnimation();
     setImpactFx(null);
     cancelInteraction();
@@ -1609,11 +1610,11 @@ export function App() {
   }
 
   /** Ends the victory lap entirely and restores the bright, full mix. */
-  function stopVictoryLap() {
+  function stopVictoryLap(options?: { immediate?: boolean }) {
     clearLapTimer();
     setVictoryLap(false);
     setLapPaused(false);
-    soundEngine.setDistantMode(false);
+    soundEngine.setDistantMode(false, options);
   }
 
   /** Queues the next victory-lap tick (no-op unless the lap is running and nothing is playing). */
@@ -1707,15 +1708,25 @@ export function App() {
   // → machine (→ shift when the tick ends with a scripted rival board change), with a crisp
   // hit-stop at the start of heavy offense impacts.
   // -------------------------------------------------------------------------
+  function damageLossFor(events: readonly TickEvent[], targetSide: Side): number {
+    let total = 0;
+    for (const ev of events) {
+      if (ev.type === "damage" && ev.targetSide === targetSide) total += ev.hpLoss;
+    }
+    return total;
+  }
+
   /** Shake / flash the struck fighter on its staggered offense beat. */
-  function triggerImpact(delta: TickResult["delta"], struck: Side) {
+  function triggerImpact(delta: TickResult["delta"], events: readonly TickEvent[], struck: Side) {
     const enemy = struck === "enemy";
     const player = struck === "player";
+    const enemyLoss = Math.max(-delta.enemyHpDelta, damageLossFor(events, "enemy"));
+    const playerLoss = Math.max(-delta.playerHpDelta, damageLossFor(events, "player"));
     setImpactFx({
-      enemyShake: enemy && delta.enemyHpDelta <= -HEAVY_HIT,
-      playerShake: player && delta.playerHpDelta <= -HEAVY_HIT,
-      enemyFlash: enemy && delta.enemyHpDelta < 0,
-      playerFlash: player && delta.playerHpDelta < 0,
+      enemyShake: enemy && enemyLoss >= HEAVY_HIT,
+      playerShake: player && playerLoss >= HEAVY_HIT,
+      enemyFlash: enemy && enemyLoss > 0,
+      playerFlash: player && playerLoss > 0,
     });
     if (impactTimer !== undefined) clearTimeout(impactTimer);
     impactTimer = setTimeout(() => {
@@ -1754,8 +1765,8 @@ export function App() {
     if (rivalOffenseAt !== null) impacts.push({ at: rivalOffenseAt, struck: "player" });
     // Crisp hit-stop at the start of heavy damage offense impacts.
     const stops: Array<{ at: number; ms: number }> = [];
-    const heavyOnEnemy = tick.delta.enemyHpDelta <= -HEAVY_HIT;
-    const heavyOnPlayer = tick.delta.playerHpDelta <= -HEAVY_HIT;
+    const heavyOnEnemy = Math.max(-tick.delta.enemyHpDelta, damageLossFor(tick.events, "enemy")) >= HEAVY_HIT;
+    const heavyOnPlayer = Math.max(-tick.delta.playerHpDelta, damageLossFor(tick.events, "player")) >= HEAVY_HIT;
     if (heavyOnEnemy && playerOffenseAt !== null) stops.push({ at: playerOffenseAt, ms: HIT_STOP_MS });
     if (heavyOnPlayer && rivalOffenseAt !== null) stops.push({ at: rivalOffenseAt, ms: HIT_STOP_MS });
     const totalMs = durationMs + stops.reduce((sum, st) => sum + st.ms, 0);
@@ -1841,7 +1852,7 @@ export function App() {
       }
       const progress = clamp01(progressAt(elapsed));
       while (impactsFired < impacts.length && progress >= impacts[impactsFired].at) {
-        triggerImpact(tick.delta, impacts[impactsFired].struck);
+        triggerImpact(tick.delta, tick.events, impacts[impactsFired].struck);
         impactsFired += 1;
       }
       setAnimation(frameState(progress));
@@ -1860,7 +1871,8 @@ export function App() {
     const hist = turnHistoryNow();
     if (hist.length === 0) return;
     stopAuto();
-    stopVictoryLap();
+    soundEngine.stopAllSounds();
+    stopVictoryLap({ immediate: true });
     stopTickAnimation();
     setImpactFx(null);
     cancelInteraction();

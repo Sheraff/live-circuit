@@ -291,7 +291,7 @@ export function buildRoomReverb(
   ctx: AudioContext,
   output: AudioNode,
   wetReturnLevel: number,
-): { wetIn: GainNode; wetReturn: GainNode } | null {
+): { wetIn: GainNode; wetReturn: GainNode; nodes: AudioNode[] } | null {
   if (typeof ctx.createConvolver !== "function" || typeof ctx.createBuffer !== "function") {
     return null;
   }
@@ -319,7 +319,7 @@ export function buildRoomReverb(
     sendTone.connect(convolver);
     convolver.connect(wetReturn);
     wetReturn.connect(output);
-    return { wetIn, wetReturn };
+    return { wetIn, wetReturn, nodes: [wetIn, sendTone, convolver, wetReturn] };
   } catch {
     return null;
   }
@@ -387,6 +387,7 @@ export function buildMasterChain(
     wetReturn: reverb?.wetReturn ?? null,
     roomHighpass: roomHp,
     airLowpass: airLp,
+    reverbNodes: reverb?.nodes ?? [],
   };
 }
 
@@ -449,14 +450,29 @@ export function routeVoice(
 }
 
 /** Disconnects a voice's private nodes once its source has finished. */
-export function scheduleCleanup(source: AudioScheduledSourceNode, nodes: AudioNode[]): void {
+export function scheduleCleanup(
+  source: AudioScheduledSourceNode,
+  nodes: readonly AudioNode[],
+  onCleanup?: () => void,
+): void {
   try {
     source.onended = () => {
+      onCleanup?.();
       for (const node of nodes) safeDisconnect(node);
     };
   } catch {
     // Mock nodes without onended support.
   }
+}
+
+function trackOrCleanup(
+  host: SynthBusHost,
+  primary: AudioScheduledSourceNode,
+  sources: readonly AudioScheduledSourceNode[],
+  nodes: readonly AudioNode[],
+): void {
+  if (host.trackVoice) host.trackVoice(primary, sources, nodes);
+  else scheduleCleanup(primary, nodes);
 }
 
 export function applyEnvelope(
@@ -521,7 +537,7 @@ export function synthTone(host: SynthBusHost, ctx: AudioContext, spec: ToneSpec)
   routeVoice(ctx, dryBus, host.getWetIn(), env, spec, start, nodes);
   osc.start(start);
   osc.stop(start + dur + 0.02);
-  scheduleCleanup(osc, nodes);
+  trackOrCleanup(host, osc, [osc], nodes);
 }
 
 /** Filtered noise burst read from a random point of the shared buffer (natural grain). */
@@ -561,7 +577,7 @@ export function synthNoise(host: SynthBusHost, ctx: AudioContext, spec: NoiseSpe
   const offset = maxOffset > 0 ? clamp(host.random(), 0, 1) * maxOffset : 0;
   source.start(start, offset);
   source.stop(start + dur + 0.02);
-  scheduleCleanup(source, nodes);
+  trackOrCleanup(host, source, [source], nodes);
 }
 
 /**
@@ -617,7 +633,7 @@ export function synthSputterNoise(
   lfo.start(start);
   source.stop(stopAt);
   lfo.stop(stopAt);
-  scheduleCleanup(source, nodes);
+  trackOrCleanup(host, source, [source, lfo], nodes);
 }
 
 /**
@@ -706,7 +722,7 @@ export function synthBell(host: SynthBusHost, ctx: AudioContext, spec: BellSpec)
     partial.start(start);
     partial.stop(start + Math.max(0.02, dur * 0.28) + 0.02);
   }
-  scheduleCleanup(carrier, nodes);
+  trackOrCleanup(host, carrier, partial ? [carrier, modulator, partial] : [carrier, modulator], nodes);
 }
 
 /**
@@ -751,7 +767,7 @@ export function synthArcZap(host: SynthBusHost, ctx: AudioContext, spec: ArcZapS
   modulator.start(start);
   carrier.stop(start + dur + 0.02);
   modulator.stop(start + dur + 0.02);
-  scheduleCleanup(carrier, nodes);
+  trackOrCleanup(host, carrier, [carrier, modulator], nodes);
 }
 
 /** Wraps a `SynthBusHost` into the `SynthBus` facade consumed by cue modules. */
@@ -769,6 +785,7 @@ export function createSynthBus(host: SynthBusHost): SynthBus {
     },
     routeVoice: (ctx, voiceOut, routing, start, nodes) =>
       routeVoice(ctx, host.getDryBus(), host.getWetIn(), voiceOut, routing, start, nodes),
+    trackVoice: (primary, sources, nodes) => trackOrCleanup(host, primary, sources, nodes),
     tone: (ctx, spec) => synthTone(host, ctx, spec),
     noise: (ctx, spec) => synthNoise(host, ctx, spec),
     sputterNoise: (ctx, spec) => synthSputterNoise(host, ctx, spec),

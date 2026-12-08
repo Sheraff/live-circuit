@@ -12,7 +12,7 @@ import {
   RESONATOR_ZAPS,
   WET,
 } from "../constants";
-import { applyEnvelope, clamp, scheduleCleanup } from "../dsp";
+import { applyEnvelope, clamp } from "../dsp";
 import type { SynthBus } from "../types";
 
 /**
@@ -296,7 +296,7 @@ function resonatorCoil(
     src.start(start);
     src.stop(stopAt);
   }
-  scheduleCleanup(rootOsc, nodes);
+  bus.trackVoice(rootOsc, sources, nodes);
 }
 
 /**

@@ -555,6 +555,64 @@ describe("consumers", () => {
     expect(won.outcome).toBe("victory");
     expect(won.enemy.hp).toBe(0);
   });
+
+  it("in freeRun watch mode, a 0-HP loser still reports full unblocked hpLoss and triggers Retaliation Core", () => {
+    const base = makeState({
+      player: [
+        { instanceId: "p-pipe", defId: "straight_pipe", x: 1, y: 3, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 4 }] },
+        { instanceId: "p-gun", defId: "rail_cannon", x: 1, y: 2, rotation: 0 },
+      ],
+      enemy: [
+        { instanceId: "e-ret", defId: "enemy_retaliation_core", x: 3, y: 1, rotation: 0 },
+        { instanceId: "e-gun", defId: "enemy_cannon", x: 3, y: 2, rotation: 0 },
+      ],
+      playerHp: 20,
+      enemyHp: 4,
+    });
+    // Tick 1: player kills rival (4 -> 0 HP).
+    const won = stepTick(base, DEFS).nextState;
+    expect(won.outcome).toBe("victory");
+    expect(won.enemy.hp).toBe(0);
+
+    // Stage another 5-orb on player's pipe and step in freeRun Watch Mode while enemy sits at 0 HP.
+    const staged: CombatState = {
+      ...won,
+      player: {
+        ...won.player,
+        board: {
+          ...won.player.board,
+          pieces: won.player.board.pieces.map((p) =>
+            p.instanceId === "p-pipe"
+              ? { ...p, cellStates: [{ ...p.cellStates[0], orb: { id: 901, value: 5 } }] }
+              : p,
+          ),
+        },
+      },
+      enemy: {
+        ...won.enemy,
+        board: {
+          ...won.enemy.board,
+          pieces: won.enemy.board.pieces.map((p) =>
+            p.instanceId === "e-ret" ? { ...p, cellStates: [{ ...p.cellStates[0], orb: null }] } : p,
+          ),
+        },
+      },
+    };
+    const lap = stepTick(staged, DEFS, undefined, { freeRun: true });
+    expect(lap.nextState.outcome).toBe("victory");
+    expect(lap.nextState.enemy.hp).toBe(0);
+    expect(lap.delta.enemyHpDelta).toBe(0);
+
+    // Cannon impact event reports full unblocked hpLoss=5 for VFX/audio.
+    const dmg = ofType(lap.events, "damage").find((e) => e.targetSide === "enemy");
+    expect(dmg).toBeDefined();
+    expect(dmg?.hpLoss).toBe(5);
+
+    // 0-HP rival's Retaliation Core still triggers with the 5-orb!
+    const retProd = ofType(lap.events, "produce").find((e) => e.side === "enemy" && e.source === "retaliation");
+    expect(retProd).toBeDefined();
+    expect(retProd?.value).toBe(5);
+  });
 });
 
 // ---------------------------------------------------------------------------

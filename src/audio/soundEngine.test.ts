@@ -2357,5 +2357,40 @@ describe("SoundEngine", () => {
       expect(reflectSpy.mock.calls[0][0]!).toBeGreaterThanOrEqual(0.25);
       expect(siphonSpy.mock.calls[0][2]!).toBeGreaterThanOrEqual(0.25);
     });
+
+    it("stopAllSounds immediately stops playing/future-scheduled voices and flushes reverb, and immediate setDistantMode snaps without ramping", () => {
+      const { engine, getCtx } = createHarness();
+      engine.setDistantMode(true);
+      engine.playTickBatch(
+        [
+          { type: "produce", side: "player" },
+          { type: "damage", side: "player", hpLoss: 5, blocked: 0, isPlayerHit: false },
+          { type: "harmonic_resonate", side: "player", value: 6 },
+        ],
+        { durationMs: 800, staggered: true },
+      );
+      const ctx = getCtx()!;
+      const oscCountBefore = ctx.oscillators.length;
+      const convolverCountBefore = ctx.convolvers.length;
+      expect(oscCountBefore).toBeGreaterThan(0);
+      expect(ctx.oscillators.some((o) => o.stoppedAt! > 0.1)).toBe(true);
+
+      // Cut every scheduled voice before unmuffling (level change from Watch Mode).
+      engine.stopAllSounds();
+      for (const osc of ctx.oscillators) {
+        expect(osc.stoppedAt).toBe(0);
+      }
+      // Reverb convolver was cleanly flushed/rebuilt so zero muffled tail survives.
+      expect(ctx.convolvers.length).toBe(convolverCountBefore + 1);
+
+      // Immediate distant-mode reset snaps filter cutoff & master gain at currentTime with no ramp.
+      engine.setDistantMode(false, { immediate: true });
+      expect(engine.isDistantMode()).toBe(false);
+      const airLp = ctx.filters.find((f) => f.type === "lowpass" && f.frequency.calls.some((c) => c.value === NORMAL_CUTOFF_HZ));
+      expect(airLp).toBeDefined();
+      const lastLpCall = airLp!.frequency.calls[airLp!.frequency.calls.length - 1];
+      expect(lastLpCall.method).toBe("setValueAtTime");
+      expect(lastLpCall.value).toBe(NORMAL_CUTOFF_HZ);
+    });
   });
 });

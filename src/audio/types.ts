@@ -253,6 +253,7 @@ export interface MasterBusNodes {
   wetReturn: GainNode | null;
   roomHighpass: BiquadFilterNode;
   airLowpass: BiquadFilterNode;
+  reverbNodes: AudioNode[];
 }
 
 /** Low-level host backing DSP synthesis primitives. */
@@ -262,6 +263,11 @@ export interface SynthBusHost {
   getWetIn(): GainNode | null;
   getNoiseBuffer(ctx: AudioContext): AudioBuffer;
   random(): number;
+  trackVoice?(
+    primary: AudioScheduledSourceNode,
+    sources: readonly AudioScheduledSourceNode[],
+    nodes: readonly AudioNode[],
+  ): void;
 }
 
 /** Lightweight synth-bus context passed to cue modules. */
@@ -276,6 +282,11 @@ export interface SynthBus {
     routing: VoiceRouting,
     start: number,
     nodes: AudioNode[],
+  ): void;
+  trackVoice(
+    primary: AudioScheduledSourceNode,
+    sources: readonly AudioScheduledSourceNode[],
+    nodes: readonly AudioNode[],
   ): void;
   tone(ctx: AudioContext, spec: ToneSpec): void;
   noise(ctx: AudioContext, spec: NoiseSpec): void;

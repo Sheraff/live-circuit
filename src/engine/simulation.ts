@@ -860,10 +860,11 @@ export function stepTick(
       const blocked = Math.min(target.shield, raw);
       target.shield -= blocked;
       const unblocked = raw - blocked;
-      // Infinite-HP fighters (sandbox) still report the full unblocked hit so Retaliation Cores,
-      // impact beams, `-N` echoes and audio keep exact numbers — but their HP never drops.
+      // Infinite-HP fighters (sandbox) and post-game Watch Mode (`freeRun`) still report the full
+      // unblocked hit so Retaliation Cores, impact beams, `-N` echoes and audio keep exact numbers
+      // even when a defeated fighter sits at 0 HP — while displayed HP stays frozen.
       let hpLoss: number;
-      if (target.infiniteHp) {
+      if (target.infiniteHp || freeRun) {
         hpLoss = unblocked;
       } else {
         hpLoss = Math.min(target.hp, unblocked);
@@ -1745,6 +1746,7 @@ export function stepTick(
 
     // HP-threshold Phase 2 Mirror Trigger: activates only while combat is still ongoing
     // (no artificial damage cap — a lethal burst from above the threshold to 0 HP wins cleanly).
+    const wasMirrorBeforeTick = isMirrorModeActive(state, encounter);
     let hpMirrorJustActivated = false;
     if (
       !nextState.mirrorActive &&
@@ -1759,7 +1761,15 @@ export function stepTick(
 
     if (isMirrorModeActive(nextState, encounter)) {
       const beforePieces = nextState.enemy.board.pieces;
-      const mirrored = syncMirroredEnemyBoard(nextState, pieceDefs, encounter);
+      const mirrorJustActivated = hpMirrorJustActivated || !wasMirrorBeforeTick;
+      const mirrored = syncMirroredEnemyBoard(
+        nextState,
+        pieceDefs,
+        encounter,
+        mirrorJustActivated
+          ? { copyRuntimeFromBoard: getMirrorLag(encounter) > 0 ? state.player.board : nextState.player.board }
+          : undefined,
+      );
       if (hpMirrorJustActivated) {
         const announcement =
           encounter?.mirrorAnnouncement ?? "The Reflection activates! Copying your machine 1 turn behind.";

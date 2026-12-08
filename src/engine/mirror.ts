@@ -261,12 +261,28 @@ function cloneCellStateVerbatim(cell: CellRuntimeState): CellRuntimeState {
   };
 }
 
+function cloneMirroredOrb(orb: Orb, allocOrbId: () => number): Orb {
+  return {
+    ...orb,
+    id: allocOrbId(),
+    ...(orb.enteredFrom ? { enteredFrom: flipDirY(orb.enteredFrom) } : {}),
+    ...(orb.echoedFromPieceId ? { echoedFromPieceId: mirrorInstanceId(orb.echoedFromPieceId) } : {}),
+  };
+}
+
 export interface SyncMirrorOptions {
   /**
    * When `true` (used on Turn-1 initialization), any resting orbs on freshly created mirrored
    * pieces are copied from the corresponding player starter piece so Turn 1 starts symmetrically primed.
    */
   copyPlayerOrbsOnFresh?: boolean;
+  /**
+   * Optional player board snapshot from which to copy runtime `cellStates` (`countdown`,
+   * `altIndex`, `storedValue`, and resting orbs) onto freshly created mirrored pieces.
+   * Used when mirror mode activates mid-fight (e.g. `state.player.board` when `mirrorPlayerLag > 0`
+   * so every rival core, router, capacitor, and orb starts strictly 1 turn behind the player).
+   */
+  copyRuntimeFromBoard?: BoardState;
 }
 
 /**
@@ -296,6 +312,9 @@ export function syncMirroredEnemyBoard(
   const turnStartById = new Map<string, PlacedPiece>(
     (state.turnStartSnapshot?.enemy.board.pieces ?? []).map((p) => [p.instanceId, p]),
   );
+  const runtimeSourceById = options?.copyRuntimeFromBoard
+    ? new Map<string, PlacedPiece>(options.copyRuntimeFromBoard.pieces.map((p) => [p.instanceId, p]))
+    : null;
 
   const nextEnemyBoard: BoardState = {
     width: state.enemy.board.width,
@@ -366,18 +385,33 @@ export function syncMirroredEnemyBoard(
     }
 
     const cellStates = createCellStates(enemyDef);
+    const runtimeSource = runtimeSourceById?.get(playerPiece.instanceId);
     for (let i = 0; i < cellStates.length; i++) {
       const pCellDef = playerDef.cells[i];
+      const srcCell = runtimeSource?.cellStates[i];
+      if (srcCell && pCellDef) {
+        if ((pCellDef.kind === "producer" || pCellDef.kind === "rotary_producer") && pCellDef.producer) {
+          cellStates[i].countdown = srcCell.countdown;
+        }
+        if (
+          pCellDef.kind === "alternator" ||
+          pCellDef.kind === "rotary_producer" ||
+          pCellDef.kind === "shuttle_doubler"
+        ) {
+          cellStates[i].altIndex = srcCell.altIndex;
+        }
+        continue;
+      }
       if (pCellDef && (pCellDef.kind === "producer" || pCellDef.kind === "rotary_producer") && pCellDef.producer) {
         cellStates[i].countdown = createCellState(pCellDef).countdown;
       }
       if (options?.copyPlayerOrbsOnFresh) {
         const pCellState = playerPiece.cellStates[i];
         if (pCellState?.orb) {
-          cellStates[i].orb = { id: nextOrbId++, value: pCellState.orb.value };
+          cellStates[i].orb = cloneMirroredOrb(pCellState.orb, () => nextOrbId++);
         }
         if (pCellState?.secondaryOrb) {
-          cellStates[i].secondaryOrb = { id: nextOrbId++, value: pCellState.secondaryOrb.value };
+          cellStates[i].secondaryOrb = cloneMirroredOrb(pCellState.secondaryOrb, () => nextOrbId++);
         }
       }
     }

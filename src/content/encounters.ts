@@ -3,6 +3,7 @@ import { ARC1, ARC1_ENCOUNTERS } from "./campaign/arc1";
 import type { CampaignArc } from "./campaign/arc1";
 import { ARC2, ARC2_ENCOUNTERS } from "./campaign/arc2";
 import { ARC3, ARC3_ENCOUNTERS } from "./campaign/arc3";
+import { ARC4, ARC4_ENCOUNTERS } from "./campaign/arc4";
 import {
   HOUSE_MONEY,
   MISSING_BEAT,
@@ -28,6 +29,8 @@ export {
   ARC2_ENCOUNTERS,
   ARC3,
   ARC3_ENCOUNTERS,
+  ARC4,
+  ARC4_ENCOUNTERS,
   HOUSE_MONEY,
   MISSING_BEAT,
   PROTO_HIJACK_CANNON,
@@ -47,7 +50,7 @@ export {
 };
 export type { CampaignArc };
 
-export const CAMPAIGN_ARCS: readonly CampaignArc[] = [ARC1, ARC2, ARC3];
+export const CAMPAIGN_ARCS: readonly CampaignArc[] = [ARC1, ARC2, ARC3, ARC4];
 
 /*
  * Board sizes vary per encounter (both fighters share the same width × height so columns line up).
@@ -572,6 +575,7 @@ export const ALL_ENCOUNTERS: readonly EncounterDefinition[] = [
   ...ARC1_ENCOUNTERS,
   ...ARC2_ENCOUNTERS,
   ...ARC3_ENCOUNTERS,
+  ...ARC4_ENCOUNTERS,
   ...REFLECTOR_AUDITION_ENCOUNTERS,
   ...PROTOTYPE_ENCOUNTERS,
   ...LEGACY_TEST_ENCOUNTERS,

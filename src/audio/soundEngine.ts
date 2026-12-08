@@ -87,6 +87,7 @@ import {
 } from "./cues/uiCues";
 import {
   buildMasterChain,
+  buildRoomReverb,
   clamp,
   createNoiseBuffer,
   createSynthBus,
@@ -94,6 +95,8 @@ import {
   defaultNow,
   rampAudioParam,
   readPersistedMute,
+  safeDisconnect,
+  scheduleCleanup,
   writePersistedMute,
 } from "./dsp";
 import { dispatchCueForEvent } from "./eventDispatch";
@@ -159,12 +162,14 @@ export class SoundEngine {
   private dryBus: GainNode | null = null;
   private wetIn: GainNode | null = null;
   private wetReturn: GainNode | null = null;
+  private reverbNodes: AudioNode[] = [];
   /** Master room highpass (20 Hz normal → 145 Hz distant). */
   private roomHighpass: BiquadFilterNode | null = null;
   /** Single master air lowpass (12 dB/oct; 15 kHz normal → 1.2 kHz distant). */
   private airLowpass: BiquadFilterNode | null = null;
   private distant = false;
   private noiseBuffer: AudioBuffer | null = null;
+  private readonly activeVoices = new Set<() => void>();
 
   private muted: boolean;
   private volume: number;
@@ -202,6 +207,7 @@ export class SoundEngine {
       getWetIn: () => this.wetIn,
       getNoiseBuffer: (ctx) => this.getNoiseBuffer(ctx),
       random: () => this.random(),
+      trackVoice: (primary, sources, nodes) => this.trackVoice(primary, sources, nodes),
     });
   }
 
@@ -250,6 +256,8 @@ export class SoundEngine {
   /** Releases listeners and closes the AudioContext (useful for teardown/tests). */
   dispose(): void {
     this.unbindUnlockListeners();
+    this.activeVoices.clear();
+    this.reverbNodes = [];
     const ctx = this.ctx;
     this.ctx = null;
     this.masterGain = null;
@@ -289,6 +297,7 @@ export class SoundEngine {
       this.dryBus = nodes.dryBus;
       this.wetIn = nodes.wetIn;
       this.wetReturn = nodes.wetReturn;
+      this.reverbNodes = nodes.reverbNodes;
       this.roomHighpass = nodes.roomHighpass;
       this.airLowpass = nodes.airLowpass;
     } catch {
@@ -297,6 +306,7 @@ export class SoundEngine {
       this.dryBus = null;
       this.wetIn = null;
       this.wetReturn = null;
+      this.reverbNodes = [];
       this.roomHighpass = null;
       this.airLowpass = null;
       return null;
@@ -363,19 +373,86 @@ export class SoundEngine {
   // ---------------------------------------------------------------------------
 
   /**
+   * Immediately cuts every playing or future-scheduled voice and flushes any lingering room
+   * reverb tail (e.g. when leaving Watch Mode or changing encounters so stale cues never bleed
+   * into the next screen).
+   */
+  stopAllSounds(): void {
+    if (this.activeVoices.size > 0) {
+      const stoppers = [...this.activeVoices];
+      this.activeVoices.clear();
+      for (const stop of stoppers) stop();
+    }
+    if (this.ctx && this.masterGain && this.reverbNodes.length > 0) {
+      for (const node of this.reverbNodes) safeDisconnect(node);
+      const reverb = buildRoomReverb(this.ctx, this.masterGain, this.wetReturnLevel());
+      this.wetIn = reverb?.wetIn ?? null;
+      this.wetReturn = reverb?.wetReturn ?? null;
+      this.reverbNodes = reverb?.nodes ?? [];
+    }
+  }
+
+  private trackVoice(
+    primary: AudioScheduledSourceNode,
+    sources: readonly AudioScheduledSourceNode[],
+    nodes: readonly AudioNode[],
+  ): void {
+    let cleaned = false;
+    const stop = () => {
+      if (cleaned) return;
+      cleaned = true;
+      this.activeVoices.delete(stop);
+      for (const src of sources) {
+        try {
+          src.onended = null;
+        } catch {
+          // Ignore mock nodes without onended.
+        }
+        try {
+          if (typeof src.stop === "function") src.stop(0);
+        } catch {
+          // Already stopped or not yet started in strict engines.
+        }
+      }
+      for (const node of nodes) safeDisconnect(node);
+    };
+    this.activeVoices.add(stop);
+    scheduleCleanup(primary, nodes, () => {
+      cleaned = true;
+      this.activeVoices.delete(stop);
+    });
+  }
+
+  /**
    * Post-game Watch "next room" mix: ramps the single master air lowpass to
    * {@link DISTANT_CUTOFF_HZ} (Q {@link DISTANT_Q}, 12 dB/oct) and the room highpass to
    * {@link DISTANT_HIGHPASS_HZ} (warm, recognizable, no low crackle), scales the master volume by
    * {@link DISTANT_VOLUME_SCALE} and boosts the velvet reverb return by {@link DISTANT_WET_SCALE}
-   * over 200 ms. `false` restores the bright, full, normal mix. Safe before the AudioContext
-   * exists (applied when it is built).
+   * over 200 ms. `false` restores the bright, full, normal mix (or snaps instantaneously when
+   * `options.immediate` is `true`, e.g. right after {@link stopAllSounds} on level transition).
+   * Safe before the AudioContext exists (applied when it is built).
    */
-  setDistantMode(enabled: boolean): void {
+  setDistantMode(enabled: boolean, options?: { immediate?: boolean }): void {
     const next = Boolean(enabled);
-    if (this.distant === next) return;
+    const immediate = options?.immediate === true;
+    if (this.distant === next && !immediate) return;
     this.distant = next;
     if (!this.ctx) return;
     try {
+      if (immediate) {
+        const now = this.ctx.currentTime;
+        const snap = (param: AudioParam | undefined, value: number) => {
+          if (!param) return;
+          if (typeof param.cancelScheduledValues === "function") param.cancelScheduledValues(now);
+          param.setValueAtTime(value, now);
+        };
+        snap(this.masterGain?.gain, this.effectiveGain());
+        snap(this.airLowpass?.frequency, next ? DISTANT_CUTOFF_HZ : NORMAL_CUTOFF_HZ);
+        snap(this.airLowpass?.Q, next ? DISTANT_Q : NORMAL_Q);
+        snap(this.roomHighpass?.frequency, next ? DISTANT_HIGHPASS_HZ : NORMAL_HIGHPASS_HZ);
+        snap(this.wetReturn?.gain, this.wetReturnLevel());
+        return;
+      }
       if (this.masterGain) {
         rampAudioParam(this.ctx, this.masterGain.gain, this.effectiveGain(), DISTANT_RAMP_SEC);
       }

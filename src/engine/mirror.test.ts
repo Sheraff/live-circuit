@@ -748,4 +748,72 @@ describe("HP-threshold Phase 2 Mirror Trigger (mirrorPlayerBelowHp)", () => {
       "mirror:p-g2",
     ]);
   });
+
+  it("syncs Phase 2 producer countdowns & alternator phase strictly 1 turn behind on HP-threshold activation", () => {
+    // Reproduces the exact L10 scenario: player runs BOTH a Heavy Core (cadence 3) and a Pulse Core
+    // (cadence 2) plus an Alternator while crossing mirrorPlayerBelowHp mid-fight.
+    const enc = makeMirrorEncounter({
+      mirrorPlayerFromTurn: undefined,
+      mirrorPlayerBelowHp: 20,
+      mirrorPlayerLag: 1,
+      enemyMaxHp: 22,
+      playerStarterPieces: [
+        { instanceId: "p-heavy", defId: "heavy_core", x: 0, y: 4, rotation: 0 },
+        { instanceId: "p-pulse", defId: "pulse_core", x: 1, y: 4, rotation: 0 },
+        { instanceId: "p-alt", defId: "alternator_gate", x: 1, y: 3, rotation: 0 },
+        { instanceId: "p-pipe", defId: "straight_pipe", x: 3, y: 3, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 2 }] },
+        { instanceId: "p-cannon", defId: "rail_cannon", x: 3, y: 2, rotation: 0 },
+      ],
+      enemyInitialPieces: [{ instanceId: "p1-rig", defId: "enemy_spacer", x: 4, y: 4, rotation: 0 }],
+    });
+
+    // Advance 1 tick so Pulse Core ticks 2->1 and Heavy Core ticks 3->2 BEFORE crossing the HP gate!
+    let state = createCombatState({ ...enc, enemyMaxHp: 24 }, PIECE_DEFS);
+    // Tick 1: 2 dmg -> 22 HP (above 20). Player cores now: Heavy cd=2, Pulse cd=1.
+    state = stepTick(state, PIECE_DEFS, { ...enc, enemyMaxHp: 24 }).nextState;
+    expect(state.mirrorActive).toBeFalsy();
+    const preHeavyCd = state.player.board.pieces.find((p) => p.instanceId === "p-heavy")!.cellStates[0].countdown;
+    const prePulseCd = state.player.board.pieces.find((p) => p.instanceId === "p-pulse")!.cellStates[0].countdown;
+    expect(preHeavyCd).toBe(2);
+    expect(prePulseCd).toBe(1);
+
+    // Stage a 2-orb on p-pipe so Tick 2 crosses 22 -> 20 HP while Pulse emits (1->2) and Heavy ticks (2->1)!
+    const staged = {
+      ...state,
+      player: {
+        ...state.player,
+        board: {
+          ...state.player.board,
+          pieces: state.player.board.pieces.map((p) =>
+            p.instanceId === "p-pipe" ? { ...p, cellStates: [{ ...p.cellStates[0], orb: { id: 900, value: 2 } }] } : p,
+          ),
+        },
+      },
+    };
+    const t2 = stepTick(staged, PIECE_DEFS, enc);
+    const p2Start = t2.nextState;
+    expect(p2Start.mirrorActive).toBe(true);
+
+    // On Phase 2 entry:
+    //   Player Heavy cd = 1 (pre-tick was 2) -> Boss Heavy cd MUST be 2 (1 turn behind!).
+    //   Player Pulse cd = 2 (pre-tick was 1, just emitted!) -> Boss Pulse cd MUST be 1 (1 turn behind, NOT 2!).
+    const pHeavy = p2Start.player.board.pieces.find((p) => p.instanceId === "p-heavy")!;
+    const eHeavy = p2Start.enemy.board.pieces.find((p) => p.instanceId === "mirror:p-heavy")!;
+    const pPulse = p2Start.player.board.pieces.find((p) => p.instanceId === "p-pulse")!;
+    const ePulse = p2Start.enemy.board.pieces.find((p) => p.instanceId === "mirror:p-pulse")!;
+    expect(pHeavy.cellStates[0].countdown).toBe(1);
+    expect(eHeavy.cellStates[0].countdown).toBe(2);
+    expect(pPulse.cellStates[0].countdown).toBe(2);
+    expect(ePulse.cellStates[0].countdown).toBe(1);
+
+    // Verify next tick: Player Heavy emits on Tick 3 (Boss Heavy ticks 2->1); Boss Pulse emits on Tick 3 (1 tick after Player Pulse!).
+    const t3 = stepTick(p2Start, PIECE_DEFS, enc);
+    expect(t3.events.some((e) => e.type === "produce" && e.side === "player" && e.x === 0 && e.y === 4)).toBe(true);
+    expect(t3.events.some((e) => e.type === "produce" && e.side === "enemy" && e.x === 0 && e.y === 0)).toBe(false);
+    expect(t3.events.some((e) => e.type === "produce" && e.side === "enemy" && e.x === 1 && e.y === 0)).toBe(true);
+
+    // Tick 4: Boss Heavy emits (strictly 1 tick after Player Heavy!).
+    const t4 = stepTick(t3.nextState, PIECE_DEFS, enc);
+    expect(t4.events.some((e) => e.type === "produce" && e.side === "enemy" && e.x === 0 && e.y === 0)).toBe(true);
+  });
 });
