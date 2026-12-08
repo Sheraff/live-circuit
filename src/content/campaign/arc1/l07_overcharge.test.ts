@@ -92,14 +92,14 @@ function play(actions: Record<number, Action> = {}): RunLog {
 }
 
 describe("Arc 1 · L7 Overcharge", () => {
-  it("is tagged as the seventh Arc 1 intro level on an S board", () => {
+  it("is tagged as the seventh Arc 1 intro level on an XS (3×3) board", () => {
     expect(OVERCHARGE.id).toBe("arc1-07-overcharge");
     expect(OVERCHARGE.arcId).toBe("arc-1");
     expect(OVERCHARGE.levelIndex).toBe(7);
     expect(OVERCHARGE.levelKind).toBe("intro");
     expect(OVERCHARGE.difficulty).toBe(2);
     expect(OVERCHARGE.subtitle).toBe("Punch through the barrier");
-    expect([OVERCHARGE.boardWidth, OVERCHARGE.boardHeight]).toEqual([4, 4]);
+    expect([OVERCHARGE.boardWidth, OVERCHARGE.boardHeight]).toEqual([3, 3]);
     expect(OVERCHARGE.scriptedEvents).toEqual([]);
   });
 
@@ -217,8 +217,8 @@ describe("Arc 1 · L7 Overcharge", () => {
     });
 
     it("a Booster Coil anywhere but the gap does nothing: 0 damage, defeat", () => {
-      for (let y = 0; y < 4; y++) {
-        for (let x = 0; x < 4; x++) {
+      for (let y = 0; y < OVERCHARGE.boardHeight; y++) {
+        for (let x = 0; x < OVERCHARGE.boardWidth; x++) {
           const s0 = freshState();
           if (pieceAt(s0, x, y)) continue;
           for (const rotation of [0, 1, 2, 3] as const) {

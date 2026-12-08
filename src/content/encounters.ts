@@ -58,7 +58,7 @@ export const CAMPAIGN_ARCS: readonly CampaignArc[] = [ARC1, ARC2, ARC3, ARC4];
  * Player on BOTTOM (y=0 front row facing the enemy, y=height-1 back row, circuits flow N).
  *
  * Both fighters build from the same modular hardware: every rival board carries multi-tile modules
- * (Core Doubler, Rail Spur, Forge Junction, Shield Switch, Split Guard, Overclock Arm, Boost Cryo,
+ * (Core Doubler, Rail Spur, Forge Junction, Shield Switch, Split Guard, Boost Cryo,
  * Resonator…) that mirror the player's own kit.
  *
  * Each campaign fight has one mechanical identity:
@@ -97,7 +97,8 @@ export const PLAYER_TRAY_DEF_IDS: string[] = [
   "momentum_bar",
   "momentum_elbow",
   "skim_dynamo",
-  "overclock_arm",
+  "doubler",
+  "combiner",
   "boost_cannon",
   "aegis_clamp",
   "armor_block",
@@ -116,8 +117,8 @@ export const PLAYER_TRAY_DEF_IDS: string[] = [
  * - Right rail (x=3): an armored Core Doubler slams a 6-orb every 3 ticks (4, 7, 10…).
  *
  * Winning lines: a 5-step Momentum Express (Rail Spur + Momentum Bend + Boost Cannon: 2 → 10 on
- * odd ticks), its rail-cannon variant (8 on odd ticks), or a spur-fed Overclock valve loop that
- * fires two 20-orbs on odd ticks.
+ * odd ticks), its rail-cannon variant (8 on odd ticks), or a spur-fed Doubler line that lands
+ * 10-orbs on odd ticks.
  */
 export const METRONOME: EncounterDefinition = {
   id: "metronome",
@@ -266,7 +267,7 @@ export const BRIDGE: EncounterDefinition = {
  * (5 dmg every 3 ticks). Column 2 is a frost column: without an Armor Block decoy on its front row
  * the rival's beam freezes the cannon and swallows every other shot.
  *
- * Rival heavy lane: heavy core → Overclock Arm module (2× then a west elbow) → cannon at (0,2):
+ * Rival heavy lane: Core Doubler (heavy core + 2×) → west elbow → cannon at (0,2):
  * 6 dmg on ticks 4, 7, 10, 13…, fronted by an Armor Block at (0,5).
  * Rival column 2: a long cryo rail freezing the player's frontmost column-2 tile on ticks 4, 6, 8…
  * Turn 4: a standby core swings onto a Boost Cryo module aimed down column 3 (ticks 5, 7, 9…, 2-turn
@@ -320,10 +321,10 @@ export const CRUCIBLE: EncounterDefinition = {
     "elbow_pipe",
   ],
   enemyInitialPieces: [
-    // Armored Overclock lane: heavy core → Overclock Arm (2× (1,1) → elbow (1,2) → W) → cannon (0,2).
-    { instanceId: "c-heavy-emitter", defId: "enemy_heavy_emitter", x: 1, y: 0, rotation: 0 },
-    { instanceId: "c-heavy-arm", defId: "enemy_overclock_arm", x: 1, y: 1, rotation: 0 },
-    // Rotation 1 turns the cannon's N input to E: fed by the arm's elbow.
+    // Armored heavy lane: Core Doubler (heavy core (1,0) + 2× (1,1)) → elbow (1,2) (N → W) → cannon (0,2).
+    { instanceId: "c-heavy-core", defId: "enemy_core_doubler", x: 1, y: 0, rotation: 0 },
+    { instanceId: "c-heavy-elbow", defId: "enemy_elbow", x: 1, y: 2, rotation: 0 },
+    // Rotation 1 turns the cannon's N input to E: fed by the elbow.
     { instanceId: "c-heavy-cannon", defId: "enemy_cannon", x: 0, y: 2, rotation: 1 },
     { instanceId: "c-heavy-bumper", defId: "enemy_spacer", x: 0, y: 5, rotation: 0 },
     // Column 2: long cryo rail.
@@ -365,22 +366,22 @@ export const CRUCIBLE: EncounterDefinition = {
  * Rival West wing: pulse core → doubler → Shield Switch module alternating a 4-dmg cannon (S; ticks
  * 4, 8…) and a 4-shield clamp (W; ticks 6, 10, 14…). Armor Block at (1,4).
  * Rival East wing: feeder → doubler → Split Guard module: every 4 is split into a 2-dmg cannon (S)
- * and a 2-shield clamp (W) on the very same tick (ticks 4, 7). Armor Block at (5,4). Turn 6 swaps
+ * and a 2-shield clamp (N) on the very same tick (ticks 4, 7). Armor Block at (5,4). Turn 6 swaps
  * the feeder for a heavy core: 6 → 3 dmg + 3 shield on ticks 9, 12, 15…
  * Turn 9 "resonance": the west cannon becomes the wing of a rival Resonator, whose core copies every
  * west hit into a second cannon — 4 + 4 dmg on ticks 13, 17, 21…
  *
- * Winning lines need a real engine: a Rail Spur–fed Overclock valve loop that fires two 20-orbs on
+ * Winning lines need a real engine: a Rail Spur–fed Portal Doubler valve loop that fires 20-orbs on
  * shield-free odd ticks (Spur Valve), or a Rail Spur lane through a Resonator wing whose copy doubles
  * every 5-orb into twin cannons (Resonance Lance).
  */
 export const FOUNDRY: EncounterDefinition = {
   id: "foundry",
   name: "The Twin Foundry",
-  subtitle: "Resonate, overclock, overwhelm",
+  subtitle: "Resonate, multiply, overwhelm",
   difficulty: 4,
   description:
-    "A twin-winged factory boss. One wing's Shield Switch trades cannon and barrier every orb; the other's Split Guard turns doubled orbs into damage and shield at once — and mid-fight the west wing grows a Resonator that copies every hit. Feed a boosted wing orb and its Resonator copy into twin cannons, or build an Overclock valve loop.",
+    "A twin-winged factory boss. One wing's Shield Switch trades cannon and barrier every orb; the other's Split Guard turns doubled orbs into damage and shield at once — and mid-fight the west wing grows a Resonator that copies every hit. Feed a boosted wing orb and its Resonator copy into twin cannons, or build a Doubler valve loop.",
   boardWidth: 6,
   boardHeight: 5,
   playerMaxHp: 30,
@@ -403,7 +404,8 @@ export const FOUNDRY: EncounterDefinition = {
   playerTrayDefIds: [
     "resonator",
     "momentum_bar",
-    "overclock_arm",
+    "doubler",
+    "combiner",
     "forge_junction",
     "sync_gate",
     "portal_in",
@@ -427,11 +429,11 @@ export const FOUNDRY: EncounterDefinition = {
     { instanceId: "f-west-switch", defId: "enemy_t_shield", x: 1, y: 2, rotation: 0 },
     { instanceId: "f-west-cannon", defId: "enemy_cannon", x: 1, y: 3, rotation: 0 },
     { instanceId: "f-west-bumper", defId: "enemy_spacer", x: 1, y: 4, rotation: 0 },
-    // East wing: feeder → doubler → Split Guard module (splitter (5,2) + welded clamp (4,2)) → cannon.
-    { instanceId: "f-east-emitter", defId: "enemy_slow_emitter", x: 5, y: 0, rotation: 0 },
-    { instanceId: "f-east-doubler", defId: "enemy_multiplier", x: 5, y: 1, rotation: 0 },
-    { instanceId: "f-east-guard", defId: "enemy_split_guard", x: 5, y: 2, rotation: 0 },
-    { instanceId: "f-east-cannon", defId: "enemy_cannon", x: 5, y: 3, rotation: 0 },
+    // East wing: feeder (3,1 E) → doubler (4,1 E) → Split Guard (splitter (5,1) + welded clamp (5,0)) → cannon (5,2).
+    { instanceId: "f-east-emitter", defId: "enemy_slow_emitter", x: 3, y: 1, rotation: 3 },
+    { instanceId: "f-east-doubler", defId: "enemy_multiplier", x: 4, y: 1, rotation: 3 },
+    { instanceId: "f-east-guard", defId: "enemy_split_guard", x: 5, y: 1, rotation: 3, flipped: true },
+    { instanceId: "f-east-cannon", defId: "enemy_cannon", x: 5, y: 2, rotation: 0 },
     { instanceId: "f-east-bumper", defId: "enemy_spacer", x: 5, y: 4, rotation: 0 },
   ],
   scriptedEvents: [
@@ -445,7 +447,7 @@ export const FOUNDRY: EncounterDefinition = {
       announcement: "FOUNDRY BOOST: East splitter overfed",
       action: {
         type: "place_piece",
-        piece: { instanceId: "f-east-heavy", defId: "enemy_heavy_emitter", x: 5, y: 0, rotation: 0 },
+        piece: { instanceId: "f-east-heavy", defId: "enemy_heavy_emitter", x: 3, y: 1, rotation: 3 },
       },
     },
     // Resonance: the west cannon becomes a Resonator wing; its core copies every hit into a twin cannon.
@@ -515,7 +517,6 @@ export const WORKBENCH: EncounterDefinition = {
     "portal_out",
     "rotary_core",
     "armor_block",
-    "overclock_arm",
     "split_guard",
     "t_regulator",
     "boost_cannon",

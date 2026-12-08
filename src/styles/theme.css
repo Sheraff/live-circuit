@@ -2434,7 +2434,7 @@ button:focus-visible {
 }
 
 /* Subtle horizontal Braun schematic rail trace between adjacent cards in a row */
-.campaign-card:not(:nth-child(5n))::after {
+.campaign-card:not(:nth-child(5n)):not(:last-child)::after {
   content: "";
   position: absolute;
   top: 50%;
@@ -2446,11 +2446,11 @@ button:focus-visible {
   pointer-events: none;
 }
 
-.campaign-card--completed:not(:nth-child(5n))::after {
+.campaign-card--completed:not(:nth-child(5n)):not(:last-child)::after {
   background: rgba(20, 143, 78, 0.45);
 }
 
-.campaign-card--active:not(:nth-child(5n))::after {
+.campaign-card--active:not(:nth-child(5n)):not(:last-child)::after {
   background: var(--ink);
 }
 

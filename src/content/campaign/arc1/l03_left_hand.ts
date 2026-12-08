@@ -3,94 +3,88 @@ import type { EncounterDefinition } from "../../../engine/types";
 /**
  * ARC 1 · LEVEL 3 — LEFT HAND (Intro, S 4×4, 6–8 ticks).
  *
- * Aha: "some shapes need mirroring (`F`); rotation alone can never make a left-hand turn."
+ * Aha: "some shapes are chiral and need mirroring (`F`); no rotation of a Corner Core can ever
+ * match its mirror image."
+ *
+ * `core_elbow` (Corner Core) is a 2×1 welded module: a Pulse Core at `(0, 0)` firing East into
+ * an Elbow Pipe at `(1, 0)` exiting North (`E → N`, a left-hand turn). Its four unflipped
+ * rotations are ALL left-hand turns (`E→N`, `S→E`, `W→S`, `N→W`); pressing `F` mirrors it into
+ * the four right-hand turns (`W→N`, `N→E`, `E→S`, `S→W`).
  *
  * Player board (flows North, y=0 = front row):
  *
  *        x=0   x=1   x=2   x=3
- *   y=0   .     .    DMG    .        DMG  = Rail Cannons (locked, in S)
- *   y=1   .    PLS▶  [A]   ███       PLS▶ = Pulse Cores (locked, rot 1 → out E, both primed 2-orb)
- *   y=2   .     .    DMG    .        [A] [B] = the two corners: each needs a W → N elbow
- *   y=3   .    PLS▶  [B]   ███       ███  = structural pylons boxing each corner in
+ *   y=0   .    DMG    .     .        DMG = Rail Cannons (locked, in S) at (1,0) and (2,2)
+ *   y=1  ███  [ELB]◀[PLS]   .        ███ = structural pylons at (0,1) and (1,3) boxing each slot
+ *   y=2   .     .    DMG    .        [ELB]◀[PLS] = flipped Corner Cores (rot 0, flipped: true)
+ *   y=3   .    ███  [ELB]◀[PLS]                    anchored at (2,1) and (3,3)
  *
- * Two identical, synchronized left-turn lanes: both cores are primed, so orbs reach corners A and
- * B on the very same ticks (1, 3, 5, …). The Elbow Pipe's four rotations are all right-hand turns
- * (`S→E`, `W→S`, `N→W`, `E→N`); only the mirrored pose (`flipped: true`, rotation 1 → `W→N`)
- * closes either circuit. Every unflipped pose leaks: `W→S` at A runs into the back of Cannon B,
- * `W→S` at B runs off the board, and the other three poses do not even accept the orb.
+ * Why unflipped Corner Cores can NEVER fire a single orb into either cannon:
+ *   To feed a North-facing Rail Cannon at `(cx, cy)`, a tile at `(cx, cy + 1)` must have an open
+ *   North port. Checking all four unflipped rotations of `core_elbow`:
+ *     - rot 0 (elbow out N): requires its Core at `(cx - 1, cy + 1)` — blocked by the pylon!
+ *     - rot 1 (elbow port N): requires its Core at `(cx, cy)` — collides with the cannon!
+ *     - rot 2 (core W, elbow E↔S): neither cell has a North port!
+ *     - rot 3 (core out N): requires its Elbow at `(cx, cy)` — collides with the cannon!
+ *   ONLY `flipped: true, rotation: 0` (Core at `(cx + 1, cy + 1)` out W → Elbow at `(cx, cy + 1)`
+ *   out N) aligns with either cannon — and a single press of `F` before dropping snaps straight in
+ *   with zero extra rotations!
  *
- * Anti-micro: `playerMaxMana: 1` and the Bin holds exactly two Elbow Pipes (1M each). An
- * unflipped elbow can still be "micro'd" (catch in `W→S`, spend 1M to swing it to `E→N` on the
- * tick the orb must leave, spend 1M to swing it back before the next orb) — but that costs 1M on
- * EVERY turn for ONE lane, so the second lane necessarily stays dead. Half damage loses.
+ * Rival (*Mirror Rig*, static, 100% honest `rivalTwin` hardware — 180° rotational twin):
  *
- * Rival (*Mirror Rig*, static): the same machine turned to face you (180° point-mirror of the
- * player silhouette) — two Pulse Cores firing West into mirrored `enemy_elbow`s (`flipped: true`,
- * rotation 1 → `E→S`) and down into two Rail Cannons. Its two pylons mirror yours. It hits for
- * 2 + 2 = 4 on ticks 3, 5, 7 → a 12-HP player falls on tick 7.
+ *        x=0   x=1   x=2   x=3
+ *   y=0  PLS ▶ ELB   ███    .        Two Pulse Cores (rot 3 → out E) → Elbow Pipes (rot 3 → W→S)
+ *   y=1   .    DMG    .     .        → Rail Cannons (in N), with mirrored pylons at (2,0) & (3,2).
+ *   y=2   .    PLS ▶ ELB   ███       0 spills, 0 clashes; hits for 2 + 2 = 4 on ticks 3, 5, 7, 9…
+ *   y=3   .     .    DMG    .
  *
- * Intended line: turn 1 place a mirrored Elbow at A (or B); turn 2 place the second mirrored Elbow
- * at the other corner (turn 3 also still makes it). Hits: 2 on tick 2, 4 on tick 4, 4 on tick 6 →
- * the rival (10 HP) falls on tick 6 with the player at 4/12. One lane alone (flipped or micro'd)
- * deals 2 / 4 / 6 by ticks 2 / 4 / 6 and dies on tick 7.
+ * Pacing (player 16 HP, rival 8 HP, 4 mana = both 2M Corner Cores affordable on turn 1):
+ *   - Passive / any unflipped poses: 0 damage → defeat on tick 9 (4 × 4 = 16).
+ *   - One flipped Corner Core only: hits 2 on ticks 4, 6, 8 = 6 < 8 → defeat on tick 9.
+ *   - Both flipped Corner Cores on turn 1: hits 4 on ticks 4, 6 → victory on tick 6 at 8/16 HP.
+ *   - Staggered (turn 1 + turn 2): hits 2 on ticks 4, 5, 6, 7 → victory on tick 7 at 4/16 HP.
+ *   - Learning room (turn 2 + turn 3): hits 2 on ticks 5, 6, 7, 8 → victory on tick 8 at 4/16 HP.
  */
 export const LEFT_HAND: EncounterDefinition = {
   id: "arc1-03-left-hand",
   name: "Left Hand",
-  subtitle: "Some turns need a mirror",
+  subtitle: "Some shapes need a mirror",
   difficulty: 1,
   arcId: "arc-1",
   levelIndex: 3,
   levelKind: "intro",
   hints: [
-    "Both corners need a LEFT turn — and no matter how you spin an Elbow Pipe, it only ever turns right.",
-    "Mirror each Elbow with F, then rotate it until it takes the current from the left and sends it up into the cannon above. You can afford one per turn: fill both corners by turn 3, because one lane alone is too slow.",
+    "Spin a Corner Core with R or Q all you like — its elbow always bends the same way around its core, so the pylons block every unflipped angle beneath your cannons.",
+    "Pick up a Corner Core from the Parts Bin and press F to mirror it so its elbow sits on the left side and points straight up into a Rail Cannon.",
+    "Drop one mirrored Corner Core directly under the upper Rail Cannon and the second directly under the lower Rail Cannon (both fit on turn 1). One lane alone is too slow to beat the Mirror Rig.",
   ],
   description:
-    "The Mirror Rig's twin currents turn left — and so must yours. Spin your Elbow Pipes all you like: every rotation is a right-hand turn. Mirror them with F to bend both flows up into your cannons.",
+    "A Corner Core is a Pulse Core welded to an Elbow Pipe — and no matter how you spin it, it always bends the same way. Both of your Rail Cannons sit with a pylon boxing their left side, so an unflipped Corner Core can never reach them. Press F to mirror each Corner Core and snap both into place beneath your cannons.",
   boardWidth: 4,
   boardHeight: 4,
-  playerMaxHp: 12,
-  enemyMaxHp: 10,
-  playerMaxMana: 1,
+  playerMaxHp: 16,
+  enemyMaxHp: 8,
+  playerMaxMana: 4,
   playerBlockedCells: [
-    { x: 3, y: 1 },
-    { x: 3, y: 3 },
+    { x: 0, y: 1 },
+    { x: 1, y: 3 },
   ],
   enemyBlockedCells: [
-    { x: 0, y: 2 },
-    { x: 0, y: 0 },
+    { x: 2, y: 0 },
+    { x: 3, y: 2 },
   ],
   playerStarterPieces: [
-    {
-      instanceId: "l03-core-a",
-      defId: "pulse_core",
-      x: 1,
-      y: 1,
-      rotation: 1,
-      locked: true,
-      initialOrbs: [{ cellIndex: 0, value: 2 }],
-    },
-    { instanceId: "l03-cannon-a", defId: "rail_cannon", x: 2, y: 0, rotation: 0, locked: true },
-    {
-      instanceId: "l03-core-b",
-      defId: "pulse_core",
-      x: 1,
-      y: 3,
-      rotation: 1,
-      locked: true,
-      initialOrbs: [{ cellIndex: 0, value: 2 }],
-    },
+    { instanceId: "l03-cannon-a", defId: "rail_cannon", x: 1, y: 0, rotation: 0, locked: true },
     { instanceId: "l03-cannon-b", defId: "rail_cannon", x: 2, y: 2, rotation: 0, locked: true },
   ],
-  playerTrayDefIds: ["elbow_pipe", "elbow_pipe"],
+  playerTrayDefIds: ["core_elbow", "core_elbow"],
   enemyInitialPieces: [
-    { instanceId: "mirror-core-a", defId: "enemy_emitter", x: 2, y: 2, rotation: 1 },
-    { instanceId: "mirror-elbow-a", defId: "enemy_elbow", x: 1, y: 2, rotation: 1, flipped: true },
-    { instanceId: "mirror-cannon-a", defId: "enemy_cannon", x: 1, y: 3, rotation: 0 },
-    { instanceId: "mirror-core-b", defId: "enemy_emitter", x: 2, y: 0, rotation: 1 },
-    { instanceId: "mirror-elbow-b", defId: "enemy_elbow", x: 1, y: 0, rotation: 1, flipped: true },
-    { instanceId: "mirror-cannon-b", defId: "enemy_cannon", x: 1, y: 1, rotation: 0 },
+    { instanceId: "mirror-core-a", defId: "enemy_emitter", x: 0, y: 0, rotation: 3 },
+    { instanceId: "mirror-elbow-a", defId: "enemy_elbow", x: 1, y: 0, rotation: 3 },
+    { instanceId: "mirror-cannon-a", defId: "enemy_cannon", x: 1, y: 1, rotation: 0 },
+    { instanceId: "mirror-core-b", defId: "enemy_emitter", x: 1, y: 2, rotation: 3 },
+    { instanceId: "mirror-elbow-b", defId: "enemy_elbow", x: 2, y: 2, rotation: 3 },
+    { instanceId: "mirror-cannon-b", defId: "enemy_cannon", x: 2, y: 3, rotation: 0 },
   ],
   scriptedEvents: [],
 };

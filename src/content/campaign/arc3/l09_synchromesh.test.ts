@@ -218,6 +218,14 @@ describe("Arc 3 · L9 — Synchromesh: metadata & legality", () => {
     expect(SYNCHROMESH.boardHeight).toBe(6);
     expect(SYNCHROMESH.playerMaxHp).toBe(4);
     expect(SYNCHROMESH.hints?.length).toBe(3);
+    const announcements = [...new Set(SYNCHROMESH.scriptedEvents.map((e) => e.announcement))];
+    for (const text of [...(SYNCHROMESH.hints ?? []), SYNCHROMESH.description, ...announcements]) {
+      expect(text).not.toMatch(/\(\s*\d+\s*,\s*\d+\s*\)/);
+      expect(text).not.toMatch(/\b(col|column|row)\s*\d+/i);
+      expect(text).not.toMatch(/\b(north|south|east|west|northward|southward|eastward|westward)\b/i);
+      expect(text).not.toMatch(/\b[NSEW]\s*(?:→|->|&)\s*[NSEW]\b/);
+      expect(text).not.toMatch(/\b(time\s*spine|Tab)\b/i);
+    }
 
     expect(SYNCHROMESH.playerStarterPieces.length).toBe(4);
     for (const s of SYNCHROMESH.playerStarterPieces) {
@@ -984,5 +992,25 @@ describe("Arc 3 · L9 — Synchromesh: ablation & engine-state verification", ()
     expect(playerShieldOnTick(ablated, 8)).toBe(4);
     expect(ablated.final.outcome).toBe("defeat");
     expect(ablated.ticks).toBe(8);
+  });
+
+  it("mandatory D18 Bin-dump test: plausibly placing ALL 22 Bin cards without synced ⛨ 12 defense loses cleanly", () => {
+    const sortedBin = [...SYNCHROMESH.playerTrayDefIds].sort();
+    // Place every single one of the 22 Bin cards (26 cells + 4 starters = 30/36 cells on 6×6!)
+    // into plausible unbanked / unsynced lanes: dies cleanly to tick-8/12/16 volleys.
+    const all22Dump: Record<number, Placement[]> = {
+      1: [sink("aegis_clamp", 0, 3, "S"), sink("aegis_clamp", 2, 3, "S")],
+      2: [tile("straight_pipe", 1, 4, "S", "N"), sink("aegis_clamp", 1, 3, "S"), tile("straight_pipe", 5, 4, "S", "N")],
+      3: [multi("fuse_cannon", 5, 3, 0), tile("straight_pipe", 3, 5, "S", "N")], // (5,3)&(5,2)
+      4: [multi("resonator", 3, 2, 0), tile("straight_pipe", 4, 5, "S", "N")], // (2,2),(3,2),(4,2)
+      5: [multi("sync_gate", 3, 3, 0), pose("capacitor", 3, 1, ["S", "W"], ["N"]), tile("elbow_pipe", 0, 2, "S", "E")], // sync_gate (3,3)&(4,3)
+      6: [pose("capacitor", 4, 1, ["S", "W"], ["N"]), pose("combiner", 1, 2, ["S", "W"], ["N"]), tile("elbow_pipe", 0, 1, "S", "E")],
+      7: [pose("combiner", 1, 1, ["S", "W"], ["N"]), sink("rail_cannon", 2, 1, "S"), tile("elbow_pipe", 0, 0, "S", "E")],
+      8: [sink("rail_cannon", 5, 1, "S"), pose("portal_in", 3, 4, ["S"], []), pose("portal_out", 4, 4, [], ["N"]), tile("elbow_pipe", 1, 0, "S", "E")],
+    };
+    expect(Object.values(all22Dump).flat().map((p) => p.defId).sort()).toEqual(sortedBin);
+    const run = playScriptedTurns(all22Dump);
+    expect(run.final.outcome).toBe("defeat");
+    expect(run.final.player.hp).toBe(0);
   });
 });

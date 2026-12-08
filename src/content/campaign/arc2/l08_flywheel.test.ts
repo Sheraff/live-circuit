@@ -22,7 +22,7 @@ type Build = Spot[][];
 // ---------------------------------------------------------------------------
 
 /**
- * WIN A — gentle 8-tick 1-Combiner Shuttle loop. Track B (skim 1 → 2) feeds the Aegis Clamp; only
+ * WIN A — gentle 8-tick 1-Combiner Shuttle loop. Track B (skim 1 → 2) vents cleanly; only
  * track A recirculates through the Combiner. Valve (1,4): N → E (into the Combiner); F → N → W.
  */
 const ONE_COMBINER: Build = [
@@ -34,7 +34,6 @@ const ONE_COMBINER: Build = [
   [
     ["shuttle_doubler", 2, 2, 0], // track A (2,2), track B (3,2)
     ["elbow_pipe", 2, 1, 0, true], // S → W
-    ["aegis_clamp", 3, 1, 0], // track B → ⛨2
   ],
   [
     ["elbow_pipe", 1, 1, 3, true], // E → S
@@ -125,18 +124,51 @@ const ALTERNATOR_RING: Build = [
 ];
 const ALT_VALVE: [number, number] = [2, 0];
 
-/** Non-loop straight line: Pulse → Alternator → Shuttle 2× → Rail Cannon (A) + Aegis Clamp (B). */
+/** Non-loop straight line: Pulse → Alternator → Shuttle 2× → Rail Cannon (A). */
 const STRAIGHT_LINE: Build = [
   [
     ["alternator_gate", 2, 4, 0],
     ["shuttle_doubler", 2, 3, 0],
     ["elbow_pipe", 3, 4, 1, true],
   ],
+  [["rail_cannon", 2, 2, 0]],
+];
+
+/**
+ * D18 Bin-dump: plausibly connects ALL 15 Bin cards into one sprawling, non-compounding factory
+ * (Alternator splits into a Skim→Shuttle→Combiner branch and a side pipe, both merging at Combiner 2
+ * into the Rail Cannon). Every single Bin card is placed on the board, and it still loses.
+ */
+const BIN_DUMP: Build = [
   [
-    ["rail_cannon", 2, 2, 0],
-    ["aegis_clamp", 3, 2, 0],
+    ["alternator_gate", 2, 4, 0], // in S → N, E
+    ["skim_pipe", 2, 3, 0, true], // in S → N, W
+    ["elbow_pipe", 1, 3, 3], // E → N into track A
+    ["straight_pipe", 3, 4, 1], // W → E
+  ],
+  [
+    ["shuttle_doubler", 1, 2, 0], // track A (1,2), track B (2,2)
+    ["elbow_pipe", 1, 1, 0], // S → E
+    ["combiner", 2, 1, 1], // in W & S → E
+  ],
+  [
+    ["straight_pipe", 3, 1, 1], // W → E
+    ["straight_pipe", 4, 1, 1], // W → E
+    ["elbow_pipe", 5, 1, 1], // W → S
+    ["straight_pipe", 5, 2, 2], // N → S
+    ["elbow_pipe", 5, 3, 2], // N → W
+    ["elbow_pipe", 4, 4, 1, true], // W → N
+  ],
+  [
+    ["combiner", 4, 3, 0], // in S & E → N
+    ["rail_cannon", 4, 2, 0], // in S
   ],
 ];
+
+/** Remove a single spot `(x, y)` from a build, preserving turn buckets. */
+function withoutSpot(build: Build, x: number, y: number): Build {
+  return build.map((turnSpots) => turnSpots.filter(([, sx, sy]) => !(sx === x && sy === y)));
+}
 
 // ---------------------------------------------------------------------------
 // Harness — real `stepTick` + legal player actions only.
@@ -260,7 +292,7 @@ describe("Arc 2 · L8 Flywheel", () => {
     expect([FLYWHEEL.playerMaxHp, FLYWHEEL.enemyMaxHp, FLYWHEEL.playerMaxMana]).toEqual([57, 90, 6]);
   });
 
-  it("ships 3 progressive hints that teach the F valve (hover + F, no tile chip)", () => {
+  it("ships 3 plain landmark-only hints that teach the F valve (zero coordinates, compass words, or Time Spine)", () => {
     expect(FLYWHEEL.hints).toHaveLength(3);
     const [h1, h2, h3] = FLYWHEEL.hints!;
     expect(h1).toMatch(/Combiner/);
@@ -269,6 +301,10 @@ describe("Arc 2 · L8 Flywheel", () => {
     expect(h2).toMatch(/tick-41/);
     expect(h3).toMatch(/turn 43/);
     expect(h3).toMatch(/tick 49/);
+    const prose = [FLYWHEEL.description, ...FLYWHEEL.hints!].join(" ");
+    expect(prose).not.toMatch(/\(\d+,\s*\d+\)/);
+    expect(prose).not.toMatch(/\b(north|south|east|west)/i);
+    expect(prose).not.toMatch(/time spine|\bspine\b|\(tab\)/i);
   });
 
   describe("legality", () => {
@@ -280,9 +316,10 @@ describe("Arc 2 · L8 Flywheel", () => {
       expect(core.cellStates[0].orb?.value).toBe(2);
     });
 
-    it("stocks the Bin with 2 Combiners, Skim, Shuttle 2×, Alternator, elbows and pipes — no Arm, Base, Cryo or Splitter", () => {
+    it("stocks the trimmed 15-card Bin with 2 Combiners, Skim, Shuttle 2×, Alternator, elbows, pipes and Rail Cannon — no Clamp, Arm, Base, Cryo or Splitter", () => {
       const bin = [...FLYWHEEL.playerTrayDefIds].sort();
       const count = (id: string) => bin.filter((d) => d === id).length;
+      expect(bin).toHaveLength(15);
       expect(count("combiner")).toBe(2);
       expect(count("skim_pipe")).toBe(1);
       expect(count("shuttle_doubler")).toBe(1);
@@ -290,8 +327,7 @@ describe("Arc 2 · L8 Flywheel", () => {
       expect(count("elbow_pipe")).toBe(5);
       expect(count("straight_pipe")).toBe(4);
       expect(count("rail_cannon")).toBe(1);
-      expect(count("aegis_clamp")).toBe(1);
-      for (const banned of ["overclock_arm", "flywheel_base", "cryo_rail", "splitter_wedge", "doubler", "echo_frame"]) {
+      for (const banned of ["aegis_clamp", "overclock_arm", "flywheel_base", "cryo_rail", "splitter_wedge", "doubler", "echo_frame"]) {
         expect(bin, banned).not.toContain(banned);
       }
     });
@@ -410,13 +446,12 @@ describe("Arc 2 · L8 Flywheel", () => {
     it("merges instead of clashing and grows 2 → 6 → 14 → 30 → 62 → 126 every 8 ticks", () => {
       const r = play({ build: ONE_COMBINER, valve: ONE_VALVE });
       expect(r.playerClashes).toEqual([]);
-      expect(r.playerSpills).toEqual([]);
       // The Combiner sums the returning orb with each fresh 2 (laps 1–5 of train 1).
       for (const merge of ["9:4", "17:8", "25:16", "33:32", "41:64"]) expect(r.playerMerges).toContain(merge);
       // The valve shows each train's lap value on odd turns.
       expect([9, 17, 25, 33, 41, 49].map((t) => r.valveByTurn.get(t))).toEqual([2, 6, 14, 30, 62, 126]);
       expect([41, 43, 45, 47].map((t) => r.valveByTurn.get(t))).toEqual([62, 62, 62, 62]);
-      // Track B keeps the Aegis Clamp at ⛨2 on every odd tick; unflipped, nothing ever hits the Spinner.
+      // Unflipped, nothing ever hits the Spinner.
       expect(r.playerHits).toEqual([]);
     });
 
@@ -430,7 +465,7 @@ describe("Arc 2 · L8 Flywheel", () => {
         [47, 62, 28],
         [49, 126, 6],
       ]);
-      expect(r.final.player.hp).toBe(23);
+      expect(r.final.player.hp).toBe(9);
       expect(r.playerClashes).toEqual([]);
     });
 
@@ -534,6 +569,44 @@ describe("Arc 2 · L8 Flywheel", () => {
       ]);
       expect(r.final.outcome).toBe("defeat");
       expect(r.final.enemy.hp).toBe(6);
+    });
+
+    it("D18 Bin-dump: plausibly wiring ALL 15 Bin cards into one connected non-loop factory still loses", () => {
+      const r = play({ build: BIN_DUMP });
+      expect(r.final.tray).toHaveLength(0);
+      expect(r.playerHits.length).toBeGreaterThan(5);
+      expect(damageDealt(r)).toBe(0);
+      expect(r.final.outcome).toBe("defeat");
+    });
+  });
+
+  describe("strict single-card deletion (every non-pipe Bin card earns its slot)", () => {
+    const witnesses: Array<{
+      label: string;
+      defId: string;
+      build: Build;
+      valve: [number, number];
+      flipTurn: number;
+      deleteAt: [number, number];
+    }> = [
+      { label: "combiner #1 (Win A)", defId: "combiner", build: ONE_COMBINER, valve: ONE_VALVE, flipTurn: 43, deleteAt: [2, 4] },
+      { label: "combiner #2 (Win B)", defId: "combiner", build: TWO_COMBINER_10, valve: TEN_VALVE, flipTurn: 40, deleteAt: [3, 1] },
+      { label: "skim_pipe (Win A)", defId: "skim_pipe", build: ONE_COMBINER, valve: ONE_VALVE, flipTurn: 43, deleteAt: [2, 3] },
+      { label: "shuttle_doubler (Win A)", defId: "shuttle_doubler", build: ONE_COMBINER, valve: ONE_VALVE, flipTurn: 43, deleteAt: [2, 2] },
+      { label: "alternator_gate (Win C)", defId: "alternator_gate", build: ALTERNATOR_RING, valve: ALT_VALVE, flipTurn: 42, deleteAt: [2, 3] },
+      { label: "rail_cannon (Win A)", defId: "rail_cannon", build: ONE_COMBINER, valve: ONE_VALVE, flipTurn: 43, deleteAt: [0, 4] },
+    ];
+
+    it("covers every non-pipe card copy in the Bin", () => {
+      const nonPipeBin = FLYWHEEL.playerTrayDefIds.filter((id) => id !== "elbow_pipe" && id !== "straight_pipe").sort();
+      expect(witnesses.map((w) => w.defId).sort()).toEqual(nonPipeBin);
+    });
+
+    it.each(witnesses)("deleting $label turns its verified win into defeat", ({ build, valve, flipTurn, deleteAt }) => {
+      const win = play({ build, valve, flipTurns: [flipTurn] });
+      expect(win.final.outcome).toBe("victory");
+      const ablated = play({ build: withoutSpot(build, ...deleteAt), valve, flipTurns: [flipTurn] });
+      expect(ablated.final.outcome).toBe("defeat");
     });
   });
 });

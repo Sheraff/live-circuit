@@ -388,11 +388,17 @@ describe("Arc 2 · L3 Off the Top", () => {
     expect([OFF_THE_TOP.playerMaxHp, OFF_THE_TOP.enemyMaxHp, OFF_THE_TOP.playerMaxMana]).toEqual([7, 9, 4]);
   });
 
-  it("teaches through the rival's rhythm, not its blueprint: 3 hints, and the brief never names the Skim", () => {
+  it("teaches through the rival's rhythm, not its blueprint: 3 plain landmark-only hints, and the brief never names the Skim", () => {
     expect(OFF_THE_TOP.hints).toHaveLength(3);
     expect(OFF_THE_TOP.description).toMatch(/Split-Beat/);
     expect(OFF_THE_TOP.description).not.toMatch(/skim/i);
     expect(OFF_THE_TOP.hints![0]).not.toMatch(/skim/i);
+    for (const text of [OFF_THE_TOP.description, ...(OFF_THE_TOP.hints ?? [])]) {
+      expect(text, text).not.toMatch(/\(\s*\d+\s*,\s*\d+\s*\)/);
+      expect(text, text).not.toMatch(/\b(?:col(?:umn)?|row)\s*\d+\b/i);
+      expect(text, text).not.toMatch(/\b(?:north|south|east|west)(?:ward)?\b/i);
+      expect(text, text).not.toMatch(/time\s+spine/i);
+    }
   });
 
   describe("legality", () => {
@@ -619,6 +625,34 @@ describe("Arc 2 · L3 Off the Top", () => {
         const r = play(INTENDED, {}, startTurn);
         expect(r.final.outcome, `start on turn ${startTurn}`).toBe("defeat");
       }
+    });
+
+    it("D18 Bin-dump: plausibly placing all 7 Bin cards (including the decoy Straight Pipe) loses", () => {
+      // Dump A: Rail before Skim, Straight Pipe on skim branch into Bend → Rail → Clamp (all 7 cards wired).
+      const dumpA = [
+        rail(2, 2, "N"),
+        skim(2, 1, "N"),
+        cannon(2, 0, "N"),
+        pipe(3, 1, "E"),
+        bend(4, 1, "E", "R"),
+        rail(4, 2, "S"),
+        clamp(4, 3, "S"),
+      ];
+      expect(dumpA).toHaveLength(OFF_THE_TOP.playerTrayDefIds.length);
+      expect(play(dumpA).final.outcome).toBe("defeat");
+
+      // Dump B: Straight Pipe right on core before Skim, all 3 momentum tiles on the skim branch (all 7 cards wired).
+      const dumpB = [
+        pipe(2, 2, "N"),
+        skim(2, 1, "N"),
+        cannon(2, 0, "N"),
+        rail(3, 1, "E"),
+        bend(4, 1, "E", "R"),
+        rail(4, 2, "S"),
+        clamp(4, 3, "S"),
+      ];
+      expect(dumpB).toHaveLength(OFF_THE_TOP.playerTrayDefIds.length);
+      expect(play(dumpB).final.outcome).toBe("defeat");
     });
 
     it("EVERY per-orb junction schedule that doesn't skim the first two orbs loses (skim / dead-side skim / pipe all-in)", () => {

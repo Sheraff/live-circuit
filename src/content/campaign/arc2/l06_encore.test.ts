@@ -291,7 +291,13 @@ describe("Arc 2 · L6 Encore", () => {
     expect(ENCORE.scriptedEvents).toEqual([]);
     expect([ENCORE.playerMaxHp, ENCORE.enemyMaxHp, ENCORE.playerMaxMana]).toEqual([14, 4, 4]);
     expect(ENCORE.hints).toHaveLength(3);
-    for (const hint of ENCORE.hints ?? []) expect(hint.length).toBeGreaterThan(40);
+    for (const text of [ENCORE.description, ...(ENCORE.hints ?? [])]) {
+      expect(text.length).toBeGreaterThan(40);
+      expect(text, text).not.toMatch(/\(\s*\d+\s*,\s*\d+\s*\)/);
+      expect(text, text).not.toMatch(/\b(?:col(?:umn)?|row)\s*\d+\b/i);
+      expect(text, text).not.toMatch(/\b(?:north|south|east|west)(?:ward)?\b/i);
+      expect(text, text).not.toMatch(/time\s+spine/i);
+    }
   });
 
   describe("legality", () => {
@@ -470,6 +476,25 @@ describe("Arc 2 · L6 Encore", () => {
       expect(probe.playerHits.length).toBeGreaterThan(0);
       for (const h of probe.playerHits) expect(h, `tick ${h.tick}`).toMatchObject({ raw: value, hpLoss: 0 });
       expect(probe.final.enemy.hp).toBe(4);
+    });
+
+    it("D18 Bin-dump: plausibly placing all 6 Bin cards into sloppy layouts (wrong core, wrong socket, or off-beat Bend) loses", () => {
+      // Dump A: Echo Frame[Booster] on Heavy Core + Rail → Bend → Clamp on Pulse Core.
+      const dumpA = [...HEAVY_ECHO_BOOSTER, Rail(1, 3), Bend(1, 2, N), Clamp(2, 2, E)];
+      expect(dumpA).toHaveLength(ENCORE.playerTrayDefIds.length);
+      expect(play(dumpA).final.outcome).toBe("defeat");
+
+      // Dump B: Wrong socket — Echo Frame[Rail] on Pulse Core (bounces off ⛨ 7) + Booster → Bend → Clamp on Heavy Core (never scores).
+      const dumpB = [Frame(1, 3), Rail(1, 2), Cannon(1, 0), Boost(3, 3), Bend(3, 2, N), Clamp(4, 2, E)];
+      expect(dumpB).toHaveLength(ENCORE.playerTrayDefIds.length);
+      const rB = play(dumpB);
+      expect(rB.final.outcome).not.toBe("victory");
+      expect(rB.final.enemy.hp).toBe(ENCORE.enemyMaxHp);
+
+      // Dump C: Bend spent on offense (9-shots) leaving Heavy → Rail → Clamp off-beat.
+      const dumpC = [Frame(1, 3), Boost(1, 2), Bend(1, 0, N), Cannon(2, 0, E), Rail(3, 3), Clamp(3, 2)];
+      expect(dumpC).toHaveLength(ENCORE.playerTrayDefIds.length);
+      expect(play(dumpC).final.outcome).toBe("defeat");
     });
 
     it("the right shield with a frameless attack: Heavy → Rail → Bend → Clamp + Pulse → Booster (4) survives, never scratches ⛨ 7", () => {

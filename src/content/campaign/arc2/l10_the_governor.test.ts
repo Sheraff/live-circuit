@@ -118,8 +118,8 @@ const FLYWHEEL: Placement[] = [
 const TAP_CANNON = tile("rail_cannon", 4, 1, ["S"], []);
 /** Valve exit, plain. */
 const DUMP_CANNON = tile("rail_cannon", 1, 4, ["E"], []);
-/** Valve exit through a Split Guard: splitter (1,4) in East → West into the Cannon (0,4) + South into its clamp (1,5). */
-const DUMP_SPLIT: Placement[] = [at("split_guard", 1, 4, 3, true), tile("rail_cannon", 0, 4, ["E"], [])];
+/** Valve exit through a Split Guard: splitter (1,4) in East → North into the Cannon (1,3) + South into its clamp (1,5). */
+const DUMP_SPLIT: Placement[] = [at("split_guard", 1, 4, 3, true), tile("rail_cannon", 1, 3, ["S"], [])];
 /** Pulse Momentum line: Rail Spur, Rail, Bend, Rail, Bend, Booster → Cannon — 25 every 2 ticks. */
 const MOMENTUM_LINE: Placement[] = [
   at("momentum_bar", 3, 4),
@@ -146,6 +146,37 @@ const ECHO_LINE: Placement[] = [
 ];
 /** The cheapest possible Swarm "guard": one bare Aegis Clamp directly above the Heavy Core (3-shields on ≡0). */
 const BARE_CLAMP = tile("aegis_clamp", 5, 4, ["S"], []);
+
+/**
+ * D18 Bin-dump: builds the full Swarm guard on the Heavy Core, then plausibly wires ALL 16 remaining
+ * Bin cards into one long connected Pulse contraption (Combiner → Skim → Shuttle 2×: track A into
+ * Rail Cannon #1, track B → Booster → Momentum Bend → Straight Pipe → Rail Spur → Bend → Echo Frame
+ * wrapping Momentum Rail → Elbow → Momentum Rail → Split Guard → Rail Cannon #2). Places all 20/20
+ * Bin cards (`tray.length === 0`) and still loses to the Wall + Overdrive.
+ */
+const BIN_DUMP: Placement[] = [
+  ...GUARD,
+  tile("combiner", 3, 4, ["S", "W"], ["N"]),
+  tile("skim_pipe", 3, 3, ["S"], ["N", "E"]),
+  tile("elbow_pipe", 4, 3, ["W"], ["N"]),
+  at("shuttle_doubler", 3, 2),
+  tile("rail_cannon", 3, 1, ["S"], []),
+  tile("booster_coil", 4, 1, ["S"], ["N"]),
+  tile("momentum_elbow", 4, 0, ["S"], ["W"]),
+  tile("straight_pipe", 3, 0, ["E"], ["W"]),
+  at("momentum_bar", 2, 0, 3),
+  tile("momentum_elbow", 0, 0, ["E"], ["S"]),
+  at("echo_frame", 0, 1, 2),
+  tile("momentum_straight", 0, 2, ["N"], ["S"]),
+  tile("elbow_pipe", 0, 4, ["N"], ["E"]),
+  tile("momentum_straight", 1, 4, ["W"], ["E"]),
+  at("split_guard", 2, 4, 1),
+  tile("rail_cannon", 2, 3, ["S"], []),
+];
+
+function withoutAt(machine: Placement[], x: number, y: number): Placement[] {
+  return machine.filter((p) => !(p.x === x && p.y === y));
+}
 
 // ---------------------------------------------------------------------------
 // Runner: builds the machine in order as fast as mana allows, then lets it run.
@@ -266,27 +297,36 @@ describe("The Governor — shape, Bin & honesty", () => {
     expect(THE_GOVERNOR.hints).toHaveLength(3);
   });
 
-  it("ships the full Arc 2 synthesis kit with the Ping-Pong Shuttle weld", () => {
+  it("uses 3 plain landmark-only hints with zero coordinates, compass words, or Time Spine references", () => {
+    expect(THE_GOVERNOR.hints).toHaveLength(3);
+    const prose = [THE_GOVERNOR.description, ...(THE_GOVERNOR.hints ?? [])].join(" ");
+    expect(prose).not.toMatch(/\(\d+,\s*\d+\)/);
+    expect(prose).not.toMatch(/\b(north|south|east|west)/i);
+    expect(prose).not.toMatch(/time spine|\bspine\b|\(tab\)/i);
+  });
+
+  it("ships the trimmed 20-card Arc 2 synthesis kit (zero dead passengers)", () => {
     const counts: Record<string, number> = {};
     for (const id of THE_GOVERNOR.playerTrayDefIds) counts[id] = (counts[id] ?? 0) + 1;
+    expect(THE_GOVERNOR.playerTrayDefIds).toHaveLength(20);
     expect(counts).toEqual({
       pingpong_shuttle: 1,
       shuttle_doubler: 1,
-      echo_frame: 2,
-      combiner: 2,
+      echo_frame: 1,
+      combiner: 1,
       skim_pipe: 1,
       momentum_bar: 1,
       momentum_straight: 2,
       momentum_elbow: 2,
-      alternator_gate: 1,
-      splitter_wedge: 1,
       split_guard: 1,
       booster_coil: 1,
-      elbow_pipe: 5,
-      straight_pipe: 4,
+      elbow_pipe: 2,
+      straight_pipe: 2,
       rail_cannon: 2,
       aegis_clamp: 2,
     });
+    expect(THE_GOVERNOR.playerTrayDefIds).not.toContain("alternator_gate");
+    expect(THE_GOVERNOR.playerTrayDefIds).not.toContain("splitter_wedge");
   });
 
   it("has ZERO Cryo, Armor, Overclock Arm or Flywheel Base anywhere (Bin, seeds, rival, scripts)", () => {
@@ -539,5 +579,58 @@ describe("The Governor — anti-cheese losses", () => {
       expect(log.shotTicks.filter((s) => s.raw === 50).map((s) => s.tick)).toEqual([14, 18, 22, 26, 30, 34]);
       expect(log.final.enemy.hp).toBe(4);
     }
+  });
+
+  it("D18 Bin-dump: plausibly placing ALL 20 Bin cards onto the board still loses", () => {
+    const log = play(BIN_DUMP);
+    expect(log.final.tray).toHaveLength(0);
+    expect(log.playerShots.length).toBeGreaterThan(5);
+    expect(log.final.outcome).toBe("defeat");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Strict single-card deletion (every non-pipe Bin card earns its slot)
+// ---------------------------------------------------------------------------
+
+describe("The Governor — strict single-card deletion", () => {
+  const WIN_A = [...GUARD, ...FLYWHEEL, TAP_CANNON, DUMP_CANNON];
+  const WIN_B = [...GUARD, ...MOMENTUM_LINE];
+  const WIN_B_ECHO = [...GUARD, ...ECHO_LINE];
+  const WIN_C = [...GUARD, ...FLYWHEEL, TAP_CANNON, ...DUMP_SPLIT];
+
+  const witnesses: Array<{
+    label: string;
+    defId: string;
+    machine: Placement[];
+    actions?: Record<number, Act>;
+    deleteAt: [number, number];
+  }> = [
+    { label: "pingpong_shuttle (Win B)", defId: "pingpong_shuttle", machine: WIN_B, deleteAt: [5, 2] },
+    { label: "aegis_clamp #1 (Win B)", defId: "aegis_clamp", machine: WIN_B, deleteAt: [5, 1] },
+    { label: "aegis_clamp #2 (Win C)", defId: "aegis_clamp", machine: WIN_C, actions: { 42: flipAt(VALVE.x, VALVE.y) }, deleteAt: [6, 1] },
+    { label: "shuttle_doubler (Win A)", defId: "shuttle_doubler", machine: WIN_A, actions: { 30: flipAt(VALVE.x, VALVE.y) }, deleteAt: [3, 2] },
+    { label: "combiner (Win A)", defId: "combiner", machine: WIN_A, actions: { 30: flipAt(VALVE.x, VALVE.y) }, deleteAt: [3, 4] },
+    { label: "skim_pipe (Win A)", defId: "skim_pipe", machine: WIN_A, actions: { 30: flipAt(VALVE.x, VALVE.y) }, deleteAt: [3, 3] },
+    { label: "echo_frame (Win B Echo)", defId: "echo_frame", machine: WIN_B_ECHO, deleteAt: [1, 2] },
+    { label: "momentum_bar (Win B)", defId: "momentum_bar", machine: WIN_B, deleteAt: [3, 4] },
+    { label: "momentum_straight #1 (Win B)", defId: "momentum_straight", machine: WIN_B, deleteAt: [3, 2] },
+    { label: "momentum_straight #2 (Win B)", defId: "momentum_straight", machine: WIN_B, deleteAt: [2, 1] },
+    { label: "momentum_elbow #1 (Win B)", defId: "momentum_elbow", machine: WIN_B, deleteAt: [3, 1] },
+    { label: "momentum_elbow #2 (Win B)", defId: "momentum_elbow", machine: WIN_B, deleteAt: [1, 1] },
+    { label: "split_guard (Win C)", defId: "split_guard", machine: WIN_C, actions: { 42: flipAt(VALVE.x, VALVE.y) }, deleteAt: [1, 4] },
+    { label: "booster_coil (Win B)", defId: "booster_coil", machine: WIN_B, deleteAt: [1, 2] },
+    { label: "rail_cannon #1 (Win B)", defId: "rail_cannon", machine: WIN_B, deleteAt: [1, 3] },
+    { label: "rail_cannon #2 (Win A, t26 flip)", defId: "rail_cannon", machine: WIN_A, actions: { 26: flipAt(VALVE.x, VALVE.y) }, deleteAt: [4, 1] },
+  ];
+
+  it("covers every non-pipe card copy in the Bin", () => {
+    const nonPipeBin = THE_GOVERNOR.playerTrayDefIds.filter((id) => id !== "elbow_pipe" && id !== "straight_pipe").sort();
+    expect(witnesses.map((w) => w.defId).sort()).toEqual(nonPipeBin);
+  });
+
+  it.each(witnesses)("deleting $label turns its verified win into defeat", ({ machine, actions, deleteAt }) => {
+    expect(play(machine, { actions }).final.outcome).toBe("victory");
+    expect(play(withoutAt(machine, ...deleteAt), { actions }).final.outcome).toBe("defeat");
   });
 });

@@ -282,31 +282,6 @@ const shuttleDoubler: PieceDefinition = {
 // Player kit — multi-tile modules
 // ---------------------------------------------------------------------------
 
-/**
- * 3-tile L-piece. The multiplier accepts orbs from W (main feed) and S (loop return).
- *
- * Valve loop: drop the arm at rotation 3 (one Q) on the end of a lane — the multiplier takes the
- * lane from S and fires N into the arm's own elbow, which turns E. Two Elbow Pipes on its east side
- * (rot 1 above, rot 2 below) close a tight 2×2 loop back into the multiplier's E input: every lap
- * doubles the orb (2 → 4 → 8 → 16 → 32 → 64…) with no ceiling. Rotate an elbow mid-flight to open the
- * valve toward a sink. Watch out for feed clashes: a new lane orb entering the multiplier on the
- * same tick as the looping orb cancels both.
- */
-const overclockArm: PieceDefinition = {
-  id: "overclock_arm",
-  name: "Overclock Arm",
-  shortLabel: "OVR",
-  description:
-    "L-piece: a 2× multiplier (in W/S → out E) feeding an elbow conduit (W → S), with an Armor counterweight that stops piercing Cryo beams, shielding the tiles behind it. Tip: rotate once CCW (Q) onto a lane and add two elbows to form a 2×2 doubling loop — no ceiling, so let it spin for a mega combo, but beware feed clashes.",
-  cost: 3,
-  owner: "player",
-  cells: [
-    { dx: 0, dy: 0, kind: "multiplier", ports: ports({ W: "input", S: "input", E: "output" }), multiplier: { factor: 2 } },
-    { dx: 1, dy: 0, kind: "conduit", ports: ports({ W: "input", S: "output" }) },
-    { dx: 0, dy: -1, kind: "spacer", ports: ports() },
-  ],
-};
-
 const tRegulator: PieceDefinition = {
   id: "t_regulator",
   name: "Shield Switch",
@@ -331,12 +306,13 @@ const boostElbow: PieceDefinition = {
   id: "boost_elbow",
   name: "Boost Elbow",
   shortLabel: "B-ELB",
-  description: "2-tile S-bend: a +2 Booster Coil (S → E) feeding a conduit (W → N). Shifts a lane one column east and adds 2.",
+  description:
+    "2-tile bar: a +2 Booster Coil (S ↔ N) welded into an Elbow Pipe (S ↔ E). Boosts every orb by +2 and bends it 90° (Flip F to bend the other way).",
   cost: 2,
   owner: "player",
   cells: [
-    { dx: 0, dy: 0, kind: "adder", ports: ports({ S: "input", E: "output" }), adder: { delta: 2 } },
-    { dx: 1, dy: 0, kind: "conduit", ports: ports({ W: "input", N: "output" }) },
+    { dx: 0, dy: 0, kind: "adder", ports: ports({ S: "input", N: "output" }), adder: { delta: 2 } },
+    { dx: 0, dy: -1, kind: "conduit", ports: ports({ S: "input", E: "output" }) },
   ],
 };
 
@@ -358,7 +334,7 @@ const splitGuard: PieceDefinition = {
   name: "Split Guard",
   shortLabel: "S-GRD",
   description:
-    "2-tile bar: a Splitter (in S) sends ⌈v/2⌉ out BOTH North and East (into a welded Aegis Clamp) — 4 → 2 & 2, 3 → 2 & 2, 1 → 1 & 1. Every orb shields you AND keeps moving.",
+    "2-tile bar: a Splitter (in S) welded to an Aegis Clamp on its East branch. Sends ⌈v/2⌉ out BOTH West (free) and East (into the welded Aegis Clamp) — 4 → 2 & 2, 3 → 2 & 2, 1 → 1 & 1. Every orb shields you AND keeps moving.",
   cost: 3,
   owner: "player",
   cells: [
@@ -366,8 +342,8 @@ const splitGuard: PieceDefinition = {
       dx: 0,
       dy: 0,
       kind: "splitter",
-      ports: ports({ S: "input", N: "output", E: "output" }),
-      splitter: { outputs: ["N", "E"] },
+      ports: ports({ S: "input", W: "output", E: "output" }),
+      splitter: { outputs: ["W", "E"] },
     },
     { dx: 1, dy: 0, kind: "shield_sink", ports: ports({ W: "input" }) },
   ],
@@ -668,18 +644,17 @@ const aegisConverter: PieceDefinition = {
  * Flywheel Base: the floor of a 2×2 reactor. A Combiner (S & E → N) welded to a 180°-rotated
  * Splitter (in N → out W & E). The splitter's West half feeds back into the combiner's East input.
  *
- * - Runaway Reactor: drop a default Overclock Arm directly above — its multiplier (S in) sits over
- *   the combiner (N out), its elbow (S out) over the splitter (N in). `(0, 1)` stays open for a core
- *   feeding the combiner, `(2, 0)` for the cannon exit on the splitter's East branch.
  * - Gear Ratio: two Momentum Bends above (rot 0 over the combiner, rot 1 over the splitter) close a
  *   2×2 Momentum ring.
+ * - Doubler Loop: a Doubler + Elbow Pipes above close a 2× reactor loop that bleeds half its charge
+ *   out East every lap.
  */
 const flywheelBase: PieceDefinition = {
   id: "flywheel_base",
   name: "Flywheel Base",
   shortLabel: "FWB",
   description:
-    "2-tile bar: a Combiner (S & E → N) welded to a reversed Splitter (in N → ⌈v/2⌉ out BOTH West, back into the Combiner, and East). Cap it with an Overclock Arm or two Momentum Bends to close a 2×2 reactor loop that bleeds half its charge out East every lap.",
+    "2-tile bar: a Combiner (S & E → N) welded to a reversed Splitter (in N → ⌈v/2⌉ out BOTH West, back into the Combiner, and East). Cap it with two Momentum Bends (or a Doubler loop) to close a reactor that bleeds half its charge out East every lap.",
   cost: 3,
   owner: "player",
   cells: [
@@ -940,21 +915,13 @@ const enemyBoostCannon = rivalTwin(
 const enemySplitGuard = rivalTwin(
   splitGuard,
   "enemy_split_guard",
-  "Rival 2-tile bar: a Splitter (in N) sends ⌈v/2⌉ out BOTH South and West (into a welded Aegis Clamp) — 4 → 2 & 2, 3 → 2 & 2, 1 → 1 & 1.",
+  "Rival 2-tile bar: a Splitter (in N) welded to an Aegis Clamp on its West branch. Sends ⌈v/2⌉ out BOTH East (free) and West (into the welded Aegis Clamp) — 4 → 2 & 2, 3 → 2 & 2, 1 → 1 & 1.",
 );
 
 const enemyShieldSwitch = rivalTwin(
   tRegulator,
   "enemy_t_shield",
   "Rival 2-tile bar: an Alternator Gate (in N → S / W) welded to an Aegis Clamp on its West branch. Every second orb shields the rival.",
-);
-
-/** The player's Overclock Arm turned one quarter clockwise: 2× (in N/W → out S) into an elbow (N → W), spacer to the East. */
-const enemyOverclockArm = rivalTwin(
-  overclockArm,
-  "enemy_overclock_arm",
-  "Rival L-piece: a 2× multiplier (in N/W → out S) feeding an elbow conduit (N → W), with an Armor counterweight on its East flank that stops piercing Cryo beams, shielding the tiles behind it.",
-  1,
 );
 
 const enemyBoostCryo: PieceDefinition = {
@@ -1121,7 +1088,6 @@ export const PLAYER_PIECES: readonly PieceDefinition[] = [
   pulseCore,
   straightPipe,
   elbowPipe,
-  overclockArm,
   capacitor,
   railCannon,
   aegisClamp,
@@ -1215,7 +1181,6 @@ export const ENEMY_PIECES: readonly PieceDefinition[] = [
   enemyBoostCannon,
   enemySplitGuard,
   enemyShieldSwitch,
-  enemyOverclockArm,
   enemyBoostCryo,
   enemyCoreDoubler,
   enemyRailSpur,

@@ -4,7 +4,7 @@ export const THE_REFLECTION_MIRROR_ANNOUNCEMENT =
   "Phase 2 — The Reflection! The boss wipes its rig and mirrors your board 1 turn behind.";
 
 /**
- * ARC 4 · LEVEL 10 — THE REFLECTION ☠ (Arc 4 Boss, Open, M 5×5, target 30–45 ticks).
+ * ARC 4 · LEVEL 11 — THE REFLECTION ☠ (Arc 4 Boss, Open, M 5×5, target 30–45 ticks).
  *
  * Aha: "I can read any machine — even my own, one turn ago."
  *
@@ -70,7 +70,7 @@ export const ARC4_L10_THE_REFLECTION: EncounterDefinition = {
   subtitle: "Fight your own shadow",
   difficulty: 5,
   arcId: "arc-4",
-  levelIndex: 10,
+  levelIndex: 11,
   levelKind: "boss",
   hints: [
     "Read all five columns of the Crossfire Rig before building: the leftmost column fires heavy Cryo over a light shield wall, the next column marches an unarmored 5-damage Hammer, the center column fires Cryo over a Reflector-guarded Lightning Rod that freezes your center column whenever the boss loses HP, the next column fires Siphon from a boosted 4-orb barrel, and the rightmost column fires an armored 3-damage gun. At half HP the boss wipes its rig and mirrors your own board one turn behind.",

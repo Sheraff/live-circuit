@@ -94,7 +94,6 @@ const NEW_ENEMY_PIECES = [
   "enemy_boost_cannon",
   "enemy_split_guard",
   "enemy_t_shield",
-  "enemy_overclock_arm",
   "enemy_boost_cryo",
   "enemy_core_doubler",
   "enemy_rail_spur",
@@ -118,7 +117,6 @@ const TWINS: Array<[string, string, string, string]> = [
   ["boost_cannon", "enemy_boost_cannon", "Boost Cannon", "B-DMG"],
   ["split_guard", "enemy_split_guard", "Split Guard", "S-GRD"],
   ["t_regulator", "enemy_t_shield", "Shield Switch", "S-SW"],
-  ["overclock_arm", "enemy_overclock_arm", "Overclock Arm", "OVR"],
   ["momentum_bar", "enemy_rail_spur", "Rail Spur", "SPUR"],
   ["resonator", "enemy_resonator", "Resonator", "RES"],
   ["momentum_straight", "enemy_momentum_straight", "Momentum Rail", "MOM"],
@@ -295,7 +293,7 @@ describe("piece kit", () => {
       [0, 0, "splitter"],
       [1, 0, "shield_sink"],
     ]);
-    expect(PIECE_DEFS.split_guard.cells[0].splitter?.outputs).toEqual(["N", "E"]);
+    expect(PIECE_DEFS.split_guard.cells[0].splitter?.outputs).toEqual(["W", "E"]);
     expect(shape("core_elbow")).toEqual([
       [0, 0, "producer"],
       [1, 0, "conduit"],
@@ -304,7 +302,10 @@ describe("piece kit", () => {
       [0, 0, "accumulator"],
       [1, 0, "conduit"],
     ]);
-    expect(PIECE_DEFS.overclock_arm.cells).toHaveLength(3);
+    expect(shape("boost_elbow")).toEqual([
+      [0, 0, "adder"],
+      [0, -1, "conduit"],
+    ]);
     expect(PIECE_DEFS.t_regulator.cells.map((c) => c.kind)).toEqual(["alternator", "shield_sink"]);
     expect(PIECE_DEFS.boost_elbow.cells.map((c) => c.kind)).toEqual(["adder", "conduit"]);
     expect(PIECE_DEFS.boost_cannon.cost).toBe(3);
@@ -505,13 +506,14 @@ describe("piece kit", () => {
     expect(PLAYER_TRAY_DEF_IDS).toEqual(METRONOME.playerTrayDefIds);
     expect(PLAYER_STARTER_PIECES).toEqual(METRONOME.playerStarterPieces);
     const kits: Record<string, string[]> = {
-      metronome: ["momentum_bar", "momentum_elbow", "skim_dynamo", "overclock_arm", "boost_cannon", "armor_block", "aegis_clamp"],
+      metronome: ["momentum_bar", "momentum_elbow", "skim_dynamo", "doubler", "combiner", "boost_cannon", "armor_block", "aegis_clamp"],
       bridge: ["forge_junction", "portal_in", "portal_out", "sync_gate", "split_guard", "crossover_bridge", "rail_cannon"],
       crucible: ["armor_block", "retaliation_elbow", "momentum_bar", "retaliation_core", "overflow_cannon", "rotary_core", "skim_pipe"],
       foundry: [
         "resonator",
         "momentum_bar",
-        "overclock_arm",
+        "doubler",
+        "combiner",
         "forge_junction",
         "sync_gate",
         "portal_in",
@@ -560,7 +562,7 @@ describe("piece kit", () => {
       e.enemyInitialPieces.filter((p) => PIECE_DEFS[p.defId].cells.length > 1).map((p) => p.defId);
     expect(initialModules(METRONOME)).toEqual(["enemy_rail_spur", "enemy_core_doubler"]);
     expect(initialModules(BRIDGE)).toEqual(["enemy_t_shield"]);
-    expect(initialModules(CRUCIBLE)).toEqual(["enemy_overclock_arm", "enemy_boost_cryo"]);
+    expect(initialModules(CRUCIBLE)).toEqual(["enemy_core_doubler", "enemy_boost_cryo"]);
     expect(initialModules(FOUNDRY)).toEqual(["enemy_t_shield", "enemy_split_guard"]);
     const scriptedModules = (e: EncounterDefinition) =>
       e.scriptedEvents.flatMap((s) =>
@@ -648,7 +650,7 @@ describe.each(CAMPAIGN_ENCOUNTERS.map((e) => [e.id, e] as const))("encounter %s 
       const seen = new Set<string>();
       const blocked = new Set((board.blockedCells ?? []).map((c) => `${c.x},${c.y}`));
       for (const spec of specs) {
-        for (const c of getFootprint(PIECE_DEFS[spec.defId], spec.x, spec.y, spec.rotation)) {
+        for (const c of getFootprint(PIECE_DEFS[spec.defId], spec.x, spec.y, spec.rotation, spec.flipped)) {
           const key = `${c.x},${c.y}`;
           expect(inBounds(board, c.x, c.y)).toBe(true);
           expect(blocked.has(key)).toBe(false);
@@ -808,7 +810,7 @@ describe("encounter signature rhythms (12 passive ticks)", () => {
     expect(final).toMatchObject({ outcome: "ongoing", player: { hp: 12 } });
   });
 
-  it("The Crucible: armored Overclock Arm cannon, alternating frost beams, a frozen starter lane, the turn-13 flare", () => {
+  it("The Crucible: armored Core Doubler cannon, alternating frost beams, a frozen starter lane, the turn-13 flare", () => {
     const { results, final } = simulate(CRUCIBLE, 12);
     expect(damageByTick(results, "enemy")).toEqual({ 4: [[0, 6]], 7: [[0, 6]], 10: [[0, 6]] });
     // The arm's 2× doubles every heavy 3-orb.
@@ -887,12 +889,12 @@ describe("encounter signature rhythms (12 passive ticks)", () => {
       18: [[5, 3]],
     });
     expect(shieldByTick(results.slice(0, 12), "enemy")).toEqual({
-      4: [[4, 2]],
+      4: [[5, 2]],
       6: [[0, 4]],
-      7: [[4, 2]],
-      9: [[4, 3]],
+      7: [[5, 2]],
+      9: [[5, 3]],
       10: [[0, 4]],
-      12: [[4, 3]],
+      12: [[5, 3]],
     });
     const splits = results.slice(0, 12).flatMap((r, i) =>
       r.events.flatMap((e) => (e.type === "split" ? [[i + 1, e.inputValue, e.primaryValue, e.secondaryValue]] : [])),
@@ -971,22 +973,11 @@ describe("balance: The Metronome (momentum & parity)", () => {
     1: [...SPUR, ["place", "momentum_elbow", 2, 1, 0]],
     2: [["place", "boost_cannon", 3, 1, 1]],
   };
-  /** Core → Rail Spur → Overclock Arm valve loop (5 → 10 → 20), fired from elbow D on odd ticks. */
-  const SPUR_VALVE: Line = {
-    1: SPUR,
-    2: [["place", "overclock_arm", 2, 1, 3]],
-    3: [
-      ["place", "elbow_pipe", 3, 0, 1, "C"],
-      ["place", "elbow_pipe", 3, 1, 2, "D"],
-    ],
-    // Two orbs are looping: aim the core away before a third one clashes, and plant the valve's cannon.
-    4: [
-      ["rot", "starter-core", 1],
-      ["place", "rail_cannon", 3, 2, 2],
-    ],
-    11: [["rot", "D", 3]],
-    12: [["rot", "D", 1]],
-    13: [["rot", "D", 3]],
+  /** Core → Rail Spur → Doubler (5 → 10) → Elbow → Cannon: 5-step lane lands 10-orbs on odd ticks. */
+  const SPUR_DOUBLER: Line = {
+    1: [...SPUR, ["place", "elbow_pipe", 2, 0, 0]],
+    2: [["place", "doubler", 2, 1, 0]],
+    3: [["place", "rail_cannon", 3, 0, 1]],
   };
 
   it("passive play loses on tick 15: the pendulum eats every starter shot", () => {
@@ -1023,14 +1014,14 @@ describe("balance: The Metronome (momentum & parity)", () => {
     expect(result(even)).toMatchObject({ outcome: "defeat", tick: 15, enemyHp: 22 });
   });
 
-  it("wins with the Spur Valve: an Overclock loop fed by a Rail Spur fires two 20-orbs off-beat", () => {
-    const end = playLine(METRONOME, SPUR_VALVE);
-    expectTightWin(end, 13, 2);
-    expect(builtDefIds(end)).toEqual(new Set(["pulse_core", "momentum_bar", "overclock_arm", "elbow_pipe", "rail_cannon"]));
-    expect(builtDefIds(playLine(METRONOME, EXPRESS)).has("overclock_arm")).toBe(false);
-    // Never opening the valve: the orbs spin to 64+ but never hit.
-    const { 11: _a, 12: _b, 13: _c, ...closed } = SPUR_VALVE;
-    expect(result(playLine(METRONOME, closed))).toMatchObject({ outcome: "defeat", tick: 15, enemyHp: 40 });
+  it("wins with the Spur Doubler: a Rail Spur feeding a Doubler lands 10-orbs off-beat", () => {
+    const end = playLine(METRONOME, SPUR_DOUBLER);
+    expectTightWin(end, 11, 12);
+    expect(builtDefIds(end)).toEqual(new Set(["pulse_core", "momentum_bar", "doubler", "elbow_pipe", "rail_cannon"]));
+    expect(builtDefIds(playLine(METRONOME, EXPRESS)).has("doubler")).toBe(false);
+    // Skipping the elbow lands the 10-orbs on even ticks, into the 5-shield: loses on tick 15.
+    const even = playLine(METRONOME, { 1: SPUR, 2: [["place", "doubler", 2, 1, 0]], 3: [["place", "rail_cannon", 2, 0, 0]] });
+    expect(result(even)).toMatchObject({ outcome: "defeat", tick: 15, enemyHp: 10 });
   });
 });
 
@@ -1176,15 +1167,16 @@ describe("balance: The Twin Foundry (high output)", () => {
       ["rm", "starter-gate"],
       ["rm", "starter-clamp"],
       ["place", "momentum_bar", 1, 3, 0],
+      ["place", "combiner", 1, 1, 1],
     ],
-    2: [["place", "overclock_arm", 1, 1, 3]],
+    2: [
+      ["place", "doubler", 2, 1, 1],
+      ["place", "portal_in", 3, 1, 1],
+    ],
     3: [
-      ["place", "elbow_pipe", 2, 0, 1, "C"],
-      ["place", "elbow_pipe", 2, 1, 2, "D"],
-    ],
-    4: [
+      ["place", "portal_out", 0, 1, 1, "V"],
+      ["place", "rail_cannon", 0, 0, 0],
       ["rot", "starter-core", 1],
-      ["place", "rail_cannon", 3, 1, 1],
     ],
   };
 
@@ -1209,35 +1201,12 @@ describe("balance: The Twin Foundry (high output)", () => {
     expect(result(twin)).toMatchObject({ outcome: "defeat", tick: 17, enemyHp: 23 });
   });
 
-  it("wins with the Spur Valve: the Rail Spur–fed Overclock loop fires two 20-orbs from D on shield-free odd ticks", () => {
+  it("wins with the Spur Valve: the Rail Spur–fed Portal Doubler loop fires a 20 + 40 salvo from V", () => {
     const end = playLine(FOUNDRY, {
       ...VALVE_BUILD,
-      11: [
-        ["rot", "D", 3],
-        ["rot", "D", 3],
-      ],
-      12: [
-        ["rot", "D", 1],
-        ["rot", "D", 1],
-      ],
-      13: [
-        ["rot", "D", 3],
-        ["rot", "D", 3],
-      ],
+      11: [["rot", "V", 3]],
     });
-    expectTightWin(end, 13, 4);
-    // Firing from C instead lands the 20s on even ticks, into the rival's shields: 1 HP short.
-    const evenBeat = playLine(FOUNDRY, {
-      ...VALVE_BUILD,
-      4: [
-        ["rot", "starter-core", 1],
-        ["place", "rail_cannon", 3, 0, 1],
-      ],
-      10: [["rot", "C", 3]],
-      11: [["rot", "C", 1]],
-      12: [["rot", "C", 3]],
-    });
-    expect(result(evenBeat)).toMatchObject({ outcome: "defeat", tick: 17, enemyHp: 1 });
+    expectTightWin(end, 12, 12);
     // A loop that is never opened never hits.
     expect(result(playLine(FOUNDRY, VALVE_BUILD))).toMatchObject({ outcome: "defeat", tick: 17, enemyHp: 34 });
   });
@@ -1310,7 +1279,6 @@ describe("Workbench sandbox", () => {
     expect(count(tray, "rail_cannon")).toBe(2);
     expect(count(tray, "aegis_clamp")).toBe(2);
     for (const id of [
-      "overclock_arm",
       "split_guard",
       "t_regulator",
       "boost_cannon",

@@ -220,11 +220,11 @@ const SHIELD_THEN_SWORD = [
 ];
 /** A′ · One valve: Clamp West of the valve, swapped for a Rail Cannon after the cascade. */
 const SHIELD_SWAP = [...MOMENTUM_RING, WEST_CLAMP];
-/** B · Split Guard: valve → Elbow (1,4) E → N → Split Guard (1,3) (clamp at (0,3)) → Rail Cannon (1,2). */
+/** B · Split Guard: valve → Straight Pipe (1,4) E → W → Split Guard (0,4) (in E, clamp at (0,5)) → Rail Cannon (0,3). */
 const SPLIT_GUARD_TAIL = [
-  tile("elbow_pipe", 1, 4, "E", "N"),
-  pose("split_guard", 1, 3, ["S"], ["N", "W"]),
-  sink("rail_cannon", 1, 2, "S"),
+  tile("straight_pipe", 1, 4, "E", "W"),
+  multi("split_guard", 0, 4, 3, true),
+  sink("rail_cannon", 0, 3, "S"),
 ];
 const SPLIT_GUARD = [...MOMENTUM_RING, ...SPLIT_GUARD_TAIL];
 
@@ -271,17 +271,53 @@ const ALT_LINE = [
   sink("rail_cannon", 1, 5, "N"),
 ];
 
+/**
+ * D18 Bin-dump: plausibly wires ALL 21 Bin cards onto the 6×6 board (Straight Pipe → Momentum Bend
+ * → Bend → Rail Spur → Alternator splitting into an Echo+Skim+Shuttle+Clamp+Combiner+SplitGuard+Cannon
+ * branch and an Echo+Combiner+Pipe+Elbow+Cannon branch). Places every Bin card (`tray.length === 0`)
+ * and still loses.
+ */
+const BIN_DUMP: Placement[] = [
+  tile("momentum_elbow", 3, 4, "S", "E"),
+  tile("momentum_elbow", 4, 4, "W", "N"),
+  multi("momentum_bar", 4, 3, 0),
+  pose("alternator_gate", 4, 1, ["S"], ["N", "E"]),
+  // Branch A (North): Echo Frame wrapping Straight Pipe → Skim → Shuttle 2× → Pipes+Clamp & Combiner+SplitGuard+Cannon
+  tile("elbow_pipe", 4, 0, "S", "W"),
+  multi("echo_frame", 3, 0, 3),
+  tile("straight_pipe", 2, 0, "E", "W"),
+  tile("elbow_pipe", 0, 0, "E", "S"),
+  skim(0, 1, "N", "S", "E"),
+  tile("elbow_pipe", 1, 1, "W", "S"),
+  multi("shuttle_doubler", 1, 2, 2),
+  tile("straight_pipe", 0, 3, "N", "S"),
+  tile("straight_pipe", 0, 4, "N", "S"),
+  sink("aegis_clamp", 0, 5, "N"),
+  pose("combiner", 1, 3, ["N", "E"], ["S"]),
+  multi("split_guard", 1, 4, 2, true),
+  sink("rail_cannon", 1, 5, "N"),
+  // Branch B (East): Elbow → Echo Frame wrapping Combiner → Cannon
+  tile("elbow_pipe", 5, 1, "W", "S"),
+  multi("echo_frame", 5, 2, 2),
+  pose("combiner", 5, 3, ["N", "W"], ["S"]),
+  sink("rail_cannon", 5, 5, "N"),
+];
+
+function withoutAt(machine: Placement[], x: number, y: number): Placement[] {
+  return machine.filter((p) => !(p.x === x && p.y === y));
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
 describe("Arc 2 · L09 Redline — encounter shape", () => {
-  it("is the Arc 2 pre-boss showpiece on an open 7×6 board", () => {
+  it("is the Arc 2 pre-boss showpiece on an open 6×6 board", () => {
     expect(REDLINE.id).toBe("arc2-09-redline");
     expect(REDLINE.arcId).toBe("arc-2");
     expect(REDLINE.levelIndex).toBe(9);
     expect(REDLINE.levelKind).toBe("mid");
-    expect([REDLINE.boardWidth, REDLINE.boardHeight]).toEqual([7, 6]);
+    expect([REDLINE.boardWidth, REDLINE.boardHeight]).toEqual([6, 6]);
     expect([REDLINE.playerMaxHp, REDLINE.enemyMaxHp, REDLINE.playerMaxMana]).toEqual([70, 600, 5]);
     expect(REDLINE.playerBlockedCells ?? []).toEqual([]);
     expect(REDLINE.hints).toHaveLength(3);
@@ -295,9 +331,10 @@ describe("Arc 2 · L09 Redline — encounter shape", () => {
     expect(core.initialOrbs).toEqual([{ cellIndex: 0, value: 2 }]);
   });
 
-  it("ships the full Arc 2 kit minus loose Momentum Rails, and zero Overclock / Flywheel / Cryo", () => {
+  it("ships the trimmed 21-card Arc 2 kit (no dead Splitter, extra Clamp, loose Rails, Overclock / Flywheel / Cryo)", () => {
     const counts: Record<string, number> = {};
     for (const id of REDLINE.playerTrayDefIds) counts[id] = (counts[id] ?? 0) + 1;
+    expect(REDLINE.playerTrayDefIds).toHaveLength(21);
     expect(counts).toEqual({
       combiner: 2,
       shuttle_doubler: 1,
@@ -305,15 +342,22 @@ describe("Arc 2 · L09 Redline — encounter shape", () => {
       echo_frame: 2,
       split_guard: 1,
       alternator_gate: 1,
-      splitter_wedge: 1,
       momentum_bar: 1,
       momentum_elbow: 2,
-      elbow_pipe: 5,
-      straight_pipe: 4,
+      elbow_pipe: 4,
+      straight_pipe: 3,
       rail_cannon: 2,
-      aegis_clamp: 2,
+      aegis_clamp: 1,
     });
-    for (const banned of ["overclock_arm", "flywheel_base", "cryo_rail", "momentum_straight", "pulse_core", "heavy_core"]) {
+    for (const banned of [
+      "splitter_wedge",
+      "overclock_arm",
+      "flywheel_base",
+      "cryo_rail",
+      "momentum_straight",
+      "pulse_core",
+      "heavy_core",
+    ]) {
       expect(REDLINE.playerTrayDefIds).not.toContain(banned);
     }
   });
@@ -357,7 +401,7 @@ describe("Arc 2 · L09 Redline — the rival's reactor", () => {
 
   it("visibly spins four trains up 2 → 6 → 14 → 30 → 62 → 126 on its Shuttle track A", () => {
     const trackA = passive.events.flatMap((evs, i) =>
-      evs.flatMap((e) => (e.type === "shuttle_slide" && e.side === "enemy" && e.fromX === 3 ? [[i + 1, e.toValue] as const] : [])),
+      evs.flatMap((e) => (e.type === "shuttle_slide" && e.side === "enemy" && e.fromX === 2 ? [[i + 1, e.toValue] as const] : [])),
     );
     expect([...new Set(trackA.map(([, v]) => v))]).toEqual([2, 6, 14, 30, 62, 126]);
     // Four trains per 8-tick lap: track A fires on every even tick from tick 4.
@@ -598,9 +642,70 @@ describe("Arc 2 · L09 Redline — anti-cheese losses", () => {
     expect(log.final.outcome).toBe("defeat");
     expect(log.ticks).toBe(43);
   });
+
+  it("D18 Bin-dump: plausibly placing ALL 21 Bin cards onto the 6×6 board still loses", () => {
+    const log = play(BIN_DUMP);
+    expect(log.final.tray).toHaveLength(0);
+    expect(log.playerShots.length).toBeGreaterThan(5);
+    expect(log.final.outcome).toBe("defeat");
+  });
+});
+
+describe("Arc 2 · L09 Redline — strict single-card deletion (every non-pipe Bin card earns its slot)", () => {
+  const witnesses: Array<{
+    label: string;
+    defId: string;
+    machine: Placement[];
+    actions?: Record<number, Act>;
+    deleteAt: [number, number];
+  }> = [
+    { label: "combiner #1 (Win C Race)", defId: "combiner", machine: RACE, actions: { 32: flipAt(VALVE) }, deleteAt: [3, 4] },
+    {
+      label: "combiner #2 (Win A Shield+Sword)",
+      defId: "combiner",
+      machine: SHIELD_THEN_SWORD,
+      actions: { 42: flipAt(VALVE), 43: flipAt(TOP_BEND) },
+      deleteAt: [4, 1],
+    },
+    { label: "shuttle_doubler (Win C Race)", defId: "shuttle_doubler", machine: RACE, actions: { 32: flipAt(VALVE) }, deleteAt: [3, 2] },
+    { label: "skim_pipe (Win C Race)", defId: "skim_pipe", machine: RACE, actions: { 32: flipAt(VALVE) }, deleteAt: [3, 3] },
+    { label: "echo_frame #1 (Win C2 Twin Echo)", defId: "echo_frame", machine: TWIN_ECHO, deleteAt: [2, 3] },
+    { label: "echo_frame #2 (Win C2 Twin Echo)", defId: "echo_frame", machine: TWIN_ECHO, deleteAt: [2, 2] },
+    { label: "split_guard (Win B Split Guard)", defId: "split_guard", machine: SPLIT_GUARD, actions: { 38: flipAt(VALVE) }, deleteAt: [0, 4] },
+    { label: "alternator_gate (Win C2 Twin Echo)", defId: "alternator_gate", machine: TWIN_ECHO, deleteAt: [1, 3] },
+    { label: "momentum_bar (Win C Race)", defId: "momentum_bar", machine: RACE, actions: { 32: flipAt(VALVE) }, deleteAt: [2, 2] },
+    { label: "momentum_elbow #1 (Win C Race)", defId: "momentum_elbow", machine: RACE, actions: { 32: flipAt(VALVE) }, deleteAt: [3, 1] },
+    { label: "momentum_elbow #2 (Win C Race)", defId: "momentum_elbow", machine: RACE, actions: { 32: flipAt(VALVE) }, deleteAt: [2, 1] },
+    { label: "rail_cannon #1 (Win C2 Twin Echo)", defId: "rail_cannon", machine: TWIN_ECHO, deleteAt: [5, 3] },
+    { label: "rail_cannon #2 (Win C2 Twin Echo)", defId: "rail_cannon", machine: TWIN_ECHO, deleteAt: [5, 2] },
+    {
+      label: "aegis_clamp (Win A Shield+Sword)",
+      defId: "aegis_clamp",
+      machine: SHIELD_THEN_SWORD,
+      actions: { 42: flipAt(VALVE), 43: flipAt(TOP_BEND) },
+      deleteAt: [1, 4],
+    },
+  ];
+
+  it("covers every non-pipe card copy in the Bin", () => {
+    const nonPipeBin = REDLINE.playerTrayDefIds.filter((id) => id !== "elbow_pipe" && id !== "straight_pipe").sort();
+    expect(witnesses.map((w) => w.defId).sort()).toEqual(nonPipeBin);
+  });
+
+  it.each(witnesses)("deleting $label turns its verified win into defeat", ({ machine, actions, deleteAt }) => {
+    expect(play(machine, { actions }).final.outcome).toBe("victory");
+    expect(play(withoutAt(machine, ...deleteAt), { actions }).final.outcome).toBe("defeat");
+  });
 });
 
 describe("Arc 2 · L09 Redline — hints", () => {
+  it("uses 3 plain landmark-only hints with zero coordinates, compass words, or Time Spine references", () => {
+    expect(REDLINE.hints).toHaveLength(3);
+    const prose = [REDLINE.description, ...(REDLINE.hints ?? [])].join(" ");
+    expect(prose).not.toMatch(/\(\d+,\s*\d+\)/);
+    expect(prose).not.toMatch(/\b(north|south|east|west)/i);
+    expect(prose).not.toMatch(/time spine|\bspine\b|\(tab\)/i);
+  });
   it("hint 3's verified build is exactly the Race machine flipped on turn 32 (victory tick 39)", () => {
     expect(REDLINE.hints?.[2]).toContain("turn 32");
     expect(REDLINE.hints?.[2]).toContain("tick 39");

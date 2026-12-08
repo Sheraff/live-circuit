@@ -95,7 +95,7 @@ import type { EncounterDefinition, ScriptedEnemyAction } from "../../../engine/t
 export const CLOCKTOWER_SHIFT_TURN = 6;
 
 const SHIFT_ANNOUNCEMENT =
-  "The Clocktower bolts on a Retaliation Core — every hit returns down column 3 on the very next tick. Time your volleys onto your shield beat!";
+  "The Clocktower bolts on a Retaliation Core — every hit returns down its center lane on the very next tick. Time your volleys onto your shield beat!";
 
 const shiftActions: ScriptedEnemyAction[] = [
   { type: "place_piece", piece: { instanceId: "a3l06-ct-retal-core", defId: "enemy_retaliation_core", x: 2, y: 2, rotation: 0 } },
@@ -111,12 +111,12 @@ export const THE_CLOCKTOWER: EncounterDefinition = {
   levelIndex: 6,
   levelKind: "mid",
   hints: [
-    "Read The Clocktower's watchface first: its left Fuse Cannon chimes for 4 every fourth tick (4, 8, 12, 16…) while its right Shutter raises ⛨ 4 on every even tick starting on tick 4 and opens on every odd tick. Watch the Time Spine — on turn 6 it bolts a Retaliation Core into the middle column that returns every HP it loses on the very next tick.",
+    "Read The Clocktower's watchface first: its left Fuse Cannon chimes for 4 every fourth tick (4, 8, 12, 16…) while its right Shutter raises ⛨ 4 on every even tick starting on tick 4 and opens on every odd tick. On turn 6 it bolts a Retaliation Core into the middle lane that returns every HP it loses on the very next tick.",
     "You have no Booster Coil here, so one core can't block both the 4-chime and a counterpunch. Bank TWO Pulse Cores into one Capacitor → 2 tiles → Aegis Clamp to raise ⛨ 8 on the chime beat (8, 12, 16, 20…). Then time your third core's Fuse Cannon (or Capacitor → Rail Cannon) with 1 tile of travel so your 4-volleys land on ticks 7, 11, 15, 19 and 23 — sending every 4-counterpunch straight onto your ⛨ 8 shield! Crossover and Portal are also in the Bin if you want to weave compact crossings or re-phase lanes across the yard.",
-    "Turn 1 (4 mana): place the Bin's Pulse Core directly left of the cell above your right starter core (rotated once clockwise to face east), and place a Capacitor directly above your right starter core so both cores feed its south and west inputs. Turn 2 (4 mana): place two Straight Pipes straight north above that Capacitor and cap them with Aegis Clamp on the front row — raising ⛨ 8 on ticks 8, 12, 16 and 20. Turn 3 (4 mana): place a Straight Pipe directly above your left starter core and Fuse Cannon right above that pipe. Your 4-volleys land in the open gaps on ticks 7, 11, 15, 19 and 23, every counterpunch stacks into your ⛨ 8 shield on 8, 12, 16 and 20, and you win on tick 23 with 6/10 HP.",
+    "Turn 1 (4 mana): place the Bin's Pulse Core one tile left of the cell above your right starter core (rotated once clockwise to face right), and place a Capacitor directly above your right starter core so both cores feed its bottom and left inputs. Turn 2 (4 mana): place two Straight Pipes straight ahead above that Capacitor and cap them with Aegis Clamp on the front row — raising ⛨ 8 on ticks 8, 12, 16 and 20. Turn 3 (4 mana): place a Straight Pipe directly above your left starter core and Fuse Cannon right above that pipe. Your 4-volleys land in the open gaps on ticks 7, 11, 15, 19 and 23, every counterpunch stacks into your ⛨ 8 shield on 8, 12, 16 and 20, and you win on tick 23 with 6/10 HP.",
   ],
   description:
-    "An open 5×5 yard, two unlocked Pulse Cores, and your new Fuse Cannon weld. The Clocktower chimes for 4 every fourth tick (4, 8, 12, 16…) and closes a ⛨ 4 Shutter on every even tick starting on tick 4, leaving odd ticks wide open. On turn 6 (watch the Time Spine), it bolts a Retaliation Core into its central column — returning every HP it loses on the very next tick. Bank a ⛨ 8 shield on the chime beat and time your 4-volleys onto ticks 7, 11, 15, 19, 23 so every counterpunch lands directly on your shield.",
+    "An open 5×5 yard, two unlocked Pulse Cores, and your new Fuse Cannon weld. The Clocktower chimes for 4 every fourth tick (4, 8, 12, 16…) and closes a ⛨ 4 Shutter on every even tick starting on tick 4, leaving odd ticks wide open. On turn 6, it bolts a Retaliation Core into its center lane — returning every HP it loses on the very next tick. Bank a ⛨ 8 shield on the chime beat and time your 4-volleys onto ticks 7, 11, 15, 19, 23 so every counterpunch lands directly on your shield.",
   boardWidth: 5,
   boardHeight: 5,
   playerMaxHp: 10,

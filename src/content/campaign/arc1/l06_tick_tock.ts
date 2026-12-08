@@ -1,7 +1,7 @@
 import type { EncounterDefinition } from "../../../engine/types";
 
 /**
- * ARC 1 · LEVEL 6 — TICK-TOCK (Intro, S 5×4, 8–15 ticks).
+ * ARC 1 · LEVEL 6 — TICK-TOCK (Intro, S 4×4, 8–15 ticks).
  *
  * Aha: "an `Alternator Gate` sends its orbs straight, side, straight, side… — straight FIRST. So
  * WHICH sink sits on which branch, and HOW FAR down each branch, decides what lands on which tick."
@@ -13,11 +13,11 @@ import type { EncounterDefinition } from "../../../engine/types";
  *
  * Player board (flows North, y=0 = front row). Only the core is placed:
  *
- *        x=0   x=1   x=2   x=3   x=4
- *   y=0    .     .     .     .     .
- *   y=1    .     .     .     .     .
- *   y=2    .     .     .     .     .
- *   y=3    .     .    PLS    .     .      PLS = Pulse Core (locked, primed 2-orb): orb k leaves on tick 2k+1
+ *        x=0   x=1   x=2   x=3
+ *   y=0    .     .     .     .
+ *   y=1    .     .     .     .
+ *   y=2    .     .     .     .
+ *   y=3    .    PLS    .     .      PLS = Pulse Core (locked, primed 2-orb): orb k leaves on tick 2k+1
  *
  * Bin: `Alternator Gate` (2), `Aegis Clamp` (2), `Rail Cannon` (2), `Straight Pipe` ×2 (1 each) — no
  * Elbow, no Shield Switch weld. 3 mana a turn (no carry-over) = one 2-cost module per turn, so the
@@ -26,11 +26,11 @@ import type { EncounterDefinition } from "../../../engine/types";
  *
  * Rival (*The Relay*, static, 100% real `rivalTwin` hardware):
  *
- *        x=0   x=1   x=2   x=3   x=4
- *   y=0    .     .    PLS    .     .      x=2: PLS → Shield Switch (S first, then W → SHD) → BST (+2) → DMG
- *   y=1    .    SHD ══ ALT   .     .          = heavy 4-hits on ticks 4, 8, 12 · Switch barrier on 5, 9, 13
- *   y=2    .     .    BST    .    PLS*    x=4: primed PLS* straight onto SHD = barrier on ticks 1, 2, 4, 6, 8…
- *   y=3    .     .    DMG    .    SHD
+ *        x=0   x=1   x=2   x=3
+ *   y=0    .    PLS    .     .      x=1: PLS → Shield Switch (S first, then W → SHD) → BST (+2) → DMG
+ *   y=1   SHD ══ ALT   .     .          = heavy 4-hits on ticks 4, 8, 12 · Switch barrier on 5, 9, 13
+ *   y=2    .    BST    .    PLS*    x=3: primed PLS* straight onto SHD = barrier on ticks 1, 2, 4, 6, 8…
+ *   y=3    .    DMG    .    SHD
  *
  * Together: The Relay's 2-barrier is up on EVERY tick except ONE per beat — 3, 7, 11, 15, the tick right
  * before each heavy hit. Shots must land in those gaps (a plain 2 bounces off a 2-barrier), shields
@@ -38,11 +38,11 @@ import type { EncounterDefinition } from "../../../engine/types";
  *
  * The answer (gate on turn 1; mirror it with a flipped gate for the West side):
  *
- *        x=0   x=1   x=2   x=3   x=4
- *   y=0    .     .    DMG    .     .      orb 0 → gate → N (straight, first) → pipe → cannon: tick 3 ✓ gap
- *   y=1    .     .     ║     .     .      orb 1 → gate → E (side, second)  → clamp:          tick 4 ✓ hit
- *   y=2    .     .    ALT   SHD    .      … cannon 3, 7, 11 · clamp 4, 8, 12 (each branch fires every 4 ticks)
- *   y=3    .     .    PLS    .     .
+ *        x=0   x=1   x=2   x=3
+ *   y=0    .    DMG    .     .      orb 0 → gate → N (straight, first) → pipe → cannon: tick 3 ✓ gap
+ *   y=1    .     ║     .     .      orb 1 → gate → E (side, second)  → clamp:          tick 4 ✓ hit
+ *   y=2    .    ALT   SHD    .      … cannon 3, 7, 11 · clamp 4, 8, 12 (each branch fires every 4 ticks)
+ *   y=3    .    PLS    .     .
  *
  *   Relay (6 HP) falls on tick 11; the player (6 HP) ends on 2 HP. Any build order works as long as
  *   the gate is down on turn 1 (it must catch orb 0), the pipe by turn 2, the cannon by turn 3 and
@@ -78,8 +78,8 @@ export const TICK_TOCK: EncounterDefinition = {
     "Turn 1: Alternator Gate directly above your Pulse Core, plus a Straight Pipe above the gate. Turn 2: Rail Cannon on top of the pipe. Turn 3: Aegis Clamp just right of the gate, turned to face it (or flip the gate with F and put the clamp on its left).",
   ],
   description:
-    "The Relay's barrier is up on every tick but one per beat: the tick right before each heavy 4-hit. Your shots must slip through those gaps, and your Aegis Clamp must fire on the hits themselves. Build the machine on your Pulse Core: an Alternator Gate sends one orb straight, the next to its side, and so on — always straight first. Which branch feeds the Rail Cannon, which feeds the Clamp, and how long should each branch be? Count the ticks on the Time Spine (Tab) — every orb counts, starting with the first.",
-  boardWidth: 5,
+    "The Relay's barrier is up on every tick but one per beat: the tick right before each heavy 4-hit. Your shots must slip through those gaps, and your Aegis Clamp must fire on the hits themselves. Build the machine on your Pulse Core: an Alternator Gate sends one orb straight, the next to its side, and so on — always straight first. Which branch feeds the Rail Cannon, which feeds the Clamp, and how long should each branch be? Step a few ticks to read the beat, then rewind — every orb counts, starting with the first.",
+  boardWidth: 4,
   boardHeight: 4,
   playerMaxHp: 6,
   enemyMaxHp: 6,
@@ -88,7 +88,7 @@ export const TICK_TOCK: EncounterDefinition = {
     {
       instanceId: "l06-core",
       defId: "pulse_core",
-      x: 2,
+      x: 1,
       y: 3,
       rotation: 0,
       locked: true,
@@ -98,20 +98,20 @@ export const TICK_TOCK: EncounterDefinition = {
   playerTrayDefIds: ["alternator_gate", "aegis_clamp", "rail_cannon", "straight_pipe", "straight_pipe"],
   enemyInitialPieces: [
     // The heavy beat: its own Shield Switch alternates hit (S, via the +2 coil) and barrier (W).
-    { instanceId: "l06-relay-core", defId: "enemy_emitter", x: 2, y: 0, rotation: 0 },
-    { instanceId: "l06-relay-switch", defId: "enemy_t_shield", x: 2, y: 1, rotation: 0 },
-    { instanceId: "l06-relay-booster", defId: "enemy_adder", x: 2, y: 2, rotation: 0 },
-    { instanceId: "l06-relay-cannon", defId: "enemy_cannon", x: 2, y: 3, rotation: 0 },
+    { instanceId: "l06-relay-core", defId: "enemy_emitter", x: 1, y: 0, rotation: 0 },
+    { instanceId: "l06-relay-switch", defId: "enemy_t_shield", x: 1, y: 1, rotation: 0 },
+    { instanceId: "l06-relay-booster", defId: "enemy_adder", x: 1, y: 2, rotation: 0 },
+    { instanceId: "l06-relay-cannon", defId: "enemy_cannon", x: 1, y: 3, rotation: 0 },
     // The guard: a primed core straight onto a clamp = barrier on tick 1 and every even tick.
     {
       instanceId: "l06-relay-guard-core",
       defId: "enemy_emitter",
-      x: 4,
+      x: 3,
       y: 2,
       rotation: 0,
       initialOrbs: [{ cellIndex: 0, value: 2 }],
     },
-    { instanceId: "l06-relay-guard", defId: "enemy_barrier", x: 4, y: 3, rotation: 0 },
+    { instanceId: "l06-relay-guard", defId: "enemy_barrier", x: 3, y: 3, rotation: 0 },
   ],
   scriptedEvents: [],
 };

@@ -43,7 +43,7 @@ import type { EncounterDefinition } from "../../../engine/types";
  *
  * THE SHIFT (turn 8): Quickdraw flips its OWN loaded elbow (`flipped: true → false`) — its guard drops
  * and its tick-8 orb swings into its cannon, so from tick 9 it hits for 4 per odd tick (ping + cannon).
- * The flip enters the Spine's `+3` window on turn 5, before the player's answering orb even exists.
+ * The flip is forecast 3 ticks ahead on turn 5, before the player's answering orb even exists.
  *
  * The answer: flip your Corner Core on turn 8 (orb in the elbow) or turn 7 (orb still in the core):
  * shots land on ticks 8, 10, 12 → Quickdraw (6 HP) falls on tick 12 after the player (10 HP) has
@@ -64,12 +64,12 @@ export const LIVE_WIRE: EncounterDefinition = {
   levelIndex: 5,
   levelKind: "intro",
   hints: [
-    "Your Corner Core already feeds your shield, so hold steady. Watch the Time Spine: on turn 8, Quickdraw flips its own elbow — its barrier drops and its cannon comes online.",
+    "Your Corner Core already feeds your shield, so hold steady. Watch Quickdraw's board as the fight runs: on turn 8, Quickdraw flips its own elbow — its barrier drops and its cannon comes online.",
     "Flip (F) your Corner Core in place to swing its orb from the clamp into your cannon — a flip keeps the orb, but moving the piece spills it. Flip too early and the barrier eats your shots; too late and you lose the race.",
     "Leave everything alone for turns 1–6. On turn 7 or 8, select your Corner Core and press F once (never move it): your shots land on ticks 8, 10 and 12 and Quickdraw falls first.",
   ],
   description:
-    "Quickdraw hides behind its barrier and pings you — your Corner Core feeds your Aegis Clamp, so hold. Watch the Time Spine: Quickdraw will flip its own elbow and draw its cannon. Flip yours (F) at that exact moment: a flip keeps the orb inside the piece and swings it into your Rail Cannon. Too early hits the barrier, too late loses the race — and moving the piece spills its orb.",
+    "Quickdraw hides behind its barrier and pings you — your Corner Core feeds your Aegis Clamp, so hold steady. Watch Quickdraw's board: on turn 8 it flips its own elbow and draws its cannon. Flip yours (F) at that exact moment: a flip keeps the orb inside the piece and swings it into your Rail Cannon. Too early hits the barrier, too late loses the race — and moving the piece spills its orb.",
   boardWidth: 5,
   boardHeight: 4,
   playerMaxHp: 10,

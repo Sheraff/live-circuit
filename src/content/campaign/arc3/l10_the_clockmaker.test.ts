@@ -262,8 +262,8 @@ const rotateHeavyEEast: Act = (s) => {
   return res.state;
 };
 
-const moveHeavyETo55: Act = (s) => moveAt(s, 5, 4, 5, 5, 0);
-const movePulseTo05: Act = (s) => moveAt(s, 1, 5, 0, 5, 0);
+const moveHeavyETo45: Act = (s) => moveAt(s, 4, 4, 4, 5, 0);
+const moveHeavyCTo45East: Act = (s) => moveAt(s, 2, 5, 4, 5, 1);
 
 // ---------------------------------------------------------------------------
 // Five distinct verified winning machines (seeds: Pulse (1,5), Heavy (3,5), Heavy (5,4))
@@ -280,29 +280,29 @@ const movePulseTo05: Act = (s) => moveAt(s, 1, 5, 0, 5, 0);
  *   right wing (5,2) → Rail Cannon (5,1) fires 3 into every ≡1 gap. Wins tick 49 (6/22 HP, 0 Ovf).
  */
 const LINE1_LITERAL_HINT3: Placement[] = [
-  at("boost_cannon", 1, 4),
-  tile("straight_pipe", 3, 4, ["S"], ["N"]),
-  at("tuning_fork", 4, 2),
-  at("resonator", 2, 1),
+  at("boost_cannon", 0, 4),
+  tile("straight_pipe", 2, 4, ["S"], ["N"]),
+  at("tuning_fork", 3, 2),
+  at("resonator", 1, 1),
+  tile("aegis_clamp", 1, 0, ["S"], []),
   tile("aegis_clamp", 2, 0, ["S"], []),
-  tile("aegis_clamp", 3, 0, ["S"], []),
-  tile("straight_pipe", 4, 1, ["S"], ["N"]),
-  tile("elbow_pipe", 4, 0, ["S"], ["E"]),
-  tile("rail_cannon", 5, 0, ["W"], []),
-  tile("rail_cannon", 5, 1, ["S"], []),
+  tile("straight_pipe", 3, 1, ["S"], ["N"]),
+  tile("elbow_pipe", 3, 0, ["S"], ["E"]),
+  tile("rail_cannon", 4, 0, ["W"], []),
+  tile("rail_cannon", 4, 1, ["S"], []),
 ];
 
 const LINE1_FORK_FIRST: Placement[] = [
-  tile("straight_pipe", 3, 4, ["S"], ["N"]),
-  at("tuning_fork", 4, 2),
-  at("boost_cannon", 1, 4),
-  at("resonator", 2, 1),
+  tile("straight_pipe", 2, 4, ["S"], ["N"]),
+  at("tuning_fork", 3, 2),
+  at("boost_cannon", 0, 4),
+  at("resonator", 1, 1),
+  tile("aegis_clamp", 1, 0, ["S"], []),
   tile("aegis_clamp", 2, 0, ["S"], []),
-  tile("aegis_clamp", 3, 0, ["S"], []),
-  tile("straight_pipe", 4, 1, ["S"], ["N"]),
-  tile("elbow_pipe", 4, 0, ["S"], ["E"]),
-  tile("rail_cannon", 5, 0, ["W"], []),
-  tile("rail_cannon", 5, 1, ["S"], []),
+  tile("straight_pipe", 3, 1, ["S"], ["N"]),
+  tile("elbow_pipe", 3, 0, ["S"], ["E"]),
+  tile("rail_cannon", 4, 0, ["W"], []),
+  tile("rail_cannon", 4, 1, ["S"], []),
 ];
 
 /**
@@ -311,17 +311,17 @@ const LINE1_FORK_FIRST: Placement[] = [
  *   the machine loses cleanly on tick 20 with The Clockmaker standing at 79/138 HP.
  */
 const LINE1_NO_FORK_ABLATION: Placement[] = [
-  at("boost_cannon", 1, 4),
-  tile("straight_pipe", 3, 4, ["S"], ["N"]),
-  tile("straight_pipe", 3, 3, ["S"], ["N"]),
-  tile("straight_pipe", 5, 3, ["S"], ["N"]),
-  at("resonator", 4, 2),
-  tile("straight_pipe", 4, 1, ["S"], ["N"]),
-  tile("elbow_pipe", 4, 0, ["S"], ["E"]),
-  tile("rail_cannon", 5, 0, ["W"], []),
-  tile("rail_cannon", 5, 1, ["S"], []),
+  at("boost_cannon", 0, 4),
+  tile("straight_pipe", 2, 4, ["S"], ["N"]),
+  tile("straight_pipe", 2, 3, ["S"], ["N"]),
+  tile("straight_pipe", 4, 3, ["S"], ["N"]),
+  at("resonator", 3, 2),
   tile("straight_pipe", 3, 1, ["S"], ["N"]),
-  tile("aegis_clamp", 3, 0, ["S"], []),
+  tile("elbow_pipe", 3, 0, ["S"], ["E"]),
+  tile("rail_cannon", 4, 0, ["W"], []),
+  tile("rail_cannon", 4, 1, ["S"], []),
+  tile("straight_pipe", 2, 1, ["S"], ["N"]),
+  tile("aegis_clamp", 2, 0, ["S"], []),
 ];
 
 /**
@@ -333,20 +333,20 @@ const LINE1_NO_FORK_ABLATION: Placement[] = [
  *   Pulse (1,5) → Pipe (1,4) → Clamp (1,3) guards even ticks (⛨ 2). Wins tick 36 (6/22 HP).
  */
 const LINE2_DEFENSE: Placement[] = [
-  tile("straight_pipe", 1, 4, ["S"], ["N"]),
-  tile("aegis_clamp", 1, 3, ["S"], []),
-  tile("elbow_pipe", 2, 5, ["E"], ["N"]),
-  tile("aegis_clamp", 2, 4, ["S"], []),
+  tile("straight_pipe", 0, 4, ["S"], ["N"]),
+  tile("aegis_clamp", 0, 3, ["S"], []),
+  tile("elbow_pipe", 1, 5, ["E"], ["N"]),
+  tile("aegis_clamp", 1, 4, ["S"], []),
 ];
 
 const LINE2_RING: Placement[] = [
-  tile("straight_pipe", 5, 3, ["S"], ["N"]),
-  at("resonator", 4, 2),
-  tile("straight_pipe", 4, 1, ["S"], ["N"]),
-  tile("portal_in", 4, 0, ["S"], []),
-  tile("portal_out", 3, 3, [], ["N"]),
-  tile("rail_cannon", 3, 1, ["S"], []),
-  tile("rail_cannon", 5, 1, ["S"], []),
+  tile("straight_pipe", 4, 3, ["S"], ["N"]),
+  at("resonator", 3, 2),
+  tile("straight_pipe", 3, 1, ["S"], ["N"]),
+  tile("portal_in", 3, 0, ["S"], []),
+  tile("portal_out", 2, 3, [], ["N"]),
+  tile("rail_cannon", 2, 1, ["S"], []),
+  tile("rail_cannon", 4, 1, ["S"], []),
 ];
 
 /**
@@ -361,45 +361,45 @@ const LINE2_RING: Placement[] = [
  *   unhurried one-edit-per-turn order wins tick 52 at 6/22 HP).
  */
 const LINE3_BASE: Placement[] = [
-  at("resonator", 4, 4),
-  at("boost_cannon", 3, 3),
-  tile("straight_pipe", 4, 3, ["S"], ["N"]),
-  tile("straight_pipe", 1, 4, ["S"], ["N"]),
-  tile("aegis_clamp", 1, 3, ["S"], []),
-  at("boost_cannon", 5, 3),
-  tile("rail_cannon", 4, 2, ["S"], []),
+  at("resonator", 3, 4),
+  at("boost_cannon", 2, 3),
+  tile("straight_pipe", 3, 3, ["S"], ["N"]),
+  tile("straight_pipe", 0, 4, ["S"], ["N"]),
+  tile("aegis_clamp", 0, 3, ["S"], []),
+  at("boost_cannon", 4, 3),
+  tile("rail_cannon", 3, 2, ["S"], []),
 ];
 
-const line3CoreToClamp: Act = (s) => place(removeAt(s, 4, 3), tile("aegis_clamp", 4, 3, ["S"], []));
-const line3PulseToCannon: Act = (s) => place(removeAt(s, 1, 3), tile("rail_cannon", 1, 3, ["S"], []));
+const line3CoreToClamp: Act = (s) => place(removeAt(s, 3, 3), tile("aegis_clamp", 3, 3, ["S"], []));
+const line3PulseToCannon: Act = (s) => place(removeAt(s, 0, 3), tile("rail_cannon", 0, 3, ["S"], []));
 const line3T13ClampAndPrepLeft: Act = (s) => {
   let st = line3CoreToClamp(s);
-  st = removeAt(st, 3, 3);
-  return place(st, tile("straight_pipe", 3, 3, ["S"], ["N"]));
+  st = removeAt(st, 2, 3);
+  return place(st, tile("straight_pipe", 2, 3, ["S"], ["N"]));
 };
 const line3T14DodgeLeftAndPrepRight: Act = (s) => {
-  let st = place(s, at("boost_cannon", 3, 2));
-  st = removeAt(st, 5, 3);
-  return place(st, tile("straight_pipe", 5, 3, ["S"], ["N"]));
+  let st = place(s, at("boost_cannon", 2, 2));
+  st = removeAt(st, 4, 3);
+  return place(st, tile("straight_pipe", 4, 3, ["S"], ["N"]));
 };
-const line3T15FinishDodgeRight: Act = (s) => place(s, at("boost_cannon", 5, 2));
+const line3T15FinishDodgeRight: Act = (s) => place(s, at("boost_cannon", 4, 2));
 
 const line3DodgeLeft: Act = (s) => {
-  let st = removeAt(s, 3, 3);
-  st = place(st, tile("straight_pipe", 3, 3, ["S"], ["N"]));
-  return place(st, at("boost_cannon", 3, 2));
+  let st = removeAt(s, 2, 3);
+  st = place(st, tile("straight_pipe", 2, 3, ["S"], ["N"]));
+  return place(st, at("boost_cannon", 2, 2));
 };
 
 const line3DodgeRight: Act = (s) => {
-  let st = removeAt(s, 5, 3);
-  st = place(st, tile("straight_pipe", 5, 3, ["S"], ["N"]));
-  return place(st, at("boost_cannon", 5, 2));
+  let st = removeAt(s, 4, 3);
+  st = place(st, tile("straight_pipe", 4, 3, ["S"], ["N"]));
+  return place(st, at("boost_cannon", 4, 2));
 };
 
 const line3StopDodgingRight: Act = (s) => {
-  let st = removeAt(s, 5, 2);
-  st = removeAt(st, 5, 3);
-  return place(st, at("boost_cannon", 5, 3));
+  let st = removeAt(s, 4, 2);
+  st = removeAt(st, 4, 3);
+  return place(st, at("boost_cannon", 4, 3));
 };
 
 /**
@@ -414,15 +414,15 @@ const line3StopDodgingRight: Act = (s) => {
 const LINE4_SYNC_WALLBREAKER: Placement[] = [
   at("resonator", 1, 4),
   tile("aegis_clamp", 0, 3, ["S"], []),
-  tile("elbow_pipe", 3, 4, ["S"], ["E"]),
-  tile("elbow_pipe", 4, 4, ["W"], ["N"]),
+  tile("elbow_pipe", 5, 5, ["W"], ["N"]),
+  tile("straight_pipe", 5, 4, ["S"], ["N"]),
   tile("portal_in", 1, 3, ["S"], []),
   at("sync_gate", 4, 3),
   tile("portal_out", 2, 5, [], ["N"]),
   tile("straight_pipe", 2, 3, ["S"], ["N"]),
   tile("straight_pipe", 4, 2, ["S"], ["N"]),
   at("split_guard", 2, 2),
-  tile("rail_cannon", 2, 1, ["S"], []),
+  tile("rail_cannon", 1, 2, ["E"], []),
   tile("straight_pipe", 5, 2, ["S"], ["N"]),
   at("boost_cannon", 4, 1),
   at("boost_cannon", 5, 1),
@@ -449,36 +449,36 @@ const LINE4_NO_SYNC_ABLATION: Placement[] = LINE4_SYNC_WALLBREAKER.flatMap((p) =
  *   every ≡1 Overflow return! Wins tick 35 (10/22 HP on T13, 8/22 HP on T15, 6/22 HP on 1t delay).
  */
 const LINE5_CAPACITOR_DODGE: Placement[] = [
-  tile("straight_pipe", 1, 4, ["S"], ["N"]),
-  tile("aegis_clamp", 1, 3, ["S"], []),
-  at("split_guard", 3, 4),
-  tile("elbow_pipe", 6, 4, ["W"], ["N"]),
-  tile("straight_pipe", 6, 3, ["S"], ["N"]),
-  at("resonator", 5, 2),
+  tile("straight_pipe", 0, 4, ["S"], ["N"]),
+  tile("aegis_clamp", 0, 3, ["S"], []),
+  at("split_guard", 2, 4),
+  tile("elbow_pipe", 5, 4, ["W"], ["N"]),
+  tile("straight_pipe", 5, 3, ["S"], ["N"]),
+  at("resonator", 4, 2),
+  tile("portal_in", 4, 1, ["S"], []),
+  tile("portal_out", 2, 3, [], ["E"]),
+  tile("elbow_pipe", 3, 3, ["W"], ["N"]),
+  at("boost_cannon", 3, 1),
   tile("straight_pipe", 5, 1, ["S"], ["N"]),
-  tile("portal_in", 5, 0, ["S"], []),
-  tile("portal_out", 4, 3, [], ["N"]),
-  at("boost_cannon", 4, 1),
-  tile("straight_pipe", 6, 1, ["S"], ["N"]),
-  tile("aegis_clamp", 6, 0, ["S"], []),
-  tile("straight_pipe", 3, 3, ["S"], ["N"]),
-  tile("elbow_pipe", 3, 2, ["S"], ["W"]),
-  tile("capacitor", 2, 2, ["S", "E"], ["N"]),
-  tile("aegis_clamp", 2, 1, ["S"], []),
+  tile("aegis_clamp", 5, 0, ["S"], []),
+  tile("elbow_pipe", 1, 4, ["E"], ["N"]),
+  tile("straight_pipe", 1, 3, ["S"], ["N"]),
+  tile("capacitor", 1, 2, ["S", "W"], ["N"]),
+  tile("aegis_clamp", 1, 1, ["S"], []),
 ];
 
 const line5MergePulseIntoCap: Act = (s) => {
-  let st = removeAt(s, 1, 3);
-  st = place(st, tile("elbow_pipe", 1, 3, ["S"], ["E"]));
-  return place(st, tile("elbow_pipe", 2, 3, ["W"], ["N"]));
+  let st = removeAt(s, 0, 3);
+  st = place(st, tile("straight_pipe", 0, 3, ["S"], ["N"]));
+  return place(st, tile("elbow_pipe", 0, 2, ["S"], ["E"]));
 };
 
 const LINE5_NO_CAP_ABLATION: Placement[] = LINE5_CAPACITOR_DODGE.map((p) =>
-  p.defId === "capacitor" ? tile("elbow_pipe", 2, 2, ["E"], ["N"]) : p,
+  p.defId === "capacitor" ? tile("straight_pipe", 1, 2, ["S"], ["N"]) : p,
 );
 
 const LINE5_NO_SPLIT_GUARD_ABLATION: Placement[] = LINE5_CAPACITOR_DODGE.map((p) =>
-  p.defId === "split_guard" ? tile("straight_pipe", 3, 4, ["S"], ["N"]) : p,
+  p.defId === "split_guard" ? tile("elbow_pipe", 2, 4, ["S"], ["W"]) : p,
 );
 
 // ---------------------------------------------------------------------------
@@ -486,7 +486,7 @@ const LINE5_NO_SPLIT_GUARD_ABLATION: Placement[] = LINE5_CAPACITOR_DODGE.map((p)
 // ---------------------------------------------------------------------------
 
 describe("The Clockmaker — metadata, legality, Bin hygiene & honesty", () => {
-  it("is the Arc 3 boss: Open L 7×6, 5 mana (matches Tuning Fork cost), 3 unlocked staggered starter cores, 3 hints", () => {
+  it("is the Arc 3 boss: Open L 6×6, 5 mana (matches Tuning Fork cost), 3 unlocked staggered starter cores, 3 plain hints", () => {
     expect(THE_CLOCKMAKER.id).toBe("arc3-10-the-clockmaker");
     expect(THE_CLOCKMAKER.name).toBe("The Clockmaker");
     expect(THE_CLOCKMAKER.subtitle.split(/\s+/).length).toBeGreaterThanOrEqual(2);
@@ -495,11 +495,19 @@ describe("The Clockmaker — metadata, legality, Bin hygiene & honesty", () => {
     expect(THE_CLOCKMAKER.arcId).toBe("arc-3");
     expect(THE_CLOCKMAKER.levelIndex).toBe(10);
     expect(THE_CLOCKMAKER.levelKind).toBe("boss");
-    expect([THE_CLOCKMAKER.boardWidth, THE_CLOCKMAKER.boardHeight]).toEqual([7, 6]);
+    expect([THE_CLOCKMAKER.boardWidth, THE_CLOCKMAKER.boardHeight]).toEqual([6, 6]);
     expect(THE_CLOCKMAKER.playerMaxHp).toBe(22);
     expect(THE_CLOCKMAKER.enemyMaxHp).toBe(136);
     expect(THE_CLOCKMAKER.playerMaxMana).toBe(PIECE_DEFS.tuning_fork.cost);
     expect(THE_CLOCKMAKER.hints).toHaveLength(3);
+    const announcements = [...new Set(THE_CLOCKMAKER.scriptedEvents.map((e) => e.announcement))];
+    for (const text of [...(THE_CLOCKMAKER.hints ?? []), THE_CLOCKMAKER.description, ...announcements]) {
+      expect(text).not.toMatch(/\(\s*\d+\s*,\s*\d+\s*\)/);
+      expect(text).not.toMatch(/\b(col|column|row)\s*\d+/i);
+      expect(text).not.toMatch(/\b(north|south|east|west|northward|southward|eastward|westward)\b/i);
+      expect(text).not.toMatch(/\b[NSEW]\s*(?:→|->|&)\s*[NSEW]\b/);
+      expect(text).not.toMatch(/\b(time\s*spine|Tab)\b/i);
+    }
     expect(THE_CLOCKMAKER.playerStarterPieces).toHaveLength(3);
     expect(THE_CLOCKMAKER.playerStarterPieces.every((p) => !p.locked)).toBe(true);
     expect(THE_CLOCKMAKER.playerStarterPieces.map((p) => p.defId)).toEqual([
@@ -640,7 +648,7 @@ describe("The Clockmaker — three phases (Tick, Tempo, Overflow)", () => {
     const graceHits = log.rivalHits.filter((h) => h.tick <= 3);
     expect(graceHits).toEqual([]);
 
-    const strikes = log.rivalHits.filter((h) => h.x === 3 && h.y === 4);
+    const strikes = log.rivalHits.filter((h) => h.x === 2 && h.y === 4);
     expect(strikes.filter((h) => h.tick <= 12).map((h) => `${h.tick}:${h.raw}`)).toEqual([
       "4:4",
       "6:4",
@@ -676,15 +684,15 @@ describe("The Clockmaker — three phases (Tick, Tempo, Overflow)", () => {
       "24:6",
       "27:6",
     ]);
-    const ovfHits = undisturbed.rivalHits.filter((h) => h.x === 2 && h.y === 5);
+    const ovfHits = undisturbed.rivalHits.filter((h) => h.x === 1 && h.y === 5);
     expect(ovfHits.map((h) => `${h.tick}:${h.raw}`)).toEqual(["19:6", "22:6", "25:6", "28:6"]);
 
     // Heavy Core (5,4) → Pipe (5,3) → Pipe (5,2) → Rail Cannon (5,1) hits EVERY ≡0 Shutter for 3 → shrinks 6 → 3!
     const shaved = play(
       [
-        tile("straight_pipe", 5, 3, ["S"], ["N"]),
-        tile("straight_pipe", 5, 2, ["S"], ["N"]),
-        tile("rail_cannon", 5, 1, ["S"], []),
+        tile("straight_pipe", 4, 3, ["S"], ["N"]),
+        tile("straight_pipe", 4, 2, ["S"], ["N"]),
+        tile("rail_cannon", 4, 1, ["S"], []),
       ],
       { encounter: IMMORTAL, horizon: 29 },
     );
@@ -694,7 +702,7 @@ describe("The Clockmaker — three phases (Tick, Tempo, Overflow)", () => {
       "24:3",
       "27:3",
     ]);
-    expect(shaved.rivalHits.filter((h) => h.x === 2 && h.y === 5).map((h) => `${h.tick}:${h.raw}`)).toEqual([
+    expect(shaved.rivalHits.filter((h) => h.x === 1 && h.y === 5).map((h) => `${h.tick}:${h.raw}`)).toEqual([
       "19:3",
       "22:3",
       "25:3",
@@ -704,16 +712,16 @@ describe("The Clockmaker — three phases (Tick, Tempo, Overflow)", () => {
     // Tuning Fork (4,2) on staggered Heavy Cores (holding right tine 1 tick every cycle!) → Portal → Boost Cannon fires 8 on every ≡0 Shutter → ZERO Overflow!
     const starved = play(
       [
-        tile("straight_pipe", 3, 4, ["S"], ["N"]),
-        at("tuning_fork", 4, 2),
-        tile("portal_in", 4, 1, ["S"], []),
-        tile("portal_out", 6, 2, [], ["N"]),
-        at("boost_cannon", 6, 1),
+        tile("straight_pipe", 2, 4, ["S"], ["N"]),
+        at("tuning_fork", 3, 2),
+        tile("portal_in", 3, 1, ["S"], []),
+        tile("portal_out", 5, 2, [], ["N"]),
+        at("boost_cannon", 5, 1),
       ],
       { encounter: IMMORTAL, horizon: 29 },
     );
     expect(starved.overflowProduces).toEqual([]);
-    expect(starved.rivalHits.filter((h) => h.x === 2 && h.y === 5)).toEqual([]);
+    expect(starved.rivalHits.filter((h) => h.x === 1 && h.y === 5)).toEqual([]);
     expect(starved.syncHoldTicks.length).toBeGreaterThanOrEqual(8);
   });
 
@@ -733,7 +741,7 @@ describe("The Clockmaker — three phases (Tick, Tempo, Overflow)", () => {
       }
       if (turn === 17) {
         sawFirstOvfAtTurn17 =
-          ahead[2]?.events.some((e) => e.type === "damage" && e.sourceSide === "enemy" && e.x === 2 && e.y === 5 && e.raw === 6) ??
+          ahead[2]?.events.some((e) => e.type === "damage" && e.sourceSide === "enemy" && e.x === 1 && e.y === 5 && e.raw === 6) ??
           false;
       }
       state = stepTick(state, PIECE_DEFS, IMMORTAL).nextState;
@@ -759,19 +767,19 @@ describe("The Clockmaker — losing lines & adversarial regressions", () => {
 
   it("unshielded pure-offense rushes (including Turn-11/12/14 Portal→Cannon dumps and unshielded Fork) all die on tick 14", () => {
     const period2Ring: Placement[] = [
-      tile("straight_pipe", 1, 4, ["S"], ["N"]),
-      at("resonator", 2, 3),
-      tile("portal_in", 2, 2, ["S"], []),
-      tile("portal_out", 3, 4, [], ["N"]),
-      tile("rail_cannon", 1, 2, ["S"], []),
-      tile("rail_cannon", 3, 2, ["S"], []),
+      tile("straight_pipe", 0, 4, ["S"], ["N"]),
+      at("resonator", 1, 3),
+      tile("portal_in", 1, 2, ["S"], []),
+      tile("portal_out", 2, 4, [], ["N"]),
+      tile("rail_cannon", 0, 2, ["S"], []),
+      tile("rail_cannon", 2, 2, ["S"], []),
     ];
     for (const dumpTurn of [0, 11, 12, 14]) {
       const r = play(period2Ring, {
         actions: {
           1: rotateHeavyCWest,
           ...(dumpTurn > 0
-            ? { [dumpTurn]: (s) => place(removeAt(s, 2, 2), tile("rail_cannon", 2, 2, ["S"], [])) }
+            ? { [dumpTurn]: (s) => place(removeAt(s, 1, 2), tile("rail_cannon", 1, 2, ["S"], [])) }
             : {}),
         },
       });
@@ -781,11 +789,11 @@ describe("The Clockmaker — losing lines & adversarial regressions", () => {
     }
 
     const unshieldedFork = play([
-      tile("straight_pipe", 3, 4, ["S"], ["N"]),
-      at("tuning_fork", 4, 2),
+      tile("straight_pipe", 2, 4, ["S"], ["N"]),
+      at("tuning_fork", 3, 2),
+      tile("rail_cannon", 2, 1, ["S"], []),
       tile("rail_cannon", 3, 1, ["S"], []),
       tile("rail_cannon", 4, 1, ["S"], []),
-      tile("rail_cannon", 5, 1, ["S"], []),
     ]);
     expect(unshieldedFork.final.outcome).toBe("defeat");
     expect(unshieldedFork.ticks).toBe(14);
@@ -794,17 +802,17 @@ describe("The Clockmaker — losing lines & adversarial regressions", () => {
 
   it("pre-Phase-3 phase-skip dumps (Turn 16 boosted Period-2 Ring cash-out) cannot kill before Phase 3", () => {
     const p2BoostRush: Placement[] = [
-      at("resonator", 2, 4),
-      tile("portal_in", 2, 3, ["S"], []),
-      tile("portal_out", 3, 5, [], ["N"]),
-      at("boost_cannon", 1, 3),
-      at("boost_cannon", 3, 3),
-      tile("aegis_clamp", 5, 3, ["S"], []),
+      at("resonator", 1, 4),
+      tile("portal_in", 1, 3, ["S"], []),
+      tile("portal_out", 2, 5, [], ["N"]),
+      at("boost_cannon", 0, 3),
+      at("boost_cannon", 2, 3),
+      tile("aegis_clamp", 4, 3, ["S"], []),
     ];
     const r = play(p2BoostRush, {
       actions: {
-        1: (s) => moveAt(s, 3, 5, 6, 5, 0),
-        16: (s) => place(removeAt(s, 2, 3), tile("rail_cannon", 2, 3, ["S"], [])),
+        1: (s) => moveAt(s, 2, 5, 5, 5, 0),
+        16: (s) => place(removeAt(s, 1, 3), tile("rail_cannon", 1, 3, ["S"], [])),
       },
     });
     expect(r.final.outcome).toBe("defeat");
@@ -822,24 +830,24 @@ describe("The Clockmaker — losing lines & adversarial regressions", () => {
       // Moved Heavy-C (6,5): Clamp (6,4) ≡1, Pipe+Clamp (6,3) ≡2, 2Pipes+Clamp (6,2) ≡0.
       const c5 =
         r5 === 1
-          ? [at("aegis_clamp", 5, 3)]
+          ? [at("aegis_clamp", 4, 3)]
           : r5 === 2
-            ? [at("straight_pipe", 5, 3), at("aegis_clamp", 5, 2)]
-            : [at("straight_pipe", 5, 3), at("straight_pipe", 5, 2), at("aegis_clamp", 5, 1)];
+            ? [at("straight_pipe", 4, 3), at("aegis_clamp", 4, 2)]
+            : [at("straight_pipe", 4, 3), at("straight_pipe", 4, 2), at("aegis_clamp", 4, 1)];
       const c6 =
         r6 === 1
-          ? [at("aegis_clamp", 6, 4)]
+          ? [at("aegis_clamp", 5, 4)]
           : r6 === 2
-            ? [at("straight_pipe", 6, 4), at("aegis_clamp", 6, 3)]
-            : [at("straight_pipe", 6, 4), at("straight_pipe", 6, 3), at("aegis_clamp", 6, 2)];
+            ? [at("straight_pipe", 5, 4), at("aegis_clamp", 5, 3)]
+            : [at("straight_pipe", 5, 4), at("straight_pipe", 5, 3), at("aegis_clamp", 5, 2)];
 
       const queue: Placement[] = [
-        at("portal_in", 2, 3),
-        at("portal_out", 3, 5),
+        at("portal_in", 1, 3),
+        at("portal_out", 2, 5),
         ...c5,
         ...c6,
-        at("boost_cannon", 1, 3),
-        at("rail_cannon", 3, 3),
+        at("boost_cannon", 0, 3),
+        at("rail_cannon", 2, 3),
       ];
       let qi = 0;
       const drain = (s: CombatState): CombatState => {
@@ -850,13 +858,13 @@ describe("The Clockmaker — losing lines & adversarial regressions", () => {
         return st;
       };
       return {
-        1: (s) => place(moveAt(s, 3, 5, 6, 5, 0), at("resonator", 2, 4)),
+        1: (s) => place(moveAt(s, 2, 5, 5, 5, 0), at("resonator", 1, 4)),
         2: drain,
         3: drain,
         4: drain,
         5: drain,
         6: drain,
-        ...(opts.dumpTurn ? { [opts.dumpTurn]: (s) => place(removeAt(s, 2, 3), at("rail_cannon", 2, 3)) } : {}),
+        ...(opts.dumpTurn ? { [opts.dumpTurn]: (s) => place(removeAt(s, 1, 3), at("rail_cannon", 1, 3)) } : {}),
       };
     };
 
@@ -878,25 +886,25 @@ describe("The Clockmaker — losing lines & adversarial regressions", () => {
 
   it("gap-dodging Period-3 Resonator Mainspring Rings that ignore Phase 3 Overflow all lose on tick 23", () => {
     const gapRingP3: Placement[] = [
-      tile("straight_pipe", 1, 4, ["S"], ["N"]),
-      tile("aegis_clamp", 1, 3, ["S"], []),
-      tile("elbow_pipe", 2, 5, ["E"], ["N"]),
-      tile("aegis_clamp", 2, 4, ["S"], []),
-      tile("straight_pipe", 5, 3, ["S"], ["N"]),
-      at("resonator", 4, 2),
-      tile("straight_pipe", 4, 1, ["S"], ["N"]),
-      tile("portal_in", 4, 0, ["S"], []),
-      tile("portal_out", 3, 3, [], ["N"]),
+      tile("straight_pipe", 0, 4, ["S"], ["N"]),
+      tile("aegis_clamp", 0, 3, ["S"], []),
+      tile("elbow_pipe", 1, 5, ["E"], ["N"]),
+      tile("aegis_clamp", 1, 4, ["S"], []),
+      tile("straight_pipe", 4, 3, ["S"], ["N"]),
+      at("resonator", 3, 2),
       tile("straight_pipe", 3, 1, ["S"], ["N"]),
-      tile("rail_cannon", 3, 0, ["S"], []),
-      tile("straight_pipe", 5, 1, ["S"], ["N"]),
-      tile("rail_cannon", 5, 0, ["S"], []),
+      tile("portal_in", 3, 0, ["S"], []),
+      tile("portal_out", 2, 3, [], ["N"]),
+      tile("straight_pipe", 2, 1, ["S"], ["N"]),
+      tile("rail_cannon", 2, 0, ["S"], []),
+      tile("straight_pipe", 4, 1, ["S"], ["N"]),
+      tile("rail_cannon", 4, 0, ["S"], []),
     ];
     for (const dumpTurn of [0, 16, 18, 21]) {
       const r = play(gapRingP3, {
         actions: {
           1: rotateHeavyCWest,
-          ...(dumpTurn > 0 ? { [dumpTurn]: (s) => place(removeAt(s, 4, 0), tile("rail_cannon", 4, 0, ["S"], [])) } : {}),
+          ...(dumpTurn > 0 ? { [dumpTurn]: (s) => place(removeAt(s, 3, 0), tile("rail_cannon", 3, 0, ["S"], [])) } : {}),
         },
       });
       expect(r.final.outcome, `gapRingP3 dump T${dumpTurn}`).toBe("defeat");
@@ -907,10 +915,10 @@ describe("The Clockmaker — losing lines & adversarial regressions", () => {
 
   it("Phase-1-only static builds (never adapting to Tempo + Overflow) lose cleanly", () => {
     const staticP1 = play([
-      tile("straight_pipe", 1, 4, ["S"], ["N"]),
-      tile("aegis_clamp", 1, 3, ["S"], []),
-      at("boost_cannon", 3, 4),
-      at("boost_cannon", 5, 3),
+      tile("straight_pipe", 0, 4, ["S"], ["N"]),
+      tile("aegis_clamp", 0, 3, ["S"], []),
+      at("boost_cannon", 2, 4),
+      at("boost_cannon", 4, 3),
     ]);
     expect(staticP1.final.outcome).toBe("defeat");
     expect(staticP1.ticks).toBe(19);
@@ -924,32 +932,32 @@ describe("The Clockmaker — losing lines & adversarial regressions", () => {
     const astraT1Cannon = play([], {
       actions: {
         1: (s) => {
-          let st = moveAt(s, 3, 5, 2, 5, 0);
-          st = moveAt(st, 5, 4, 4, 5, 0);
-          st = place(st, tile("straight_pipe", 1, 4, ["S"], ["N"]));
-          return place(st, tile("rail_cannon", 1, 3, ["S"], []));
+          let st = moveAt(s, 2, 5, 1, 5, 0);
+          st = moveAt(st, 4, 4, 3, 5, 0);
+          st = place(st, tile("straight_pipe", 0, 4, ["S"], ["N"]));
+          return place(st, tile("rail_cannon", 0, 3, ["S"], []));
         },
-        2: (s) => place(s, at("tuning_fork", 3, 3)),
-        3: (s) => place(place(s, at("resonator", 4, 2)), tile("straight_pipe", 4, 1, ["S"], ["N"])),
+        2: (s) => place(s, at("tuning_fork", 2, 3)),
+        3: (s) => place(place(s, at("resonator", 3, 2)), tile("straight_pipe", 3, 1, ["S"], ["N"])),
         4: (s) =>
           place(
-            place(place(s, tile("portal_in", 4, 0, ["S"], [])), tile("portal_out", 5, 3, [], ["N"])),
-            tile("rail_cannon", 5, 1, ["S"], []),
+            place(place(s, tile("portal_in", 3, 0, ["S"], [])), tile("portal_out", 4, 3, [], ["N"])),
+            tile("rail_cannon", 4, 1, ["S"], []),
           ),
-        5: (s) => place(removeAt(s, 1, 3), tile("aegis_clamp", 1, 3, ["S"], [])),
+        5: (s) => place(removeAt(s, 0, 3), tile("aegis_clamp", 0, 3, ["S"], [])),
         6: (s) =>
           place(
-            place(place(s, at("boost_cannon", 3, 1)), tile("straight_pipe", 2, 2, ["S"], ["N"])),
-            tile("straight_pipe", 2, 1, ["S"], ["N"]),
+            place(place(s, at("boost_cannon", 2, 1)), tile("straight_pipe", 1, 2, ["S"], ["N"])),
+            tile("straight_pipe", 1, 1, ["S"], ["N"]),
           ),
-        7: (s) => place(s, tile("aegis_clamp", 2, 0, ["S"], [])),
-        15: (s) => removeAt(s, 1, 3),
+        7: (s) => place(s, tile("aegis_clamp", 1, 0, ["S"], [])),
+        15: (s) => removeAt(s, 0, 3),
       },
     });
     expect(astraT1Cannon.final.outcome).toBe("defeat");
     expect(astraT1Cannon.ticks).toBe(22);
     expect(astraT1Cannon.final.enemy.hp).toBeGreaterThanOrEqual(10);
-    expect(astraT1Cannon.rivalHits.filter((h) => h.x === 2 && h.y === 5).map((h) => `${h.tick}:${h.raw}`)).toEqual([
+    expect(astraT1Cannon.rivalHits.filter((h) => h.x === 1 && h.y === 5).map((h) => `${h.tick}:${h.raw}`)).toEqual([
       "19:6",
       "22:6",
     ]);
@@ -957,25 +965,25 @@ describe("The Clockmaker — losing lines & adversarial regressions", () => {
     const astraT15Cannon = play([], {
       actions: {
         1: (s) => {
-          let st = moveAt(s, 3, 5, 2, 5, 0);
-          st = moveAt(st, 5, 4, 4, 5, 0);
-          st = place(st, tile("straight_pipe", 1, 4, ["S"], ["N"]));
-          return place(st, tile("aegis_clamp", 1, 3, ["S"], []));
+          let st = moveAt(s, 2, 5, 1, 5, 0);
+          st = moveAt(st, 4, 4, 3, 5, 0);
+          st = place(st, tile("straight_pipe", 0, 4, ["S"], ["N"]));
+          return place(st, tile("aegis_clamp", 0, 3, ["S"], []));
         },
-        2: (s) => place(s, at("tuning_fork", 3, 3)),
-        3: (s) => place(place(s, at("resonator", 4, 2)), tile("straight_pipe", 4, 1, ["S"], ["N"])),
+        2: (s) => place(s, at("tuning_fork", 2, 3)),
+        3: (s) => place(place(s, at("resonator", 3, 2)), tile("straight_pipe", 3, 1, ["S"], ["N"])),
         4: (s) =>
           place(
-            place(place(s, tile("portal_in", 4, 0, ["S"], [])), tile("portal_out", 5, 3, [], ["N"])),
-            tile("rail_cannon", 5, 1, ["S"], []),
+            place(place(s, tile("portal_in", 3, 0, ["S"], [])), tile("portal_out", 4, 3, [], ["N"])),
+            tile("rail_cannon", 4, 1, ["S"], []),
           ),
-        5: (s) => place(s, at("boost_cannon", 3, 1)),
+        5: (s) => place(s, at("boost_cannon", 2, 1)),
         6: (s) =>
           place(
-            place(place(s, tile("straight_pipe", 2, 2, ["S"], ["N"])), tile("straight_pipe", 2, 1, ["S"], ["N"])),
-            tile("aegis_clamp", 2, 0, ["S"], []),
+            place(place(s, tile("straight_pipe", 1, 2, ["S"], ["N"])), tile("straight_pipe", 1, 1, ["S"], ["N"])),
+            tile("aegis_clamp", 1, 0, ["S"], []),
           ),
-        15: (s) => place(removeAt(s, 1, 3), tile("rail_cannon", 1, 3, ["S"], [])),
+        15: (s) => place(removeAt(s, 0, 3), tile("rail_cannon", 0, 3, ["S"], [])),
       },
     });
     expect(astraT15Cannon.final.outcome).toBe("defeat");
@@ -986,7 +994,7 @@ describe("The Clockmaker — losing lines & adversarial regressions", () => {
   it("adapting to Phase 2 without mitigating Phase 3 Overflow loses to the Overflow return", () => {
     const noOvfResponse = play(LINE3_BASE, {
       actions: {
-        1: moveHeavyETo55,
+        1: moveHeavyETo45,
         12: line3CoreToClamp,
         13: line3DodgeLeft,
         14: line3DodgeRight,
@@ -996,7 +1004,7 @@ describe("The Clockmaker — losing lines & adversarial regressions", () => {
     expect(noOvfResponse.final.outcome).toBe("defeat");
     expect(noOvfResponse.ticks).toBe(25);
     expect(noOvfResponse.final.enemy.hp).toBeGreaterThan(40);
-    expect(noOvfResponse.rivalHits.at(-1)).toMatchObject({ tick: 25, x: 2, y: 5, raw: 4 });
+    expect(noOvfResponse.rivalHits.at(-1)).toMatchObject({ tick: 25, x: 1, y: 5, raw: 4 });
   });
 });
 
@@ -1026,7 +1034,7 @@ describe("The Clockmaker — five winning archetypes (with engine proofs, ablati
     }
     // 6-damage wall-breaker core shot lands on every ≡0 Shutter (starving ⛨ 6 to 0 Overflow)!
     for (const t of [15, 18, 21, 24, 27, 30, 33, 36, 39, 42, 45, 48]) {
-      const shutterHits = literalHint3.playerShots.filter((s) => s.tick === t && s.x === 5 && s.y === 0);
+      const shutterHits = literalHint3.playerShots.filter((s) => s.tick === t && s.x === 4 && s.y === 0);
       expect(shutterHits.map((h) => h.raw)).toEqual([6]);
     }
 
@@ -1078,7 +1086,7 @@ describe("The Clockmaker — five winning archetypes (with engine proofs, ablati
   it("Line 3 — Live Re-Phase (Read → Dodge → Stop Dodging; no Fork, no Ring): wins tick 49 at 7/22 HP", () => {
     const adaptive = play(LINE3_BASE, {
       actions: {
-        1: moveHeavyETo55,
+        1: moveHeavyETo45,
         13: line3T13ClampAndPrepLeft,
         14: line3T14DodgeLeftAndPrepRight,
         15: line3T15FinishDodgeRight,
@@ -1100,12 +1108,12 @@ describe("The Clockmaker — five winning archetypes (with engine proofs, ablati
       "39:1",
       "45:1",
     ]);
-    expect(adaptive.rivalHits.filter((h) => h.x === 3 && h.tick >= 14 && h.hpLoss > 0)).toEqual([]);
+    expect(adaptive.rivalHits.filter((h) => h.x === 2 && h.tick >= 14 && h.hpLoss > 0)).toEqual([]);
 
     // Unhurried Tempo retune order (one edit per turn, T13..T17) also wins cleanly at 6/22 HP.
     const steady = play(LINE3_BASE, {
       actions: {
-        1: moveHeavyETo55,
+        1: moveHeavyETo45,
         13: line3CoreToClamp,
         14: line3DodgeLeft,
         15: line3DodgeRight,
@@ -1121,7 +1129,7 @@ describe("The Clockmaker — five winning archetypes (with engine proofs, ablati
     const delayed = play(LINE3_BASE, {
       startTurn: 2,
       actions: {
-        2: moveHeavyETo55,
+        2: moveHeavyETo45,
         13: line3T13ClampAndPrepLeft,
         14: line3T14DodgeLeftAndPrepRight,
         15: line3T15FinishDodgeRight,
@@ -1135,7 +1143,7 @@ describe("The Clockmaker — five winning archetypes (with engine proofs, ablati
   });
 
   it("Line 4 — Sync Gate Fork-less Wall-Breaker: latches uneven Heavy Cores into 2× Boost Cannon (5+5=10 on ≡0), 0 Overflow, wins tick 34 at 7/22 HP", () => {
-    const run = play(LINE4_SYNC_WALLBREAKER, { actions: { 1: movePulseTo05, 13: line4ClampSlide } });
+    const run = play(LINE4_SYNC_WALLBREAKER, { actions: { 1: moveHeavyCTo45East, 13: line4ClampSlide } });
     expect(run.final.outcome).toBe("victory");
     expect(run.ticks).toBe(34);
     expect(run.final.player.hp).toBe(7);
@@ -1144,7 +1152,7 @@ describe("The Clockmaker — five winning archetypes (with engine proofs, ablati
     expect(run.overflowProduces).toEqual([]);
     expect(run.usedDefIds.has("tuning_fork")).toBe(false);
 
-    // Sync Gate visibly holds ≥ 1 tick every cycle (in fact 2 ticks per cycle!) before releasing together.
+    // Sync Gate visibly holds 2 ticks every cycle before releasing together.
     const p23Releases = run.syncReleases.filter((e) => e.tick >= 13 && e.tick <= 31);
     expect(p23Releases.length).toBeGreaterThanOrEqual(6);
     for (const relTick of p23Releases.map((e) => e.tick)) {
@@ -1152,7 +1160,7 @@ describe("The Clockmaker — five winning archetypes (with engine proofs, ablati
       expect(run.syncHoldTicks).toContain(relTick - 3);
     }
 
-    // 2× Boost Cannon lands 5 + 5 = 10 on the same ≡0 tick across ≥ 4 cycles (7 cycles: 15..33)!
+    // 2× Boost Cannon lands 5 + 5 = 10 on the same ≡0 tick across 7 cycles (15..33)!
     const syncedShutterTicks = [15, 18, 21, 24, 27, 30, 33].filter((t) => {
       const pair = run.playerShots.filter((s) => s.tick === t && (s.x === 4 || s.x === 5) && s.raw === 5);
       return pair.length === 2;
@@ -1160,7 +1168,7 @@ describe("The Clockmaker — five winning archetypes (with engine proofs, ablati
     expect(syncedShutterTicks).toEqual([15, 18, 21, 24, 27, 30, 33]);
 
     // 1-turn hesitation (starts moving & placing on turn 2).
-    const delayed = play(LINE4_SYNC_WALLBREAKER, { startTurn: 2, actions: { 2: movePulseTo05, 13: line4ClampSlide } });
+    const delayed = play(LINE4_SYNC_WALLBREAKER, { startTurn: 2, actions: { 2: moveHeavyCTo45East, 13: line4ClampSlide } });
     expect(delayed.final.outcome).toBe("victory");
     expect(delayed.ticks).toBe(34);
     expect(delayed.final.player.hp).toBe(7);
@@ -1170,11 +1178,11 @@ describe("The Clockmaker — five winning archetypes (with engine proofs, ablati
     // Ablation: replacing Sync Gate with straight pipes breaks EVERY 5+5=10 ≡0 volley and leaks Overflow!
     const ablatedEnc: EncounterDefinition = {
       ...THE_CLOCKMAKER,
-      playerTrayDefIds: [...THE_CLOCKMAKER.playerTrayDefIds, "straight_pipe"],
+      playerTrayDefIds: [...THE_CLOCKMAKER.playerTrayDefIds, "straight_pipe", "straight_pipe"],
     };
     const ablated = play(LINE4_NO_SYNC_ABLATION, {
       encounter: ablatedEnc,
-      actions: { 1: movePulseTo05, 13: line4ClampSlide },
+      actions: { 1: moveHeavyCTo45East, 13: line4ClampSlide },
     });
     expect(ablated.syncReleases).toEqual([]);
     const ablatedSyncedShutters = [15, 18, 21, 24, 27, 30, 33].filter((t) => {
@@ -1202,7 +1210,7 @@ describe("The Clockmaker — five winning archetypes (with engine proofs, ablati
 
     // ≥ 4 (in fact 6!) full 6-Overflow returns fire on ≡1 ticks (19, 22, 25, 28, 31, 34),
     // and Capacitor → Aegis Clamp ends ≥ 1 tick per cycle with storedValue > 0 and blocks ≥ 4 of EACH!
-    const ovfHits = runT13.rivalHits.filter((h) => h.x === 2 && h.y === 5);
+    const ovfHits = runT13.rivalHits.filter((h) => h.x === 1 && h.y === 5);
     expect(ovfHits.map((h) => h.tick)).toEqual([19, 22, 25, 28, 31, 34]);
     expect(ovfHits.every((h) => h.raw === 6)).toBe(true);
     expect(ovfHits.every((h) => h.blocked >= 4)).toBe(true);
@@ -1216,7 +1224,7 @@ describe("The Clockmaker — five winning archetypes (with engine proofs, ablati
     expect(runT15.final.outcome).toBe("victory");
     expect(runT15.ticks).toBe(35);
     expect(runT15.final.player.hp).toBe(8);
-    expect(runT15.rivalHits.filter((h) => h.x === 2 && h.y === 5).every((h) => h.blocked >= 4)).toBe(true);
+    expect(runT15.rivalHits.filter((h) => h.x === 1 && h.y === 5).every((h) => h.blocked >= 4)).toBe(true);
 
     const delayed = play(LINE5_CAPACITOR_DODGE, {
       startTurn: 2,
@@ -1227,13 +1235,16 @@ describe("The Clockmaker — five winning archetypes (with engine proofs, ablati
     expect(delayed.final.player.hp).toBe(6);
 
     // Ablations: removing Capacitor loses to Overflow on tick 25; removing Split Guard loses on tick 34!
-    const noCap = play(LINE5_NO_CAP_ABLATION, { actions: { 1: rotateHeavyEEast } });
+    const noCap = play(LINE5_NO_CAP_ABLATION, {
+      encounter: { ...THE_CLOCKMAKER, playerTrayDefIds: [...THE_CLOCKMAKER.playerTrayDefIds, "straight_pipe"] },
+      actions: { 1: rotateHeavyEEast },
+    });
     expect(noCap.final.outcome).toBe("defeat");
     expect(noCap.ticks).toBe(25);
     expect(noCap.capacitorHoldTicks).toEqual([]);
 
     const noSplitGuard = play(LINE5_NO_SPLIT_GUARD_ABLATION, {
-      encounter: { ...THE_CLOCKMAKER, playerTrayDefIds: [...THE_CLOCKMAKER.playerTrayDefIds, "straight_pipe"] },
+      encounter: { ...THE_CLOCKMAKER, playerTrayDefIds: [...THE_CLOCKMAKER.playerTrayDefIds, "elbow_pipe"] },
       actions: { 1: rotateHeavyEEast, 15: line5MergePulseIntoCap },
     });
     expect(noSplitGuard.final.outcome).toBe("defeat");
@@ -1246,7 +1257,7 @@ describe("The Clockmaker — five winning archetypes (with engine proofs, ablati
       play([...LINE2_DEFENSE, ...LINE2_RING], { actions: { 1: rotateHeavyCWest } }),
       play(LINE3_BASE, {
         actions: {
-          1: moveHeavyETo55,
+          1: moveHeavyETo45,
           13: line3T13ClampAndPrepLeft,
           14: line3T14DodgeLeftAndPrepRight,
           15: line3T15FinishDodgeRight,
@@ -1254,7 +1265,7 @@ describe("The Clockmaker — five winning archetypes (with engine proofs, ablati
           17: line3StopDodgingRight,
         },
       }),
-      play(LINE4_SYNC_WALLBREAKER, { actions: { 1: movePulseTo05, 13: line4ClampSlide } }),
+      play(LINE4_SYNC_WALLBREAKER, { actions: { 1: moveHeavyCTo45East, 13: line4ClampSlide } }),
       play(LINE5_CAPACITOR_DODGE, { actions: { 1: rotateHeavyEEast, 13: line5MergePulseIntoCap } }),
     ];
     for (const w of wins) {
@@ -1271,5 +1282,49 @@ describe("The Clockmaker — five winning archetypes (with engine proofs, ablati
     for (const id of nonPipeBinIds) {
       expect(covered.has(id), `Bin card "${id}" must be used by at least one verified winning archetype`).toBe(true);
     }
+  });
+
+  it("mandatory D18 Bin-dump test: plausibly dumping every non-pipe Bin card + filling all 36/36 cells of the 6×6 yard without phase/sync discipline loses cleanly", () => {
+    const nonPipeBin = THE_CLOCKMAKER.playerTrayDefIds.filter((id) => id !== "straight_pipe" && id !== "elbow_pipe").sort();
+    // All 15 non-pipe Bin cards (25 cells) + 8 pipes/elbows (8 cells) + 3 starters (3 cells) = 36/36 cells (100% full 6×6 board!).
+    const fullDump: Placement[] = [
+      // Core 0 (0,5): Boost Cannon (0,4)-(0,3), plus Resonator (1,2) [(0,2),(1,2),(2,2)] → Clamps (0,1)/(1,1)/(2,1)
+      at("boost_cannon", 0, 4),
+      at("resonator", 1, 2),
+      tile("aegis_clamp", 0, 1, ["S"], []),
+      tile("aegis_clamp", 1, 1, ["S"], []),
+      tile("aegis_clamp", 2, 1, ["S"], []),
+      // Core 2 (2,5): Pipe (2,4) → flipped Split Guard (2,3) [(2,3)&(1,3)] + Capacitor (1,4) → Rail Cannon (1,5)
+      tile("straight_pipe", 2, 4, ["S"], ["N"]),
+      at("split_guard", 2, 3, 0, true),
+      at("capacitor", 1, 4),
+      tile("rail_cannon", 1, 5, ["S"], []),
+      // Core 4 (4,4): Tuning Fork centered at (4,2) [(3,3),(3,2),(4,2),(5,2),(5,3)] — right tine unaligned!
+      at("tuning_fork", 4, 2),
+      tile("rail_cannon", 3, 1, ["S"], []),
+      tile("rail_cannon", 4, 1, ["S"], []),
+      at("boost_cannon", 5, 1), // occupies (5,1) & (5,0)
+      // Sync Gate at (4,5)-(5,5)
+      at("sync_gate", 4, 5),
+      // Portal pair + 7 remaining conduits filling every single remaining cell (36/36 cells!)
+      tile("portal_in", 3, 5, ["S"], []),
+      tile("portal_out", 5, 4, [], ["N"]),
+      tile("straight_pipe", 0, 0, ["S"], ["N"]),
+      tile("straight_pipe", 1, 0, ["S"], ["N"]),
+      tile("straight_pipe", 2, 0, ["S"], ["N"]),
+      tile("straight_pipe", 3, 0, ["S"], ["N"]),
+      tile("elbow_pipe", 4, 0, ["S"], ["E"]),
+      tile("elbow_pipe", 3, 4, ["S"], ["E"]),
+      tile("elbow_pipe", 4, 3, ["S"], ["E"]),
+    ];
+    expect(
+      fullDump
+        .map((p) => p.defId)
+        .filter((id) => id !== "straight_pipe" && id !== "elbow_pipe")
+        .sort(),
+    ).toEqual(nonPipeBin);
+    const run = play(fullDump);
+    expect(run.final.outcome).toBe("defeat");
+    expect(run.final.player.hp).toBe(0);
   });
 });

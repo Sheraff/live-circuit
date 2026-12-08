@@ -1,7 +1,7 @@
 import type { EncounterDefinition } from "../../../engine/types";
 
 /**
- * ARC 4 · LEVEL 8 — FEEDBACK LOOP (Signature Arc 4 Synthesis, M 5×5, target 20–30 ticks).
+ * ARC 4 · LEVEL 9 — FEEDBACK LOOP (Signature Arc 4 Synthesis, M 5×5, target 20–30 ticks).
  *
  * Aha: "The rival's board is half of my value loop."
  *
@@ -82,7 +82,7 @@ export const ARC4_L08_FEEDBACK_LOOP: EncounterDefinition = {
   subtitle: "Borrow their amplifier",
   difficulty: 3,
   arcId: "arc-4",
-  levelIndex: 8,
+  levelIndex: 9,
   levelKind: "intro",
   hints: [
     "Watch Feedback's center column whenever you land a hit: its Retaliation Core emits the damage it just took, feeds it into a +2 Booster Coil on the next tick, and blasts it right back through its Cannon. Meanwhile its left column fires a Cryo beam at your left starter Core (with a steady striker behind it), and its right side fires a second Cryo beam down your right starter Core's column alongside an armored Overflow burst every sixth tick.",

@@ -1,7 +1,7 @@
 import type { EncounterDefinition } from "../../../engine/types";
 
 /**
- * ARC 4 · LEVEL 9 — NO MAN'S LAND (Pre-Boss Showpiece, M 5×5, target 22–34 ticks).
+ * ARC 4 · LEVEL 10 — NO MAN'S LAND (Pre-Boss Showpiece, M 5×5, target 22–34 ticks).
  *
  * Aha: "My board is a map: safe columns, armored columns, mirrored columns."
  *
@@ -17,7 +17,7 @@ import type { EncounterDefinition } from "../../../engine/types";
  *   y=4   PLS    .    HVY    .    PLS     PLS = Pulse Core (2 every 2t), HVY = Heavy Core (3 every 3t)
  *
  * Parts Bin (16 cards — 13 distinct non-pipe defIds: 15 non-pipe cards + 1 phase-shift pipe;
- * NO `lightning_rod`, which debuts for the player at L10 ☠; EVERY remaining non-pipe card —
+ * NO `lightning_rod`, which debuts for the player at L11 ☠; EVERY remaining non-pipe card —
  * including both copies of `rail_cannon` and `aegis_clamp` — passes a strict single-card
  * deletion test):
  *   - Arc 4 full kit (scarce plates: 1 Armor + 1 Reflector for 3 danger columns): `armor_block`,
@@ -27,7 +27,7 @@ import type { EncounterDefinition } from "../../../engine/types";
  *   - Fundamentals: `booster_coil`, `rail_cannon` ×2, `aegis_clamp` ×2, `straight_pipe`
  *
  * Rival — *Barrage* (5×5, flows South, y=4 = front row; 100% honest `rivalTwin` hardware ONLY,
- * zero spills, zero clashes; previews `enemy_lightning_rod` as weld tease +1 for L10 ☠ and hides
+ * zero spills, zero clashes; previews `enemy_lightning_rod` as weld tease +1 for L11 ☠ and hides
  * a real `enemy_reflector` guarding its Hammer column):
  *
  *        x=0          x=1          x=2          x=3          x=4
@@ -45,7 +45,7 @@ import type { EncounterDefinition } from "../../../engine/types";
  *                              unarmored lane here feeds Barrage your own orbs; a Reflector bounces
  *                              its Siphon into its own 5-orb barrel, denying 5 dmg and handing you
  *                              the 5-orb every 3 ticks!
- *   - Col 2 (Lightning Rod):   Real `enemy_lightning_rod` (tease +1 for L10 ☠). Every tick you deal
+ *   - Col 2 (Lightning Rod):   Real `enemy_lightning_rod` (tease +1 for L11 ☠). Every tick you deal
  *                              unblocked HP damage (T), it fires Cryo down Col 2 on T+1 (freezing
  *                              Col 2 on T+2, for 2 ticks at ≥ 4 dmg). Armor absorbs every pulse;
  *                              Reflector bounces it back into the Rod and the Col-1 Siphon feeder.
@@ -71,7 +71,7 @@ export const ARC4_L09_NO_MANS_LAND: EncounterDefinition = {
   subtitle: "Read the five lanes",
   difficulty: 4,
   arcId: "arc-4",
-  levelIndex: 9,
+  levelIndex: 10,
   // Pre-Boss Showpiece. `EncounterDefinition.levelKind` uses `"mid"` (same as Arc 2 L09 & Arc 3 L09).
   levelKind: "mid",
   hints: [
@@ -128,7 +128,7 @@ export const ARC4_L09_NO_MANS_LAND: EncounterDefinition = {
     { instanceId: "a4l09-br-c1-add", defId: "enemy_adder", x: 1, y: 3, rotation: 0 },
     { instanceId: "a4l09-br-c1-gun", defId: "enemy_cannon", x: 1, y: 4, rotation: 0 },
 
-    // Col 2 (Siphon Feeder + real `enemy_lightning_rod` weld tease +1 for L10 ☠):
+    // Col 2 (Siphon Feeder + real `enemy_lightning_rod` weld tease +1 for L11 ☠):
     // Heavy Core at (2,1) feeds Elbow (2,0) → Siphon (1,0) on ticks 3, 6, 9, 12…
     // Lightning Rod occupies (2,3) Retaliation Core + (2,4) Cryo Rail: any unblocked HP loss on
     // tick T fires Cryo down Col 2 on T+1 (freezing Col 2 on T+2, 2 ticks at ≥ 4 HP lost).

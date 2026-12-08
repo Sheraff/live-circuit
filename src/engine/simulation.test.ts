@@ -200,31 +200,29 @@ describe("geometry", () => {
   });
 
   it("rotates a polyomino footprint around its anchor", () => {
-    const arm = DEFS.overclock_arm;
-    const r0 = getFootprint(arm, 2, 2, 0).map((c) => [c.x, c.y, c.cellDef.kind]);
+    const elbow = DEFS.boost_elbow;
+    const r0 = getFootprint(elbow, 2, 2, 0).map((c) => [c.x, c.y, c.cellDef.kind]);
     expect(r0).toEqual([
-      [2, 2, "multiplier"],
-      [3, 2, "conduit"],
-      [2, 1, "spacer"],
+      [2, 2, "adder"],
+      [2, 1, "conduit"],
     ]);
-    const r3 = getFootprint(arm, 2, 2, 3);
+    const r3 = getFootprint(elbow, 2, 2, 3);
     expect(r3.map((c) => [c.x, c.y])).toEqual([
       [2, 2],
-      [2, 1],
       [1, 2],
     ]);
-    // Multiplier (local in W/S, out E) at rotation 3 → in S/E, out N.
-    expect(r3[0].ports).toEqual(ports({ S: "input", E: "input", N: "output" }));
-    // Conduit (local W → S) at rotation 3 → S → E.
-    expect(r3[1].ports).toEqual(ports({ S: "input", E: "output" }));
+    // Adder (local S → N) at rotation 3 → E → W.
+    expect(r3[0].ports).toEqual(ports({ E: "input", W: "output" }));
+    // Conduit (local S → E) at rotation 3 → E → N.
+    expect(r3[1].ports).toEqual(ports({ E: "input", N: "output" }));
   });
 
   it("getBoardCellMap indexes every occupied cell with world ports", () => {
-    const state = makeState({ player: [{ instanceId: "arm", defId: "overclock_arm", x: 2, y: 2, rotation: 1 }] });
+    const state = makeState({ player: [{ instanceId: "be", defId: "boost_elbow", x: 2, y: 2, rotation: 1 }] });
     const map = getBoardCellMap(state.player.board, DEFS);
-    expect([...map.keys()].sort()).toEqual(["2,2", "2,3", "3,2"]);
-    expect(map.get("2,3")?.cellDef.kind).toBe("conduit");
-    expect(map.get("2,3")?.ports).toEqual(ports({ N: "input", W: "output" }));
+    expect([...map.keys()].sort()).toEqual(["2,2", "3,2"]);
+    expect(map.get("3,2")?.cellDef.kind).toBe("conduit");
+    expect(map.get("3,2")?.ports).toEqual(ports({ W: "input", S: "output" }));
   });
 });
 
@@ -620,19 +618,22 @@ describe("consumers", () => {
 // ---------------------------------------------------------------------------
 
 /**
- * Valve loop on the player board:
- *   (2,1) arm conduit  →E→  (3,1) elbow C (W→S)
- *        ↑N                         ↓S
- *   (2,2) arm 2× mult  ←W←  (3,2) elbow D (N→W)
- * plus a rail cannon at (4,1) facing W, which elbow C reaches once rotated to S→E.
+ * Pure-primitive 2× valve loop on the player board:
+ *   (1,1) elbow A (S→E)   →E→  (2,1) doubler (W→E)   →E→  (3,1) elbow C (W→S)
+ *        ↑N                                                      ↓S
+ *   (1,2) combiner (S&E→N) ←W←  (2,2) pipe (E↔W)     ←W←  (3,2) elbow D (N→W)
+ * plus a rail cannon at (3,0) facing S, which elbow C reaches once rotated to W↔N (rot 2).
  */
 function valveState(): CombatState {
   return makeState({
     player: [
-      { instanceId: "arm", defId: "overclock_arm", x: 2, y: 2, rotation: 3 },
+      { instanceId: "comb", defId: "combiner", x: 1, y: 2, rotation: 0 },
+      { instanceId: "elbowA", defId: "elbow_pipe", x: 1, y: 1, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 2 }] },
+      { instanceId: "dbl", defId: "doubler", x: 2, y: 1, rotation: 1 },
       { instanceId: "elbowC", defId: "elbow_pipe", x: 3, y: 1, rotation: 1 },
-      { instanceId: "elbowD", defId: "elbow_pipe", x: 3, y: 2, rotation: 2, initialOrbs: [{ cellIndex: 0, value: 2 }] },
-      { instanceId: "cannon", defId: "rail_cannon", x: 4, y: 1, rotation: 1 },
+      { instanceId: "elbowD", defId: "elbow_pipe", x: 3, y: 2, rotation: 2 },
+      { instanceId: "pipe", defId: "straight_pipe", x: 2, y: 2, rotation: 1 },
+      { instanceId: "cannon", defId: "rail_cannon", x: 3, y: 0, rotation: 0 },
     ],
     mana: 3,
   });
@@ -642,55 +643,55 @@ describe("valve loop", () => {
   it("doubles each lap 2 → 4 → 8 → 16, then a mid-flight rotation opens the valve", () => {
     let state = valveState();
     const transforms: number[] = [];
-    for (let t = 1; t <= 11; t++) {
+    for (let t = 1; t <= 14; t++) {
       const r = stepTick(state, DEFS);
       for (const e of ofType(r.events, "transform")) transforms.push(e.toValue);
       expect(ofType(r.events, "orb_spill")).toHaveLength(0);
       state = r.nextState;
     }
     expect(transforms).toEqual([4, 8, 16]);
-    // After tick 11 the 16-orb rests in elbow C.
+    // After tick 14 the 16-orb rests in elbow C.
     expect(orbValue(state, "player", 3, 1)).toBe(16);
     const countdownBefore = cell(state, "player", 3, 1).countdown;
 
-    // Open the valve: rotate elbow C counter-clockwise (W→S becomes S→E). The orb stays put.
-    const rotated = rotatePiece(state, DEFS, "elbowC", 3);
+    // Open the valve: rotate elbow C clockwise (W↔S becomes W↔N). The orb stays put.
+    const rotated = rotatePiece(state, DEFS, "elbowC", 1);
     expect(rotated.ok).toBe(true);
     state = rotated.state;
     expect(state.player.mana).toBe(2);
-    expect(state.player.board.pieces.find((p) => p.instanceId === "elbowC")?.rotation).toBe(0);
+    expect(state.player.board.pieces.find((p) => p.instanceId === "elbowC")?.rotation).toBe(2);
     expect(cell(state, "player", 3, 1).orb).toMatchObject({ value: 16 });
     expect(cell(state, "player", 3, 1).countdown).toBe(countdownBefore);
 
-    const r12 = stepTick(state, DEFS);
-    expect(ofType(r12.events, "orb_move")).toEqual([
-      expect.objectContaining({ fromX: 3, fromY: 1, toX: 4, toY: 1, dir: "E", value: 16 }),
+    const r15 = stepTick(state, DEFS);
+    expect(ofType(r15.events, "orb_move")).toEqual([
+      expect.objectContaining({ fromX: 3, fromY: 1, toX: 3, toY: 0, dir: "N", value: 16 }),
     ]);
-    expect(ofType(r12.events, "damage")).toEqual([
+    expect(ofType(r15.events, "damage")).toEqual([
       expect.objectContaining({ sourceSide: "player", targetSide: "enemy", raw: 16, hpLoss: 16 }),
     ]);
-    expect(r12.nextState.enemy.hp).toBe(84);
+    expect(r15.nextState.enemy.hp).toBe(84);
   });
 
   it("mega combo: keeps doubling past 16 (8 → 16 → 32 → 64) without ever locking or losing the orb", () => {
-    let state = run(valveState(), 12).state; // 16 now rests in elbow D
-    expect(orbValue(state, "player", 3, 2)).toBe(16);
-    const r13 = stepTick(state, DEFS);
-    state = r13.nextState;
-    expect(ofType(r13.events, "transform")).toEqual([
-      expect.objectContaining({ x: 2, y: 2, fromValue: 16, toValue: 32 }),
+    let state = run(valveState(), 18).state; // 16 now rests in elbow A
+    expect(orbValue(state, "player", 1, 1)).toBe(16);
+    const r19 = stepTick(state, DEFS);
+    state = r19.nextState;
+    expect(ofType(r19.events, "transform")).toEqual([
+      expect.objectContaining({ x: 2, y: 1, fromValue: 16, toValue: 32 }),
     ]);
-    expect(ofType(r13.events, "overheat")).toEqual([]);
-    const mult = cell(state, "player", 2, 2);
+    expect(ofType(r19.events, "overheat")).toEqual([]);
+    const mult = cell(state, "player", 2, 1);
     expect(mult.orb).toMatchObject({ value: 32 });
     expect(mult.overheatTurns).toBe(0);
-    // The arm stays fully editable mid-combo.
-    expect(canRotatePiece(state, DEFS, "arm", 3).ok).toBe(true);
-    expect(canMovePiece(state, DEFS, "arm", 1, 3).ok).toBe(true);
-    expect(canRemovePiece(state, DEFS, "arm").ok).toBe(true);
+    // The doubler stays fully editable mid-combo.
+    expect(canRotatePiece(state, DEFS, "dbl", 3).ok).toBe(true);
+    expect(canMovePiece(state, DEFS, "dbl", 1, 3).ok).toBe(true);
+    expect(canRemovePiece(state, DEFS, "dbl").ok).toBe(true);
 
     // One more lap: 32 → 64, still no spill, clash or lockout.
-    const lap = run(state, 4);
+    const lap = run(state, 6);
     state = lap.state;
     expect(lap.results.flatMap((r) => ofType(r.events, "transform")).map((e) => [e.fromValue, e.toValue])).toEqual([[32, 64]]);
     for (const r of lap.results) {
@@ -698,12 +699,12 @@ describe("valve loop", () => {
       expect(ofType(r.events, "orb_clash")).toEqual([]);
       expect(ofType(r.events, "overheat")).toEqual([]);
     }
-    expect(orbValue(state, "player", 2, 2)).toBe(64);
+    expect(orbValue(state, "player", 2, 1)).toBe(64);
 
-    // Ride it up into elbow C and open the valve: a 64-damage mega shot.
-    state = run(state, 2).state;
+    // Step it into elbow C and open the valve: a 64-damage mega shot.
+    state = run(state, 1).state;
     expect(orbValue(state, "player", 3, 1)).toBe(64);
-    state = rotatePiece(state, DEFS, "elbowC", 3).state;
+    state = rotatePiece(state, DEFS, "elbowC", 1).state;
     const shot = stepTick(state, DEFS);
     expect(ofType(shot.events, "damage")).toEqual([expect.objectContaining({ raw: 64, hpLoss: 64 })]);
     expect(shot.nextState.enemy.hp).toBe(36);
@@ -805,12 +806,12 @@ describe("slow sinks", () => {
     expect(cell(decoy.nextState, "player", 1, 3).frozenTurns).toBe(0);
   });
 
-  it("the Overclock Arm's armor counterweight stops a rival beam and keeps its multiplier, Combiner and core live", () => {
-    // Arm r0 at (1,1): counterweight (1,0) in front of the multiplier (1,1); Combiner (1,2) and a primed core (1,3) behind.
-    const setup = (withArm: boolean) =>
+  it("an Armor Block stops a rival beam and keeps a Doubler, Combiner and core behind it live", () => {
+    const setup = (withArmor: boolean) =>
       makeState({
         player: [
-          ...(withArm ? [at("arm", "overclock_arm", 1, 1)] : [at("pipe", "straight_pipe", 1, 1)]),
+          ...(withArmor ? [at("armor", "armor_block", 1, 0)] : []),
+          at("dbl", "doubler", 1, 1),
           at("join", "combiner", 1, 2),
           { instanceId: "core", defId: "pulse_core", x: 1, y: 3, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 2 }] },
         ],
@@ -833,10 +834,10 @@ describe("slow sinks", () => {
     ]);
     expect(cell(r.nextState, "player", 1, 0).frozenTurns).toBe(2);
     for (const y of [1, 2, 3]) expect(cell(r.nextState, "player", 1, y).frozenTurns).toBe(0);
-    // The engine behind the counterweight keeps running: the core's 2 is doubled into the elbow.
+    // The engine behind the Armor Block keeps running: the core's 2 is doubled at (1,1).
     const after = run(r.nextState, 2);
     expect(after.results.flatMap((x) => ofType(x.events, "transform")).map((t) => [t.x, t.y, t.toValue])).toEqual([[1, 1, 4]]);
-    // Without the arm, the very same beam pierces the whole lane.
+    // Without the Armor Block, the very same beam pierces the whole lane.
     const bare = stepTick(setup(false), DEFS);
     expect(ofType(bare.events, "slow_hit").map((e) => [e.targetY, e.piercedThrough])).toEqual([
       [1, true],
@@ -859,10 +860,9 @@ describe("slow sinks", () => {
     ]);
   });
 
-  it("enemy cryo fires down and is stopped by the Overclock Arm's spacer counterweight", () => {
+  it("enemy cryo fires down and is stopped by an Armor Block; a frozen multi-tile piece cannot rotate", () => {
     const state = makeState({
-      // Overclock arm at rotation 0: spacer sits at (1,1), in front of the multiplier at (1,2).
-      player: [{ instanceId: "arm", defId: "overclock_arm", x: 1, y: 2, rotation: 0 }],
+      player: [at("armor", "armor_block", 1, 1), at("dbl", "doubler", 1, 2)],
       enemy: [
         { instanceId: "feed", defId: "enemy_conduit", x: 1, y: 0, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 2 }] },
         { instanceId: "cryo", defId: "enemy_cryo", x: 1, y: 1, rotation: 0 },
@@ -874,8 +874,15 @@ describe("slow sinks", () => {
     ]);
     expect(cell(nextState, "player", 1, 1).frozenTurns).toBe(1);
     expect(cell(nextState, "player", 1, 2).frozenTurns).toBe(0);
-    // A frozen spacer still freezes the whole piece's actions.
-    expect(canRotatePiece(nextState, DEFS, "arm")).toEqual({ ok: false, reason: "Piece is frozen" });
+    // Any frozen cell on a piece locks the whole piece's actions.
+    const multi = stepTick(
+      makeState({
+        player: [at("sg", "split_guard", 1, 2)],
+        enemy: [primed("feed", "enemy_conduit", 1, 0, 2), at("cryo", "enemy_cryo", 1, 1)],
+      }),
+      DEFS,
+    );
+    expect(canRotatePiece(multi.nextState, DEFS, "sg")).toEqual({ ok: false, reason: "Piece is frozen" });
   });
 
   it("a frozen tile skips its tick, holds its orb, and clashes with the next arrival", () => {
@@ -1535,12 +1542,12 @@ describe("adder", () => {
     expect(cell(end, "player", 2, 3).overheatTurns).toBe(0);
   });
 
-  it("boost_elbow shifts a lane one column east and adds 2", () => {
+  it("boost_elbow boosts +2 straight through and bends 90° east (or west when flipped)", () => {
     const state = makeState({
       player: [
         { instanceId: "pipe", defId: "straight_pipe", x: 1, y: 4, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 3 }] },
         { instanceId: "be", defId: "boost_elbow", x: 1, y: 3, rotation: 0 },
-        { instanceId: "cannon", defId: "rail_cannon", x: 2, y: 2, rotation: 0 },
+        { instanceId: "cannon", defId: "rail_cannon", x: 2, y: 2, rotation: 1 },
       ],
     });
     const { results } = run(state, 3);
@@ -2395,17 +2402,23 @@ describe("flip geometry", () => {
     expect(c.ports).toEqual(ports({ E: "input", S: "output" }));
   });
 
-  it("mirrors multi-tile footprints and router configs (Overclock Arm, Sync Gate)", () => {
-    const arm = getFootprint(DEFS.overclock_arm, 2, 2, 0, true);
-    expect(arm.map((c) => [c.x, c.y, c.cellDef.kind])).toEqual([
-      [2, 2, "multiplier"],
-      [1, 2, "conduit"],
-      [2, 1, "spacer"],
+  it("mirrors multi-tile footprints and router configs (Split Guard, Boost Elbow, Sync Gate)", () => {
+    const guard = getFootprint(DEFS.split_guard, 2, 2, 0, true);
+    expect(guard.map((c) => [c.x, c.y, c.cellDef.kind])).toEqual([
+      [2, 2, "splitter"],
+      [1, 2, "shield_sink"],
     ]);
-    expect(arm[0].ports).toEqual(ports({ E: "input", S: "input", W: "output" }));
-    expect(arm[1].ports).toEqual(ports({ E: "input", S: "output" }));
+    expect(guard[0].ports).toEqual(ports({ S: "input", E: "output", W: "output" }));
+    expect(guard[1].ports).toEqual(ports({ E: "input" }));
+    const elbow = getFootprint(DEFS.boost_elbow, 2, 2, 0, true);
+    expect(elbow.map((c) => [c.x, c.y, c.cellDef.kind])).toEqual([
+      [2, 2, "adder"],
+      [2, 1, "conduit"],
+    ]);
+    expect(elbow[0].ports).toEqual(ports({ S: "input", N: "output" }));
+    expect(elbow[1].ports).toEqual(ports({ S: "input", W: "output" }));
     // Unflipped default stays identical to the plain rotation.
-    expect(getFootprint(DEFS.overclock_arm, 2, 2, 3)).toEqual(getFootprint(DEFS.overclock_arm, 2, 2, 3, false));
+    expect(getFootprint(DEFS.boost_elbow, 2, 2, 3)).toEqual(getFootprint(DEFS.boost_elbow, 2, 2, 3, false));
     expect(getFootprint(DEFS.sync_gate, 2, 2, 0, true).map((c) => [c.x, c.y])).toEqual([
       [2, 2],
       [1, 2],
@@ -2443,7 +2456,6 @@ describe("flip geometry", () => {
     "alternator_gate",
     "rotary_core",
     "crossover_bridge",
-    "overclock_arm",
     "t_regulator",
     "split_guard",
     "boost_elbow",
@@ -2634,19 +2646,19 @@ describe("flipped pieces in simulation", () => {
     expect(ofType(r.events, "orb_spill").map((e) => [e.value, e.reason])).toEqual([[6, "port_mismatch"]]);
   });
 
-  it("a flipped Overclock Arm doubles and routes through its mirrored elbow (E/S in → W → S)", () => {
+  it("a flipped Boost Elbow boosts +2 and turns left (S → N → W)", () => {
     const state = makeState({
       player: [
         primed("feed", "straight_pipe", 2, 4, 3),
-        flippedAt("arm", "overclock_arm", 2, 3),
-        at("cannon", "rail_cannon", 1, 4, 2),
+        flippedAt("be", "boost_elbow", 2, 3),
+        at("cannon", "rail_cannon", 1, 2, 3),
       ],
     });
-    const { results } = run(state, 4);
-    const fromArm = results.flatMap((r) => ofType(r.events, "orb_move")).filter((m) => m.fromX === 2 && m.fromY === 3);
-    expect(fromArm.map((m) => [m.value, m.dir])).toEqual([[6, "W"]]);
+    const { results } = run(state, 3);
+    const fromElbow = results.flatMap((r) => ofType(r.events, "orb_move")).filter((m) => m.fromX === 2 && m.fromY === 2);
+    expect(fromElbow.map((m) => [m.value, m.dir])).toEqual([[5, "W"]]);
     const dmg = results.flatMap((r) => ofType(r.events, "damage")).map((d) => d.raw);
-    expect(dmg).toEqual([6]);
+    expect(dmg).toEqual([5]);
   });
 
   it("scripted rotations keep the mirror; scripted placements and rotations report it", () => {
@@ -2691,7 +2703,12 @@ const flywheelRig = (top: PiecePlacementSpec[]) =>
       at("cannon", "rail_cannon", 3, 3, 1),
     ],
   });
-const RUNAWAY_TOP = [at("arm", "overclock_arm", 1, 2)];
+const RUNAWAY_TOP = [
+  at("dbl", "doubler", 1, 2, 0),
+  at("e1", "elbow_pipe", 1, 1, 0),
+  at("e2", "elbow_pipe", 2, 1, 1),
+  at("p", "straight_pipe", 2, 2, 0),
+];
 const GEAR_TOP = [at("b1", "momentum_elbow", 1, 2, 0), at("b2", "momentum_elbow", 2, 2, 1)];
 
 describe("flywheel_base (Flywheel Base)", () => {
@@ -2702,15 +2719,14 @@ describe("flywheel_base (Flywheel Base)", () => {
       ),
     );
 
-  it("caps cleanly with a default Overclock Arm: multiplier over Combiner, elbow over Splitter, feed & exit left open", () => {
+  it("caps cleanly with a Doubler loop: Doubler over Combiner, pipe over Splitter, feed & exit left open", () => {
     const cells = portsAt([at("fw", "flywheel_base", 1, 3), ...RUNAWAY_TOP]);
-    expect(cells.size).toBe(5); // no overlap
+    expect(cells.size).toBe(6); // no overlap
     const k = (x: number, y: number) => cells.get(cellKey(x, y))!;
     expect(k(1, 3)).toMatchObject({ kind: "combiner", ports: { S: "input", E: "input", N: "output" } });
     expect(k(2, 3)).toMatchObject({ kind: "splitter", ports: { N: "input", W: "output", E: "output" } });
-    expect(k(1, 2)).toMatchObject({ kind: "multiplier", ports: { S: "input" } }); // over the Combiner's N out
-    expect(k(2, 2)).toMatchObject({ kind: "conduit", ports: { W: "input", S: "output" } }); // over the Splitter's N in
-    expect(k(1, 1).kind).toBe("spacer");
+    expect(k(1, 2)).toMatchObject({ kind: "multiplier", ports: { S: "input", N: "output" } }); // over the Combiner's N out
+    expect(k(2, 2)).toMatchObject({ kind: "conduit", ports: { S: "input", N: "output" } }); // bidirectional over Splitter's N in
     // (1,4) stays open for a core into the Combiner's S; (3,3) for the cannon on the Splitter's E.
     expect(cells.has(cellKey(1, 4))).toBe(false);
     expect(cells.has(cellKey(3, 3))).toBe(false);
@@ -2722,26 +2738,26 @@ describe("flywheel_base (Flywheel Base)", () => {
     expect(cells.get(cellKey(2, 2))).toMatchObject({ kind: "momentum", ports: { W: "input", S: "output" } });
   });
 
-  it("Runaway Reactor: Flywheel Base + Overclock Arm loops cleanly, doubling and bleeding half out East each lap", () => {
-    const { results } = run(flywheelRig(RUNAWAY_TOP), 12);
+  it("Runaway Reactor: Flywheel Base + Doubler loop runs cleanly, doubling and bleeding half out East each lap", () => {
+    const { results } = run(flywheelRig(RUNAWAY_TOP), 14);
     for (const r of results) {
       expect(ofType(r.events, "orb_spill")).toEqual([]);
       expect(ofType(r.events, "orb_clash")).toEqual([]);
     }
     const dmg = results.flatMap((r, i) => ofType(r.events, "damage").map((d) => [i + 1, d.x, d.raw]));
     expect(dmg).toEqual([
-      [5, 3, 2],
       [7, 3, 2],
-      [9, 3, 4],
-      [11, 3, 4],
+      [9, 3, 2],
+      [11, 3, 2],
+      [13, 3, 4],
     ]);
     // Splitter recycles ⌈v/2⌉ West into the Combiner, which fuses it with fresh core orbs.
     const fused = results.flatMap((r, i) => ofType(r.events, "combine").map((c) => [i + 1, c.inputValues, c.outputValue]));
     expect(fused).toEqual([
-      [5, [2, 2], 4],
       [7, [2, 2], 4],
-      [9, [4, 2], 6],
-      [11, [4, 2], 6],
+      [9, [2, 2], 4],
+      [11, [2, 2], 4],
+      [13, [4, 2], 6],
     ]);
     expect(results.flatMap((r) => ofType(r.events, "split")).every((s) => s.primaryDir !== s.secondaryDir)).toBe(true);
   });
@@ -2885,19 +2901,22 @@ describe("Arc 2 rival twins", () => {
     expect(results.flatMap((r) => ofType(r.events, "damage").map((d) => d.raw))).toEqual([5]);
   });
 
-  it("Flywheel Base twin closes a rival Runaway Reactor with a quarter-turned rival Overclock Arm", () => {
-    // The player's Runaway Reactor turned 180°: Combiner (2,1) + Splitter (1,1); arm multiplier (2,2),
-    // elbow (1,2), counterweight (2,3); rival core (2,0) feeds the Combiner; cannon exit (0,1).
+  it("Flywheel Base twin closes a rival Runaway Reactor with a rival Doubler loop", () => {
+    // The player's Runaway Reactor turned 180°: Combiner (2,1) + Splitter (1,1); doubler (2,2),
+    // elbows (2,3) & (1,3), conduit (1,2); rival core (2,0) feeds the Combiner; cannon exit (0,1).
     const { results } = run(
       makeState({
         enemy: [
           at("fw", "enemy_flywheel_base", 2, 1),
-          at("arm", "enemy_overclock_arm", 2, 2, 1),
+          at("dbl", "enemy_multiplier", 2, 2, 0),
+          at("e1", "enemy_elbow", 2, 3, 0),
+          at("e2", "enemy_elbow", 1, 3, 1),
+          at("p", "enemy_conduit", 1, 2, 0),
           at("core", "enemy_emitter", 2, 0),
           at("cannon", "enemy_cannon", 0, 1, 1),
         ],
       }),
-      12,
+      14,
     );
     for (const r of results) {
       expect(ofType(r.events, "orb_spill")).toEqual([]);

@@ -117,13 +117,13 @@ const LONG_ROAD: Tile[] = [
 /** The obvious road: two flipped Bends straight back into the cannon (+1 +2 = +3). */
 const TIGHT_HAIRPIN: Tile[] = [tile("momentum_elbow", 0, 1, "S", "E"), tile("momentum_elbow", 1, 1, "E", "N")];
 
-const BIN_STOCK: Record<string, number> = { momentum_elbow: 3, momentum_straight: 2, elbow_pipe: 1 };
+const BIN_STOCK: Record<string, number> = { momentum_elbow: 2, momentum_straight: 2, elbow_pipe: 1 };
 
 /**
  * Every simple road the Bin can lay from the core's South port into the cannon's South port
  * (rails go straight; Bends and the Elbow Pipe turn either way, in their one matching pose).
  */
-function enumerateRoads(allowFlip = true): Tile[][] {
+function enumerateRoads(allowFlip = true, stockOverride: Record<string, number> = BIN_STOCK): Tile[][] {
   const roads: Tile[][] = [];
   const { boardWidth: w, boardHeight: h } = LONG_WAY_ROUND;
   const taken = new Set([`${CORE.x},${CORE.y}`]);
@@ -151,7 +151,7 @@ function enumerateRoads(allowFlip = true): Tile[][] {
     }
     taken.delete(`${x},${y}`);
   };
-  walk(CORE.x, CORE.y + 1, "S", BIN_STOCK, []);
+  walk(CORE.x, CORE.y + 1, "S", stockOverride, []);
   return roads;
 }
 
@@ -184,10 +184,19 @@ describe("Arc 2 · L2 Long Way Round", () => {
     });
     // Hairpin is static: L5 owns Arc 2's first scripted rival shift.
     expect(LONG_WAY_ROUND.scriptedEvents).toEqual([]);
-    expect(LONG_WAY_ROUND.playerBlockedCells).toEqual([
-      { x: 3, y: 1 },
-      { x: 3, y: 2 },
-    ]);
+    expect(LONG_WAY_ROUND.playerBlockedCells ?? []).toEqual([]);
+  });
+
+  it("ships 3 plain landmark-only hints with zero coords, row/col numbers, compass directions, or Time Spine references", () => {
+    const hints = LONG_WAY_ROUND.hints ?? [];
+    expect(hints).toHaveLength(3);
+    for (const text of [LONG_WAY_ROUND.description, ...hints]) {
+      expect(text.length).toBeGreaterThan(40);
+      expect(text, text).not.toMatch(/\(\s*\d+\s*,\s*\d+\s*\)/);
+      expect(text, text).not.toMatch(/\b(?:col(?:umn)?|row)\s*\d+\b/i);
+      expect(text, text).not.toMatch(/\b(?:north|south|east|west)(?:ward)?\b/i);
+      expect(text, text).not.toMatch(/time\s+spine/i);
+    }
   });
 
   describe("legality", () => {
@@ -206,16 +215,15 @@ describe("Arc 2 · L2 Long Way Round", () => {
       }
     });
 
-    it("the Bin: ≤ 3 Momentum Bends (no sealed ring), 2 Momentum Rails and ONE plain Elbow Pipe decoy", () => {
+    it("the Bin: 2 Momentum Bends (no unused 3rd bend), 2 Momentum Rails and ONE plain Elbow Pipe decoy", () => {
       expect([...LONG_WAY_ROUND.playerTrayDefIds].sort()).toEqual([
         "elbow_pipe",
-        "momentum_elbow",
         "momentum_elbow",
         "momentum_elbow",
         "momentum_straight",
         "momentum_straight",
       ]);
-      expect(LONG_WAY_ROUND.playerTrayDefIds.filter((id) => id === "momentum_elbow").length).toBeLessThanOrEqual(3);
+      expect(LONG_WAY_ROUND.playerTrayDefIds.filter((id) => id === "momentum_elbow")).toHaveLength(2);
       // No substitutes for the lesson: no Booster Coil, Heavy Core, Straight Pipe, Splitter or Combiner.
       for (const banned of ["booster_coil", "heavy_core", "straight_pipe", "splitter_wedge", "combiner", "momentum_bar"]) {
         expect(LONG_WAY_ROUND.playerTrayDefIds).not.toContain(banned);
@@ -441,11 +449,9 @@ describe("Arc 2 · L2 Long Way Round", () => {
       expect(best).toBe(7);
     });
 
-    it("no-F figure-8 bypass is physically blocked by the x=3 pylons at (3,1) and (3,2)", () => {
-      const s = freshState();
-      const bendItem = s.tray.find((t) => t.defId === "momentum_elbow")!;
-      expect(placePiece(s, PIECE_DEFS, bendItem.trayId, 3, 1, 1, false).ok).toBe(false);
-      expect(placePiece(s, PIECE_DEFS, bendItem.trayId, 3, 2, 2, false).ok).toBe(false);
+    it("a 4-turn wide detour is impossible by card count (only 2 Momentum Bends + 1 Elbow Pipe in the Bin)", () => {
+      const bends = LONG_WAY_ROUND.playerTrayDefIds.filter((id) => id === "momentum_elbow" || id === "elbow_pipe");
+      expect(bends).toHaveLength(3);
     });
   });
 
@@ -528,28 +534,76 @@ describe("Arc 2 · L2 Long Way Round", () => {
       expect(play({ 1: placeAll(bidirRoad) }).final.outcome).toBe("victory");
     });
 
-    it("exhaustive: of every road the Bin can lay, ONLY the Long Way Round wins (too short = too weak, wider = too late)", () => {
+    it("exhaustive: of every road the Bin can lay, ONLY the Long Way Round wins (too short = too weak, seam = decays)", () => {
       const roads = enumerateRoads();
-      expect(roads.length).toBeGreaterThan(5);
+      expect(roads.length).toBeGreaterThan(4);
       const results = roads.map((road) => {
         const r = play(buildSchedule(road));
         return { road: describeRoad(road), length: road.length, outcome: r.final.outcome, dealt: dealt(r), ticks: r.ticks };
       });
-      // 10 roads: tight hairpin ×3 (Bend/Elbow mixes), Long Way Round ×3, wide 4-turn loop ×4 (≥ 1 Elbow each).
-      expect(results).toHaveLength(10);
+      // 6 roads: tight hairpin ×3 (Bend/Elbow mixes), Long Way Round ×3 (no 4-turn loop with 3 bends total).
+      expect(results).toHaveLength(6);
       const winners = results.filter((r) => r.outcome === "victory");
       expect(winners.map((w) => w.road)).toEqual([describeRoad(LONG_ROAD)]);
       expect(winners[0].ticks).toBe(11);
-      // The widest road (a 4-turn loop through x=2 that needs the Elbow Pipe as its 4th turn)
-      // carries the biggest orbs (17 with the Elbow as its tail) but lands its first on tick 9,
-      // straight into the barrier: 21 damage, 3 short.
-      const widest = results.filter((r) => r.length === 6);
-      expect(widest.length).toBeGreaterThan(0);
-      expect(Math.max(...widest.map((w) => w.dealt))).toBe(21);
       for (const loser of results.filter((r) => r.outcome !== "victory")) {
         expect(loser.outcome, loser.road).toBe("defeat");
         expect(loser.ticks, loser.road).toBe(12);
       }
     });
+
+    it("D18 Bin-dump: plausibly placing all 5 Bin cards (including the decoy Elbow Pipe) into sloppy roads loses", () => {
+      // Dump A: 5-card over-stretched U-turn (Rail → Bend → Rail → Bend → Elbow Pipe) overshoots the cannon column.
+      const dumpA: Tile[] = [
+        tile("momentum_straight", 0, 1, "S", "S"),
+        tile("momentum_elbow", 0, 2, "S", "E"),
+        tile("momentum_straight", 1, 2, "E", "E"),
+        tile("momentum_elbow", 2, 2, "E", "N"),
+        tile("elbow_pipe", 2, 1, "N", "W"),
+      ];
+      expect(dumpA).toHaveLength(LONG_WAY_ROUND.playerTrayDefIds.length);
+      const rA = play(buildSchedule(dumpA));
+      expect(rA.final.outcome).toBe("defeat");
+      expect(rA.ticks).toBe(12);
+
+      // Dump B: Elbow Pipe substituted into the lower-left corner + displaced Bend placed at the side.
+      const dumpB: Tile[] = [
+        LONG_ROAD[0],
+        tile("elbow_pipe", 0, 2, "S", "E"),
+        LONG_ROAD[2],
+        LONG_ROAD[3],
+        tile("momentum_elbow", 2, 2, "S", "E"),
+      ];
+      expect(dumpB).toHaveLength(LONG_WAY_ROUND.playerTrayDefIds.length);
+      const rB = play(buildSchedule(dumpB));
+      expect(rB.final.outcome).toBe("defeat");
+      expect(rB.ticks).toBe(12);
+
+      // Dump C: Elbow Pipe substituted into the lower-right corner + displaced Bend placed at the side.
+      const dumpC: Tile[] = [
+        LONG_ROAD[0],
+        LONG_ROAD[1],
+        tile("elbow_pipe", 1, 2, "E", "N"),
+        LONG_ROAD[3],
+        tile("momentum_elbow", 2, 2, "S", "E"),
+      ];
+      expect(dumpC).toHaveLength(LONG_WAY_ROUND.playerTrayDefIds.length);
+      const rC = play(buildSchedule(dumpC));
+      expect(rC.final.outcome).toBe("defeat");
+      expect(rC.ticks).toBe(12);
+    });
+
+    it.each(["momentum_elbow", "momentum_straight"] as const)(
+      "STRICT SINGLE-CARD DELETION: removing one %s from the Bin leaves ZERO winning roads",
+      (removedCard) => {
+        const reducedStock = { ...BIN_STOCK, [removedCard]: BIN_STOCK[removedCard] - 1 };
+        const roads = enumerateRoads(true, reducedStock);
+        expect(roads.length).toBeGreaterThan(0);
+        for (const road of roads) {
+          const r = play(buildSchedule(road));
+          expect(r.final.outcome, `unexpected win without ${removedCard}: ${describeRoad(road)}`).toBe("defeat");
+        }
+      },
+    );
   });
 });

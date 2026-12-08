@@ -320,6 +320,13 @@ describe("Arc 3 · L3 Escapement", () => {
     expect([ESCAPEMENT.playerMaxHp, ESCAPEMENT.enemyMaxHp, ESCAPEMENT.playerMaxMana]).toEqual([8, 20, 4]);
     expect(ESCAPEMENT.hints).toHaveLength(3);
     for (const hint of ESCAPEMENT.hints ?? []) expect(hint.length).toBeGreaterThan(40);
+    for (const text of [...(ESCAPEMENT.hints ?? []), ESCAPEMENT.description]) {
+      expect(text).not.toMatch(/\(\s*\d+\s*,\s*\d+\s*\)/);
+      expect(text).not.toMatch(/\b(col|column|row)\s*\d+/i);
+      expect(text).not.toMatch(/\b(north|south|east|west|northward|southward|eastward|westward)\b/i);
+      expect(text).not.toMatch(/\b[NSEW]\s*(?:→|->|&)\s*[NSEW]\b/);
+      expect(text).not.toMatch(/\b(time\s*spine|Tab)\b/i);
+    }
   });
 
   describe("legality, Bin hygiene & honest rivalTwin hardware", () => {
@@ -1213,6 +1220,46 @@ describe("Arc 3 · L3 Escapement", () => {
       }
       expect(seen.size).toBeGreaterThan(50);
       expect(winners).toEqual([]);
+    });
+
+    it("strict single-card deletions: dropping capacitor, aegis_clamp, or rail_cannon from CANONICAL_WIN loses cleanly", () => {
+      for (const dropId of ["capacitor", "aegis_clamp", "rail_cannon"] as const) {
+        const ablated = CANONICAL_WIN.filter((p) => p.defId !== dropId);
+        const r = play(ablated);
+        expect(r.final.outcome, `Deleting ${dropId} must not win`).not.toBe("victory");
+        expect(r.final.enemy.hp).toBeGreaterThan(0);
+      }
+    });
+
+    it("mandatory D18 Bin-dump test: plausibly placing ALL 7 Bin cards off-beat or on offensive banking loses cleanly", () => {
+      const sortedBin = [...ESCAPEMENT.playerTrayDefIds].sort();
+      const assertAll = (build: Placement[]) => expect(build.map((p) => p.defId).sort()).toEqual(sortedBin);
+
+      // Dump A: 2-core offensive Capacitor into Rail Cannon (ignoring defensive banking!) + raw unbanked Clamp + spare pipes.
+      const dumpA = [
+        Elbow(0, 2, N),
+        Pipe(1, 3, N),
+        Cap(1, 2, N),
+        Cannon(1, 1, N),
+        Clamp(3, 3, N),
+        Pipe(4, 3, N),
+        Elbow(4, 2, N),
+      ];
+      assertAll(dumpA);
+      expectDefeat(play(dumpA), 11);
+
+      // Dump B: 2-core defensive Capacitor delayed 1 extra tile (k=2 → shield lands on tick 8, missing tick-7 Hammer!) + all 7 cards placed.
+      const dumpB = [
+        Elbow(0, 2, N),
+        Pipe(1, 3, N),
+        Cap(1, 2, N),
+        Pipe(1, 1, N),
+        Clamp(1, 0, N),
+        Elbow(3, 3, N),
+        Cannon(4, 3, E),
+      ];
+      assertAll(dumpB);
+      expectDefeat(play(dumpB), 7);
     });
   });
 });

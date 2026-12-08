@@ -73,7 +73,7 @@ export const WORMHOLE: EncounterDefinition = {
   hints: [
     "The Courier keeps a strict tick-tock beat: its ⛨ 2 Shutter is UP on every ODD tick (3, 5, 7 …) and OPEN on every EVEN tick (4, 6, 8 …), when its Sync Gate also fires a latched 2 + 2 strike. Any pipe route around the pylons from either Pulse Core to your locked Rail Cannon has an odd length, so every shot hits the Shutter — and pipe detours always add +2, never flipping parity.",
     "An orb entering Portal In lands at Portal Out on the same tick and leaves on the next — zero travel across any distance. Place Portal In and Portal Out an ODD number of grid steps apart (opposite checkerboard squares) to flip your shots into the EVEN Shutter gap, and run your other Pulse Core through one pipe into the Aegis Clamp so your ⛨ 2 lands on the EVEN strike beat.",
-    "Turn 1: place Portal In directly north of the left Pulse Core, Portal Out directly below the locked Rail Cannon (a 3-cell warp straight across the pylons), and a Straight Pipe facing east right of the bottom Pulse Core through the gap. Turn 2: cap that Straight Pipe with the Aegis Clamp facing east. From tick 4 onward, every even tick lands a clean 2 through the open Shutter and raises ⛨ 2 against the latched pair — winning on tick 12.",
+    "Turn 1: place Portal In directly above the left Pulse Core, Portal Out directly below the locked Rail Cannon (a 3-cell warp straight across the pylons), and a Straight Pipe pointing right beside the bottom Pulse Core through the lower gap. Turn 2: cap that Straight Pipe with the Aegis Clamp facing right. From tick 4 onward, every even tick lands a clean 2 through the open Shutter and raises ⛨ 2 against the latched pair — winning on tick 12.",
   ],
   description:
     "Pylons split the board, and the corridor around them lands every shot one tick off — straight into The Courier's odd-tick Shutter. A Portal warps orbs across any distance in zero travel: choose endpoints an odd number of grid steps apart to flip parity into the open gap, and time one Aegis Clamp to catch The Courier's latched even-tick strike.",
@@ -98,9 +98,6 @@ export const WORMHOLE: EncounterDefinition = {
     "aegis_clamp",
     "straight_pipe",
     "straight_pipe",
-    "straight_pipe",
-    "elbow_pipe",
-    "elbow_pipe",
     "elbow_pipe",
   ],
   enemyInitialPieces: [

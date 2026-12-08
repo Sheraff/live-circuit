@@ -83,8 +83,8 @@ export const MAINSPRING: EncounterDefinition = {
   levelKind: "intro",
   hints: [
     "The Regulator holds a solid ⛨ 8 Wall on every single tick, so no straight-line (non-looping) build can break through — while the fed Resonator ring on its right climbs +3 every 3 ticks (3, 6, 9, 12, 15 … starting on tick 7). Loop your own Resonator's core back into one of its wings so every lap adds fresh charge from your Pulse Core and climbs past ⛨ 8, while your other wing feeds an Aegis Clamp to survive tick 25.",
-    "Matching the ring's period to your Pulse Core's 2-tick beat is everything. A tight Portal loop (Core → Portal In ⟹ Portal Out → right wing) has exact period 2 and concentrates all +1.0/tick onto one climbing beat, breaking through ⛨ 8 before The Regulator's +1.0/tick Heavy ring overwhelms you. Adding extra pipes (period 3 or 4) or looping orthogonally with pipes alone (period 7+) splits your growth across multiple beats (+0.50/tick or less), so The Regulator's growing strikes strictly outpace you even if you swap your Aegis Clamp in on strike ticks.",
-    "Turn 1 (5 mana): place the Resonator directly above your locked Pulse Core (left wing at column 2, row 4; core at column 3, row 4; right wing at column 4, row 4), and Portal In directly above the core (column 3, row 3). Turn 2 (5 mana): place Portal Out directly below the right wing (column 4, row 5), Aegis Clamp above the left wing (column 2, row 3), and Rail Cannon above the right wing (column 4, row 3). Hands-free from there — the loop climbs +2 every 2 ticks and wins on tick 26 with 6 HP to spare.",
+    "Matching the ring's period to your Pulse Core's 2-tick beat is everything. A tight Portal loop (Core → Portal In ⟹ Portal Out → right wing) has exact period 2 and concentrates all +1.0/tick onto one climbing beat, breaking through ⛨ 8 before The Regulator's +1.0/tick Heavy ring overwhelms you. Adding extra pipes (period 3 or 4) splits your growth across multiple beats (+0.50/tick or less), so The Regulator's growing strikes strictly outpace you even if you swap your Aegis Clamp in on strike ticks.",
+    "Turn 1 (5 mana): place the Resonator directly above your locked Pulse Core so its left wing sits right on top of the core, and place Portal In directly above the Resonator's center core. Turn 2 (5 mana): place Portal Out directly beneath the Resonator's right wing, Aegis Clamp directly above the left wing, and Rail Cannon directly above the right wing. Hands-free from there — the loop climbs +2 every 2 ticks and wins on tick 26 with 6 HP to spare.",
   ],
   description:
     "The Regulator holds a ⛨ 8 Wall on every tick and runs a fed Heavy Resonator ring on its right flank that climbs +3 every 3 ticks (3, 6, 9, 12, 15 … from tick 7). Straight-line builds bounce off ⛨ 8 forever. Build a Resonator feedback loop on your open yard and tune its period to your Pulse Core's 2-tick cadence so every lap concentrates onto one climbing beat — while clamping the strikes before The Regulator's ring outgrows you.",
@@ -104,11 +104,6 @@ export const MAINSPRING: EncounterDefinition = {
     "aegis_clamp",
     "straight_pipe",
     "straight_pipe",
-    "straight_pipe",
-    "straight_pipe",
-    "elbow_pipe",
-    "elbow_pipe",
-    "elbow_pipe",
     "elbow_pipe",
   ],
   enemyInitialPieces: [

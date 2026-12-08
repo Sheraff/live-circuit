@@ -259,14 +259,14 @@ function removeSinglePlacement(build: Placement[][], predicate: (p: Placement) =
   return out;
 }
 
-describe("Arc 4 · Level 10 — The Reflection ☠", () => {
+describe("Arc 4 · Level 11 — The Reflection ☠", () => {
   describe("1. Structural integrity, honest twins, 50% HP mirror gate & landmark hints", () => {
     it("exports required boss metadata, open M 5×5 board, exact 50% HP mirror gate and 1-turn mirror lag", () => {
       expect(ARC4_L10_THE_REFLECTION.id).toBe("arc4-10-the-reflection");
       expect(ARC4_L10_THE_REFLECTION.name).toBe("The Reflection");
       expect(ARC4_L10_THE_REFLECTION.difficulty).toBe(5);
       expect(ARC4_L10_THE_REFLECTION.arcId).toBe("arc-4");
-      expect(ARC4_L10_THE_REFLECTION.levelIndex).toBe(10);
+      expect(ARC4_L10_THE_REFLECTION.levelIndex).toBe(11);
       expect(ARC4_L10_THE_REFLECTION.levelKind).toBe("boss");
       expect(ARC4_L10_THE_REFLECTION.boardWidth).toBe(5);
       expect(ARC4_L10_THE_REFLECTION.boardHeight).toBe(5);

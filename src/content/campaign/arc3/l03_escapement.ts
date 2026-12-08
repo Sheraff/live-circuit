@@ -112,12 +112,12 @@ export const ESCAPEMENT: EncounterDefinition = {
   levelIndex: 3,
   levelKind: "intro",
   hints: [
-    "Watch The Hammer's Fuse Cannon in column 1 and check the Time Spine: two Pulse lanes charge it on tick 4, release 8 on tick 6, and slam you for 8 on ticks 7, 11, 15 and 19. An unshielded board dies on tick 7, and a raw Aegis Clamp (⛨ 2) can't survive those 8-damage blows.",
-    "Mirror The Hammer on defense. Route BOTH left Pulse Cores through equal 2-step lanes into your Capacitor's S and W inputs so it charges on tick 4 and releases 8 on tick 6 — landing ⛨ 8 in an adjacent Aegis Clamp one tick later on tick 7. Send your rightmost Pulse Core straight into the Rail Cannon.",
-    "Turn 1 (4 mana): drop an Elbow Pipe (S → E) right above your leftmost Pulse Core, a Straight Pipe (S → N) right above your middle Pulse Core, and the Capacitor (S & W → N) directly above that pipe so both lanes feed it. Turn 2 (4 mana): drop the Aegis Clamp right above the Capacitor and the Rail Cannon right above your rightmost Pulse Core. Your banked ⛨ 8 catches every Hammer on ticks 7, 11, 15 and 19 while your cannon wins on tick 21 at full 8/8 HP.",
+    "Watch The Hammer's Fuse Cannon on its left flank: two Pulse lanes charge it on tick 4, release 8 on tick 6, and slam you for 8 on ticks 7, 11, 15 and 19. An unshielded board dies on tick 7, and a raw Aegis Clamp (⛨ 2) can't survive those 8-damage blows.",
+    "Mirror The Hammer on defense. Route BOTH left Pulse Cores through equal 2-step lanes into your Capacitor's bottom and left inputs so it charges on tick 4 and releases 8 on tick 6 — landing ⛨ 8 in an adjacent Aegis Clamp one tick later on tick 7. Send your rightmost Pulse Core straight into the Rail Cannon.",
+    "Turn 1 (4 mana): drop an Elbow Pipe (turning right) directly above your leftmost Pulse Core, a Straight Pipe straight up above your middle Pulse Core, and the Capacitor directly above that Straight Pipe so both lanes feed it. Turn 2 (4 mana): drop the Aegis Clamp directly above the Capacitor and the Rail Cannon directly above your rightmost Pulse Core. Your banked ⛨ 8 catches every Hammer on ticks 7, 11, 15 and 19 while your cannon wins on tick 21 at full 8/8 HP.",
   ],
   description:
-    "The Hammer charges a welded Fuse Cannon across column 1 and slams for 8 every fourth tick (7, 11, 15 …). A steady Aegis Clamp wastes small shields between beats and shatters on impact. Flip your Capacitor from offense to defense: bank both left Pulse Cores so a single ⛨ 8 lands in your Clamp on the exact strike tick, while your right core chips The Hammer down.",
+    "The Hammer charges a welded Fuse Cannon on its left flank and slams for 8 every fourth tick (7, 11, 15 …). A steady Aegis Clamp wastes small shields between beats and shatters on impact. Flip your Capacitor from offense to defense: bank both left Pulse Cores so a single ⛨ 8 lands in your Clamp on the exact strike tick, while your right core chips The Hammer down.",
   boardWidth: 5,
   boardHeight: 5,
   playerMaxHp: 8,

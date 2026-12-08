@@ -3,11 +3,11 @@ import type { EncounterDefinition } from "../../../engine/types";
 /**
  * ARC 2 · LEVEL 2 — LONG WAY ROUND (Intro, S 4×4, 6–12 ticks).
  *
- * Aha: "a longer winding Momentum Bend road hits MUCH harder, but lands later — and left-handed
- * Momentum Bends need `F`."
+ * Aha: "A longer winding Momentum Bend road hits MUCH harder, though it lands later — and a single
+ * plain Elbow Pipe in either corner decays the streak and loses the race."
  *
- * Player board (flows North, y=0 = front row). The Pulse Core is mounted BACKWARDS (facing South),
- * so every road to the cannon is a hairpin:
+ * Player board (open 4×4, flows North, y=0 = front row). The Pulse Core is mounted BACKWARDS
+ * (facing South), so every road to the cannon is a U-turn:
  *
  *        x=0   x=1   x=2   x=3
  *   y=0   PLS   DMG    .     .        PLS = Pulse Core (locked, rot 2 → fires South): orbs leave on ticks 3, 5, 7…
@@ -15,41 +15,31 @@ import type { EncounterDefinition } from "../../../engine/types";
  *   y=2    .     .     .     .
  *   y=3    .     .     .     .
  *
- * Bin: `Momentum Bend` ×3, `Momentum Rail` ×2, `Elbow Pipe` ×1 (decoy) — 4 mana a turn, every piece costs 1.
- * Heading South from x=0, the only way back is a LEFT turn (East), then another LEFT (North): both
- * hairpin bends must be flipped (`F`). Unflipped bends are right-handed and steer off the West edge.
- * Orb k (produced on tick 2k) reaches a cannon `n` tiles away on tick 2k + n + 1, worth 2 + n(n+1)/2.
+ * Bin (5 lean cards, 4 mana/turn): `Momentum Bend` ×2, `Momentum Rail` ×2, `Elbow Pipe` ×1 (decoy).
+ * Every non-pipe card (`Momentum Bend` ×2, `Momentum Rail` ×2) is 100% required (strict single-card
+ * deletion). Because Momentum Bends are bidirectional 90° conduits, rotating with R/click cleanly
+ * reaches all four corner orientations.
  *
- *   Tight hairpin (n = 2):   PLS → [Bend F] (0,1) → [Bend F] (1,1) → DMG            = 5  on 5, 7, 9, 11
- *   Long Way Round (n = 4):  PLS → Rail (0,1) → Bend F (0,2) → Bend F (1,2) → Rail (1,1) → DMG
- *                            2 → 3 → 5 → 8 → 12  (+1 +2 +3 +4 = +10)              = 12 on 7, 9, 11
- *   Wide 4-turn loop (n = 6, needs the Elbow Pipe as its 4th turn): at best 17 on 9, 11
+ * Orb k (produced on tick 2k) reaches a cannon `n` tiles away on tick 2k + n + 1, worth 2 + n(n+1)/2:
+ *   Tight U-turn (n = 2):    PLS → Bend (0,1) → Bend (1,1) → DMG                   = 5  on 5, 7, 9, 11
+ *   Long Way Round (n = 4):  PLS → Rail (0,1) → Bend (0,2) → Bend (1,2) → Rail (1,1) → DMG
+ *                            2 → 3 → 5 → 8 → 12  (+1 +2 +3 +4 = +10)               = 12 on 7, 9, 11
  *
- * Rival (*Hairpin*, static, 100% real `rivalTwin` hardware). Two identical right-handed hairpins, the
- * mirror of the player's left-handed one: Heavy Core (`enemy_heavy_emitter`, fires tick 1, every 3) →
- * `enemy_momentum_straight` → 2 × `enemy_momentum_elbow` → `enemy_momentum_straight` = 3 + 10 = 13.
+ * Rival (*Hairpin*, static, 100% real `rivalTwin` hardware). Two identical hairpins:
+ * Heavy Core (`enemy_heavy_emitter`, fires tick 1, every 3) → `enemy_momentum_straight` →
+ * 2 × `enemy_momentum_elbow` → `enemy_momentum_straight` = 3 + 10 = 13 on ticks 6, 9, 12.
  *
  *        x=0   x=1   x=2   x=3
  *   y=0    .     .     .     .
- *   y=1   MB ══ MB    MB ══ MB        MB = Momentum Bend, MR = Momentum Rail (all unflipped)
+ *   y=1   MB ══ MB    MB ══ MB        MB = Momentum Bend, MR = Momentum Rail
  *   y=2   MR    MR    MR    MR
  *   y=3   HVY   DMG   HVY   SHD       attack hairpin (x 0→1): 13-hits on 6, 9, 12 · barrier hairpin (x 2→3): 13-shield on 6, 9, 12
  *
- * Period-3 barrier (Astra fix): the player's shots only ever land on ODD ticks (a +2 detour keeps the
- * parity), so an every-other-tick rhythm couldn't tell routes apart. Hairpin's 13-barrier rises every
- * 3 ticks and eats exactly the tick-9 shot; Hairpin's third 13-hit is lethal on tick 12 — a hard
- * deadline. Waiting for an opening can't help: tick 11 is the last odd tick before it.
- *
  * HP / pacing: player 30 (13 + 13 + 13 kills on tick 12), rival 24 (exactly two clean 12-hits).
- *   - Tight hairpin: 5 + 5 + (5 blocked) + 5 = 15 by tick 11 → defeat on tick 12.
- *   - Elbow Pipe in the hairpin (a seam): 6 per shot (or 3 on the tight one) → defeat.
- *   - Wide loop with the Elbow as its tail: 17 on tick 9 (13 blocked) + 17 on tick 11 = 21 → defeat.
+ *   - Tight U-turn: 5 + 5 + (5 blocked) + 5 = 15 by tick 11 → defeat on tick 12.
+ *   - Plain Elbow Pipe in either corner (a seam): 6 or 7 per shot → defeat on tick 12.
  *   - Long Way Round: 12 (t7) + 0 (t9, barrier) + 12 (t11) = 24 → victory on tick 11 at 4 HP.
  * The long road must be down by turn 3 (the first orb leaves the core on tick 3); later loses.
- *
- * No `F`, no shortcut (Astra fix): right-handed Bends hand-spun between catching and throwing each
- * orb used to keep the whole +1 +2 +3 +4 ride. Re-orienting a LOADED piece now breaks its streak, so
- * that line tops out at 2 → 3 → 5 ⟲ 6 ⟲ 7 and loses on tick 12.
  */
 export const LONG_WAY_ROUND: EncounterDefinition = {
   id: "arc2-02-long-way-round",
@@ -60,17 +50,14 @@ export const LONG_WAY_ROUND: EncounterDefinition = {
   levelIndex: 2,
   levelKind: "intro",
   hints: [
-    "A tight 2-bend U-turn only reaches 5 (too slow before tick 12). Stretch the hairpin one row deeper with both Momentum Rails so the unbroken 4-tile streak climbs 2 → 3 → 5 → 8 → 12, and skip the Elbow Pipe.",
-    "Turn 1: place a Momentum Rail directly below the backwards Pulse Core, two Momentum Bends flipped with F (turning left → East, then left → North) across row 3, and the second Momentum Rail straight up into the Rail Cannon.",
+    "Hairpin's twin loops fire 13-damage hits and raise a ⛨ 13 barrier on every third tick (6, 9, 12…), so its third hit finishes you on tick 12 and its barrier swallows your tick-9 shot. A tight two-bend U-turn right below your core only reaches 5 damage — too weak before tick 12.",
+    "Momentum Bends keep an unbroken streak climbing around corners (+1, +2, +3, +4…), while a plain Elbow Pipe decays momentum and caps your shots. Stretch the U-turn one tile deeper with both Momentum Rails and both Momentum Bends so every orb climbs 2 → 3 → 5 → 8 → 12 and lands two clean 12-hits on ticks 7 and 11.",
+    "Turn 1: place a Momentum Rail directly below your backwards Pulse Core, two Momentum Bends side by side beneath that turning right and back up, and your second Momentum Rail straight up into the Rail Cannon. Leave the plain Elbow Pipe in the Bin.",
   ],
   description:
-    "Your Pulse Core is mounted backwards: every road to the Rail Cannon is a hairpin. Momentum Bends keep a streak going around corners (+1, +2, +3…), so a longer road hits much harder — but it also lands later. Hairpin's third heavy hit kills you on tick 12, and its barrier swallows the tick-9 shot. Turning back toward your cannon means turning LEFT: flip your bends with F.",
+    "Your Pulse Core is mounted backwards, so every road to the Rail Cannon is a U-turn. Momentum Bends keep a streak climbing around corners (+1, +2, +3…): a longer road hits much harder, though it lands later. Hairpin's third 13-hit finishes you on tick 12, and its barrier swallows your tick-9 shot — stretch the U-turn deep enough to win before tick 12 without breaking the streak.",
   boardWidth: 4,
   boardHeight: 4,
-  playerBlockedCells: [
-    { x: 3, y: 1 },
-    { x: 3, y: 2 },
-  ],
   playerMaxHp: 30,
   enemyMaxHp: 24,
   playerMaxMana: 4,
@@ -79,7 +66,6 @@ export const LONG_WAY_ROUND: EncounterDefinition = {
     { instanceId: "l02-cannon", defId: "rail_cannon", x: 1, y: 0, rotation: 0, locked: true },
   ],
   playerTrayDefIds: [
-    "momentum_elbow",
     "momentum_elbow",
     "momentum_elbow",
     "momentum_straight",

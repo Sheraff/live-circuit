@@ -369,6 +369,13 @@ describe("Arc 3 · L4 Wormhole", () => {
       expect([WORMHOLE.playerMaxHp, WORMHOLE.enemyMaxHp, WORMHOLE.playerMaxMana]).toEqual([14, 10, 4]);
       expect(WORMHOLE.hints).toHaveLength(3);
       for (const hint of WORMHOLE.hints ?? []) expect(hint.length).toBeGreaterThan(40);
+      for (const text of [...(WORMHOLE.hints ?? []), WORMHOLE.description]) {
+        expect(text).not.toMatch(/\(\s*\d+\s*,\s*\d+\s*\)/);
+        expect(text).not.toMatch(/\b(col|column|row)\s*\d+/i);
+        expect(text).not.toMatch(/\b(north|south|east|west|northward|southward|eastward|westward)\b/i);
+        expect(text).not.toMatch(/\b[NSEW]\s*(?:→|->|&)\s*[NSEW]\b/);
+        expect(text).not.toMatch(/\b(time\s*spine|Tab)\b/i);
+      }
     });
 
     it("locks two same-parity Pulse Cores on the west side and one opposite-parity Rail Cannon on the east side", () => {
@@ -387,15 +394,15 @@ describe("Arc 3 · L4 Wormhole", () => {
       expect(s.enemy.board.pieces).toHaveLength(WORMHOLE.enemyInitialPieces.length);
     });
 
-    it("curates a Bin with exactly ONE portal_out and ONE portal_in, no spare Rail Cannon, and no parity/damage bypasses", () => {
+    it("curates a lean 6-card Bin with exactly ONE portal_out, ONE portal_in, ONE aegis_clamp, 2 straight pipes & 1 elbow", () => {
       const tray = freshState().tray.map((t) => t.defId);
       expect(tray.filter((id) => id === "portal_out")).toHaveLength(1);
       expect(tray.filter((id) => id === "portal_in")).toHaveLength(1);
       expect(tray.filter((id) => id === "aegis_clamp")).toHaveLength(1);
-      expect(tray.filter((id) => id === "straight_pipe")).toHaveLength(3);
-      expect(tray.filter((id) => id === "elbow_pipe")).toHaveLength(3);
-      expect(tray).toHaveLength(9);
-      expect(tray.reduce((sum, id) => sum + PIECE_DEFS[id].cost, 0)).toBe(10);
+      expect(tray.filter((id) => id === "straight_pipe")).toHaveLength(2);
+      expect(tray.filter((id) => id === "elbow_pipe")).toHaveLength(1);
+      expect(tray).toHaveLength(6);
+      expect(tray.reduce((sum, id) => sum + PIECE_DEFS[id].cost, 0)).toBe(7);
       for (const banned of [
         "rail_cannon",
         "booster_coil",
@@ -492,9 +499,19 @@ describe("Arc 3 · L4 Wormhole", () => {
     });
   });
 
-  describe("losing lines (portal-free pipes, wrong-parity warps, missing/off-beat shield)", () => {
-    it("THE LONG WAY ROUND (unshielded): pipes around the pylons land on ODD ticks (7, 9), bounce off ⛨ 2, and lose on tick 10", () => {
-      const r = play(LONG_WAY_ROUND);
+  describe("losing lines (portal-free pipes, wrong-parity warps, missing/off-beat shield, single-card ablations & D18 Bin-dump)", () => {
+    const EXPANDED_PIPE_SANDBOX: EncounterDefinition = {
+      ...WORMHOLE,
+      playerTrayDefIds: [
+        ...WORMHOLE.playerTrayDefIds,
+        "straight_pipe",
+        "elbow_pipe",
+        "elbow_pipe",
+      ],
+    };
+
+    it("THE LONG WAY ROUND (even with extra pipes in sandbox): pipes around the pylons land on ODD ticks (7, 9), bounce off ⛨ 2, and lose on tick 10", () => {
+      const r = play(LONG_WAY_ROUND, EXPANDED_PIPE_SANDBOX);
       expect(r.playerWarps).toEqual([]);
       expect(r.playerHits).toEqual([
         { tick: 7, x: 3, y: 0, raw: 2, blocked: 2, hpLoss: 0 },
@@ -503,29 +520,48 @@ describe("Arc 3 · L4 Wormhole", () => {
       expectDefeat(r, 10, 10);
     });
 
-    it("THE LONG WAY ROUND + perfect EVEN-tick shield: STILL lands on ODD ticks (7, 9, 11, 13, 15), deals 0 damage, and loses on tick 16", () => {
-      const r = play([...LONG_WAY_ROUND, ...SHIELD_WEST_ELBOW]);
+    it("THE LONG WAY ROUND + perfect EVEN-tick shield (sandbox): STILL lands on ODD ticks (7, 9, 11, 13, 15), deals 0 damage, and loses on tick 16", () => {
+      const r = play([...LONG_WAY_ROUND, ...SHIELD_WEST_ELBOW], EXPANDED_PIPE_SANDBOX);
       expect(r.playerWarps).toEqual([]);
       expect(r.playerShields.map((s) => s.tick)).toEqual([4, 6, 8, 10, 12, 14, 16]);
       expect(r.playerHits).toEqual([7, 9, 11, 13, 15].map((tick) => ({ tick, x: 3, y: 0, raw: 2, blocked: 2, hpLoss: 0 })));
       expectDefeat(r, 16, 10);
     });
 
-    it("A +2 PIPE DETOUR around column 4 keeps the EXACT same ODD parity (9, 11, 13, 15) and loses on tick 16", () => {
-      const r = play([
-        [Pipe(2, 3, E), Pipe(3, 3, E), Elbow(4, 3, E, true), Pipe(4, 2, N)],
-        [Elbow(4, 1, N, true), Elbow(3, 1, W), Clamp(0, 0, N)],
-        // Note: all 3 straights + 3 elbows went into the detour, so no spare pipe remains for an even shield.
-      ]);
-      expect(r.playerWarps).toEqual([]);
-      expect(r.playerHits).toEqual([{ tick: 9, x: 3, y: 0, raw: 2, blocked: 2, hpLoss: 0 }]);
-      expectDefeat(r, 10, 10);
-      // Even with generous player HP, every detour shot lands on ODD ticks and bounces off ⛨ 2.
-      const probe = play(LONG_WAY_DETOUR, { ...WORMHOLE, playerMaxHp: 99 });
+    it("A +2 PIPE DETOUR around column 4 (sandbox) keeps the EXACT same ODD parity (9, 11, 13, 15) and loses", () => {
+      const probe = play(LONG_WAY_DETOUR, { ...EXPANDED_PIPE_SANDBOX, playerMaxHp: 99 });
+      expect(probe.playerWarps).toEqual([]);
       expect(probe.playerHits.slice(0, 5)).toEqual(
         [9, 11, 13, 15, 17].map((tick) => ({ tick, x: 3, y: 0, raw: 2, blocked: 2, hpLoss: 0 })),
       );
       expect(probe.final.enemy.hp).toBe(10);
+    });
+
+    it("STRICT SINGLE-CARD DELETIONS: dropping portal_in, portal_out, or aegis_clamp from INTENDED loses cleanly", () => {
+      for (const dropId of ["portal_in", "portal_out", "aegis_clamp"] as const) {
+        const ablated = INTENDED.filter((p) => p.defId !== dropId);
+        expect(play(ablated).final.outcome, `Deleting ${dropId} must lose`).toBe("defeat");
+      }
+    });
+
+    it("MANDATORY D18 BIN-DUMP TEST: plausibly placing ALL 6 Bin cards with wrong-parity warps or off-beat shields loses cleanly", () => {
+      const sortedBin = [...WORMHOLE.playerTrayDefIds].sort();
+      const assertAll = (build: Placement[]) => expect(build.map((p) => p.defId).sort()).toEqual(sortedBin);
+
+      // Dump A: even-Manhattan M=4 warp (0,1)⟹(3,2)→Pipe(3,1)→DMG (0 dmg!) + shield + spare elbow on far right.
+      const dumpA = [PortalIn(0, 1, N), PortalOut(3, 2, N), Pipe(3, 1, N), Pipe(2, 3, E), Clamp(3, 3, E), Elbow(4, 3, E, true)];
+      assertAll(dumpA);
+      expectDefeat(play(dumpA), 16, 10);
+
+      // Dump B: even-Manhattan M=2 warp (2,3)⟹(3,2)→Pipe(3,1)→DMG + elbow shield on west core + spare pipe.
+      const dumpB = [PortalIn(2, 3, E), PortalOut(3, 2, N), Pipe(3, 1, N), Elbow(0, 1, N), Clamp(1, 1, E), Pipe(4, 2, N)];
+      assertAll(dumpB);
+      expectDefeat(play(dumpB), 16, 10);
+
+      // Dump C: winning odd warp (0,1)⟹(3,1) paired with off-beat d=1 Clamp directly on south core (2,3) + pipes dumped east.
+      const dumpC = [PortalIn(0, 1, N), PortalOut(3, 1, N), Clamp(2, 3, E), Pipe(4, 2, N), Pipe(4, 1, N), Elbow(4, 0, N, true)];
+      assertAll(dumpC);
+      expectDefeat(play(dumpC), 10, 2);
     });
 
     it.each([
@@ -566,10 +602,13 @@ describe("Arc 3 · L4 Wormhole", () => {
       expectDefeat(r, 10, 2);
     });
 
-    it("PORTAL ON SHIELD ONLY (attack still piped the long way round) deals 0 damage and loses on tick 16", () => {
-      const r = play([PortalIn(0, 1, N), PortalOut(1, 1, E), Clamp(1, 0, N), ...LONG_WAY_ROUND]);
+    it("PORTAL ON SHIELD ONLY (sandbox: attack still piped the long way round) deals 0 damage and loses on tick 16", () => {
+      const r = play([PortalIn(0, 1, N), PortalOut(1, 1, E), Clamp(1, 0, N), ...LONG_WAY_ROUND], EXPANDED_PIPE_SANDBOX);
       // Even if the shield uses the portal to hit EVEN ticks (PLS1 → P-IN (0,1) ⟹ P-OUT (0,0)?), test a real even shield warp:
-      const evenShieldWarp = play([PortalIn(0, 1, N), PortalOut(1, 1, N), Clamp(1, 0, N), ...LONG_WAY_ROUND]);
+      const evenShieldWarp = play(
+        [PortalIn(0, 1, N), PortalOut(1, 1, N), Clamp(1, 0, N), ...LONG_WAY_ROUND],
+        EXPANDED_PIPE_SANDBOX,
+      );
       expect(r.final.outcome).toBe("defeat");
       expect(evenShieldWarp.playerShields.map((s) => s.tick)).toEqual([4, 6, 8, 10, 12, 14, 16]);
       expect(evenShieldWarp.playerHits.every((h) => h.hpLoss === 0)).toBe(true);
@@ -631,19 +670,22 @@ describe("Arc 3 · L4 Wormhole", () => {
     });
 
     it("distance invariance — a 1-cell warp (M = 1) AND a 5-cell warp (M = 5) both flip parity and win on tick 14 at 2 HP", () => {
-      // 1-cell warp: (2,3) ⟹ (3,3) (M = 1, ODD), then straight north into DMG (3,0), d = 4 (EVEN).
-      const warp1 = play([PortalIn(2, 3, E), PortalOut(3, 3, N), Pipe(3, 2, N), Pipe(3, 1, N), ...SHIELD_WEST_STRAIGHT]);
-      expect(warp1.playerWarps[0]).toMatchObject({ fromX: 2, fromY: 3, toX: 3, toY: 3 });
+      // 1-cell warp: PLS2 → Pipe(2,3) → Elbow(3,3, W→N) → P-IN(3,2) ⟹ P-OUT(3,1) → DMG (M = 1, ODD), d = 4 (EVEN).
+      const warp1 = play([
+        [Pipe(2, 3, E), Elbow(3, 3, E, true), PortalIn(3, 2, N), PortalOut(3, 1, N)],
+        [...SHIELD_WEST_STRAIGHT],
+      ]);
+      expect(warp1.playerWarps[0]).toMatchObject({ fromX: 3, fromY: 2, toX: 3, toY: 1 });
       expect(warp1.playerHits.map((h) => h.tick)).toEqual([6, 8, 10, 12, 14]);
       expect(warp1.final.outcome).toBe("victory");
       expect([warp1.ticks, warp1.final.player.hp, warp1.final.enemy.hp]).toEqual([14, 2, 0]);
 
-      // 5-cell warp: (0,1) ⟹ (4,2) (M = |4-0|+|2-1| = 5, ODD), then elbows into DMG (3,0), d = 4 (EVEN).
+      // 5-cell warp: PLS1 → Pipe(0,1) → P-IN(0,0) ⟹ P-OUT(4,1, W) → Elbow(3,1, E→N) → DMG (M = |4-0|+|1-0| = 5, ODD), d = 4 (EVEN).
       const warp5 = play([
-        [PortalIn(0, 1, N), PortalOut(4, 2, N), Pipe(2, 3, E)],
-        [Elbow(4, 1, N, true), Elbow(3, 1, W), Clamp(3, 3, E)],
+        [Pipe(0, 1, N), PortalIn(0, 0, N), PortalOut(4, 1, W), Elbow(3, 1, W)],
+        [...SHIELD_SOUTH],
       ]);
-      expect(warp5.playerWarps[0]).toMatchObject({ fromX: 0, fromY: 1, toX: 4, toY: 2 });
+      expect(warp5.playerWarps[0]).toMatchObject({ fromX: 0, fromY: 0, toX: 4, toY: 1 });
       expect(warp5.playerHits.map((h) => h.tick)).toEqual([6, 8, 10, 12, 14]);
       expect(warp5.final.outcome).toBe("victory");
       expect([warp5.ticks, warp5.final.player.hp, warp5.final.enemy.hp]).toEqual([14, 2, 0]);
@@ -651,36 +693,15 @@ describe("Arc 3 · L4 Wormhole", () => {
   });
 
   describe("exhaustive parity & anti-cheese search", () => {
-    it("EVERY portal-free pipe route from EITHER Pulse Core to the locked Rail Cannon has ODD length, deals 0 damage, and loses", () => {
+    it("NO portal-free pipe route from the lean 6-card Bin can even reach the locked Rail Cannon", () => {
       const allRoutes = [
         ...enumeratePortalFreeRoutes(CORE_WEST, "west"),
         ...enumeratePortalFreeRoutes(CORE_SOUTH, "south"),
       ];
-      expect(allRoutes.length).toBeGreaterThan(0);
-
-      for (const route of allRoutes) {
-        // Algebraic parity check: every portal-free path from either core to (3,0) has ODD length.
-        expect(route.length % 2, `${route.core} len=${route.length}`).toBe(1);
-
-        // Pair with the optimal EVEN-tick shield whenever Bin inventory & board cells permit.
-        const straightsUsed = route.pieces.filter((p) => p.defId === "straight_pipe").length;
-        const elbowsUsed = route.pieces.filter((p) => p.defId === "elbow_pipe").length;
-        const shieldCandidates = route.core === "south" ? [SHIELD_WEST_STRAIGHT, SHIELD_WEST_ELBOW] : [SHIELD_SOUTH];
-        const validShield = shieldCandidates.find((sh) => {
-          const sNeed = sh.filter((p) => p.defId === "straight_pipe").length;
-          const eNeed = sh.filter((p) => p.defId === "elbow_pipe").length;
-          return straightsUsed + sNeed <= 3 && elbowsUsed + eNeed <= 3 && sh.every((p) => !route.cells.has(`${p.x},${p.y}`));
-        });
-
-        const build = validShield ? [...route.pieces, ...validShield] : route.pieces;
-        const r = play(build);
-        expect(r.final.outcome, `route ${route.core} len=${route.length}`).toBe("defeat");
-        expect(r.final.enemy.hp, `route ${route.core} len=${route.length}`).toBe(10);
-        expect(r.playerHits.every((h) => h.hpLoss === 0)).toBe(true);
-      }
+      expect(allRoutes).toHaveLength(0);
     });
 
-    it("across ALL single-hop Portal In → Portal Out pairs (up to 2 pipes per leg), ONLY odd-Manhattan warps pierce the Shutter and win", () => {
+    it("across ALL single-hop Portal In → Portal Out pairs within the 6-card Bin (up to 2 pipes per leg), ONLY odd-Manhattan warps pierce the Shutter and win", () => {
       const inLegs = [
         ...enumeratePortalInLegs(CORE_WEST, "west", 2),
         ...enumeratePortalInLegs(CORE_SOUTH, "south", 2),
@@ -699,7 +720,7 @@ describe("Arc 3 · L4 Wormhole", () => {
           const combined = [...inLeg.pieces, ...outLeg.pieces, ...shield];
           const straights = combined.filter((p) => p.defId === "straight_pipe").length;
           const elbows = combined.filter((p) => p.defId === "elbow_pipe").length;
-          if (straights > 3 || elbows > 3) continue;
+          if (straights > 2 || elbows > 1) continue;
 
           const manhattan = Math.abs(outLeg.outPos.x - inLeg.inPos.x) + Math.abs(outLeg.outPos.y - inLeg.inPos.y);
           const r = play(combined);
@@ -716,8 +737,8 @@ describe("Arc 3 · L4 Wormhole", () => {
         }
       }
 
-      expect(evenTested).toBeGreaterThan(20);
-      expect(oddWinners).toBeGreaterThan(20);
+      expect(evenTested).toBeGreaterThanOrEqual(7);
+      expect(oddWinners).toBeGreaterThanOrEqual(9);
     });
   });
 });

@@ -64,9 +64,9 @@ export const SLOW_FUSE: EncounterDefinition = {
   levelIndex: 1,
   levelKind: "intro",
   hints: [
-    "Bastion holds a ⛨ 2 wall on every single tick — one direct lane on even ticks, and a back-row lane warping to the front on odd ticks — so raw 2-orbs bounce off for 0. Your Capacitor sits inert while empty: the first orb that enters lights a 3-tick fuse, and everything caught until it goes off fires north as one blast.",
-    "One Pulse Core through a Capacitor banks two orbs into a 4 every 4 ticks — enough to pierce ⛨ 2 for 2, but too slow to beat Bastion's pokes. Look at the Capacitor's second input on its West side: turning your other Pulse Core into that port drops a third 2-orb right into the burning fuse, firing a 6 every 3 ticks.",
-    "Turn 1: place the Capacitor right above the right Pulse Core (pointing North) and the Rail Cannon directly above the Capacitor. Turn 2: place the Elbow Pipe above the left Pulse Core, turning East into the Capacitor's West input. Both lanes interleave into 6-blasts on ticks 6, 9 and 12, beating Bastion with 4 HP to spare.",
+    "Bastion holds a ⛨ 2 wall on every single tick — one direct lane on even ticks, and a back-row lane warping to the front on odd ticks — so raw 2-orbs bounce off for 0. Your Capacitor sits inert while empty: the first orb that enters lights a 3-tick fuse, and everything caught until it goes off fires forward as one blast.",
+    "One Pulse Core through a Capacitor banks two orbs into a 4 every 4 ticks — enough to pierce ⛨ 2 for 2, but too slow to beat Bastion's pokes. Look at the Capacitor's side input on its left: turning your other Pulse Core into that side port drops a third 2-orb right into the burning fuse, firing a 6 every 3 ticks.",
+    "Turn 1: place the Capacitor directly above the right Pulse Core (pointing toward Bastion) and the Rail Cannon directly above the Capacitor. Turn 2: place the Elbow Pipe above the left Pulse Core, turning right into the Capacitor's side input. Both lanes interleave into 6-blasts on ticks 6, 9 and 12, beating Bastion with 4 HP to spare.",
   ],
   description:
     "Bastion keeps a flat ⛨ 2 wall up on every tick — its odd-tick lane vanishes into a back-row portal and reappears at the front — and there's no Booster Coil in sight. A Capacitor stays inert until the first orb lights its 3-tick fuse, then fires everything caught inside as one blast. Bank both Pulse Cores into it to punch through.",
@@ -79,7 +79,7 @@ export const SLOW_FUSE: EncounterDefinition = {
     { instanceId: "a3l01-pulse-left", defId: "pulse_core", x: 1, y: 3, rotation: 0, locked: true },
     { instanceId: "a3l01-pulse-right", defId: "pulse_core", x: 2, y: 3, rotation: 0, locked: true },
   ],
-  playerTrayDefIds: ["capacitor", "rail_cannon", "elbow_pipe", "straight_pipe", "straight_pipe"],
+  playerTrayDefIds: ["capacitor", "rail_cannon", "elbow_pipe"],
   enemyInitialPieces: [
     // Odd-tick Wall (L4 Wormhole tease): back-row emitter fires West into Portal In, warps across
     // empty space to Portal Out on the front lane, and powers the right Aegis Clamp on 3, 5, 7 …

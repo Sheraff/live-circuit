@@ -239,7 +239,7 @@ const WIN3_PREFREEZE_HEIST: Placement[][] = [
   [at("rail_cannon", 0, 2)],
 ];
 
-describe("Arc 4 · Level 8 — Feedback Loop", () => {
+describe("Arc 4 · Level 9 — Feedback Loop", () => {
   describe("1. Structural, honest rivalTwin hardware, rival hygiene & landmark hints", () => {
     it("exports required metadata, M 5×5 board, elevated HP, curated Bin, and legal initial placement", () => {
       expect(ARC4_L08_FEEDBACK_LOOP.id).toBe("arc4-08-feedback-loop");
@@ -247,7 +247,7 @@ describe("Arc 4 · Level 8 — Feedback Loop", () => {
       expect(ARC4_L08_FEEDBACK_LOOP.subtitle).toBe("Borrow their amplifier");
       expect(ARC4_L08_FEEDBACK_LOOP.difficulty).toBe(3);
       expect(ARC4_L08_FEEDBACK_LOOP.arcId).toBe("arc-4");
-      expect(ARC4_L08_FEEDBACK_LOOP.levelIndex).toBe(8);
+      expect(ARC4_L08_FEEDBACK_LOOP.levelIndex).toBe(9);
       expect(ARC4_L08_FEEDBACK_LOOP.levelKind).toBe("intro");
       expect(ARC4_L08_FEEDBACK_LOOP.boardWidth).toBe(5);
       expect(ARC4_L08_FEEDBACK_LOOP.boardHeight).toBe(5);

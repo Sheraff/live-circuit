@@ -65,9 +65,9 @@ export const LOCKSTEP: EncounterDefinition = {
   levelIndex: 2,
   levelKind: "intro",
   hints: [
-    "Watch The Shutter on the Time Spine (Tab): its ⛨ 7 barrier is up on two ticks out of every three and opens for a single tick on 3, 6, 9, 12 and 15. Any shot landing on a closed tick bounces off ⛨ 7 — and one lane hitting the gaps alone only deals 12 before The Shutter's steady 2-strikes finish you on tick 16.",
-    "A Sync Gate holds the first orb that arrives until its partner tine is loaded, then fires BOTH orbs together on the next tick. Bridge the two lanes at row 2: your front Heavy Core loads the left tine on tick 4 and waits one tick while the back core's orb travels through a single Straight Pipe to load the right tine on tick 5 — releasing both into the tick-6 gap.",
-    "Turn 1: place a Straight Pipe directly above your back Heavy Core (col 3, row 3) and place the Sync Gate across row 2 (col 2 and col 3), sitting directly above the front core and the pipe. Turn 2: place both Rail Cannons on the front row right above the Sync Gate's two outlets. Both 3-orbs fire together on ticks 6, 9 and 12 for 18 damage.",
+    "Watch The Shutter's rhythm: its ⛨ 7 barrier is up on two ticks out of every three and opens for a single tick on 3, 6, 9, 12 and 15. Any shot landing on a closed tick bounces off ⛨ 7 — and one lane hitting the gaps alone only deals 12 before The Shutter's steady 2-strikes finish you on tick 16.",
+    "A Sync Gate holds the first orb that arrives until its partner tine is loaded, then fires BOTH orbs together on the next tick. Bridge the two lanes directly above your front Heavy Core: the front core loads the left tine on tick 4 and waits one tick while the back core's orb travels through the Straight Pipe to load the right tine on tick 5 — releasing both into the tick-6 gap.",
+    "Turn 1: place the Straight Pipe directly above your back Heavy Core, and place the Sync Gate across both lanes right above the front Heavy Core and that Straight Pipe. Turn 2: place both Rail Cannons on the front row directly above the Sync Gate's two outlets. Both 3-orbs fire together on ticks 6, 9 and 12 for 18 damage.",
   ],
   description:
     "The Shutter raises ⛨ 7 on every tick except a single open gap every third beat (ticks 3, 6, 9, 12, 15). Your two Heavy Cores share the same 3-tick cadence, but they sit staggered a row apart — one lane alone can't outrace The Shutter's strikes. Use a Sync Gate so the early orb waits for its partner and both cannons fire together into every gap.",
@@ -80,7 +80,7 @@ export const LOCKSTEP: EncounterDefinition = {
     { instanceId: "a3l02-front-heavy", defId: "heavy_core", x: 1, y: 2, rotation: 0, locked: true },
     { instanceId: "a3l02-back-heavy", defId: "heavy_core", x: 2, y: 3, rotation: 0, locked: true },
   ],
-  playerTrayDefIds: ["sync_gate", "rail_cannon", "rail_cannon", "straight_pipe", "straight_pipe"],
+  playerTrayDefIds: ["sync_gate", "rail_cannon", "rail_cannon", "straight_pipe"],
   enemyInitialPieces: [
     // Shutter A (col 0): Heavy 3 → +2 → +2 → Clamp = ⛨ 7 on ticks 1, 4, 7, 10, 13, 16 (pre-loaded 7 covers tick 1).
     { instanceId: "a3l02-sh-core-a", defId: "enemy_heavy_emitter", x: 0, y: 0, rotation: 0 },

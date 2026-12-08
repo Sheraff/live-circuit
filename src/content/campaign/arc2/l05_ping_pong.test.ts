@@ -609,11 +609,17 @@ describe("Arc 2 · L5 Ping-Pong", () => {
     expect([PING_PONG.playerMaxHp, PING_PONG.enemyMaxHp, PING_PONG.playerMaxMana]).toEqual([10, 16, 4]);
   });
 
-  it("ships three graduated hints and names its rival Counterweight (never the legacy Metronome)", () => {
+  it("ships three plain landmark-only hints and names its rival Counterweight (never the legacy Metronome)", () => {
     expect(PING_PONG.hints).toHaveLength(3);
     expect(PING_PONG.description).toContain("Counterweight");
     expect(PING_PONG.hints![0]).toContain("Counterweight");
-    for (const text of [PING_PONG.description, ...PING_PONG.hints!]) expect(text).not.toMatch(/metronome/i);
+    for (const text of [PING_PONG.description, ...PING_PONG.hints!]) {
+      expect(text).not.toMatch(/metronome/i);
+      expect(text, text).not.toMatch(/\(\s*\d+\s*,\s*\d+\s*\)/);
+      expect(text, text).not.toMatch(/\b(?:col(?:umn)?|row)\s*\d+\b/i);
+      expect(text, text).not.toMatch(/\b(?:north|south|east|west)(?:ward)?\b/i);
+      expect(text, text).not.toMatch(/time\s+spine/i);
+    }
   });
 
   describe("legality", () => {
@@ -999,6 +1005,38 @@ describe("Arc 2 · L5 Ping-Pong", () => {
       expect(r.final.outcome).toBe("defeat");
       expect(r.final.enemy.hp).toBe(16);
       expect(r.playerHits.every((h) => h.raw === 4 && h.hpLoss === 0)).toBe(true);
+    });
+
+    it("D18 Bin-dump: plausibly placing all 9 Bin cards into sloppy layouts (decoy pipes breaking streak or shield beat) loses", () => {
+      // Dump A: Straight Pipe breaks the main streak before Shuttle; Elbow + Bend detour the skim lane off-beat.
+      const dumpA = [
+        skim(2, 4, "N"),
+        rail(2, 3, "N"),
+        pipe(2, 2, "N"),
+        shuttle(2, 1, "N"),
+        cannon(2, 0, "N"),
+        rail(3, 4, "E"),
+        elbow(4, 4, "E", "L"),
+        bend(4, 3, "N", "L"),
+        clamp(3, 3, "W"),
+      ];
+      expect(dumpA).toHaveLength(PING_PONG.playerTrayDefIds.length);
+      expect(play(dumpA).final.outcome).toBe("defeat");
+
+      // Dump B: Plain Elbow in the skim corner (⛨ 2 leaks) + Bend & Straight Pipe detouring the Clamp off-beat.
+      const dumpB = [
+        rail(2, 4, "N"),
+        rail(2, 3, "N"),
+        skim(2, 2, "N"),
+        shuttle(2, 1, "N"),
+        cannon(2, 0, "N"),
+        elbow(3, 2, "E", "L"),
+        bend(3, 0, "N", "R"),
+        pipe(4, 0, "E"),
+        clamp(4, 1, "S"),
+      ];
+      expect(dumpB).toHaveLength(PING_PONG.playerTrayDefIds.length);
+      expect(play(dumpB).final.outcome).toBe("defeat");
     });
 
     it("PURE DEFENSE (Rail → Rail → Clamp, ⛨ 6 on every 4-hit) never scores: the 1-chips grind you down on tick 32", () => {

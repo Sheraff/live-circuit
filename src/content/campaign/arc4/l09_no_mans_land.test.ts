@@ -335,14 +335,14 @@ const ADAPT_PLACE_BASE: Placement[][] = [
   [at("aegis_clamp", 0, 3)],
 ];
 
-describe("Arc 4 · Level 9 — No Man's Land", () => {
+describe("Arc 4 · Level 10 — No Man's Land", () => {
   describe("1. Structural, honest rivalTwin hardware, NO player lightning_rod & landmark hints", () => {
     it("exports required metadata, M 5×5 board, legal initial placement, and excludes lightning_rod from Bin", () => {
       expect(ARC4_L09_NO_MANS_LAND.id).toBe("arc4-09-no-mans-land");
       expect(ARC4_L09_NO_MANS_LAND.name).toBe("No Man's Land");
       expect(ARC4_L09_NO_MANS_LAND.difficulty).toBe(4);
       expect(ARC4_L09_NO_MANS_LAND.arcId).toBe("arc-4");
-      expect(ARC4_L09_NO_MANS_LAND.levelIndex).toBe(9);
+      expect(ARC4_L09_NO_MANS_LAND.levelIndex).toBe(10);
       expect(ARC4_L09_NO_MANS_LAND.levelKind).toBe("mid");
       expect(ARC4_L09_NO_MANS_LAND.boardWidth).toBe(5);
       expect(ARC4_L09_NO_MANS_LAND.boardHeight).toBe(5);
@@ -358,7 +358,7 @@ describe("Arc 4 · Level 9 — No Man's Land", () => {
       expect(ARC4_L09_NO_MANS_LAND.playerTrayDefIds.filter((id) => id === "reflector")).toHaveLength(1);
       expect(ARC4_L09_NO_MANS_LAND.playerTrayDefIds).not.toContain("elbow_pipe");
 
-      // CRITICAL: lightning_rod debuts for the player at L10 ☠ — must NOT be in L9's Bin or starters.
+      // CRITICAL: lightning_rod debuts for the player at L11 ☠ — must NOT be in L10's Bin or starters.
       expect(ARC4_L09_NO_MANS_LAND.playerTrayDefIds).not.toContain("lightning_rod");
       expect(ARC4_L09_NO_MANS_LAND.playerStarterPieces.map((p) => p.defId)).not.toContain("lightning_rod");
 

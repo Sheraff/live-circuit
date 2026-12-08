@@ -258,6 +258,13 @@ describe("Arc 3 · L5 Switchboard", () => {
     expect(SWITCHBOARD.scriptedEvents).toEqual([]);
     expect(SWITCHBOARD.hints).toHaveLength(3);
     for (const hint of SWITCHBOARD.hints ?? []) expect(hint.length).toBeGreaterThan(40);
+    for (const text of [...(SWITCHBOARD.hints ?? []), SWITCHBOARD.description]) {
+      expect(text).not.toMatch(/\(\s*\d+\s*,\s*\d+\s*\)/);
+      expect(text).not.toMatch(/\b(col|column|row)\s*\d+/i);
+      expect(text).not.toMatch(/\b(north|south|east|west|northward|southward|eastward|westward)\b/i);
+      expect(text).not.toMatch(/\b[NSEW]\s*(?:→|->|&)\s*[NSEW]\b/);
+      expect(text).not.toMatch(/\b(time\s*spine|Tab)\b/i);
+    }
   });
 
   describe("legality, spacious 5-pylon topology & Bin hygiene", () => {
@@ -566,6 +573,29 @@ describe("Arc 3 · L5 Switchboard", () => {
         const r = play(c.pieces);
         expect(r.final.outcome, c.label).not.toBe("victory");
       }
+    });
+
+    it("STRICT SINGLE-CARD DELETIONS: dropping any single card from the 6-card WEST_STAGGER_FLAT build loses cleanly", () => {
+      for (let i = 0; i < WEST_STAGGER_FLAT.length; i++) {
+        const ablated = WEST_STAGGER_FLAT.filter((_, idx) => idx !== i);
+        const r = play(ablated);
+        expect(r.final.outcome, `Deleting ${WEST_STAGGER_FLAT[i].defId} must lose`).toBe("defeat");
+      }
+    });
+
+    it("MANDATORY D18 BIN-DUMP TEST: plausibly placing ALL 6 Bin cards without warp staggering or Crossover loses cleanly", () => {
+      const sortedBin = [...SWITCHBOARD.playerTrayDefIds].sort();
+      const assertAll = (build: Placement[]) => expect(build.map((p) => p.defId).sort()).toEqual(sortedBin);
+
+      // Dump A: both Portal Ins at equal distance (clashing on Portal Out!), Straight Pipe wasted above Clamp.
+      const dumpA = [POut(2, 2), Cross(2, 1), Clamp(3, 1, E), PIn(0, 3), PIn(4, 3), Pipe(3, 0, N)];
+      assertAll(dumpA);
+      expect(play(dumpA).final.outcome).toBe("defeat");
+
+      // Dump B: Portal Out directly under Rail Cannon (2,1), Crossover parked off-lane, Clamp on left core, both warps unstaggered.
+      const dumpB = [POut(2, 1), PIn(0, 3), PIn(4, 3), Pipe(4, 2), Clamp(3, 1, E), Cross(0, 2)];
+      assertAll(dumpB);
+      expect(play(dumpB).final.outcome).toBe("defeat");
     });
   });
 

@@ -39,12 +39,12 @@ import type { EncounterDefinition } from "../../../engine/types";
  *   Momentum branch (length 4): (1,2) MBN N→E (+1: 3→4) → (2,2) MBN W→S (+2: 4→6) → (2,3) Booster
  *         Coil N→S (+2: 6→8) → (2,4) cannon (**8 dmg**).
  *
- * THE SHIFT (turn 5, previewed at Spine `+3` from turn 2): while (1,1) is completely EMPTY at the
+ * THE SHIFT (turn 5, previewed 3 ticks ahead from turn 2): while (1,1) is completely EMPTY at the
  * end of tick 4, the Switchyard bolts on a real `enemy_alternator` (`SW` → `ALT`). Both branches
  * have equal length (4 tiles), so the heavy beat stays locked on ≡ 0 (mod 3) and cleanly alternates:
  *   - Plain 3-hits on **ticks 6, 12, 18, 24…**
- *   - Momentum 8-hits on **ticks 9, 15, 21, 27…** (every **6 ticks** — first 8-hit enters Spine `+3`
- *     on turn 7, and the return to plain 3 enters Spine `+3` on turn 10).
+ *   - Momentum 8-hits on **ticks 9, 15, 21, 27…** (every **6 ticks** — first 8-hit is forecast 3
+ *     ticks ahead on turn 7, and the return to plain 3 is forecast 3 ticks ahead on turn 10).
  *
  * Because the rival's heavy 8-hits now arrive every 6 ticks (period 6) with 3-hits halfway between,
  * a Heavy Core (period 3) into the newly debuted **Shield Switch** (period 6 per branch!) syncs
@@ -88,12 +88,12 @@ export const THE_SWITCHYARD: EncounterDefinition = {
   levelIndex: 8,
   levelKind: "mid",
   hints: [
-    "The Switchyard's guard soaks 2 on every tick, so plain 2-orbs do nothing. Watch the Time Spine: on turn 5 it bolts on an Alternator, alternating plain 3-hits (6, 12, 18…) with 8-hits through two Momentum Bends and a Booster Coil (9, 15, 21…) — a flat ⛨ 2 shield won't survive that.",
+    "The Switchyard's guard soaks 2 on every tick, so plain 2-orbs do nothing. Step through the opening to read its shift, then rewind: on turn 5 it bolts on an Alternator, alternating plain 3-hits (6, 12, 18…) with 8-hits through two Momentum Bends and a Booster Coil (9, 15, 21…) — a flat ⛨ 2 shield won't survive that.",
     "Beat the guard by boosting your hits, or by stacking two cannons onto the same tick so they share one guard. Since the 8-hits land every 6 ticks (9, 15, 21…), a Heavy Core (every 3 ticks) into a Shield Switch (especially boosted by a Booster Coil) naturally alternates a big shield on every 8-hit with a heavy shot on the beat between — Shield Switch sends its first orb straight, so put the Heavy Core down on turn 1. Or drop Heavy Core → Aegis Clamp on turn 3 or 6.",
     "Static win (4 turns): Turn 1 — Booster Coil directly above your Pulse Core, and an Aegis Clamp in the tile to its left. Turn 2 — Boost Cannon on top of the Booster. Turn 3 — Heavy Core in the bottom-left corner, right under the clamp. Turn 4 — Corner Core just right of your Pulse Core, with a Rail Cannon on top of its elbow. Or showcase Shield Switch along the second row from the top: Heavy Core and Booster Coil on turn 1, all facing right into Shield Switch and Rail Cannon, paired with Boost Cannon directly above Pulse and Corner Core into Aegis Clamp.",
   ],
   description:
-    "An open yard, a full Bin and 4 mana a turn: build your own machine. The Switchyard's guard shields 2 on every tick, so stack or boost your hits. Watch the Time Spine: on turn 5 it bolts on an Alternator and sends every second heavy orb through two Momentum Bends and a Booster Coil — alternating 3-hits (6, 12, 18…) with 8-damage surges (9, 15, 21…). A flat 2-shield won't cut it: match the alternating beat with Shield Switch, build a heavy shield in early, or drop Heavy Core → Aegis Clamp on turn 3 or 6 so its shields land on 9, 12, 15…",
+    "An open yard, a full Bin and 4 mana a turn: build your own machine. The Switchyard's guard shields 2 on every tick, so stack or boost your hits. Watch its board shift on turn 5: it bolts on an Alternator and sends every second heavy orb through two Momentum Bends and a Booster Coil — alternating 3-hits (6, 12, 18…) with 8-damage surges (9, 15, 21…). A flat 2-shield won't cut it: match the alternating beat with Shield Switch, build a heavy shield in early, or drop Heavy Core → Aegis Clamp on turn 3 or 6 so its shields land on 9, 12, 15…",
   boardWidth: 5,
   boardHeight: 5,
   playerMaxHp: 19,

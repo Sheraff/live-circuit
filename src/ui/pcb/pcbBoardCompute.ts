@@ -1010,14 +1010,27 @@ export function computeIntroElbowCues(params: {
   const out: IntroElbowCue[] = [];
 
   for (const piece of displayBoard.pieces) {
-    if (piece.defId !== "elbow_pipe" || piece.locked) continue;
+    if (piece.locked) continue;
+    if (encId === "arc1-02-right-turn" && piece.defId !== "elbow_pipe") continue;
+    if (encId === "arc1-03-left-hand" && piece.defId !== "core_elbow") continue;
     if (piece.cellStates.some((c) => c.frozenTurns > 0)) continue;
     const def = pieceDefs[piece.defId];
     if (!def) continue;
-    const k = cellKey(piece.x, piece.y);
-    const openOuts = seams.openOutDirsByCell.get(k);
-    const openIns = seams.openInDirsByCell.get(k);
-    const hasOpenPort = Boolean((openOuts && openOuts.size > 0) || (openIns && openIns.size > 0));
+    const cells = getPieceCells(piece, def);
+    let hasOpenPort = false;
+    let hasNorthOut = false;
+    let sumX = 0;
+    let sumY = 0;
+    for (const cell of cells) {
+      const k = cellKey(cell.x, cell.y);
+      const openOuts = seams.openOutDirsByCell.get(k);
+      const openIns = seams.openInDirsByCell.get(k);
+      if ((openOuts && openOuts.size > 0) || (openIns && openIns.size > 0)) hasOpenPort = true;
+      if (openOuts?.has("N")) hasNorthOut = true;
+      const cc = cellCenter(cell.x, cell.y);
+      sumX += cc.x;
+      sumY += cc.y;
+    }
     if (!hasOpenPort) continue;
 
     if (encId === "arc1-03-left-hand") {
@@ -1029,13 +1042,12 @@ export function computeIntroElbowCues(params: {
       }
     }
 
-    const c = cellCenter(piece.x, piece.y);
+    const c = { x: sumX / cells.length, y: sumY / cells.length };
     const clickable = encId === "arc1-03-left-hand";
     const label = clickable ? "F ⇄" : "Click ↻ / R";
     const width = clickable ? 48 : 84;
     const halfW = width / 2;
     const cx = Math.min(Math.max(halfW + 6, c.x), bounds.width - halfW - 6);
-    const hasNorthOut = Boolean(openOuts?.has("N"));
     const placeBelow = hasNorthOut || c.y - 58 < 16;
     const rawY = placeBelow ? c.y + 58 : c.y - 58;
     const cy = Math.min(Math.max(15, rawY), bounds.height - 15);

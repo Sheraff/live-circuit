@@ -1,7 +1,7 @@
 import type { EncounterDefinition, ScriptedEnemyAction } from "../../../engine/types";
 
 /**
- * ARC 1 · LEVEL 10 — THE FOREMAN ☠ (Boss, Open, L 6×5, ~25–33 ticks).
+ * ARC 1 · LEVEL 10 — THE FOREMAN ☠ (Boss, Open, 5×5, ~25–33 ticks).
  *
  * Aha: "I can read a complex rival contraption, build my own full Arc 1 engine, and outplay
  * mid-fight shifts live!"
@@ -15,22 +15,22 @@ import type { EncounterDefinition, ScriptedEnemyAction } from "../../../engine/t
  *
  * Player board (flows North, y=0 = front row):
  *
- *        x=0   x=1   x=2   x=3   x=4   x=5
- *   y=0    .     .    ███   ███    .     .      ███ = pylons (2,0) & (3,0)
- *   y1..3  .     .     .     .     .     .
- *   y=4    .    HVY    .    HVY    .     .      HVY = Heavy Core (both unlocked)
+ *        x=0   x=1   x=2   x=3   x=4
+ *   y=0    .     .    ███   ███    .      ███ = pylons (2,0) & (3,0)
+ *   y1..3  .     .     .     .     .
+ *   y=4    .    HVY    .    HVY    .      HVY = Heavy Core (both unlocked)
  *
  * Both seeds fire on ticks 3, 6, 9… so a natural 3-tile shield lane built on either (Split Guard,
  * or Boost Elbow → Aegis Clamp) raises its shield on ticks 6, 9, 12… — THE BEAT (tick ≡ 0 mod 3).
  *
  * Rival — *The Foreman* (flows South, front row y=4), 100% real `rivalTwin` hardware:
  *
- *        x=0   x=1   x=2   x=3   x=4   x=5
- *   y=0    .    HVY    .    HVY    .     .      HVY = enemy_heavy_emitter (East bolted T2, West T5)
- *   y=1    .     ║     .     ║     .     .      ║ = enemy_conduit
- *   y=2   SHD   ALT   SHD   ALT    .     .      ALT+SHD = enemy_t_shield (Shield Switch, clamp West)
- *   y=3    .    WNG   RES   WNG    .     .      T10: both wing pipes out → ONE enemy_resonator
- *   y=4    .    DMG   DMG   DMG    .     .      (core (2,3), wings (1,3) & (3,3)) + centre cannon (2,4)
+ *        x=0   x=1   x=2   x=3   x=4
+ *   y=0    .    HVY    .    HVY    .      HVY = enemy_heavy_emitter (Right bolted T2, Left T5)
+ *   y=1    .     ║     .     ║     .      ║ = enemy_conduit
+ *   y=2   SHD   ALT   SHD   ALT    .      ALT+SHD = enemy_t_shield (Shield Switch, clamp Left)
+ *   y=3    .    WNG   RES   WNG    .      T10: both wing pipes out → ONE enemy_resonator
+ *   y=4    .    DMG   DMG   DMG    .      (core (2,3), wings (1,3) & (3,3)) + centre cannon (2,4)
  *
  * Two Shield-Switch wings, each fed by a Heavy Core: every other orb drops to its cannon, the rest
  * go into its clamp. The wings are spun up three ticks apart, so they TAKE TURNS on the beat — every
@@ -48,7 +48,7 @@ import type { EncounterDefinition, ScriptedEnemyAction } from "../../../engine/t
  *   orb from EITHER wing passes a Resonator wing: the core echoes it on the very tick it passes, so
  *   wing hit and echo land TOGETHER on the next beat — 3 + 3 = 6 on ticks 12, 15, 18, 21… (East,
  *   West, East, West…). No idle wing, no pity: every single rival orb doubles. It never leaves.
- * Every shift is plain `↓ N` / script text on the Time Spine, three turns ahead.
+ * Every shift is telegraphed three turns ahead in the forecast.
  *
  * HP 24 vs 70 — unshielded, the Foreman deals 3 + 3 + 6 + 6 + 6 = 24 by tick 18: EXACTLY your HP.
  * The storm's 6 comes as one blockable volley: ONE seed shield on the beat covers wing hit and echo
@@ -75,8 +75,8 @@ import type { EncounterDefinition, ScriptedEnemyAction } from "../../../engine/t
  * or swapped) and Heavy Core reseat spam all lose.
  */
 
-const SPIN_UP = "The Foreman bolts on its East Heavy Core — its Shield Switch starts swinging!";
-const PHASE_2 = "Phase 2 — the West wing joins with its own Heavy Core: now a hit lands on every beat!";
+const SPIN_UP = "The Foreman bolts on its right Heavy Core — its Shield Switch starts swinging!";
+const PHASE_2 = "Phase 2 — the left wing joins with its own Heavy Core: now a hit lands on every beat!";
 const PHASE_3 =
   "Phase 3 — the Resonance Storm: one Resonator bolted across BOTH wings — every orb echoes, 6 on every beat, for good!";
 
@@ -110,11 +110,11 @@ export const THE_FOREMAN: EncounterDefinition = {
   hints: [
     "Every Foreman hit lands on the beat — ticks 6, 9, 12… On turn 10 a permanent Resonator bolts across BOTH of its lanes and echoes every orb: 6 damage on every single beat. Unshielded, 3 + 3 + 6 + 6 + 6 = 24 kills you on tick 18 — you must shield the beat.",
     "Both of your starting Heavy Cores fire on that same beat, and each wing hit and its echo land together, so ONE shield on the beat blocks both: a 3-shield (Split Guard) halves the 6, a boosted 5-shield (Boost Elbow → Aegis Clamp) cuts it to 1. Split Guard wins faster; a boosted clamp is safer but slower. Boost before splitting: Heavy 3 + 2 = 5, and a Split Guard turns that into a 3-shield plus a 3 that keeps on going.",
-    "On your West Heavy Core, stack Booster Coil → Split Guard → Boost Cannon straight up; on your East Heavy Core, place the Boost Elbow directly on top and a Rail Cannon above the elbow's right end. Rather race? Run West Heavy → Booster → Boost Cannon, park an Aegis Clamp where the East Boost Elbow points when mirrored, and press F on the elbow when the Spine shows the storm (around turn 7).",
+    "On your left Heavy Core, stack Booster Coil → Split Guard (flipped so its clamp sits on the left) → Boost Cannon aiming right; turn your right Heavy Core to aim right through a Boost Elbow into a Rail Cannon. Rather race and pivot? Run left Heavy → Booster → Boost Cannon, put Boost Elbow straight up from your right Heavy Core with a Rail Cannon on its right and an Aegis Clamp on its left, and press F on the elbow before turn 10 to flip from cannon to shield.",
   ],
   description:
-    "The Foreman runs two Shield-Switch wings that take turns hitting you on the beat (ticks 6, 9, 12…) — watch the Time Spine. You start with two Heavy Cores already on the board. Turn 5 the West wing joins; turn 10 a Resonator bolts across BOTH wings for good and echoes every orb into an extra shot — 6 on every beat. Your Heavy Cores' shields land on that same beat, and one shield covers a hit and its echo: shield it (Split Guard, a bulwark clamp, or flip your Boost Elbow (F) into an Aegis Clamp) and outlast the storm — pure offense dies on tick 18.",
-  boardWidth: 6,
+    "The Foreman runs two Shield-Switch wings that take turns hitting you on the beat (ticks 6, 9, 12…). You start with two Heavy Cores already on the board. Turn 5 the left wing joins; turn 10 a Resonator bolts across BOTH wings for good and echoes every orb into an extra shot — 6 on every beat. Your Heavy Cores' shields land on that same beat, and one shield covers a hit and its echo: shield it (Split Guard, a bulwark clamp, or flip your Boost Elbow (F) into an Aegis Clamp) and outlast the storm — pure offense dies on tick 18.",
+  boardWidth: 5,
   boardHeight: 5,
   playerMaxHp: 24,
   enemyMaxHp: 70,

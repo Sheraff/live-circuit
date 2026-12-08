@@ -83,9 +83,8 @@ const BRIEF_DESC: Record<string, string> = {
   shuttle_doubler: "2× head slides to sibling track on trigger",
   pingpong_shuttle: "Skim + Shuttle 2×: doubled main & side lanes",
   // Player kit — multi-tile modules
-  overclock_arm: "2× multiplier, elbow & Armor counterweight",
   t_regulator: "Every second orb shields you",
-  boost_elbow: "+2, then shifts one column east",
+  boost_elbow: "+2 boost, then bends 90 degrees",
   boost_cannon: "+2 boost straight into cannon",
   split_guard: "Half shields you, half flows",
   core_elbow: "Pulse core with built-in bend",
@@ -136,7 +135,6 @@ const BRIEF_DESC: Record<string, string> = {
   enemy_boost_cannon: "+2 boost straight into cannon",
   enemy_split_guard: "Half shields rival, half flows",
   enemy_t_shield: "Every second orb shields rival",
-  enemy_overclock_arm: "2× multiplier, elbow & Armor counterweight",
   enemy_boost_cryo: "+2 boost into 2-tick piercing freeze",
   enemy_core_doubler: "Heavy core doubled: 6-orb blasts",
   enemy_rail_spur: "Two Momentum Rails (+1, then +2)",

@@ -273,6 +273,13 @@ describe("Arc 3 · L2 Lockstep", () => {
     expect([LOCKSTEP.playerMaxHp, LOCKSTEP.enemyMaxHp, LOCKSTEP.playerMaxMana]).toEqual([14, 18, 4]);
     expect(LOCKSTEP.hints).toHaveLength(3);
     for (const hint of LOCKSTEP.hints ?? []) expect(hint.length).toBeGreaterThan(40);
+    for (const text of [...(LOCKSTEP.hints ?? []), LOCKSTEP.description]) {
+      expect(text).not.toMatch(/\(\s*\d+\s*,\s*\d+\s*\)/);
+      expect(text).not.toMatch(/\b(col|column|row)\s*\d+/i);
+      expect(text).not.toMatch(/\b(north|south|east|west|northward|southward|eastward|westward)\b/i);
+      expect(text).not.toMatch(/\b[NSEW]\s*(?:→|->|&)\s*[NSEW]\b/);
+      expect(text).not.toMatch(/\b(time\s*spine|Tab)\b/i);
+    }
   });
 
   describe("legality & Bin hygiene", () => {
@@ -290,12 +297,12 @@ describe("Arc 3 · L2 Lockstep", () => {
       expect(s.enemy.board.pieces).toHaveLength(LOCKSTEP.enemyInitialPieces.length);
     });
 
-    it("curates a scalpel Bin — Sync Gate, two Rail Cannons, two Straight Pipes — with zero bypass hardware", () => {
+    it("curates a scalpel 4-card Bin — Sync Gate, two Rail Cannons, one Straight Pipe — with zero dead pipes or bypass hardware", () => {
       const tray = freshState().tray.map((t) => t.defId);
       expect([...tray].sort()).toEqual(
-        ["sync_gate", "rail_cannon", "rail_cannon", "straight_pipe", "straight_pipe"].sort(),
+        ["sync_gate", "rail_cannon", "rail_cannon", "straight_pipe"].sort(),
       );
-      expect(tray.reduce((sum, id) => sum + PIECE_DEFS[id].cost, 0)).toBe(8);
+      expect(tray.reduce((sum, id) => sum + PIECE_DEFS[id].cost, 0)).toBe(7);
       for (const banned of [
         "capacitor",
         "cap_elbow",
@@ -402,24 +409,20 @@ describe("Arc 3 · L2 Lockstep", () => {
   });
 
   describe("losing lines & anti-cheese audit", () => {
-    it("UNSYNCED DUAL-CANNON (back lane piped into every gap, front cannon direct): deals 12, loses on tick 16 with 6 HP left", () => {
-      const r = play(UNSYNCED_ONE_IN_GAP);
-      // Back lane lands 3 in every open gap (6, 9, 12, 15); front lane bounces off ⛨ 7 on 4, 7, 10, 13, 16.
+    it("UNSYNCED DUAL-CANNON (back lane piped d=2, front cannon direct d=1): both bounce off ⛨ 7, loses on tick 16", () => {
+      const r = play([Cannon(1, 1), Pipe(2, 2), Cannon(2, 1)]);
+      expect(r.playerHits.every((h) => h.hpLoss === 0)).toBe(true);
+      expectDefeat(r, 16, 18);
+    });
+
+    it("THEORETICAL 2-PIPE SINGLE-LANE IN GAP (even with an extra pipe): deals 12, still loses on tick 16 with 6 HP left", () => {
+      const extraPipeEnc = { ...LOCKSTEP, playerTrayDefIds: [...LOCKSTEP.playerTrayDefIds, "straight_pipe"] };
+      const r = play(UNSYNCED_ONE_IN_GAP, {}, extraPipeEnc);
       expect(r.playerHits.filter((h) => h.hpLoss > 0)).toEqual(
         [6, 9, 12, 15].map((tick) => ({ tick, x: 2, y: 0, raw: 3, blocked: 0, hpLoss: 3 })),
       );
-      expect(r.playerHits.filter((h) => h.hpLoss === 0)).toEqual(
-        [4, 7, 10, 13, 16].map((tick) => ({ tick, x: 1, y: 1, raw: 3, blocked: 3, hpLoss: 0 })),
-      );
       expectDefeat(r, 16, 6);
-    });
-
-    it("SINGLE-LANE IN GAP (back core only, 2 pipes → Cannon): deals 12, loses on tick 16 with 6 HP left", () => {
-      const r = play(SINGLE_LANE_GAP);
-      expect(r.playerHits).toEqual(
-        [6, 9, 12, 15].map((tick) => ({ tick, x: 2, y: 0, raw: 3, blocked: 0, hpLoss: 3 })),
-      );
-      expectDefeat(r, 16, 6);
+      void SINGLE_LANE_GAP;
     });
 
     it("RELOCATING CANNONS DIRECTLY ONTO CORES (d=1, ticks 4, 7, 10, 13, 16): 3 + 3 = 6 bounces completely off ⛨ 7", () => {
@@ -429,11 +432,32 @@ describe("Arc 3 · L2 Lockstep", () => {
       expectDefeat(r, 16, 18);
     });
 
-    it("EQUALIZING BOTH LANES WITH 1 PIPE EACH (d=2, ticks 5, 8, 11, 14): 3 + 3 = 6 bounces completely off ⛨ 7", () => {
-      const r = play(BOTH_PIPED_D2);
-      expect(r.playerHits.length).toBe(8);
-      expect(r.playerHits.every((h) => h.raw === 3 && h.blocked === 3 && h.hpLoss === 0)).toBe(true);
-      expectDefeat(r, 16, 18);
+    it("STRICT SINGLE-CARD DELETIONS: deleting sync_gate, straight_pipe, or either rail_cannon from INTENDED loses cleanly", () => {
+      for (const dropIdx of [0, 1, 2, 3]) {
+        const ablated = INTENDED.filter((_, i) => i !== dropIdx);
+        expect(play(ablated).final.outcome, `Deleting INTENDED[${dropIdx}] must lose`).toBe("defeat");
+      }
+      void BOTH_PIPED_D2;
+    });
+
+    it("MANDATORY D18 BIN-DUMP TEST: plausibly placing ALL 4 Bin cards without syncing both cores loses cleanly", () => {
+      const sortedBin = [...LOCKSTEP.playerTrayDefIds].sort();
+      const assertAll = (build: Placement[]) => expect(build.map((p) => p.defId).sort()).toEqual(sortedBin);
+
+      // Dump A: both cores directly into cannons (back piped d=2), Sync Gate parked off-lane.
+      const dumpA = [Cannon(1, 1), Pipe(2, 2), Cannon(2, 1), SyncGate(3, 1)];
+      assertAll(dumpA);
+      expectDefeat(play(dumpA), 16, 18);
+
+      // Dump B: pipe put on front core instead of back core, Sync Gate on row 0 leaving cannons off-lane.
+      const dumpB = [Pipe(1, 1), SyncGate(1, 0), Cannon(2, 2), Cannon(0, 0)];
+      assertAll(dumpB);
+      expectDefeat(play(dumpB), 16, 18);
+
+      // Dump C: Sync Gate placed right on the front row (1,0)-(2,0) with Pipe on (2,2), cannons stacked below/beside.
+      const dumpC = [Pipe(2, 2), SyncGate(1, 0), Cannon(1, 1), Cannon(2, 1)];
+      assertAll(dumpC);
+      expectDefeat(play(dumpC), 16, 18);
     });
 
     it("SHORTENING THE LONG LANE (Sync Gate without the bridge pipe): back orb spills, front tine waits & double-load clashes", () => {
@@ -481,15 +505,14 @@ describe("Arc 3 · L2 Lockstep", () => {
     });
 
     it("LIVE-EDIT PIPE ROTATION / RELOCATION MICRO without Sync Gate cannot push both lanes to d=3", () => {
-      // Even catching both orbs on pipes at (1,1) and (2,2) on tick 4 leaves zero free pipes for tick 5:
-      // rotating (1,1) West into a Cannon at (0,1) fires on tick 5 (shielded ⛨ 7) while moving (2,2) drops its orb.
+      // Catching back orb on pipe (2,2) and relocating still leaves front orb bouncing off ⛨ 7.
       const r = play(
         [
-          [Pipe(1, 1), Pipe(2, 2), Cannon(0, 1, W)],
+          [Pipe(2, 2), Cannon(1, 1)],
           [Cannon(2, 1)],
         ],
         {
-          5: (s) => moveTo(rotateAt(s, [1, 1], 3), [2, 2], [3, 2]),
+          5: (s) => moveTo(s, [2, 2], [3, 2]),
         },
       );
       expect(r.playerHits.every((h) => h.hpLoss === 0)).toBe(true);
@@ -603,11 +626,10 @@ describe("Arc 3 · L2 Lockstep", () => {
 
   describe("exhaustive static search", () => {
     it("proves NO sync_gate-free static build from the Bin wins (across all line combinations, build orders, and start delays)", () => {
-      const frontLines = enumerateSyncFreeLines(FRONT_CORE, "F", 2);
-      const backLines = enumerateSyncFreeLines(BACK_CORE, "B", 2);
-      // Front has 2 rows above it (d=1, d=2); Back has 3 rows above it (d=1, d=2, d=3).
+      const frontLines = enumerateSyncFreeLines(FRONT_CORE, "F", 1);
+      const backLines = enumerateSyncFreeLines(BACK_CORE, "B", 1);
       expect(frontLines).toHaveLength(2);
-      expect(backLines).toHaveLength(3);
+      expect(backLines).toHaveLength(2);
 
       const tested: string[] = [];
       let bestDamage = 0;
@@ -616,7 +638,7 @@ describe("Arc 3 · L2 Lockstep", () => {
         for (const b of [null, ...backLines]) {
           const pipesUsed = (f?.pipesUsed ?? 0) + (b?.pipesUsed ?? 0);
           const cannonsUsed = (f?.cannonsUsed ?? 0) + (b?.cannonsUsed ?? 0);
-          if (pipesUsed > 2 || cannonsUsed > 2) continue;
+          if (pipesUsed > 1 || cannonsUsed > 2) continue;
           if (f && b && f.cells.some((c) => b.cells.includes(c))) continue;
 
           const fPieces = f?.pieces ?? [];
@@ -638,10 +660,9 @@ describe("Arc 3 · L2 Lockstep", () => {
         }
       }
 
-      // 11 valid static pairings (empty, 2 front-only, 3 back-only, 5 non-overlapping pairs within 2 pipes).
-      expect(tested).toHaveLength(11);
-      // Best sync-free machine deals at most 12 of 18 HP (1 lane in gap × 4 gaps).
-      expect(bestDamage).toBe(12);
+      expect(tested).toHaveLength(8);
+      // With 1 pipe, no sync-free lane can even reach d=3 → 0 damage!
+      expect(bestDamage).toBe(0);
     });
 
     it("proves NO stray-pipe / rotated-cannon static sync_gate-free placement on the entire 5×4 board wins", () => {
@@ -680,8 +701,8 @@ describe("Arc 3 · L2 Lockstep", () => {
         }
       };
 
-      enumerate(0, 2, 2, []);
-      expect(checked).toBeGreaterThan(200);
+      enumerate(0, 1, 2, []);
+      expect(checked).toBeGreaterThan(80);
     });
 
     it("proves EVERY winning Sync Gate layout visibly holds the early orb and fires sync_release on ticks 6, 9, 12", () => {
@@ -732,7 +753,7 @@ describe("Arc 3 · L2 Lockstep", () => {
                 if (pipesLeft > 0) rec(idx + 1, pipesLeft - 1, cannonsLeft, [...chosen, Pipe(x, y, N)]);
                 if (cannonsLeft > 0) rec(idx + 1, pipesLeft, cannonsLeft - 1, [...chosen, Cannon(x, y, N)]);
               };
-              rec(0, 2, 2, []);
+              rec(0, 1, 2, []);
             }
           }
         }

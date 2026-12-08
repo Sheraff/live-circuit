@@ -83,7 +83,7 @@ describe("PLAYER_TO_ENEMY_TWIN", () => {
     expect(PLAYER_TO_ENEMY_TWIN.reflector).toBe("enemy_reflector");
     expect(PLAYER_TO_ENEMY_TWIN.hijack_cannon).toBe("enemy_hijack_cannon");
     expect(PLAYER_TO_ENEMY_TWIN.lightning_rod).toBe("enemy_lightning_rod");
-    expect(PLAYER_TO_ENEMY_TWIN.overclock_arm).toBe("enemy_overclock_arm");
+    expect(PLAYER_TO_ENEMY_TWIN.split_guard).toBe("enemy_split_guard");
     expect(PLAYER_TO_ENEMY_TWIN.shuttle_doubler).toBe("enemy_shuttle_doubler");
     expect(PLAYER_TO_ENEMY_TWIN.echo_frame).toBe("enemy_echo_frame");
 
@@ -208,7 +208,7 @@ describe("mirrorPiecePlacement geometry", () => {
       "sync_gate",
       "shuttle_doubler",
       "capacitor",
-      "overclock_arm",
+      "split_guard",
       "echo_frame",
       "resonator",
       "pingpong_shuttle",
@@ -223,6 +223,14 @@ describe("mirrorPiecePlacement geometry", () => {
           const m = mirrorPiecePlacement({ defId: id, x: 2, y: 3, rotation, flipped }, PIECE_DEFS, 6);
           expect(m, `${id} rot=${rotation} flip=${flipped}`).not.toBeNull();
         }
+      }
+    }
+    // Chiral weld without a dedicated enemy twin: falls back to itself and mirrors across all 8 poses.
+    for (const flipped of ALL_FLIPS) {
+      for (const rotation of ALL_ROTATIONS) {
+        const m = mirrorPiecePlacement({ defId: "boost_elbow", x: 2, y: 3, rotation, flipped }, PIECE_DEFS, 6);
+        expect(m, `boost_elbow rot=${rotation} flip=${flipped}`).not.toBeNull();
+        expect(m?.defId).toBe("boost_elbow");
       }
     }
   });

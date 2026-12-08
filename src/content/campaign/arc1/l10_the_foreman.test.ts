@@ -244,57 +244,57 @@ function expectCleanWin(log: RunLog) {
 // starter Heavy Cores: West Heavy (1,4) and East Heavy (3,4).
 // ---------------------------------------------------------------------------
 
-/** East wing: Boost Elbow (3,3)/(4,3) shifts the East lane one column East and adds 2. */
+/** Right wing: Boost Elbow (3,3)/(3,2) adds +2 straight up and bends East into (4,2) (or West into (2,2) when flipped). */
 const EAST_BEND = place("bend", "boost_elbow", 3, 3);
 
 /**
- * Line 1 — SPLIT GUARD MACHINE: West Heavy → Booster (5) → Split Guard (3 shield, 3 on) → Boost
- * Cannon (5), plus East Heavy → Boost Elbow (5) → Rail Cannon.
+ * Line 1 — SPLIT GUARD MACHINE: Left Heavy → Booster (5) → Split Guard (flipped: 3 shield on left,
+ * 3 on right) → Boost Cannon (5), plus Right Heavy rotated right → Boost Elbow (4,4)-(4,3) → Rail Cannon (5).
  *
- *        x=0   x=1   x=2   x=3   x=4   x=5
- *   y=0    .   B-DMG  ███   ███    .     .
- *   y=1    .   B-DMG   .     .     .     .
- *   y=2    .   S-GRD S-GRD   .    DMG    .
- *   y=3    .    +2     .   B-ELB B-ELB   .
- *   y=4    .    HVY    .    HVY    .     .
+ *        x=0   x=1   x=2   x=3   x=4
+ *   y=0    .     .    ███   ███    .
+ *   y=1    .     .     .     .     .
+ *   y=2   SHD  S-GRD B-DMG B-DMG  DMG
+ *   y=3    .    +2     .     .   B-ELB
+ *   y=4    .    HVY    .    HVY▶ B-ELB
  */
 const GUARD_LANES: Act[][] = [
-  [place("coil", "booster_coil", 1, 3), place("guard", "split_guard", 1, 2), place("hammer", "boost_cannon", 1, 1)],
-  [EAST_BEND, place("cannon", "rail_cannon", 4, 2)],
+  [place("coil", "booster_coil", 1, 3), place("guard", "split_guard", 1, 2, 0, true), place("hammer", "boost_cannon", 2, 2, 1)],
+  [rotate("east", 1), place("bend", "boost_elbow", 4, 3, 2), place("cannon", "rail_cannon", 4, 2)],
 ];
 
 /**
- * Line 2 — HAMMER + CLUTCH FLIP: West Heavy → Booster → Boost Cannon (7) and East Heavy → Boost
- * Elbow → Rail Cannon (5), with an Aegis Clamp parked on the elbow's mirror side. One live `F` on
- * the Boost Elbow — ideally the moment the Time Spine telegraphs the storm (turn 7) — swings the
- * East Heavy lane into the clamp (5-shield on the storm's beats).
+ * Line 2 — HAMMER + CLUTCH FLIP: Left Heavy → Booster → Boost Cannon (7) and Right Heavy → Boost
+ * Elbow (3,3)-(3,2) → Rail Cannon (4,2) (5), with an Aegis Clamp parked on the elbow's mirror side
+ * (2,2). One live `F` on the Boost Elbow — ideally around turn 7 — swings the Right Heavy lane into
+ * the clamp (5-shield on the storm's beats).
  *
- *        x=0   x=1   x=2   x=3   x=4   x=5
- *   y=0    .     .    ███   ███    .     .
- *   y=1    .   B-DMG   .     .     .     .
- *   y=2    .   B-DMG  SHD    .    DMG    .        unflipped: B-ELB (3,3) → (4,3) ↑ DMG (4,2)
- *   y=3    .    +2   (↑)   B-ELB B-ELB   .        flipped:   B-ELB (3,3) → (2,3) ↑ SHD (2,2)
- *   y=4    .    HVY    .    HVY    .     .
+ *        x=0   x=1   x=2   x=3   x=4
+ *   y=0    .     .    ███   ███    .
+ *   y=1    .   B-DMG   .     .     .
+ *   y=2    .   B-DMG  SHD  B-ELB  DMG        unflipped: B-ELB (3,3)→(3,2) →E DMG (4,2)
+ *   y=3    .    +2     .   B-ELB   .         flipped:   B-ELB (3,3)→(3,2) →W SHD (2,2)
+ *   y=4    .    HVY    .    HVY    .
  */
 const HAMMER_LANES: Act[][] = [
   [place("coil", "booster_coil", 1, 3), place("hammer", "boost_cannon", 1, 2)],
-  [EAST_BEND, place("cannon", "rail_cannon", 4, 2), place("clamp", "aegis_clamp", 2, 2)],
+  [EAST_BEND, place("cannon", "rail_cannon", 4, 2, 1), place("clamp", "aegis_clamp", 2, 2, 3)],
 ];
 const HAMMER_BUILD: Plan = greedy(HAMMER_LANES.flat());
 const withFlip = (turn: number, build: Plan = HAMMER_BUILD): Plan => withActs(build, turn, [flip("bend")]);
 const FLIP_TURN = P3 - 3;
 
 /**
- * Line 3 — SPLITTER BURST + BULWARK: West Heavy → Booster (5) → Splitter 3/3 → Elbow → Rail Cannon
- * (3) & Boost Cannon (5) on the same tick (one shared rival shield pool), plus a static East Heavy
- * → Boost Elbow → Aegis Clamp (5-shield) wing.
+ * Line 3 — SPLITTER BURST + BULWARK: Left Heavy → Booster (5) → Splitter 3/3 → Elbow → Rail Cannon
+ * (3) & Boost Cannon (5) on the same tick (one shared rival shield pool), plus a static Right Heavy
+ * (rotated right) → Boost Elbow (4,4)-(4,3) → Aegis Clamp (4,2) (5-shield) wing.
  *
- *        x=0   x=1   x=2   x=3   x=4   x=5
- *   y=0    .     .    ███   ███    .     .
- *   y=1   DMG    .     .     .     .     .
- *   y=2   ELB   SPL  B-DMG B-DMG  SHD    .
- *   y=3    .    +2     .   B-ELB B-ELB   .
- *   y=4    .    HVY    .    HVY    .     .
+ *        x=0   x=1   x=2   x=3   x=4
+ *   y=0    .     .    ███   ███    .
+ *   y=1   DMG    .     .     .     .
+ *   y=2   ELB   SPL  B-DMG B-DMG  SHD
+ *   y=3    .    +2     .     .   B-ELB
+ *   y=4    .    HVY    .    HVY▶ B-ELB
  */
 const BURST_LANES: Act[][] = [
   [
@@ -304,17 +304,17 @@ const BURST_LANES: Act[][] = [
     place("cannon", "rail_cannon", 0, 1),
     place("hammer", "boost_cannon", 2, 2, 1),
   ],
-  [EAST_BEND, place("clamp", "aegis_clamp", 4, 2)],
+  [rotate("east", 1), place("bend", "boost_elbow", 4, 3, 2), place("clamp", "aegis_clamp", 4, 2)],
 ];
 
-/** Bonus — the hammer with a STATIC East bulwark (Boost Elbow → Aegis Clamp), never flipped. */
+/** Bonus — the hammer with a STATIC Right bulwark (Boost Elbow → Aegis Clamp), never flipped. */
 const STATIC_BULWARK_LANES: Act[][] = [
   [place("coil", "booster_coil", 1, 3), place("hammer", "boost_cannon", 1, 2)],
-  [EAST_BEND, place("clamp", "aegis_clamp", 4, 2)],
+  [EAST_BEND, place("clamp", "aegis_clamp", 4, 2, 1)],
 ];
 
 /**
- * The pure-offense race (zero shields): West Heavy → Booster → Boost Cannon (7) and East Heavy →
+ * The pure-offense race (zero shields): Left Heavy → Booster → Boost Cannon (7) and Right Heavy →
  * Boost Elbow → Rail Cannon (5) — 12 damage stacked on every beat. The strongest zero-shield
  * static machine.
  */
@@ -322,7 +322,7 @@ const PURE_RACE: Act[] = [
   place("coil", "booster_coil", 1, 3),
   place("hammer", "boost_cannon", 1, 2),
   EAST_BEND,
-  place("cannon", "rail_cannon", 4, 2),
+  place("cannon", "rail_cannon", 4, 2, 1),
 ];
 
 /**
@@ -334,7 +334,7 @@ for (let t = 5; t <= 29; t += 2) RESEAT_SPAM[t] = [...(RESEAT_SPAM[t] ?? []), re
 
 /**
  * One zero-shield lane running North from a seed at `(x0, 4)`: [Booster Coil] → [Boost Elbow,
- * shifting the lane one column toward `dir` (−1 = West via `F`)] → cannon.
+ * boosting straight up and bending 90° toward `dir` (−1 = West via `F`, +1 = East)] → cannon.
  */
 function zeroShieldLane(x0: number, coil: boolean, bend: boolean, cannon: string, tag: string, dir: 1 | -1): Act[] {
   const acts: Act[] = [];
@@ -342,8 +342,9 @@ function zeroShieldLane(x0: number, coil: boolean, bend: boolean, cannon: string
   let y = 3;
   if (coil) acts.push(place(`${tag}-coil`, "booster_coil", x, y--));
   if (bend) {
-    acts.push(place(`${tag}-bend`, "boost_elbow", x, y--, 0, dir === -1));
-    x += dir;
+    acts.push(place(`${tag}-bend`, "boost_elbow", x, y, 0, dir === -1));
+    acts.push(place(`${tag}-gun`, cannon, x + dir, y - 1, dir === 1 ? 1 : 3));
+    return acts;
   }
   acts.push(place(`${tag}-gun`, cannon, x, y));
   return acts;
@@ -352,19 +353,35 @@ function zeroShieldLane(x0: number, coil: boolean, bend: boolean, cannon: string
 /**
  * Every zero-shield allocation of the boost parts across the two Heavy Core seeds: Booster Coil,
  * Boost Elbow and Boost Cannon each go to the West or the East lane (Rail Cannon takes the other
- * lane), with the seeds where they start or swapped (two 1-mana moves on turn 1: West → (5,4),
- * East → (0,4)) — 16 machines. Lanes bend away from the pylons.
+ * lane), with the seeds where they start (or shifted to edges when Boost Elbow + Boost Cannon share
+ * a lane) or swapped (`West → (4,4), East → (0,4)`) — 16 machines.
  */
 const ZERO_SHIELD_ALLOCATIONS: { name: string; acts: Act[]; prefix: Act[] }[] = [];
 for (const swapped of [false, true])
   for (const coilOnWest of [true, false])
     for (const bendOnWest of [true, false])
       for (const hammerOnWest of [true, false]) {
-        const [wx, wDir, ex, eDir] = swapped ? ([5, -1, 0, 1] as const) : ([1, -1, 3, 1] as const);
+        const sameBendHammer = bendOnWest === hammerOnWest;
+        const [wx, ex] = swapped
+          ? ([4, 0] as const)
+          : sameBendHammer && !coilOnWest && bendOnWest
+            ? ([0, 3] as const)
+            : sameBendHammer && coilOnWest && !bendOnWest
+              ? ([1, 4] as const)
+              : ([1, 3] as const);
+        const wDir: 1 | -1 = swapped ? -1 : sameBendHammer && bendOnWest ? 1 : -1;
+        const eDir: 1 | -1 = swapped ? 1 : sameBendHammer && !bendOnWest ? -1 : 1;
+        const prefix: Act[] = swapped
+          ? [move("west", 4, 4), move("east", 0, 4)]
+          : wx !== 1
+            ? [move("west", wx, 4)]
+            : ex !== 3
+              ? [move("east", ex, 4)]
+              : [];
         const [wGun, eGun] = hammerOnWest ? ["boost_cannon", "rail_cannon"] : ["rail_cannon", "boost_cannon"];
         ZERO_SHIELD_ALLOCATIONS.push({
           name: `coil→${coilOnWest ? "West" : "East"} bend→${bendOnWest ? "West" : "East"} hammer→${hammerOnWest ? "West" : "East"}${swapped ? " (seeds swapped)" : ""}`,
-          prefix: swapped ? [move("west", 5, 4), move("east", 0, 4)] : [],
+          prefix,
           acts: [
             ...zeroShieldLane(wx, coilOnWest, bendOnWest, wGun, "w", wDir),
             ...zeroShieldLane(ex, !coilOnWest, !bendOnWest, eGun, "e", eDir),
@@ -383,7 +400,7 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
     expect(THE_FOREMAN.levelIndex).toBe(10);
     expect(THE_FOREMAN.levelKind).toBe("boss");
     expect(THE_FOREMAN.difficulty).toBe(4);
-    expect([THE_FOREMAN.boardWidth, THE_FOREMAN.boardHeight]).toEqual([6, 5]);
+    expect([THE_FOREMAN.boardWidth, THE_FOREMAN.boardHeight]).toEqual([5, 5]);
   });
 
   describe("legality", () => {
@@ -685,8 +702,8 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
 
     it("even a fully boosted single lane (Seed → +2 → Boost Elbow → Boost Cannon = 9) loses in every order, on either seed", () => {
       const lanes = [
-        [place("b", "booster_coil", 1, 3), place("be", "boost_elbow", 1, 2, 0, true), place("bc", "boost_cannon", 0, 1)],
-        [place("b", "booster_coil", 3, 3), place("be", "boost_elbow", 3, 2), place("bc", "boost_cannon", 4, 1)],
+        [place("b", "booster_coil", 1, 3), place("be", "boost_elbow", 1, 2, 0, false), place("bc", "boost_cannon", 2, 1, 1)],
+        [place("b", "booster_coil", 3, 3), place("be", "boost_elbow", 3, 2, 0, true), place("bc", "boost_cannon", 2, 1, 3)],
       ];
       for (const lane of lanes) {
         for (const order of permutations(lane)) {
@@ -707,7 +724,7 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
     it("the splitter burst without its East bulwark loses", () => {
       const noBulwark = greedy(BURST_LANES[0]);
       expect(play(noBulwark).outcome).toBe("defeat");
-      expect(play(greedy([...BURST_LANES[0], EAST_BEND])).outcome).toBe("defeat");
+      expect(play(greedy([...BURST_LANES[0], ...BURST_LANES[1].slice(0, 2)])).outcome).toBe("defeat");
     });
 
     it("the pure-offense race (Hammer + East Heavy rail, zero shields) loses in every build order, tightly", () => {
@@ -728,7 +745,7 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
           place("hammer", "boost_cannon", 1, 3),
           place("coil", "booster_coil", 3, 3),
           place("bend", "boost_elbow", 3, 2),
-          place("cannon", "rail_cannon", 4, 1),
+          place("cannon", "rail_cannon", 4, 1, 1),
         ]),
       );
       expect(log.outcome).toBe("defeat");
@@ -761,7 +778,7 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
     it("MUST LOSE — Astra's rotating shared Boost Cannon 0-shield race deals 63 by tick 18 and loses with Foreman at 7 HP", () => {
       const plan: Plan = {
         1: [move("west", 0, 2, 1), place("coil", "booster_coil", 1, 2, 1)],
-        2: [place("bend", "boost_elbow", 3, 3, 0, true)],
+        2: [rotate("east", 3), place("bend", "boost_elbow", 2, 3, 2, true)],
         3: [place("hammer", "boost_cannon", 2, 2, 1)],
         6: [rotate("hammer", 3)], // E → N
         8: [rotate("hammer", 1)], // N → E
@@ -788,7 +805,7 @@ describe("Arc 1 · L10 The Foreman ☠", () => {
       const plan: Plan = {
         1: [place("coil", "booster_coil", 1, 3), place("bend", "boost_elbow", 3, 3, 0, true)],
         2: [place("hammer", "boost_cannon", 1, 2)],
-        3: [place("clamp", "aegis_clamp", 2, 2), place("cannon", "rail_cannon", 4, 2)],
+        3: [place("clamp", "aegis_clamp", 2, 2, 3), place("cannon", "rail_cannon", 4, 2, 1)],
         7: [flip("bend")],
       };
       const log = play(plan);

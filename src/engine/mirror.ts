@@ -61,7 +61,6 @@ export const PLAYER_TO_ENEMY_TWIN: Readonly<Record<string, string>> = {
   heavy_core: "enemy_heavy_emitter",
   straight_pipe: "enemy_conduit",
   elbow_pipe: "enemy_elbow",
-  overclock_arm: "enemy_overclock_arm",
   capacitor: "enemy_capacitor",
   rail_cannon: "enemy_cannon",
   aegis_clamp: "enemy_barrier",
@@ -181,7 +180,7 @@ const ALL_FLIPS: readonly boolean[] = [false, true];
  * occupied cell (preserving `cellIndex` ordering), every port direction, and every
  * router config (alternator pair, splitter pair, skimmer dirs, crossover lanes A & B)
  * matches the exact vertical reflection — regardless of whether the rival twin was
- * pre-rotated 180°, 90° (`enemy_overclock_arm`), or hand-authored.
+ * pre-rotated 180°, 90°, or hand-authored.
  */
 export function mirrorPiecePlacement(
   playerPiece: Pick<PlacedPiece, "defId" | "x" | "y" | "rotation" | "flipped">,

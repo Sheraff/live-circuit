@@ -8,8 +8,8 @@ import type { EncounterDefinition, ScriptedEnemyEvent } from "../../../engine/ty
  * elbow valve unleashes the whole flywheel."
  *
  * Player board: open 6×6 yard, ONLY the primed Pulse Core is locked (2,5) — fires on tick 1, then
- * a fresh 2 every odd tick. 6 mana a turn. Bin (16): 2 Combiners, Skim Pipe, Shuttle 2×, Alternator
- * Gate, 5 Elbow Pipes, 4 Straight Pipes, Rail Cannon, Aegis Clamp. (No Overclock Arm, Flywheel Base,
+ * a fresh 2 every odd tick. 6 mana a turn. Bin (15): 2 Combiners, Skim Pipe, Shuttle 2×, Alternator
+ * Gate, 5 Elbow Pipes, 4 Straight Pipes, Rail Cannon. (No Aegis Clamp, Overclock Arm, Flywheel Base,
  * Cryo Rail or Splitter.)
  *
  * Rival — *The Spinner* (flows South, front row y=5), 100% real `rivalTwin` hardware, board FULL:
@@ -39,7 +39,7 @@ import type { EncounterDefinition, ScriptedEnemyEvent } from "../../../engine/ty
  * Verified winning reactors (see the tests; fast build = lossless from the primed orb):
  *   A · GENTLE 8-TICK 1-COMBINER LOOP: Combiner(F) above the core → Skim → Shuttle track A → elbow
  *       West → down column 1 (elbow, 2 pipes) → VALVE elbow (1,4) (N → E into the Combiner's West
- *       input) · skim 1 → elbow → track B → Aegis Clamp (⛨2 every odd tick). 4 trains:
+ *       input) · skim 1 → elbow → track B (vents cleanly out the top). 4 trains:
  *       2 → 6 → 14 → 30 → 62 → 126. The valve holds the 62s on turns 41/43/45/47 and 126 on 49.
  *       ONE F on turn 43 (valve → West, Rail Cannon at (0,4)): 28, 28, 28, 92 → victory tick 49.
  *       F on turn 49 alone: 126 → 92 → victory tick 49 in ONE shot. F on turn 41 (into the spike):
@@ -80,11 +80,11 @@ export const FLYWHEEL: EncounterDefinition = {
   levelKind: "intro",
   hints: [
     "The Spinner holds ⛨34 on EVERY tick, so a straight line (Pulse → Alternator → Shuttle 2× → Rail Cannon = 4s) bounces forever. You need a feedback ring: a Combiner MERGES an orb coming back around with the fresh orb arriving on the same tick (sum!) instead of clashing — so a Shuttle 2× ring compounds every lap: 2 → 6 → 14 → 30 → 62. Lap 3 (30) still bounces; lap 4 (62) punches through.",
-    "Stack Combiner → Skim Pipe → Shuttle 2× above your core: the skim's 1-orb crosses track B one tick after the main orb crosses track A, sliding the 2× head back every time. Gentle ring: send track A around back into the Combiner (8 ticks) and track B into your Aegis Clamp. Full ring: send BOTH tracks into a second Combiner, then around (10–12 ticks, nothing leaks). Make one elbow on the ring your valve — orb enters from above or below, leaves sideways — with the Rail Cannon on its other side: hover it and press F once the orb inside reads 60+. Watch the Time Spine: never fire into the Spinner's tick-41 wall.",
-    "Gentle 8-tick ring (verified): Combiner directly above your core, flipped (F) so it takes South + West; Skim Pipe above it; an Elbow right of the Skim turning West → North; Shuttle 2× above the Skim (track A over the Skim, track B over that Elbow); Aegis Clamp above track B; above track A an Elbow turning South → West; then down the column to its left: Elbow (East → South), two Straight Pipes flowing South, and the valve Elbow (North → East into the Combiner) with the Rail Cannon (facing East) on the board's left edge beside it. Build it in turns 1–3 (Combiner, Skim and Elbow first, to catch your primed orb), then hover the valve and press F on turn 43, when it holds a 62: 62, 62, 62 then 126 — victory on tick 49. (Or wait and press F on turn 49: one 126 shot wins.)",
+    "Stack Combiner → Skim Pipe → Shuttle 2× above your core: the skim's 1-orb crosses the second track one tick after the main orb crosses the main track, sliding the 2× head back every time. Gentle ring: send the main track around back into the Combiner (8 ticks) and let the skimmed track vent. Full ring: send BOTH tracks into a second Combiner, then around (10–12 ticks, nothing leaks). Make one elbow on the ring your valve — orb enters from above or below, leaves sideways — with the Rail Cannon on its other side: hover it and press F once the orb inside reads 60+. Watch the Spinner's own valve: never fire into its tick-41 wall.",
+    "Gentle 8-tick ring (verified): Combiner directly above your core, flipped (F) so its side input faces left; Skim Pipe above it (side tap right); an Elbow right of the Skim turning right-to-up; Shuttle 2× above the Skim (left track over the Skim, right track over that Elbow); above the left track an Elbow turning up-to-left; then down the column to its left: Elbow turning left-to-down, two Straight Pipes flowing down, and the valve Elbow turning down-to-right into the Combiner, with the Rail Cannon on the board's left edge facing it. Build it in turns 1–3 (Combiner, Skim and Elbow first, to catch your primed orb), then hover the valve and press F on turn 43, when it holds a 62: 62, 62, 62 then 126 — victory on tick 49. (Or wait and press F on turn 49: one 126 shot wins.)",
   ],
   description:
-    "Open yard, one primed Pulse Core, two Combiners and a Shuttle 2×. The Spinner holds ⛨34 on every tick — nothing you can build in a straight line gets through. A Combiner merges the orb coming back around your ring with the fresh one instead of clashing, so a Shuttle 2× ring compounds every lap: 2 → 6 → 14 → 30 → 62. Spin it until lap 4 tops the wall, then hover one elbow valve and press F to dump the whole flywheel into your Rail Cannon. Read the Time Spine: on tick 41 the Spinner flips its own valve into its barrier — a one-tick ⛨286 wall.",
+    "Open yard, one primed Pulse Core, two Combiners and a Shuttle 2×. The Spinner holds ⛨34 on every tick — nothing you can build in a straight line gets through. A Combiner merges the orb coming back around your ring with the fresh one instead of clashing, so a Shuttle 2× ring compounds every lap: 2 → 6 → 14 → 30 → 62. Spin it until lap 4 tops the wall, then hover one elbow valve and press F to dump the whole flywheel into your Rail Cannon. Watch the Spinner's own valve: on tick 41 it flips into its barrier for a one-tick ⛨286 wall.",
   boardWidth: 6,
   boardHeight: 6,
   playerMaxHp: 57,
@@ -117,7 +117,6 @@ export const FLYWHEEL: EncounterDefinition = {
     "straight_pipe",
     "straight_pipe",
     "rail_cannon",
-    "aegis_clamp",
   ],
   enemyInitialPieces: [
     // Governor lane 1 → Shuttle track B → ⛨34 on ODD ticks. Seeds keep the wall up from tick 1.

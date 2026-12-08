@@ -102,12 +102,12 @@ export const PIT_LANE: EncounterDefinition = {
   levelIndex: 7,
   levelKind: "mid",
   hints: [
-    "Pure offense dies on tick 12. Watch the Time Spine: on turn 6 the Pit Boss bolts on a Capacitor that banks both lanes into a 6-slam every 3 ticks (ticks 9, 12, 15…) — the exact rhythm of your Heavy Core.",
+    "Pure offense dies on tick 12. Watch the turn preview: on turn 6 the Pit Boss bolts on a Capacitor that banks both lanes into a 6-slam every 3 ticks (ticks 9, 12, 15…) — the exact rhythm of your Heavy Core.",
     "A bare Heavy Core → Aegis Clamp lands off the beat and is too small. Put a 2-tile lane between them so the Clamp lands on every slam: two momentum steps erase the slam completely, or you can stretch a lighter beat shield with your other Bin tools to keep more momentum on your Pulse cannon.",
-    "Verified build: on your left Pulse Core, a Momentum Rail straight North, a Momentum Bend turning East, a second Momentum Bend (mirrored) turning back North, and the Rail Cannon on top (8 dmg every 2 ticks). On your right Heavy Core, the Rail Spur straight North into the Aegis Clamp (⛨ 6 on every slam). Lay the Pulse line first and the Spur shield right after (all done by turn 3): wins on tick 24 with 11 HP.",
+    "Verified build: on your left Pulse Core, a Momentum Rail straight up, a Momentum Bend turning right, a second Momentum Bend (mirrored) turning back up, and the Rail Cannon on top (8 dmg every 2 ticks). On your right Heavy Core, the Rail Spur straight up into the Aegis Clamp (⛨ 6 on every slam). Lay the Pulse line first and the Spur shield right after (all done by turn 3): wins on tick 24 with 11 HP.",
   ],
   description:
-    "An open pit, two seeds and a curated 9-card Bin: build your own engine. The Pit Boss swarms you with a 3-hit on every tick — then, on turn 6 (watch the Time Spine), it bolts on a Capacitor that banks both lanes into one 6-slam every 3 ticks: ticks 9, 12, 15… Your Heavy Core fires on that exact beat, and momentum is scarce — split it between shield and sword, or find a cleverer way to stretch your Bin. Pure offense dies on tick 12.",
+    "An open pit, two seeds and a curated 9-card Bin: build your own engine. The Pit Boss swarms you with a 3-hit on every tick — then, on turn 6 (watch the turn preview), it bolts on a Capacitor that banks both lanes into one 6-slam every 3 ticks: ticks 9, 12, 15… Your Heavy Core fires on that exact beat, and momentum is scarce — split it between shield and sword, or find a cleverer way to stretch your Bin. Pure offense dies on tick 12.",
   boardWidth: 5,
   boardHeight: 5,
   playerMaxHp: 20,

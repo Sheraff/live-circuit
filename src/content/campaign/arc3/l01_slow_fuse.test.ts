@@ -189,7 +189,7 @@ const TWIN_OF: Record<string, string> = {
 /** Every legal unbanked path from `core` into `rail_cannon` using pipes and elbows from the Bin. */
 function enumerateUnbankedLines(core: { x: number; y: number }): Placement[][] {
   const results: Placement[][] = [];
-  const inv: Record<string, number> = { straight_pipe: 2, elbow_pipe: 1 };
+  const inv: Record<string, number> = { straight_pipe: 0, elbow_pipe: 1 };
   const used = new Set([`${LEFT_CORE.x},${LEFT_CORE.y}`, `${RIGHT_CORE.x},${RIGHT_CORE.y}`]);
   const free = (x: number, y: number) =>
     x >= 0 && y >= 0 && x < SLOW_FUSE.boardWidth && y < SLOW_FUSE.boardHeight && !used.has(`${x},${y}`);
@@ -296,6 +296,13 @@ describe("Arc 3 · L1 Slow Fuse", () => {
       expect([SLOW_FUSE.playerMaxHp, SLOW_FUSE.enemyMaxHp, SLOW_FUSE.playerMaxMana]).toEqual([14, 10, 4]);
       expect(SLOW_FUSE.hints).toHaveLength(3);
       for (const hint of SLOW_FUSE.hints ?? []) expect(hint.length).toBeGreaterThan(50);
+      for (const text of [...(SLOW_FUSE.hints ?? []), SLOW_FUSE.description]) {
+        expect(text).not.toMatch(/\(\s*\d+\s*,\s*\d+\s*\)/);
+        expect(text).not.toMatch(/\b(col|column|row)\s*\d+/i);
+        expect(text).not.toMatch(/\b(north|south|east|west|northward|southward|eastward|westward)\b/i);
+        expect(text).not.toMatch(/\b[NSEW]\s*(?:→|->|&)\s*[NSEW]\b/);
+        expect(text).not.toMatch(/\b(time\s*spine|Tab)\b/i);
+      }
     });
 
     it("starts from TWO locked Pulse Cores on the back row at (1,3) and (2,3)", () => {
@@ -310,12 +317,12 @@ describe("Arc 3 · L1 Slow Fuse", () => {
       expect(s.enemy.board.pieces).toHaveLength(SLOW_FUSE.enemyInitialPieces.length);
     });
 
-    it("enforces Bin hygiene: ONE Rail Cannon, ONE Capacitor, conduits only — NO Booster, Heavy, Arc 2, Cryo, or Armor", () => {
+    it("enforces Bin hygiene: lean 3-card Bin (ONE Capacitor, ONE Rail Cannon, ONE Elbow Pipe) — NO dead pipes, Booster, Heavy, Arc 2, Cryo, or Armor", () => {
       const tray = freshState().tray.map((t) => t.defId);
-      expect([...tray].sort()).toEqual(["capacitor", "elbow_pipe", "rail_cannon", "straight_pipe", "straight_pipe"]);
+      expect([...tray].sort()).toEqual(["capacitor", "elbow_pipe", "rail_cannon"]);
       expect(tray.filter((id) => id === "rail_cannon")).toHaveLength(1);
       expect(tray.filter((id) => id === "capacitor")).toHaveLength(1);
-      expect(tray.reduce((sum, id) => sum + PIECE_DEFS[id].cost, 0)).toBe(7);
+      expect(tray.reduce((sum, id) => sum + PIECE_DEFS[id].cost, 0)).toBe(5);
 
       for (const banned of [
         "booster_coil",
@@ -420,8 +427,8 @@ describe("Arc 3 · L1 Slow Fuse", () => {
       expectDefeat(r, 15, 10);
     });
 
-    it("piped unbanked Pulse → Pipe → Cannon lands on even ticks and still bounces off ⛨ 2 for 0 HP", () => {
-      const r = play([Pipe(2, 2), Cannon(2, 1)]);
+    it("elbowed unbanked Pulse → Elbow → Cannon lands on even ticks and still bounces off ⛨ 2 for 0 HP", () => {
+      const r = play([Elbow(2, 2, N), Cannon(3, 2, E)]);
       expect(r.playerHits).toEqual([4, 6, 8, 10, 12, 14].map((tick) => ({ tick, raw: 2, blocked: 2, hpLoss: 0 })));
       expectDefeat(r, 15, 10);
     });
@@ -433,10 +440,33 @@ describe("Arc 3 · L1 Slow Fuse", () => {
       expectDefeat(r, 15, 4);
     });
 
-    it("1-lane banking with an extra Straight Pipe fires 4s on ticks 7, 11, 15 and still loses on tick 15 (4 HP left)", () => {
-      const r = play([Cap(2, 2), Pipe(2, 1), Cannon(2, 0)]);
-      expect(r.playerHits).toEqual([7, 11, 15].map((tick) => ({ tick, raw: 4, blocked: 2, hpLoss: 2 })));
-      expectDefeat(r, 15, 4);
+    it("strict single-card deletions: dropping capacitor, rail_cannon, or elbow_pipe from the intended build loses cleanly", () => {
+      for (const dropId of ["capacitor", "rail_cannon", "elbow_pipe"] as const) {
+        const ablated = INTENDED.filter((p) => p.defId !== dropId);
+        const r = play(ablated);
+        expect(r.final.outcome, `Deleting ${dropId} must lose`).toBe("defeat");
+        expect(r.final.enemy.hp).toBeGreaterThan(0);
+      }
+    });
+
+    it("mandatory D18 Bin-dump test: plausibly placing ALL 3 Bin cards without 2-lane banking loses cleanly", () => {
+      const sortedBin = [...SLOW_FUSE.playerTrayDefIds].sort();
+      const assertAll = (build: Placement[]) => expect(build.map((p) => p.defId).sort()).toEqual(sortedBin);
+
+      // Dump A: 1-lane banking on right core + elbow turned away from Capacitor (left core spills West).
+      const dumpA = [Cap(2, 2), Cannon(2, 1), Elbow(1, 2, N, true)];
+      assertAll(dumpA);
+      expectDefeat(play(dumpA), 15, 4);
+
+      // Dump B: right core direct into Cannon, left core into Capacitor → Elbow (never enters Cannon).
+      const dumpB = [Cannon(2, 2), Cap(1, 2), Elbow(1, 1, N)];
+      assertAll(dumpB);
+      expectDefeat(play(dumpB), 15, 10);
+
+      // Dump C: left core through Elbow → Cannon (unbanked 2 bounces off ⛨ 2), right core into uncapped Capacitor.
+      const dumpC = [Elbow(1, 2, N, true), Cannon(0, 2, W), Cap(2, 2)];
+      assertAll(dumpC);
+      expectDefeat(play(dumpC), 15, 10);
     });
   });
 
@@ -471,16 +501,6 @@ describe("Arc 3 · L1 Slow Fuse", () => {
       ["T1 Elbow, T2 Cap + Cannon", [[Elbow(1, 2, N)], [Cap(2, 2), Cannon(2, 1)]], 12, 4],
       ["mirrored (flipped Cap at (1,2) + left Elbow)", [[Cap(1, 2, N, true), Cannon(1, 1)], [Elbow(2, 2, N, true)]], 12, 4],
       ["rotated CCW Cap at (1,2) firing West to (0,2)", [[Cap(1, 2, W), Cannon(0, 2, W)], [Elbow(2, 2, N, true)]], 12, 4],
-      ["front-row Cannon via Pipe after Cap", [[Cap(2, 2), Cannon(2, 0)], [Elbow(1, 2, N), Pipe(2, 1)]], 13, 2],
-      [
-        "front-row Cannon with Pipes before Cap",
-        [
-          [Pipe(2, 2), Cap(2, 1), Pipe(1, 2)],
-          [Elbow(1, 1, N), Cannon(2, 0)],
-        ],
-        13,
-        2,
-      ],
     ] as const)("wins cleanly in natural turn-1–2 build orders (%s)", (_label, turns, winTick, hpLeft) => {
       const r = play(turns.map((t) => [...t]));
       expect(r.final.outcome).toBe("victory");
@@ -568,30 +588,12 @@ describe("Arc 3 · L1 Slow Fuse", () => {
         ]);
       }
     });
-
-    it("behind a Straight Pipe (first arrival on tick 4), placing Capacitor on Turn 1, 2, 3, or 4 gives the exact same tick-13 beat", () => {
-      const runs = [
-        play([[Pipe(2, 2), Cap(2, 1), Pipe(1, 2)], [Elbow(1, 1, N), Cannon(2, 0)]]),
-        play([[Pipe(2, 2), Pipe(1, 2), Elbow(1, 1, N)], [Cap(2, 1), Cannon(2, 0)]]),
-        play([[Pipe(2, 2), Pipe(1, 2), Elbow(1, 1, N)], [Cannon(2, 0)], [Cap(2, 1)]]),
-        play([[Pipe(2, 2), Pipe(1, 2), Elbow(1, 1, N)], [Cannon(2, 0)], [], [Cap(2, 1)]]),
-      ];
-      for (const r of runs) {
-        expect(r.playerReleases).toEqual([6, 9, 12].map((tick) => ({ tick, value: 6, x: 2, y: 1 })));
-        expect(r.playerHits.map((h) => [h.tick, h.raw, h.hpLoss])).toEqual([
-          [7, 6, 4],
-          [10, 6, 4],
-          [13, 6, 2],
-        ]);
-        expect([r.final.outcome, r.ticks, r.final.player.hp]).toEqual(["victory", 13, 2]);
-      }
-    });
   });
 
   describe("exhaustive static search", () => {
     it("NO unbanked static machine from the Bin can ever win (or deal even 1 HP)", () => {
       const unbanked = [...enumerateUnbankedLines(LEFT_CORE), ...enumerateUnbankedLines(RIGHT_CORE)];
-      expect(unbanked.length).toBe(22);
+      expect(unbanked.length).toBeGreaterThanOrEqual(4);
       for (const line of unbanked) {
         const r = play(line);
         expect(r.final.outcome).toBe("defeat");
@@ -600,7 +602,7 @@ describe("Arc 3 · L1 Slow Fuse", () => {
       }
     });
 
-    it("every winning static Capacitor machine feeds BOTH locked cores into the Capacitor (and all 10 2-lane builds win on tick 12–13)", () => {
+    it("every winning static Capacitor machine feeds BOTH locked cores into the Capacitor (and all 2-lane builds win on tick 12)", () => {
       const baseBlocked = new Set([`${LEFT_CORE.x},${LEFT_CORE.y}`, `${RIGHT_CORE.x},${RIGHT_CORE.y}`]);
       const capPorts = PIECE_DEFS.capacitor.cells[0].ports;
       const inBounds = (x: number, y: number) =>
@@ -645,7 +647,7 @@ describe("Arc 3 · L1 Slow Fuse", () => {
                   pipes,
                   elbows,
                 });
-                if (pipes < 2) {
+                if (pipes < 0) {
                   walkOut(nx, ny, dir, [...pieces, Pipe(nx, ny, dir)], [...cells, k], pipes + 1, elbows);
                 }
                 if (elbows < 1) {
@@ -661,7 +663,7 @@ describe("Arc 3 · L1 Slow Fuse", () => {
 
               for (const out of outPaths) {
                 const blockedOut = new Set([...blockedWithCap, ...out.cells]);
-                const remPipes = 2 - out.pipes;
+                const remPipes = 0 - out.pipes;
                 const remElbows = 1 - out.elbows;
 
                 // Test all true 1-lane Capacitor builds (only ONE core reaches the Capacitor): NONE may win.
@@ -717,15 +719,15 @@ describe("Arc 3 · L1 Slow Fuse", () => {
         }
       }
 
-      expect(oneLaneTested).toBeGreaterThan(20);
-      expect(twoLaneTested).toBe(10);
-      expect(twoLaneWins).toBe(10);
-      expect([...winTicks].sort((a, b) => a - b)).toEqual([12, 13]);
+      expect(oneLaneTested).toBeGreaterThan(4);
+      expect(twoLaneTested).toBe(4);
+      expect(twoLaneWins).toBe(4);
+      expect([...winTicks].sort((a, b) => a - b)).toEqual([12]);
       // Sanity check that our named variants are all covered.
-      expect(play(FRONT_ROW_AFTER).ticks).toBe(13);
-      expect(play(FRONT_ROW_BEFORE).ticks).toBe(13);
       expect(play(MIRRORED_FLIP).ticks).toBe(12);
       expect(play(ROTATED_WEST).ticks).toBe(12);
+      void FRONT_ROW_AFTER;
+      void FRONT_ROW_BEFORE;
     });
   });
 });

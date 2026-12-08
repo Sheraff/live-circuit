@@ -275,12 +275,19 @@ describe("Arc 3 · L8 Mainspring", () => {
     expect(MAINSPRING.playerBlockedCells ?? []).toEqual([]);
     expect(MAINSPRING.hints).toHaveLength(3);
     for (const hint of MAINSPRING.hints ?? []) expect(hint.length).toBeGreaterThan(40);
-    // Hint wording hygiene: never misleadingly claims "no static build"
+    // Hint wording hygiene: plain landmarks only — zero coords, col/row N, compass words, or Time Spine / Tab
     expect(MAINSPRING.hints?.[0].toLowerCase()).not.toContain("no static build");
+    for (const text of [...(MAINSPRING.hints ?? []), MAINSPRING.description]) {
+      expect(text).not.toMatch(/\(\s*\d+\s*,\s*\d+\s*\)/);
+      expect(text).not.toMatch(/\b(col|column|row)\s*\d+/i);
+      expect(text).not.toMatch(/\b(north|south|east|west|northward|southward|eastward|westward)\b/i);
+      expect(text).not.toMatch(/\b[NSEW]\s*(?:→|->|&)\s*[NSEW]\b/);
+      expect(text).not.toMatch(/\b(time\s*spine|Tab)\b/i);
+    }
   });
 
   describe("legality, Bin hygiene & 100% honest rivalTwin hardware", () => {
-    it("starts with 1 locked Pulse Core at (1,4) on an open yard and enforces strict 13-card Bin hygiene", () => {
+    it("starts with 1 locked Pulse Core at (1,4) on an open yard and enforces lean 8-card Bin hygiene", () => {
       const s = freshState();
       expect(s.player.board.pieces).toEqual([
         expect.objectContaining({ defId: "pulse_core", x: 1, y: 4, rotation: N, locked: true }),
@@ -292,9 +299,9 @@ describe("Arc 3 · L8 Mainspring", () => {
       expect(count("portal_out")).toBe(1); // EXACTLY 1 portal_out
       expect(count("rail_cannon")).toBe(1);
       expect(count("aegis_clamp")).toBe(1);
-      expect(count("straight_pipe")).toBe(4);
-      expect(count("elbow_pipe")).toBe(4);
-      expect(tray).toHaveLength(13);
+      expect(count("straight_pipe")).toBe(2);
+      expect(count("elbow_pipe")).toBe(1);
+      expect(tray).toHaveLength(8);
 
       // Zero crossover_bridge (trimmed — structurally dead on this open 6×5 single-core board),
       // zero combiner (blocks exponential Resonator+Combiner 2X+2 doubler), zero extra cores,
@@ -457,15 +464,28 @@ describe("Arc 3 · L8 Mainspring", () => {
       expect(r.final.enemy.hp).toBe(14);
     });
 
-    it("PORTAL ABLATION (NO Portal — orthogonal pipe-only rings from the 13-card Bin): P=9 continuous AND P=7 charge+dump deal 0 dmg and die on tick 28", () => {
-      // Continuous orthogonal pipe-only ring wrapping Cannon (3,2) with all 4 straight + 4 elbow pipes (exact P=9):
-      // core (2,3) → Pipe(2,2) → Elbow(2,1) → Pipe(3,1,E) → Elbow(4,1,E) → Pipe(4,2,S) → Pipe(4,3,S) → Elbow(4,4,S) → Elbow(3,4,W) → right wing (3,3) → Cannon(3,2).
-      const staticP9 = play([
-        [Res(2, 3), Pipe(2, 2)],
-        [Elbow(2, 1, N), Pipe(3, 1, E), Elbow(4, 1, E), Pipe(4, 2, S), Pipe(4, 3, S)],
-        [Elbow(4, 4, S), Elbow(3, 4, W), Cannon(3, 2)],
-        [Clamp(1, 2)],
-      ]);
+    it("PORTAL ABLATION (NO Portal — even with extra orthogonal pipes in sandbox): P=9 continuous AND P=7 charge+dump deal 0 dmg and die on tick 28", () => {
+      const PIPE_SANDBOX: EncounterDefinition = {
+        ...MAINSPRING,
+        playerTrayDefIds: [
+          ...MAINSPRING.playerTrayDefIds,
+          "straight_pipe",
+          "straight_pipe",
+          "elbow_pipe",
+          "elbow_pipe",
+          "elbow_pipe",
+        ],
+      };
+      // Continuous orthogonal pipe-only ring wrapping Cannon (3,2) with 4 straight + 4 elbow pipes (exact P=9):
+      const staticP9 = play(
+        [
+          [Res(2, 3), Pipe(2, 2)],
+          [Elbow(2, 1, N), Pipe(3, 1, E), Elbow(4, 1, E), Pipe(4, 2, S), Pipe(4, 3, S)],
+          [Elbow(4, 4, S), Elbow(3, 4, W), Cannon(3, 2)],
+          [Clamp(1, 2)],
+        ],
+        PIPE_SANDBOX,
+      );
       expect(staticP9.playerClashes).toEqual([]);
       expect(staticP9.playerHits.length).toBeGreaterThan(0);
       expect(staticP9.playerHits.every((h) => h.hpLoss === 0)).toBe(true);
@@ -481,7 +501,7 @@ describe("Arc 3 · L8 Mainspring", () => {
           [Elbow(2, 1, N), Pipe(3, 1, E), Elbow(4, 1, E), Pipe(4, 2, S), Pipe(4, 3, S)],
           [Elbow(4, 4, S), Elbow(3, 4, W), Cannon(3, 2)],
         ],
-        MAINSPRING,
+        PIPE_SANDBOX,
         HORIZON,
         {},
         (turn, s) => {
@@ -502,7 +522,7 @@ describe("Arc 3 · L8 Mainspring", () => {
         [Clamp(1, 2)],
       ];
       for (let dumpTurn = 18; dumpTurn <= 28; dumpTurn++) {
-        const r = play(p7Base, MAINSPRING, HORIZON, {
+        const r = play(p7Base, PIPE_SANDBOX, HORIZON, {
           [dumpTurn]: (s) => place(removeAt(s, [2, 2]), Cannon(2, 2)),
         });
         expect(r.playerClashes, `P=7 dump turn ${dumpTurn}`).toEqual([]);
@@ -510,6 +530,33 @@ describe("Arc 3 · L8 Mainspring", () => {
         expect(r.ticks, `P=7 dump turn ${dumpTurn}`).toBe(28);
         expect(r.final.enemy.hp, `P=7 dump turn ${dumpTurn}`).toBe(56);
       }
+    });
+
+    it("MANDATORY D18 BIN-DUMP TEST: plausibly placing ALL 8 Bin cards into a mistuned ring loses cleanly", () => {
+      const sortedBin = [...MAINSPRING.playerTrayDefIds].sort();
+      const assertAll = (plan: Placement[][]) => expect(plan.flat().map((p) => p.defId).sort()).toEqual(sortedBin);
+
+      // Dump A: mistuned P=4 ring using BOTH straight pipes + elbow feeding Clamp on right wing.
+      const dumpA: Placement[][] = [
+        [Res(2, 3), Pipe(2, 2)],
+        [Pipe(2, 1), PIn(2, 0), POut(3, 4), Clamp(1, 2)],
+        [Elbow(3, 2, N), Cannon(4, 2, E)],
+      ];
+      assertAll(dumpA);
+      const runA = play(dumpA);
+      expect(runA.final.outcome).toBe("defeat");
+      expect(runA.final.player.hp).toBe(0);
+
+      // Dump B: straight-line non-looping Resonator dumping all 8 cards (Portal loops off-lane / never feeds wing).
+      const dumpB: Placement[][] = [
+        [Res(2, 3), Pipe(2, 2)],
+        [Cannon(2, 1), Clamp(1, 2), PIn(3, 2)],
+        [POut(4, 2), Pipe(4, 1), Elbow(4, 0, N)],
+      ];
+      assertAll(dumpB);
+      const runB = play(dumpB);
+      expect(runB.final.outcome).toBe("defeat");
+      expect(runB.final.enemy.hp).toBe(56);
     });
 
     it("MISTUNED P=3 RING (static, 1 extra Straight Pipe): spreads growth across 3 beats (+0.33/t) and dies on tick 28 at 56/56 HP", () => {

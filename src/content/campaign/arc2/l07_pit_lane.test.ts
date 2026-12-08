@@ -697,6 +697,80 @@ describe("Arc 2 · L7 Pit Lane ★", () => {
       }
     });
 
+    it("D18 Bin-dump: plausibly placing all 9 Bin cards into sloppy layouts loses", () => {
+      // Dump A: All momentum into Pulse (17s) + off-beat reflex Clamp on Heavy + remaining Bin cards dropped on the floor.
+      const dumpAParts: Part[] = [
+        ...GREEDY_PARTS,
+        [2, place("aegis_clamp", 3, 3)],
+        [2, place("skim_pipe", 4, 4)],
+        [3, place("shuttle_doubler", 3, 2)],
+        [3, place("echo_frame", 0, 3)],
+      ];
+      expect(dumpAParts).toHaveLength(PIT_LANE.playerTrayDefIds.length);
+      const rA = play(timedBuild(dumpAParts));
+      expect(rA.final.outcome).toBe("defeat");
+      expect(rA.ticks).toBe(12);
+
+      // Dump B: Swapped jobs — all momentum into Pulse Clamp (even ticks, misses odd slams 9/15) + Heavy Echo[Skim] → Cannon.
+      const dumpBParts: Part[] = [
+        [2, place("momentum_bar", 1, 3)],
+        [1, place("momentum_straight", 1, 1)],
+        [1, place("momentum_elbow", 1, 0)],
+        [1, place("momentum_elbow", 2, 0, 1)],
+        [2, place("aegis_clamp", 2, 1, 2)],
+        [3, place("echo_frame", 3, 3)],
+        [2, place("skim_pipe", 3, 2)],
+        [2, place("rail_cannon", 3, 0)],
+        [3, place("shuttle_doubler", 0, 2, 1)],
+      ];
+      expect(dumpBParts).toHaveLength(PIT_LANE.playerTrayDefIds.length);
+      const rB = play(timedBuild(dumpBParts));
+      expect(rB.final.outcome).not.toBe("victory");
+    });
+
+    it("strict single-card deletion: every non-pipe Bin card earns its slot in its canonical archetype (and Cannon/Clamp are required in every archetype)", () => {
+      // Helper: rebuild a parts list with the first occurrence of `dropIndex` omitted.
+      const without = (parts: Part[], dropIndex: number) => timedBuild(parts.filter((_, i) => i !== dropIndex));
+
+      const lineAParts: Part[] = [...COUNT_PARTS, ...SPUR_SHIELD_PARTS];
+      const lineBParts: Part[] = [...SHUTTLE_ENGINE_PARTS, ...SHUTTLE_SHIELD_PARTS];
+      const lineDParts: Part[] = [...SPUR_COUNT_PARTS, ...ECHO_SHIELD_PARTS];
+      const lineEParts: Part[] = [...SPUR_OFFENSE_PARTS, ...RAIL_BEND_SHIELD_PARTS];
+      const lineFParts: Part[] = [...PING_PONG_OFFENSE_PARTS, ...PING_PONG_SHIELD_PARTS];
+
+      // 1. Rail Cannon & Aegis Clamp are strictly required in EVERY archetype.
+      for (const [name, parts, cannonIdx, clampIdx] of [
+        ["LINE_A", lineAParts, 3, 5],
+        ["LINE_B", lineBParts, 3, 5],
+        ["LINE_D", lineDParts, 3, 6],
+        ["LINE_E", lineEParts, 2, 5],
+        ["LINE_F", lineFParts, 3, 7],
+      ] as const) {
+        expect(play(without(parts, cannonIdx)).final.outcome, `${name} without rail_cannon`).not.toBe("victory");
+        expect(play(without(parts, clampIdx)).final.outcome, `${name} without aegis_clamp`).toBe("defeat");
+      }
+
+      // 2. Every other non-pipe Bin card is strictly required by the archetype that fields it:
+      // momentum_bar (Rail Spur) in LINE_A (idx 4) & LINE_D (idx 0)
+      expect(play(without(lineAParts, 4)).final.outcome, "LINE_A without momentum_bar").not.toBe("victory");
+      expect(play(without(lineDParts, 0)).final.outcome, "LINE_D without momentum_bar").not.toBe("victory");
+      // momentum_straight (Momentum Rail) in LINE_A (idx 0), LINE_B (idx 4), LINE_D (idx 5)
+      expect(play(without(lineAParts, 0)).final.outcome, "LINE_A without momentum_straight").not.toBe("victory");
+      expect(play(without(lineBParts, 4)).final.outcome, "LINE_B without momentum_straight").not.toBe("victory");
+      expect(play(without(lineDParts, 5)).final.outcome, "LINE_D without momentum_straight").not.toBe("victory");
+      // momentum_elbow (Momentum Bend) in LINE_A (idx 1 & 2) & LINE_E (idx 1 & 4)
+      expect(play(without(lineAParts, 1)).final.outcome, "LINE_A without bend 1").not.toBe("victory");
+      expect(play(without(lineAParts, 2)).final.outcome, "LINE_A without bend 2").not.toBe("victory");
+      expect(play(without(lineEParts, 4)).final.outcome, "LINE_E without shield bend").not.toBe("victory");
+      // shuttle_doubler in LINE_B (idx 2) & LINE_F (idx 5)
+      expect(play(without(lineBParts, 2)).final.outcome, "LINE_B without shuttle_doubler").not.toBe("victory");
+      expect(play(without(lineFParts, 5)).final.outcome, "LINE_F without shuttle_doubler").not.toBe("victory");
+      // echo_frame in LINE_D (idx 4)
+      expect(play(without(lineDParts, 4)).final.outcome, "LINE_D without echo_frame").not.toBe("victory");
+      // skim_pipe in LINE_F (idx 4)
+      expect(play(without(lineFParts, 4)).final.outcome, "LINE_F without skim_pipe").not.toBe("victory");
+    });
+
     it("the Echo shield is slow to come online: a Frame laid on turn 5 (after the Spur count line) misses the tick-9 slam and dies on tick 15", () => {
       const r = play(merge(timedBuild(SPUR_COUNT_PARTS), timedBuild(ECHO_SHIELD_PARTS, 5)));
       expect(r.playerShields).toEqual([
@@ -985,12 +1059,18 @@ describe("Arc 2 · L7 Pit Lane ★", () => {
       expect(e.final.player.board.pieces.find((p) => p.defId === "momentum_bar")?.x).toBe(1);
     });
 
-    it("hint 3 describes a verified win: Pulse → Rail → Bend → mirrored Bend → Cannon first, then Heavy → Rail Spur → Clamp (done by turn 3)", () => {
+    it("hint 3 describes a verified win and all hints/description pass landmark hygiene (no coords, compass words, or Time Spine)", () => {
       const hints = PIT_LANE.hints ?? [];
       expect(hints).toHaveLength(3);
       expect(hints[2]).toMatch(/tick 24/);
       expect(hints[2]).toMatch(/11 HP/);
       expect(hints.join(" ")).not.toMatch(/Overclock|Combiner|Cryo/);
+      for (const text of [PIT_LANE.description, ...hints]) {
+        expect(text, text).not.toMatch(/\(\s*\d+\s*,\s*\d+\s*\)/);
+        expect(text, text).not.toMatch(/\b(?:col(?:umn)?|row)\s*\d+\b/i);
+        expect(text, text).not.toMatch(/\b(?:north|south|east|west)(?:ward)?\b/i);
+        expect(text, text).not.toMatch(/time\s+spine/i);
+      }
       expect(Object.keys(LINE_A).map(Number)).toEqual([1, 2, 3]);
       const r = play(LINE_A);
       expect([r.final.outcome, r.ticks, r.final.player.hp]).toEqual(["victory", 24, 11]);

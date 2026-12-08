@@ -70,8 +70,8 @@ describe("action costs", () => {
     expect(placed).toMatchObject({ defId: "aegis_clamp", x: 0, y: 2, rotation: 0 });
     expect(next.nextInstanceId).toBe(state.nextInstanceId + 1);
     expect(next.actionHistory).toHaveLength(1);
-    // 1 mana left: the 3-cost overclock arm is now unaffordable.
-    const arm = canPlacePiece(next, DEFS, trayId(next, "overclock_arm"), 0, 4, 0);
+    // 1 mana left: the 3-cost boost cannon is now unaffordable.
+    const arm = canPlacePiece(next, DEFS, trayId(next, "boost_cannon"), 0, 4, 0);
     expect(arm.ok).toBe(false);
     if (!arm.ok) expect(arm.reason).toMatch(/mana/i);
   });
@@ -82,9 +82,9 @@ describe("action costs", () => {
     expect(canPlacePiece(state, DEFS, pipe, 2, 3, 0).ok).toBe(false); // occupied by starter pipe
     expect(canPlacePiece(state, DEFS, pipe, 5, 0, 0).ok).toBe(false); // out of bounds
     expect(canPlacePiece(state, DEFS, "nope", 0, 0, 0).ok).toBe(false);
-    // Overclock arm at (0,0) rot 0 would put its spacer at (0,-1).
-    expect(canPlacePiece(state, DEFS, trayId(state, "overclock_arm"), 0, 0, 0).ok).toBe(false);
-    expect(canPlacePiece(state, DEFS, trayId(state, "overclock_arm"), 0, 1, 0).ok).toBe(true);
+    // Boost cannon at (0,0) rot 0 would put its cannon at (0,-1).
+    expect(canPlacePiece(state, DEFS, trayId(state, "boost_cannon"), 0, 0, 0).ok).toBe(false);
+    expect(canPlacePiece(state, DEFS, trayId(state, "boost_cannon"), 0, 1, 0).ok).toBe(true);
     const failed = placePiece(state, DEFS, pipe, 2, 3, 0);
     expect(failed.ok).toBe(false);
     expect(failed.state).toBe(state);
@@ -115,8 +115,8 @@ describe("action costs", () => {
 
   it("rotation is blocked by collisions and insufficient mana", () => {
     let state = fresh();
-    const arm = trayId(state, "overclock_arm");
-    state = ok(placePiece(state, DEFS, arm, 0, 1, 0)); // mult (0,1), conduit (1,1), spacer (0,0)
+    const arm = trayId(state, "boost_cannon");
+    state = ok(placePiece(state, DEFS, arm, 0, 1, 0)); // adder (0,1), damage_sink (0,0)
     const armId = state.player.board.pieces.at(-1)!.instanceId;
     expect(state.player.mana).toBe(0);
     // A piece placed this turn rotates for free, but an untouched starter needs 1M.
@@ -124,8 +124,8 @@ describe("action costs", () => {
     const noMana = canRotatePiece(state, DEFS, "starter-pipe");
     expect(noMana.ok).toBe(false);
     if (!noMana.ok) expect(noMana.reason).toMatch(/mana/i);
-    // Rotating clockwise would push the conduit to (0,2) and the spacer to (1,1): fine geometrically,
-    // but rotating counter-clockwise puts the spacer at (-1,1): out of bounds.
+    // Rotating clockwise puts the cannon at (1,1): fine geometrically,
+    // but rotating counter-clockwise puts it at (-1,1): out of bounds.
     const richer: CombatState = { ...state, player: { ...state.player, mana: 3 } };
     expect(canRotatePiece(richer, DEFS, armId, 1).ok).toBe(true);
     expect(canRotatePiece(richer, DEFS, armId, 3).ok).toBe(false);
@@ -759,10 +759,10 @@ describe("flipPiece", () => {
     { instanceId: "elbow", defId: "elbow_pipe", x: 2, y: 2, rotation: 0, initialOrbs: [{ cellIndex: 0, value: 4 }] },
     { instanceId: "alt", defId: "alternator_gate", x: 4, y: 2, rotation: 0 },
     { instanceId: "pipe", defId: "straight_pipe", x: 4, y: 4, rotation: 0 },
-    { instanceId: "arm", defId: "overclock_arm", x: 0, y: 4, rotation: 0 },
+    { instanceId: "arm", defId: "split_guard", x: 0, y: 4, rotation: 0 },
     { instanceId: "mirror", defId: "elbow_pipe", x: 2, y: 0, rotation: 0, flipped: true },
   ];
-  const setup = () => fresh({ playerStarterPieces: starters, playerTrayDefIds: ["elbow_pipe", "overclock_arm"] });
+  const setup = () => fresh({ playerStarterPieces: starters, playerTrayDefIds: ["elbow_pipe", "split_guard"] });
 
   it("exposes FLIP_COST = 1 and stores the mirror only when set", () => {
     expect(FLIP_COST).toBe(1);
@@ -819,13 +819,13 @@ describe("flipPiece", () => {
     expect(piece(s, id)).toMatchObject({ x: 0, y: 0, rotation: 0, flipped: true });
     expect(s.turnEdits[id]).toEqual({ kind: "placed", paidCost: 1 });
 
-    // Placing an arm flipped validates the mirrored footprint: at (0, 4) its elbow swings off-board.
+    // Placing a multi-tile weld flipped validates the mirrored footprint: at (0, 1) its clamp swings off-board.
     const fresh2 = setup();
-    const armTray = trayId(fresh2, "overclock_arm");
+    const armTray = trayId(fresh2, "split_guard");
     expect(canPlacePiece(fresh2, DEFS, armTray, 1, 1, 0).ok).toBe(true);
     expect(canPlacePiece(fresh2, DEFS, armTray, 1, 1, 0, true).ok).toBe(true);
     const placed = ok(placePiece(fresh2, DEFS, armTray, 1, 1, 0, true));
-    expect(placed.player.board.pieces.at(-1)).toMatchObject({ defId: "overclock_arm", flipped: true });
+    expect(placed.player.board.pieces.at(-1)).toMatchObject({ defId: "split_guard", flipped: true });
     expect(canPlacePiece(fresh2, DEFS, armTray, 0, 1, 0, true)).toEqual({ ok: false, reason: "Cell (-1, 1) is out of bounds" });
   });
 

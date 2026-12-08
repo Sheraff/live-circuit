@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   canFlipPiece,
   canMovePiece,
-  canPlacePiece,
   canRemovePiece,
   canRotatePiece,
   flipPiece,
@@ -12,27 +11,37 @@ import {
   rotatePiece,
 } from "../../../engine/actions";
 import { getFootprint, inBounds } from "../../../engine/geometry";
-import { createCombatState, simulateAhead, stepTick } from "../../../engine/simulation";
+import { createCombatState, stepTick } from "../../../engine/simulation";
 import type { CombatState, EncounterDefinition, PiecePlacementSpec, Rotation, TickEvent } from "../../../engine/types";
 import { AUTOMATION_MODULE_IDS, ENEMY_PIECES, PIECE_DEFS, PLAYER_PIECES } from "../../pieces";
 import { ROLLING_START } from "./l01_rolling_start";
 
-/** Generous horizon: every line here finishes by tick 11. */
 const HORIZON = 30;
-/** The 2 open runway slots flanking the locked middle Momentum Rail at (1, 2), in orb travel order. */
-const OPEN_SLOTS = [
-  { x: 1, y: 3 },
-  { x: 1, y: 1 },
-] as const;
-const MID_RAIL_POS = { x: 1, y: 2 } as const;
-const FLANK_PYLONS = [
-  { x: 0, y: 1 },
-  { x: 2, y: 1 },
-  { x: 0, y: 3 },
-  { x: 2, y: 3 },
-] as const;
+const ATTACK_CORE = { x: 0, y: 0 } as const;
+const GUARD_CORE = { x: 2, y: 3 } as const;
 
-type LaneSlot = "momentum_straight" | "straight_pipe" | null;
+interface Placement {
+  defId: string;
+  x: number;
+  y: number;
+  rot: Rotation;
+}
+
+const at = (defId: string, x: number, y: number, rot: Rotation = 0): Placement => ({ defId, x, y, rot });
+const Rail = (x: number, y: number, rot: Rotation = 1) => at("momentum_straight", x, y, rot);
+const Pipe = (x: number, y: number, rot: Rotation = 1) => at("straight_pipe", x, y, rot);
+const Cannon = (x: number, y: number, rot: Rotation = 1) => at("rail_cannon", x, y, rot);
+const Clamp = (x: number, y: number, rot: Rotation = 0) => at("aegis_clamp", x, y, rot);
+
+/** Literal Hint-3 winning build (5 cards, 7 mana across Turns 1–2). */
+const HINT3_BUILD: Placement[] = [
+  Clamp(2, 2, 0),
+  Rail(1, 0, 1),
+  Rail(2, 0, 1),
+  Rail(3, 0, 1),
+  Cannon(4, 0, 1),
+];
+
 type Action = (s: CombatState) => CombatState;
 type TransformEvent = Extract<TickEvent, { type: "transform" }>;
 type DamageEvent = Extract<TickEvent, { type: "damage" }>;
@@ -46,21 +55,10 @@ function must(res: { ok: boolean; state: CombatState; reason?: string }, what: s
   return res.state;
 }
 
-function placeFromBin(
-  defId: string,
-  x: number,
-  y: number,
-  rotation: Rotation = 0,
-  flipped = false,
-): Action {
-  return (s) => {
-    const item = s.tray.find((t) => t.defId === defId);
-    if (!item) throw new Error(`No "${defId}" left in Bin on turn ${s.turn}`);
-    return must(
-      placePiece(s, PIECE_DEFS, item.trayId, x, y, rotation, flipped),
-      `place ${defId} at (${x},${y}) r${rotation}`,
-    );
-  };
+function place(s: CombatState, p: Placement): CombatState {
+  const item = s.tray.find((t) => t.defId === p.defId);
+  if (!item) throw new Error(`No "${p.defId}" left in Bin on turn ${s.turn}`);
+  return must(placePiece(s, PIECE_DEFS, item.trayId, p.x, p.y, p.rot, false), `place ${p.defId} at (${p.x},${p.y}) r${p.rot}`);
 }
 
 function pieceAt(s: CombatState, x: number, y: number) {
@@ -69,64 +67,61 @@ function pieceAt(s: CombatState, x: number, y: number) {
   return piece;
 }
 
-function rotateAtTo(x: number, y: number, targetRot: Rotation): Action {
-  return (s) => {
-    let cur = s;
-    while (pieceAt(cur, x, y).rotation !== targetRot) {
-      cur = must(rotatePiece(cur, PIECE_DEFS, pieceAt(cur, x, y).instanceId, 1), `rotate (${x},${y}) to r${targetRot}`);
-    }
-    return cur;
-  };
-}
-
-function wireOpenSlots(
-  slots: readonly [LaneSlot, LaneSlot],
-  rotations: readonly [Rotation, Rotation] = [0, 0],
-  flips: readonly [boolean, boolean] = [false, false],
-): Action {
-  return (s) => {
-    let cur = s;
-    for (let i = 0; i < 2; i++) {
-      const defId = slots[i];
-      if (!defId) continue;
-      cur = placeFromBin(defId, OPEN_SLOTS[i].x, OPEN_SLOTS[i].y, rotations[i], flips[i])(cur);
-    }
-    return cur;
-  };
-}
-
-const wireAllRails = wireOpenSlots(["momentum_straight", "momentum_straight"]);
-
 interface RunLog {
   final: CombatState;
   ticks: number;
+  builtOnTurn: number;
   eventsByTick: TickEvent[][];
   playerShots: Array<{ tick: number; raw: number; blocked: number; hpLoss: number }>;
+  playerShields: Array<{ tick: number; value: number }>;
   rivalHits: Array<{ tick: number; raw: number; blocked: number; hpLoss: number }>;
   rivalShield: number[];
   enemyDamageTaken: number;
   playerSpills: number;
   enemySpills: number;
+  enemyClashes: number;
 }
 
 function play(
+  build: Placement[] | Placement[][] = [],
   actions: Record<number, Action> = {},
-  horizon = HORIZON,
   encounter: EncounterDefinition = ROLLING_START,
+  horizon = HORIZON,
 ): RunLog {
   let state = freshState(encounter);
+  const byTurn = Array.isArray(build[0]) ? (build as Placement[][]).map((t) => [...t]) : null;
+  const queue = byTurn ? [] : [...(build as Placement[])];
   const log: RunLog = {
     final: state,
     ticks: 0,
+    builtOnTurn: 0,
     eventsByTick: [],
     playerShots: [],
+    playerShields: [],
     rivalHits: [],
     rivalShield: [],
     enemyDamageTaken: 0,
     playerSpills: 0,
     enemySpills: 0,
+    enemyClashes: 0,
   };
   while (state.outcome === "ongoing" && log.ticks < horizon) {
+    if (byTurn) {
+      const todo = byTurn[state.turn - 1];
+      if (todo) {
+        for (const p of todo) state = place(state, p);
+        if (todo.length > 0) log.builtOnTurn = state.turn;
+      }
+    } else {
+      for (let i = 0; i < queue.length; ) {
+        if (state.player.mana >= PIECE_DEFS[queue[i].defId].cost) {
+          state = place(state, queue.splice(i, 1)[0]);
+          if (queue.length === 0) log.builtOnTurn = state.turn;
+        } else {
+          i++;
+        }
+      }
+    }
     const act = actions[state.turn];
     if (act) state = act(state);
     const r = stepTick(state, PIECE_DEFS, encounter);
@@ -142,11 +137,14 @@ function play(
         } else {
           log.rivalHits.push({ tick: log.ticks, raw: d.raw, blocked: d.blocked, hpLoss: d.hpLoss });
         }
-      } else if (e.type === "shield" && e.side === "enemy") {
-        log.rivalShield[log.ticks] += e.value;
+      } else if (e.type === "shield") {
+        if (e.side === "enemy") log.rivalShield[log.ticks] += e.value;
+        else log.playerShields.push({ tick: log.ticks, value: e.value });
       } else if (e.type === "orb_spill") {
         if (e.side === "player") log.playerSpills++;
         else log.enemySpills++;
+      } else if (e.type === "orb_clash" && e.side === "enemy") {
+        log.enemyClashes++;
       }
     }
     state = r.nextState;
@@ -155,46 +153,75 @@ function play(
   return log;
 }
 
-function assertBoardPlacementsLegal(
-  specs: PiecePlacementSpec[],
-  expectedOwner: "player" | "enemy",
-  blocked: ReadonlyArray<{ x: number; y: number }> = [],
-): void {
+function assertBoardPlacementsLegal(specs: PiecePlacementSpec[], expectedOwner: "player" | "enemy"): void {
   const occupied = new Set<string>();
-  const blockedSet = new Set(blocked.map((c) => `${c.x},${c.y}`));
   const instanceIds = new Set<string>();
   const dims = { width: ROLLING_START.boardWidth, height: ROLLING_START.boardHeight };
-
-  for (const c of blocked) {
-    expect(inBounds(dims, c.x, c.y), `blocked cell out of bounds (${c.x}, ${c.y})`).toBe(true);
-  }
-
   for (const spec of specs) {
     expect(instanceIds.has(spec.instanceId), `duplicate id ${spec.instanceId}`).toBe(false);
     instanceIds.add(spec.instanceId);
-
     const def = PIECE_DEFS[spec.defId];
     expect(def, `unknown piece "${spec.defId}"`).toBeDefined();
-    if (expectedOwner === "player") {
-      expect(def.owner).not.toBe("enemy");
-    } else {
-      expect(def.owner).toBe("enemy");
-    }
-
-    const footprint = getFootprint(def, spec.x, spec.y, spec.rotation, Boolean(spec.flipped));
-    for (const cell of footprint) {
+    if (expectedOwner === "player") expect(def.owner).not.toBe("enemy");
+    else expect(def.owner).toBe("enemy");
+    for (const cell of getFootprint(def, spec.x, spec.y, spec.rotation, Boolean(spec.flipped))) {
       expect(inBounds(dims, cell.x, cell.y), `out of bounds (${cell.x}, ${cell.y})`).toBe(true);
       const key = `${cell.x},${cell.y}`;
       expect(occupied.has(key), `overlapping cell (${cell.x}, ${cell.y})`).toBe(false);
-      expect(blockedSet.has(key), `piece on blocked cell (${cell.x}, ${cell.y})`).toBe(false);
       occupied.add(key);
     }
   }
 }
 
+/** Enumerates all straight-line static lanes from a core given remaining Bin inventory. */
+function enumerateStraightLanes(
+  coreX: number,
+  coreY: number,
+  dx: number,
+  dy: number,
+  rot: Rotation,
+  inv: Record<string, number>,
+  occupied: ReadonlySet<string>,
+): Array<{ pieces: Placement[]; used: Set<string>; remaining: Record<string, number> }> {
+  const results: Array<{ pieces: Placement[]; used: Set<string>; remaining: Record<string, number> }> = [
+    { pieces: [], used: new Set(), remaining: { ...inv } },
+  ];
+  const walk = (x: number, y: number, pieces: Placement[], used: Set<string>, rem: Record<string, number>) => {
+    if (x < 0 || y < 0 || x >= ROLLING_START.boardWidth || y >= ROLLING_START.boardHeight) return;
+    const k = `${x},${y}`;
+    if (occupied.has(k) || used.has(k)) return;
+    for (const sink of ["rail_cannon", "aegis_clamp"] as const) {
+      if (rem[sink] > 0) {
+        const nextUsed = new Set(used);
+        nextUsed.add(k);
+        results.push({
+          pieces: [...pieces, at(sink, x, y, rot)],
+          used: nextUsed,
+          remaining: { ...rem, [sink]: rem[sink] - 1 },
+        });
+      }
+    }
+    for (const transit of ["momentum_straight", "straight_pipe"] as const) {
+      if (rem[transit] > 0) {
+        const nextUsed = new Set(used);
+        nextUsed.add(k);
+        walk(
+          x + dx,
+          y + dy,
+          [...pieces, at(transit, x, y, rot)],
+          nextUsed,
+          { ...rem, [transit]: rem[transit] - 1 },
+        );
+      }
+    }
+  };
+  walk(coreX + dx, coreY + dy, [], new Set(), inv);
+  return results;
+}
+
 describe("Arc 2 · Level 1 — Rolling Start", () => {
-  describe("metadata, legality, and honest hardware", () => {
-    it("has the exact Arc 2 Level 1 intro metadata, XS 3×5 board, and flanking runway pylons", () => {
+  describe("metadata, hint hygiene, legality, and honest hardware", () => {
+    it("has the exact Arc 2 Level 1 intro metadata on a clean open 5×4 board (zero blocked cells)", () => {
       expect(ROLLING_START).toMatchObject({
         id: "arc2-01-rolling-start",
         name: "Rolling Start",
@@ -203,52 +230,55 @@ describe("Arc 2 · Level 1 — Rolling Start", () => {
         arcId: "arc-2",
         levelIndex: 1,
         levelKind: "intro",
-        boardWidth: 3,
-        boardHeight: 5,
+        boardWidth: 5,
+        boardHeight: 4,
+        playerMaxHp: 14,
+        enemyMaxHp: 9,
+        playerMaxMana: 4,
       });
+      expect(ROLLING_START.playerBlockedCells ?? []).toEqual([]);
       expect(ROLLING_START.scriptedEvents).toEqual([]);
-      expect(ROLLING_START.playerBlockedCells).toEqual([...FLANK_PYLONS]);
-      assertBoardPlacementsLegal(ROLLING_START.playerStarterPieces, "player", ROLLING_START.playerBlockedCells);
-      assertBoardPlacementsLegal(ROLLING_START.enemyInitialPieces, "enemy", ROLLING_START.enemyBlockedCells);
+      assertBoardPlacementsLegal(ROLLING_START.playerStarterPieces, "player");
+      assertBoardPlacementsLegal(ROLLING_START.enemyInitialPieces, "enemy");
     });
 
-    it("uses a scalpel Bin (2 Momentum Rails + 1 Straight Pipe decoy) with 2 mana and zero substitutes or welds", () => {
-      expect(ROLLING_START.playerTrayDefIds).toEqual([
-        "momentum_straight",
-        "momentum_straight",
-        "straight_pipe",
-      ]);
+    it("ships 3 plain landmark-only hints with zero coords, compass directions, or Time Spine references", () => {
+      const hints = ROLLING_START.hints ?? [];
+      expect(hints).toHaveLength(3);
+      for (const text of [ROLLING_START.description, ...hints]) {
+        expect(text.length).toBeGreaterThan(40);
+        expect(text, text).not.toMatch(/\(\s*\d+\s*,\s*\d+\s*\)/);
+        expect(text, text).not.toMatch(/\b(?:col(?:umn)?|row)\s*\d+\b/i);
+        expect(text, text).not.toMatch(/\b(?:north|south|east|west)(?:ward)?\b/i);
+        expect(text, text).not.toMatch(/time\s+spine/i);
+      }
+    });
 
+    it("curates a lean 6-card Bin (3 Momentum Rails, 1 Straight Pipe decoy, 1 Rail Cannon, 1 Aegis Clamp)", () => {
+      expect([...ROLLING_START.playerTrayDefIds].sort()).toEqual(
+        ["momentum_straight", "momentum_straight", "momentum_straight", "straight_pipe", "rail_cannon", "aegis_clamp"].sort(),
+      );
       const playerDefs = [
         ...ROLLING_START.playerStarterPieces.map((p) => p.defId),
         ...ROLLING_START.playerTrayDefIds,
       ];
-      expect(playerDefs).not.toContain("booster_coil");
-      expect(playerDefs).not.toContain("heavy_core");
-      expect(playerDefs).not.toContain("overclock_arm");
-      expect(playerDefs).not.toContain("combiner");
-      expect(playerDefs.filter((id) => id === "rail_cannon")).toHaveLength(1);
-      expect(playerDefs.filter((id) => id === "momentum_straight")).toHaveLength(3);
-      for (const weldId of AUTOMATION_MODULE_IDS) {
-        expect(playerDefs).not.toContain(weldId);
+      for (const banned of ["booster_coil", "heavy_core", "overclock_arm", "combiner", "momentum_elbow", ...AUTOMATION_MODULE_IDS]) {
+        expect(playerDefs, banned).not.toContain(banned);
       }
-
-      // Mana pays for both open runway Momentum Rails on Turn 1 cleanly.
-      expect(ROLLING_START.playerMaxMana).toBe(2 * PIECE_DEFS.momentum_straight.cost);
+      // Intended 5-card machine costs 7 mana → crisp 2-turn build at 4 mana/turn.
+      const cost = HINT3_BUILD.reduce((sum, p) => sum + PIECE_DEFS[p.defId].cost, 0);
+      expect(cost).toBe(7);
     });
 
-    it("locks starter Pulse Core (1,4), middle Momentum Rail (1,2), and Rail Cannon (1,0)", () => {
+    it("locks both starter Pulse Cores cleanly", () => {
       const s = freshState();
-      const core = s.player.board.pieces.find((p) => p.instanceId === "a2l01-core")!;
-      const midRail = s.player.board.pieces.find((p) => p.instanceId === "a2l01-mid-rail")!;
-      const cannon = s.player.board.pieces.find((p) => p.instanceId === "a2l01-cannon")!;
+      expect(s.player.board.pieces).toHaveLength(2);
+      const atk = s.player.board.pieces.find((p) => p.instanceId === "a2l01-core-attack")!;
+      const grd = s.player.board.pieces.find((p) => p.instanceId === "a2l01-core-guard")!;
+      expect(atk).toMatchObject({ defId: "pulse_core", ...ATTACK_CORE, rotation: 1, locked: true });
+      expect(grd).toMatchObject({ defId: "pulse_core", ...GUARD_CORE, rotation: 0, locked: true });
 
-      expect(core).toMatchObject({ defId: "pulse_core", x: 1, y: 4, rotation: 0, locked: true });
-      expect(core.cellStates[0].orb?.value).toBe(2);
-      expect(midRail).toMatchObject({ defId: "momentum_straight", x: 1, y: 2, rotation: 0, locked: true });
-      expect(cannon).toMatchObject({ defId: "rail_cannon", x: 1, y: 0, rotation: 0, locked: true });
-
-      for (const id of ["a2l01-core", "a2l01-mid-rail", "a2l01-cannon"]) {
+      for (const id of ["a2l01-core-attack", "a2l01-core-guard"]) {
         expect(canRotatePiece(s, PIECE_DEFS, id, 1).ok).toBe(false);
         expect(rotatePiece(s, PIECE_DEFS, id, 1).ok).toBe(false);
         expect(canFlipPiece(s, PIECE_DEFS, id).ok).toBe(false);
@@ -265,116 +295,101 @@ describe("Arc 2 · Level 1 — Rolling Start", () => {
       const playerByName = new Map(PLAYER_PIECES.map((d) => [d.name, d]));
       const enemyDefIds = ROLLING_START.enemyInitialPieces.map((p) => p.defId);
 
-      expect(enemyDefIds).toContain("enemy_rail_spur");
-      expect(enemyDefIds).toContain("enemy_barrier");
-      expect(enemyDefIds).toContain("enemy_cannon");
-
+      expect(enemyDefIds.filter((id) => id === "enemy_rail_spur")).toHaveLength(2);
       for (const spec of ROLLING_START.enemyInitialPieces) {
-        expect(spec.defId).not.toBe("enemy_slow_emitter");
-        expect(spec.defId).not.toBe("enemy_multiplier");
-        expect(spec.defId).not.toBe("enemy_core_doubler");
-        expect(spec.defId).not.toBe("enemy_boost_cryo");
         expect(rivalIds.has(spec.defId), spec.defId).toBe(true);
         const def = PIECE_DEFS[spec.defId];
         expect(def.owner).toBe("enemy");
         const playerTwin = playerByName.get(def.name);
-        expect(playerTwin, `no player twin for ${spec.defId} (${def.name})`).toBeDefined();
+        expect(playerTwin, `no player twin for ${spec.defId}`).toBeDefined();
         expect(def.shortLabel).toBe(playerTwin!.shortLabel);
       }
     });
   });
 
-  describe("Pace Car's Rail Spur barrier and offense", () => {
-    it("accelerates 2 → 3 → 5 through enemy_rail_spur to hold ⛨ 5 on every even tick from tick 4, with zero spills", () => {
-      const r = play();
+  describe("Pace Car's twin Rail Spur barrier and boosted offense", () => {
+    it("holds an unbroken ⛨ 5 on every tick from tick 3 while firing 4 dmg on odd ticks (zero spills, zero clashes)", () => {
+      const r = play(HINT3_BUILD);
       expect(r.enemySpills).toBe(0);
+      expect(r.enemyClashes).toBe(0);
 
-      // Tick 2: Rail Spur cell 0 adds +1 (2 → 3, streak 1); Tick 3: cell 1 adds +2 (3 → 5, streak 2).
-      const spurT2 = r.eventsByTick[2].find((e): e is TransformEvent => e.type === "transform" && e.side === "enemy");
-      const spurT3 = r.eventsByTick[3].find((e): e is TransformEvent => e.type === "transform" && e.side === "enemy");
-      expect(spurT2).toMatchObject({ x: 1, y: 2, fromValue: 2, toValue: 3, momentumStreak: 1 });
-      expect(spurT3).toMatchObject({ x: 1, y: 3, fromValue: 3, toValue: 5, momentumStreak: 2 });
-
-      // Barrier raises exact ⛨ 5 on every even beat ≥ 4 (covering 100% of reachable player firing beats).
-      for (let t = 4; t <= r.ticks; t += 2) {
+      for (let t = 3; t <= r.ticks; t++) {
         expect(r.rivalShield[t], `tick ${t} shield`).toBe(5);
       }
-      // Steady 2-damage pressure on odd ticks 3, 5, 7, 9, 11.
       expect(r.rivalHits.map((h) => [h.tick, h.raw])).toEqual([
-        [3, 2],
-        [5, 2],
-        [7, 2],
-        [9, 2],
-        [11, 2],
+        [3, 4],
+        [5, 4],
+        [7, 4],
+        [9, 4],
       ]);
     });
   });
 
   describe("intended winning line and recovery", () => {
-    it("completing M-M*-M on Turn 1 accelerates 2 → 3 → 5 → 8 and wins crisply on tick 6 at 6/10 HP", () => {
-      const wired = wireAllRails(freshState());
-      expect(wired.player.mana).toBe(0);
-
-      // Turn-1 Time Spine previews the tick-4 punch-through (8 raw, 5 blocked, 3 HP loss).
-      const preview = simulateAhead(wired, PIECE_DEFS, ROLLING_START, 4);
-      const previewHit = preview[3].events.find((e): e is DamageEvent => e.type === "damage" && e.sourceSide === "player");
-      expect(previewHit).toMatchObject({ raw: 8, blocked: 5, hpLoss: 3 });
-
-      const r = play({ 1: wireAllRails });
+    it("Hint-3 2-turn build accelerates 2 → 3 → 5 → 8, blocks 2 on every strike, and wins cleanly on tick 10 at 6/14 HP", () => {
+      const r = play([
+        [Clamp(2, 2, 0), Rail(1, 0, 1), Rail(2, 0, 1)],
+        [Rail(3, 0, 1), Cannon(4, 0, 1)],
+      ]);
+      expect(r.builtOnTurn).toBe(2);
       expect(r.final.outcome).toBe("victory");
-      expect(r.ticks).toBe(6);
-      expect(r.ticks).toBeGreaterThanOrEqual(4);
-      expect(r.ticks).toBeLessThanOrEqual(8);
+      expect(r.ticks).toBe(10);
       expect(r.final.enemy.hp).toBe(0);
       expect(r.final.player.hp).toBe(6);
       expect(r.playerSpills).toBe(0);
       expect(r.enemySpills).toBe(0);
 
-      // Verify exact +1, +2, +3 streak progression across (1,3) → locked (1,2) → (1,1).
-      const t1 = r.eventsByTick[1].find((e): e is TransformEvent => e.type === "transform" && e.side === "player");
-      const t2 = r.eventsByTick[2].find((e): e is TransformEvent => e.type === "transform" && e.side === "player");
-      const t3 = r.eventsByTick[3].find(
-        (e): e is TransformEvent => e.type === "transform" && e.side === "player" && e.y === 1,
+      // Exact +1, +2, +3 streak along the front runway (ticks 3, 4, 5).
+      const t3 = r.eventsByTick[3].find((e): e is TransformEvent => e.type === "transform" && e.side === "player");
+      const t4 = r.eventsByTick[4].find((e): e is TransformEvent => e.type === "transform" && e.side === "player");
+      const t5 = r.eventsByTick[5].find(
+        (e): e is TransformEvent => e.type === "transform" && e.side === "player" && e.x === 3,
       );
-      expect(t1).toMatchObject({ x: 1, y: 3, fromValue: 2, toValue: 3, momentumStreak: 1 });
-      expect(t2).toMatchObject({ x: 1, y: 2, fromValue: 3, toValue: 5, momentumStreak: 2 });
-      expect(t3).toMatchObject({ x: 1, y: 1, fromValue: 5, toValue: 8, momentumStreak: 3 });
+      expect(t3).toMatchObject({ x: 1, y: 0, fromValue: 2, toValue: 3, momentumStreak: 1 });
+      expect(t4).toMatchObject({ x: 2, y: 0, fromValue: 3, toValue: 5, momentumStreak: 2 });
+      expect(t5).toMatchObject({ x: 3, y: 0, fromValue: 5, toValue: 8, momentumStreak: 3 });
 
-      expect(r.playerShots).toEqual([
-        { tick: 4, raw: 8, blocked: 5, hpLoss: 3 },
-        { tick: 6, raw: 8, blocked: 5, hpLoss: 3 },
-      ]);
-    });
-
-    it("waiting 1 turn before filling both runway slots still wins on tick 8 with 4/10 HP", () => {
-      const r = play({ 2: wireAllRails });
-      expect(r.final.outcome).toBe("victory");
-      expect(r.ticks).toBe(8);
-      expect(r.final.player.hp).toBe(4);
       expect(r.playerShots).toEqual([
         { tick: 6, raw: 8, blocked: 5, hpLoss: 3 },
         { tick: 8, raw: 8, blocked: 5, hpLoss: 3 },
+        { tick: 10, raw: 8, blocked: 5, hpLoss: 3 },
+      ]);
+      expect(r.playerShields).toEqual([
+        { tick: 3, value: 2 },
+        { tick: 5, value: 2 },
+        { tick: 7, value: 2 },
+        { tick: 9, value: 2 },
       ]);
     });
 
+    it("attack-first build order (3× Rail Turn 1; Cannon + Clamp Turn 2) wins identically on tick 10 at 6/14 HP", () => {
+      const r = play([
+        [Rail(1, 0, 1), Rail(2, 0, 1), Rail(3, 0, 1)],
+        [Cannon(4, 0, 1), Clamp(2, 2, 0)],
+      ]);
+      expect(r.final.outcome).toBe("victory");
+      expect(r.ticks).toBe(10);
+      expect(r.final.player.hp).toBe(6);
+    });
+
     it.each([
-      { name: "PIPE at (1,3)", openIndex: 0 as const, expectedWinTick: 10, expectedHp: 2 },
-      { name: "PIPE at (1,1)", openIndex: 1 as const, expectedWinTick: 8, expectedHp: 4 },
+      { label: "Straight Pipe in slot 1 (x=1)", pipeX: 1, expectedWinTick: 14, expectedHp: 2 },
+      { label: "Straight Pipe in slot 2 (x=2)", pipeX: 2, expectedWinTick: 14, expectedHp: 2 },
+      { label: "Straight Pipe in slot 3 (x=3)", pipeX: 3, expectedWinTick: 12, expectedHp: 4 },
     ])(
-      "mistake-and-recover ($name): watching the tick-4 bounce and swapping in the 2nd rail on Turn 5 still wins",
-      ({ openIndex, expectedWinTick, expectedHp }) => {
-        const initialSlots: [LaneSlot, LaneSlot] = ["momentum_straight", "momentum_straight"];
-        initialSlots[openIndex] = "straight_pipe";
-        const seamPos = OPEN_SLOTS[openIndex];
-
+      "mistake-and-recover ($label): watching the tick-6 bounce and swapping in the 3rd rail on Turn 7 still wins",
+      ({ pipeX, expectedWinTick, expectedHp }) => {
+        const initial: Placement[][] = [
+          [Clamp(2, 2, 0), pipeX === 1 ? Pipe(1, 0, 1) : Rail(1, 0, 1), pipeX === 2 ? Pipe(2, 0, 1) : Rail(2, 0, 1)],
+          [pipeX === 3 ? Pipe(3, 0, 1) : Rail(3, 0, 1), Cannon(4, 0, 1)],
+        ];
         const swapPipeForRail: Action = (s) => {
-          const pipe = pieceAt(s, seamPos.x, seamPos.y);
+          const pipe = pieceAt(s, pipeX, 0);
           const cleared = must(removePiece(s, PIECE_DEFS, pipe.instanceId), "remove decoy pipe");
-          return placeFromBin("momentum_straight", seamPos.x, seamPos.y, 0)(cleared);
+          return place(cleared, Rail(pipeX, 0, 1));
         };
-
-        const r = play({ 1: wireOpenSlots(initialSlots), 5: swapPipeForRail });
-        expect(r.playerShots[0]).toMatchObject({ tick: 4, raw: 5, blocked: 5, hpLoss: 0 }); // tick-4 bounce observed
+        const r = play(initial, { 7: swapPipeForRail });
+        expect(r.playerShots[0]).toMatchObject({ tick: 6, hpLoss: 0 });
         expect(r.final.outcome).toBe("victory");
         expect(r.ticks).toBe(expectedWinTick);
         expect(r.final.player.hp).toBe(expectedHp);
@@ -382,242 +397,102 @@ describe("Arc 2 · Level 1 — Rolling Start", () => {
     );
   });
 
-  describe("anti-cheese, Astra regressions, and losing lines", () => {
-    it("passive play spills the primed orb and loses on tick 11 with Pace Car untouched", () => {
-      const r = play();
+  describe("losing lines, D18 Bin-dump, and strict single-card deletions", () => {
+    it("passive play spills both cores and loses on tick 9 with Pace Car untouched", () => {
+      const r = play([]);
       expect(r.final.outcome).toBe("defeat");
-      expect(r.ticks).toBe(11);
-      expect(r.final.player.hp).toBe(0);
+      expect(r.ticks).toBe(9);
       expect(r.final.enemy.hp).toBe(ROLLING_START.enemyMaxHp);
       expect(r.enemyDamageTaken).toBe(0);
-
-      const tick1Spill = r.eventsByTick[1].find((e) => e.type === "orb_spill" && e.side === "player");
-      expect(tick1Spill).toMatchObject({ fromX: 1, fromY: 4, dir: "N", reason: "empty" });
-    });
-
-    it("Astra regression: 2-rail 180° reversal with decoy Pipe is doubly defeated (locked (1,2) + engine streak reset)", () => {
-      // Belt 1 (level design): on ROLLING_START, the middle rail at (1,2) is locked so Astra's Turn-3
-      // 180° reversal of (1,2) + (1,3) is rejected, and reversing only (1,3) cannot bounce the 5-orb.
-      let turn3MidRotateRefused = false;
-      const onRealLevel = play({
-        1: wireOpenSlots(["momentum_straight", "straight_pipe"]),
-        3: (s) => {
-          const mid = pieceAt(s, MID_RAIL_POS.x, MID_RAIL_POS.y);
-          expect(mid.cellStates[0].orb).toMatchObject({ value: 5, momentumStreak: 2 });
-          const attempt = rotatePiece(s, PIECE_DEFS, mid.instanceId, 1);
-          turn3MidRotateRefused = !attempt.ok;
-          expect(attempt.ok).toBe(false);
-          // Even if the player still rotates the unlocked (1,3) rail 180° on Turn 3...
-          return rotateAtTo(1, 3, 2)(s);
-        },
-        4: (s) => rotateAtTo(1, 3, 0)(s),
-      });
-      expect(turn3MidRotateRefused).toBe(true);
-      expect(onRealLevel.enemyDamageTaken).toBe(0);
-      expect(onRealLevel.final.outcome).toBe("defeat");
-      expect(onRealLevel.ticks).toBe(11);
-
-      // Belt 2 (engine physics): even on a hypothetical unlocked-middle board replicating Astra's exact
-      // exploit (unlocked Rails at (1,3) & (1,2) + Pipe at (1,1), rotating BOTH Rails 180° on turn 3
-      // and back to 0 on turn 4), rotating a loaded tile strips momentumStreak on Step:
-      // - Tick 3: (1,2) → (1,3) adds +1 (5 → 6, streak 1) instead of +3 (5 → 8, streak 3)
-      // - Tick 4: (1,3) → (1,2) adds +1 (6 → 7, streak 1) instead of +4 (8 → 12, streak 4)
-      // so the bounced orb peaks at 7 (2 HP) instead of 12 (7 HP one-shot)!
-      const unlockedVariant: EncounterDefinition = {
-        ...ROLLING_START,
-        playerMaxMana: 3,
-        playerStarterPieces: ROLLING_START.playerStarterPieces.filter((p) => p.instanceId !== "a2l01-mid-rail"),
-        playerTrayDefIds: ["momentum_straight", "momentum_straight", "momentum_straight", "straight_pipe"],
-      };
-      const engineCheck = play(
-        {
-          1: (s) =>
-            placeFromBin("straight_pipe", 1, 1, 0)(
-              placeFromBin("momentum_straight", 1, 2, 0)(placeFromBin("momentum_straight", 1, 3, 0)(s)),
-            ),
-          3: (s) => rotateAtTo(1, 3, 2)(rotateAtTo(1, 2, 2)(s)),
-          4: (s) => rotateAtTo(1, 3, 0)(rotateAtTo(1, 2, 0)(s)),
-        },
-        HORIZON,
-        unlockedVariant,
-      );
-      // With bidirectional momentum_straight, 180° rotation is a symmetric no-op: the orb continues North
-      // cleanly instead of ping-ponging back South, hitting for 5 (blocked by ⛨ 5 → 0 HP dealt) and losing!
-      expect(engineCheck.playerShots[0]).toMatchObject({ tick: 4, raw: 5, blocked: 5, hpLoss: 0 });
-      expect(engineCheck.enemyDamageTaken).toBe(0);
-      expect(engineCheck.final.outcome).toBe("defeat");
-    });
-
-    it("rotating EITHER unlocked outer rail sideways while loaded spills and loses with 0 HP", () => {
-      // Case A: [MOM at (1,3), PIPE at (1,1)] — (1,3) is loaded on Turn 2 (orb=3, streak 1).
-      // Case B: [PIPE at (1,3), MOM at (1,1)] — (1,1) is loaded on Turn 4 (orb=5, streak 2).
-      const scenarios = [
-        {
-          label: "loaded (1,3) rail with Pipe at (1,1)",
-          slots: ["momentum_straight", "straight_pipe"] as const,
-          loadedPos: { x: 1, y: 3 },
-          loadedTurn: 2,
-        },
-        {
-          label: "loaded (1,1) rail with Pipe at (1,3)",
-          slots: ["straight_pipe", "momentum_straight"] as const,
-          loadedPos: { x: 1, y: 1 },
-          loadedTurn: 4,
-        },
-      ];
-
-      for (const sc of scenarios) {
-        for (const badRot of [1, 3] as const) {
-          // Rotate sideways while loaded, then rotate back to north on the next turn.
-          const r = play({
-            1: wireOpenSlots(sc.slots),
-            [sc.loadedTurn]: (s) => {
-              expect(pieceAt(s, sc.loadedPos.x, sc.loadedPos.y).cellStates[0].orb).not.toBeNull();
-              return rotateAtTo(sc.loadedPos.x, sc.loadedPos.y, badRot)(s);
-            },
-            [sc.loadedTurn + 1]: (s) => rotateAtTo(sc.loadedPos.x, sc.loadedPos.y, 0)(s),
-          });
-          expect(r.enemyDamageTaken, `${sc.label} r${badRot}`).toBe(0);
-          expect(r.playerSpills, `${sc.label} r${badRot} must spill`).toBeGreaterThan(0);
-          expect(r.final.outcome, `${sc.label} r${badRot}`).toBe("defeat");
-        }
-      }
-    });
-
-    it("flanking pylons block sideways rail-juggle placements at (0,1), (2,1), (0,3), and (2,3)", () => {
-      const s = freshState();
-      const railTrayId = s.tray.find((t) => t.defId === "momentum_straight")!.trayId;
-      for (const cell of FLANK_PYLONS) {
-        for (const rot of [0, 1, 2, 3] as const) {
-          expect(canPlacePiece(s, PIECE_DEFS, railTrayId, cell.x, cell.y, rot).ok, `(${cell.x},${cell.y}) r${rot}`).toBe(
-            false,
-          );
-          expect(placePiece(s, PIECE_DEFS, railTrayId, cell.x, cell.y, rot).ok, `(${cell.x},${cell.y}) r${rot}`).toBe(
-            false,
-          );
-        }
-      }
     });
 
     it.each([
-      {
-        label: "PIPE → MOM* → MOM (seam at y=3)",
-        slots: ["straight_pipe", "momentum_straight"] as const,
-        expectedRaw: 5,
-      },
-      {
-        label: "MOM → MOM* → PIPE (seam at y=1)",
-        slots: ["momentum_straight", "straight_pipe"] as const,
-        expectedRaw: 5,
-      },
-    ])("decoy seam $label caps at $expectedRaw ≤ ⛨ 5, deals 0 HP, and loses on tick 11", ({ slots, expectedRaw }) => {
-      const r = play({ 1: wireOpenSlots(slots) });
+      { label: "PIPE → MOM → MOM (seam 1)", slots: [Pipe(1, 0, 1), Rail(2, 0, 1), Rail(3, 0, 1)], expectedRaw: 5 },
+      { label: "MOM → PIPE → MOM (seam 2)", slots: [Rail(1, 0, 1), Pipe(2, 0, 1), Rail(3, 0, 1)], expectedRaw: 4 },
+      { label: "MOM → MOM → PIPE (seam 3)", slots: [Rail(1, 0, 1), Rail(2, 0, 1), Pipe(3, 0, 1)], expectedRaw: 5 },
+    ])("plain-pipe seam ($label) caps at $expectedRaw ≤ ⛨ 5, deals 0 HP, and loses", ({ slots, expectedRaw }) => {
+      const r = play([Clamp(2, 2, 0), ...slots, Cannon(4, 0, 1)]);
       expect(r.final.outcome).toBe("defeat");
-      expect(r.ticks).toBe(11);
       expect(r.enemyDamageTaken).toBe(0);
       expect(r.playerShots.length).toBeGreaterThanOrEqual(4);
       for (const shot of r.playerShots) {
         expect(shot.raw).toBe(expectedRaw);
-        expect(shot.blocked).toBe(expectedRaw);
         expect(shot.hpLoss).toBe(0);
       }
     });
 
-    it("delayed and staggered decoy-pipe placements ALWAYS bounce off ⛨ 5 and lose", () => {
-      const seamConfigs: ReadonlyArray<readonly [LaneSlot, LaneSlot]> = [
-        ["straight_pipe", "momentum_straight"],
-        ["momentum_straight", "straight_pipe"],
-      ];
-
-      // Delay wiring both open slots to any turn 1..8.
-      for (const slots of seamConfigs) {
-        for (let startTurn = 1; startTurn <= 8; startTurn++) {
-          const r = play({ [startTurn]: wireOpenSlots(slots) });
-          expect(r.enemyDamageTaken, `${slots.join(",")} @ t${startTurn}`).toBe(0);
-          expect(r.final.outcome, `${slots.join(",")} @ t${startTurn}`).toBe("defeat");
-          for (const shot of r.playerShots) {
-            expect(shot.tick % 2, "every reachable firing beat is even").toBe(0);
-            expect(shot.tick).toBeGreaterThanOrEqual(4);
-          }
-        }
-      }
-
-      // Stagger placing the 2 open slots across every (t0, t1) in {1..5}^2 for both decoy positions.
-      for (const slots of seamConfigs) {
-        for (let t0 = 1; t0 <= 5; t0++) {
-          for (let t1 = 1; t1 <= 5; t1++) {
-            const actions: Record<number, Action> = {};
-            const turnOrder = [t0, t1];
-            for (let i = 0; i < 2; i++) {
-              const turn = turnOrder[i];
-              const prev = actions[turn];
-              const step = placeFromBin(slots[i]!, OPEN_SLOTS[i].x, OPEN_SLOTS[i].y, 0);
-              actions[turn] = prev ? (s) => step(prev(s)) : step;
-            }
-            const r = play(actions);
-            expect(r.enemyDamageTaken, `${slots.join(",")} staggered [${t0},${t1}]`).toBe(0);
-            expect(r.final.outcome, `${slots.join(",")} staggered [${t0},${t1}]`).toBe("defeat");
-          }
-        }
-      }
+    it("D18 Bin-dump A (stretching the defense lane with Straight Pipe): shifts ⛨ 2 onto even ticks, misses every strike → Defeat on tick 9", () => {
+      const r = play([
+        [Pipe(2, 2, 0), Clamp(2, 1, 0), Rail(1, 0, 1)],
+        [Rail(2, 0, 1), Rail(3, 0, 1), Cannon(4, 0, 1)],
+      ]);
+      expect(r.playerShields.every((s) => s.tick % 2 === 0)).toBe(true);
+      expect(r.rivalHits.every((h) => h.blocked === 0)).toBe(true);
+      expect(r.final.outcome).toBe("defeat");
+      expect(r.ticks).toBe(9);
+      expect(r.final.enemy.hp).toBe(3);
     });
 
-    it("rotating either open runway rail sideways (rot 1, 3) spills and loses; bidirectional rot 2 matches rot 0", () => {
-      for (let slot = 0; slot < 2; slot++) {
-        for (const badRot of [1, 3] as const) {
-          const rots: [Rotation, Rotation] = [0, 0];
-          rots[slot] = badRot;
-          const r = play({
-            1: wireOpenSlots(["momentum_straight", "momentum_straight"], rots),
-          });
-          expect(r.enemyDamageTaken, `slot ${slot} rot ${badRot}`).toBe(0);
-          expect(r.playerSpills, `slot ${slot} rot ${badRot} must spill`).toBeGreaterThan(0);
-          expect(r.final.outcome, `slot ${slot} rot ${badRot}`).toBe("defeat");
-        }
-      }
+    it("D18 Bin-dump B (Straight Pipe in the attack runway + 3rd Rail in the defense lane): bounces off ⛨ 5 AND shields off-beat → Defeat on tick 9", () => {
+      const r = play([
+        [Rail(2, 2, 0), Clamp(2, 1, 0), Pipe(1, 0, 1)],
+        [Rail(2, 0, 1), Rail(3, 0, 1), Cannon(4, 0, 1)],
+      ]);
+      expect(r.enemyDamageTaken).toBe(0);
+      expect(r.playerShields.every((s) => s.tick % 2 === 0)).toBe(true);
+      expect(r.final.outcome).toBe("defeat");
+      expect(r.ticks).toBe(9);
     });
 
-    it("exhaustively confirms ONLY M-M*-M wins across all legal static runway assignments", () => {
-      const options: readonly LaneSlot[] = [null, "momentum_straight", "straight_pipe"];
-      let tested = 0;
-      const winners: string[] = [];
+    it("D18 Bin-dump C (swapping roles: 2 Rails + Pipe on vertical lane, Cannon on vertical + Clamp on horizontal) loses on tick 9", () => {
+      const r = play([
+        [Rail(2, 2, 0), Rail(2, 1, 0), Cannon(2, 0, 0)],
+        [Pipe(1, 0, 1), Clamp(3, 0, 1), Rail(4, 0, 1)],
+      ]);
+      expect(r.enemyDamageTaken).toBe(0);
+      expect(r.final.outcome).toBe("defeat");
+      expect(r.ticks).toBe(9);
+    });
 
-      for (const s0 of options) {
-        for (const s1 of options) {
-          const slots: [LaneSlot, LaneSlot] = [s0, s1];
-          const pipeCount = slots.filter((x) => x === "straight_pipe").length;
-          if (pipeCount > 1) continue; // Bin only holds 1 Straight Pipe.
+    it.each(["momentum_straight", "rail_cannon", "aegis_clamp"] as const)(
+      "STRICT SINGLE-CARD DELETION: removing one %s from the Bin loses AND no static connected build from the remaining Bin can win",
+      (removedCard) => {
+        const baseInv: Record<string, number> = {
+          momentum_straight: 3,
+          straight_pipe: 1,
+          rail_cannon: 1,
+          aegis_clamp: 1,
+        };
+        baseInv[removedCard] -= 1;
 
-          tested++;
-          const r = play({ 1: wireOpenSlots(slots) });
-          const sym = (x: LaneSlot) => (x === "momentum_straight" ? "M" : x === "straight_pipe" ? "P" : ".");
-          const key = `${sym(s0)}[M*]${sym(s1)}`;
-          if (r.final.outcome === "victory") {
-            winners.push(key);
-            expect(r.ticks).toBe(6);
-          } else {
-            expect(r.final.outcome, `assignment ${key} must lose`).toBe("defeat");
-            expect(r.enemyDamageTaken, `assignment ${key} must deal 0 HP`).toBe(0);
+        // Direct deletion from Hint-3 rig loses.
+        let removedOne = false;
+        const reducedHint3 = HINT3_BUILD.filter((p) => {
+          if (!removedOne && p.defId === removedCard) {
+            removedOne = true;
+            return false;
           }
-        }
-      }
-
-      // 3^2 = 9 minus 1 illegal [PIPE, PIPE] = 8 legal assignments; strictly 1 ("M[M*]M") wins.
-      expect(tested).toBe(8);
-      expect(winners).toEqual(["M[M*]M"]);
-    });
-
-    it("placing rails in the open side-column tiles (x=0 or x=2) instead of the runway deals 0 damage and loses", () => {
-      for (const sideX of [0, 2]) {
-        const placeOffLane: Action = (s) =>
-          placeFromBin("momentum_straight", sideX, 2, 0)(placeFromBin("momentum_straight", sideX, 4, 0)(s));
-        const r = play({
-          1: placeOffLane,
-          2: placeFromBin("straight_pipe", sideX, 0, 0),
+          return true;
         });
-        expect(r.enemyDamageTaken).toBe(0);
-        expect(r.final.outcome).toBe("defeat");
-      }
-    });
+        expect(play(reducedHint3).final.outcome, `direct deletion of ${removedCard}`).toBe("defeat");
+
+        // Exhaustive check across ALL legal static two-lane builds from the reduced Bin.
+        const locked = new Set([`${ATTACK_CORE.x},${ATTACK_CORE.y}`, `${GUARD_CORE.x},${GUARD_CORE.y}`]);
+        const atkLanes = enumerateStraightLanes(ATTACK_CORE.x, ATTACK_CORE.y, 1, 0, 1, baseInv, locked);
+        let tested = 0;
+        for (const atk of atkLanes) {
+          const blocked = new Set([...locked, ...atk.used]);
+          const grdLanes = enumerateStraightLanes(GUARD_CORE.x, GUARD_CORE.y, 0, -1, 0, atk.remaining, blocked);
+          for (const grd of grdLanes) {
+            const build = [...grd.pieces, ...atk.pieces];
+            if (build.length === 0) continue;
+            tested++;
+            const res = play(build);
+            expect(res.final.outcome, `unexpected win without ${removedCard}: ${JSON.stringify(build)}`).not.toBe("victory");
+          }
+        }
+        expect(tested).toBeGreaterThan(10);
+      },
+    );
   });
 });

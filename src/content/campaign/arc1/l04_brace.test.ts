@@ -77,15 +77,15 @@ const alignedBuild = (s: CombatState) => place(place(s, "straight_pipe", NOSE.x,
 const noseClamp = (s: CombatState) => place(s, "aegis_clamp", NOSE.x, NOSE.y);
 
 describe("Arc 1 · L4 Brace", () => {
-  it("is tagged as the fourth Arc 1 intro level on an S board", () => {
+  it("is tagged as the fourth Arc 1 intro level on an XS (3×3) board", () => {
     expect(BRACE).toMatchObject({
       id: "arc1-04-brace",
       arcId: "arc-1",
       levelIndex: 4,
       levelKind: "intro",
       difficulty: 2,
-      boardWidth: 4,
-      boardHeight: 4,
+      boardWidth: 3,
+      boardHeight: 3,
     });
     // The Pendulum is static: L5 owns the first scripted rival shift.
     expect(BRACE.scriptedEvents).toEqual([]);
@@ -127,7 +127,7 @@ describe("Arc 1 · L4 Brace", () => {
     for (const spec of BRACE.playerStarterPieces) {
       expect(rotatePiece(s, PIECE_DEFS, spec.instanceId).ok).toBe(false);
       expect(flipPiece(s, PIECE_DEFS, spec.instanceId).ok).toBe(false);
-      expect(movePiece(s, PIECE_DEFS, spec.instanceId, 3, 3).ok).toBe(false);
+      expect(movePiece(s, PIECE_DEFS, spec.instanceId, 1, 2).ok).toBe(false);
       expect(removePiece(s, PIECE_DEFS, spec.instanceId).ok).toBe(false);
     }
   });
@@ -181,7 +181,7 @@ describe("Arc 1 · L4 Brace", () => {
 
   it("ignoring the shield (pipe only, or pipe pointing nowhere) loses", () => {
     expect(play({ 1: (s) => place(s, "straight_pipe", NOSE.x, NOSE.y) }).final.outcome).toBe("defeat");
-    expect(play({ 1: (s) => place(s, "straight_pipe", 3, 3) }).final.outcome).toBe("defeat");
+    expect(play({ 1: (s) => place(s, "straight_pipe", 1, 2) }).final.outcome).toBe("defeat");
   });
 
   it("anti-cheese: delaying the nose clamp by any number of turns never lands it on the beat", () => {
@@ -225,8 +225,8 @@ describe("Arc 1 · L4 Brace", () => {
         }
       }
     }
-    // 16 cells − 3 locked starters = 13 free cells × 4 rotations.
-    expect(legal).toBe(13 * 4);
+    // 9 cells − 3 locked starters = 6 free cells × 4 rotations.
+    expect(legal).toBe(6 * 4);
     expect(wins).toEqual([
       `clamp(${BEAT.x},${BEAT.y})r0+pipe(${NOSE.x},${NOSE.y})r0`,
       `clamp(${BEAT.x},${BEAT.y})r0+pipe(${NOSE.x},${NOSE.y})r2`,

@@ -23,10 +23,10 @@ import type { EncounterDefinition } from "../../../engine/types";
  * Rival — *Twin-Split* (static, flows South, y=3 = front row), all real `rivalTwin` hardware:
  *
  *        x=0   x=1   x=2   x=3   x=4
- *   y=0    .     .    HVY    .     .      Guard line: HVY → enemy_split_guard (3 → 2 & 2):
- *   y=1    .    SHD ◀ SPL    .    HVY       ⛨ 2 on ticks 3, 6, 9, 12… (welded clamp, West)
- *   y=2    .    ┌◀── SPL ──▶┐     ║       the spare 2 → enemy_splitter (2 → 1 & 1) → two elbows:
- *   y=3    .    BAR         DMG   DMG       ⛨ 1 (barrier) AND a 1-hit on ticks 5, 8, 11, 14…
+ *   y=0    .    HVY   ┌──▶ BAR    .      Guard line: HVY → enemy_split_guard (3 → 2 & 2):
+ *   y=1   SHD ◀ SPL ─▶SPL    .   HVY       ⛨ 2 on ticks 3, 6, 9, 12… (welded clamp, West)
+ *   y=2    .     .     ║     .    ║        the spare 2 → enemy_splitter (2 → 1 & 1):
+ *   y=3    .     .    DMG    .   DMG       ⛨ 1 (barrier, via elbow) AND a 1-hit on ticks 5, 8, 11…
  *                                         Heavy line (x=4): HVY → conduit → DMG: 3 on ticks 3, 6, 9, 12…
  *
  * Twin-Split guards AND strikes on the very same beat (ticks ≡ 0 mod 3: ⛨ 2 + a 3-hit), then
@@ -90,13 +90,13 @@ export const FORK: EncounterDefinition = {
   ],
   enemyInitialPieces: [
     // Guard line: Split Guard (⛨ 2 on the beat) whose spare half forks again into ⛨ 1 + a 1-hit off-beat.
-    { instanceId: "l09-ts-guard-core", defId: "enemy_heavy_emitter", x: 2, y: 0, rotation: 0 },
-    { instanceId: "l09-ts-split-guard", defId: "enemy_split_guard", x: 2, y: 1, rotation: 0 },
-    { instanceId: "l09-ts-splitter", defId: "enemy_splitter", x: 2, y: 2, rotation: 0 },
-    { instanceId: "l09-ts-elbow-w", defId: "enemy_elbow", x: 1, y: 2, rotation: 1, flipped: true },
-    { instanceId: "l09-ts-barrier", defId: "enemy_barrier", x: 1, y: 3, rotation: 0 },
-    { instanceId: "l09-ts-elbow-e", defId: "enemy_elbow", x: 3, y: 2, rotation: 3 },
-    { instanceId: "l09-ts-chip-cannon", defId: "enemy_cannon", x: 3, y: 3, rotation: 0 },
+    { instanceId: "l09-ts-guard-core", defId: "enemy_heavy_emitter", x: 1, y: 0, rotation: 0 },
+    { instanceId: "l09-ts-split-guard", defId: "enemy_split_guard", x: 1, y: 1, rotation: 0 },
+    { instanceId: "l09-ts-splitter", defId: "enemy_splitter", x: 2, y: 1, rotation: 3 },
+    { instanceId: "l09-ts-elbow-n", defId: "enemy_elbow", x: 2, y: 0, rotation: 2 },
+    { instanceId: "l09-ts-barrier", defId: "enemy_barrier", x: 3, y: 0, rotation: 3 },
+    { instanceId: "l09-ts-pipe-s", defId: "enemy_conduit", x: 2, y: 2, rotation: 0 },
+    { instanceId: "l09-ts-chip-cannon", defId: "enemy_cannon", x: 2, y: 3, rotation: 0 },
     // Heavy line: a 3-hit on the guard beat.
     { instanceId: "l09-ts-heavy-core", defId: "enemy_heavy_emitter", x: 4, y: 1, rotation: 0 },
     { instanceId: "l09-ts-heavy-pipe", defId: "enemy_conduit", x: 4, y: 2, rotation: 0 },

@@ -401,6 +401,14 @@ describe("Arc 3 · L6 The Clocktower ★", () => {
     expect(THE_CLOCKTOWER.difficulty).toBe(3);
     expect(THE_CLOCKTOWER.hints).toHaveLength(3);
     expect(THE_CLOCKTOWER.hints?.[0]).toContain("every even tick starting on tick 4");
+    const announcements = [...new Set(THE_CLOCKTOWER.scriptedEvents.map((e) => e.announcement))];
+    for (const text of [...(THE_CLOCKTOWER.hints ?? []), THE_CLOCKTOWER.description, ...announcements]) {
+      expect(text).not.toMatch(/\(\s*\d+\s*,\s*\d+\s*\)/);
+      expect(text).not.toMatch(/\b(col|column|row)\s*\d+/i);
+      expect(text).not.toMatch(/\b(north|south|east|west|northward|southward|eastward|westward)\b/i);
+      expect(text).not.toMatch(/\b[NSEW]\s*(?:→|->|&)\s*[NSEW]\b/);
+      expect(text).not.toMatch(/\b(time\s*spine|Tab)\b/i);
+    }
     expect([THE_CLOCKTOWER.boardWidth, THE_CLOCKTOWER.boardHeight]).toEqual([5, 5]);
     expect(THE_CLOCKTOWER.isLegacyTest).toBeFalsy();
   });
@@ -610,6 +618,52 @@ describe("Arc 3 · L6 The Clocktower ★", () => {
       const r2 = play(EARLY_CLAMP_SWAP_NAIVE_SPAM);
       expect(r2.final.outcome).toBe("defeat");
       expect(r2.final.enemy.hp).toBeGreaterThan(0);
+    });
+
+    it("strict single-card deletions from Hint 3 (dropping fuse_cannon, pulse_core, capacitor, or aegis_clamp) all lose cleanly", () => {
+      const labeled: Array<{ defId: string; part: Part }> = [
+        { defId: "pulse_core", part: BANKED_SHIELD_8_PARTS[0] },
+        { defId: "capacitor", part: BANKED_SHIELD_8_PARTS[1] },
+        { defId: "straight_pipe", part: BANKED_SHIELD_8_PARTS[2] },
+        { defId: "straight_pipe", part: BANKED_SHIELD_8_PARTS[3] },
+        { defId: "aegis_clamp", part: BANKED_SHIELD_8_PARTS[4] },
+        { defId: "straight_pipe", part: FUSE_OFFENSE_PARTS[0] },
+        { defId: "fuse_cannon", part: FUSE_OFFENSE_PARTS[1] },
+      ];
+      for (const dropId of ["fuse_cannon", "pulse_core", "capacitor", "aegis_clamp"] as const) {
+        const ablated = labeled.filter((item) => item.defId !== dropId).map((item) => item.part);
+        const r = play(timedBuild(ablated, 1));
+        expect(r.final.outcome, `Deleting ${dropId} from Hint 3 must not win`).not.toBe("victory");
+      }
+    });
+
+    it("mandatory D18 Bin-dump test: plausibly placing ALL 14 Bin cards without volley/shield alignment loses cleanly", () => {
+      const sortedBin = [...THE_CLOCKTOWER.playerTrayDefIds].sort();
+      const dumpSpecs: Array<[string, number, number]> = [
+        // Off-beat Fuse Cannon directly on left starter core (1,4) → (1,3)-(1,2)
+        ["fuse_cannon", 1, 3],
+        // Raw 1-core Clamp on right starter core (3,4) → (3,3) [unbanked ⛨ 2]
+        ["aegis_clamp", 3, 3],
+        // Bin Pulse Core (0,4) → Capacitor (0,3) → Rail Cannon (0,2) [1-core offense]
+        ["pulse_core", 0, 4],
+        ["capacitor", 0, 3],
+        ["rail_cannon", 0, 2],
+        // Remaining 9 Bin cards placed cleanly across open yard cells
+        ["capacitor", 2, 3],
+        ["crossover_bridge", 2, 2],
+        ["portal_in", 2, 1],
+        ["portal_out", 4, 3],
+        ["straight_pipe", 4, 2],
+        ["straight_pipe", 4, 1],
+        ["straight_pipe", 4, 0],
+        ["elbow_pipe", 0, 0],
+        ["elbow_pipe", 2, 0],
+      ];
+      expect(dumpSpecs.map(([id]) => id).sort()).toEqual(sortedBin);
+      const dumpParts: Part[] = dumpSpecs.map(([id, x, y]) => [PIECE_DEFS[id].cost, place(id, x, y)]);
+      const r = play(timedBuild(dumpParts, 1));
+      expect(r.final.outcome).toBe("defeat");
+      expect(r.final.player.hp).toBe(0);
     });
   });
 

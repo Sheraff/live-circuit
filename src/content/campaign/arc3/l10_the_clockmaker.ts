@@ -117,11 +117,11 @@ const PHASE_3_OVERFLOW =
 
 const phase2Tempo: ScriptedEnemyAction[] = [
   { type: "remove_piece", instanceId: "cm-clock-p1" },
-  { type: "place_piece", piece: { instanceId: "cm-clock-p2", defId: "enemy_heavy_emitter", x: 3, y: 1, rotation: 0 } },
+  { type: "place_piece", piece: { instanceId: "cm-clock-p2", defId: "enemy_heavy_emitter", x: 2, y: 1, rotation: 0 } },
 ];
 
 const phase3Overflow: ScriptedEnemyAction[] = [
-  { type: "place_piece", piece: { instanceId: "cm-overflow-core", defId: "enemy_overflow_core", x: 2, y: 4, rotation: 0 } },
+  { type: "place_piece", piece: { instanceId: "cm-overflow-core", defId: "enemy_overflow_core", x: 1, y: 4, rotation: 0 } },
 ];
 
 export const THE_CLOCKMAKER_TEMPO_TURN = 11;
@@ -136,21 +136,21 @@ export const THE_CLOCKMAKER: EncounterDefinition = {
   levelIndex: 10,
   levelKind: "boss",
   hints: [
-    "Read all three phases on the Time Spine. Phase 1 (Tick) runs on cadence 2: 4-Strikes on even ticks (4, 6, 8, 10, 12) and ⛨ 4 Shutters on odd ticks (5, 7, 9, 11, 13). On turn 11 (Tempo) The Clockmaker cleanly swaps its Pulse Core for a Heavy Core, shifting to cadence 3: 5-Strikes on ≡2 (14, 17, 20…), ⛨ 6 Shutters on ≡0 (15, 18, 21…), and open gaps on ≡1. On turn 17 (Overflow) it bolts an Overflow Core above its waiting cannon: every unused point of ⛨ 6 fires back +1 tick later on ≡1 (19, 22, 25…).",
-    "Your two Heavy Cores start staggered by 1 row (col 4 row 6 and col 6 row 5), so their lanes arrive 1 tick apart — a Tuning Fork or Sync Gate holds the early orb until both release together! In Phase 3 you have two real answers: MEET THE WALL on ≡0 (Tuning Fork, Sync Gate → 2× Boost Cannon, or a period-3 Portal Mainspring Ring) to spend all ⛨ 6 and starve Overflow to 0, OR attack the open gaps and bank two lanes through Capacitor → Aegis Clamp to block the ≡1 Overflow return.",
-    "Tuning Fork wall-breaker (zero live retunes): put a Boost Cannon directly above the Pulse Core (col 2, rows 5–4) to hammer every even gap. Put a Straight Pipe above the center Heavy Core (col 4, row 5), then place the Tuning Fork centered at col 5, row 3 so its tines sit at col 4 row 4 and col 6 row 4 (directly above the east Heavy Core — the right tine holds 1 tick every cycle!). Place a Resonator centered at col 3, row 2 (right wing above the Fork's left wing) with Aegis Clamps at col 3 row 1 and col 4 row 1 (⛨ 6 on every ≡2 Strike = full Phase 2/3 Strike immunity!). Route the Fork's core up one Straight Pipe (col 5, row 2) and an Elbow turning East (col 5, row 1) into a Rail Cannon at col 6, row 1 (facing West — 6 on every ≡0 Shutter for zero Overflow!), and cap the Fork's right wing with a Rail Cannon at col 6, row 2. Wins on tick 48.",
+    "Read all three phases of The Clockmaker's escapement. Phase 1 (Tick) runs on cadence 2: 4-Strikes on even ticks (4, 6, 8, 10, 12) and ⛨ 4 Shutters on odd ticks (5, 7, 9, 11, 13). On turn 11 (Tempo) The Clockmaker cleanly swaps its Pulse Core for a Heavy Core, shifting to cadence 3: 5-Strikes on ≡2 (14, 17, 20…), ⛨ 6 Shutters on ≡0 (15, 18, 21…), and open gaps on ≡1. On turn 17 (Overflow) it bolts an Overflow Core above its waiting cannon: every unused point of ⛨ 6 fires back +1 tick later on ≡1 (19, 22, 25…).",
+    "Your two Heavy Cores start staggered by 1 row (the middle core sits on the back row, while the right core sits one row ahead), so their lanes arrive 1 tick apart — a Tuning Fork or Sync Gate holds the early orb until both release together! In Phase 3 you have two real answers: MEET THE WALL on ≡0 (Tuning Fork, Sync Gate → 2× Boost Cannon, or a period-3 Portal Mainspring Ring) to spend all ⛨ 6 and starve Overflow to 0, OR attack the open gaps and bank two lanes through Capacitor → Aegis Clamp to block the ≡1 Overflow return.",
+    "Tuning Fork wall-breaker (zero live retunes): place a Boost Cannon directly above the far-left Pulse Core to hammer every even gap. Place a Straight Pipe directly above the middle Heavy Core, then drop the Tuning Fork so its left tine sits above that Straight Pipe and its right tine sits directly above the right Heavy Core (the right tine holds 1 tick every cycle!). Place a Resonator to the left of the Fork's left outlet so its right wing sits right above that left outlet, and cap the Resonator's center and right outlets on the front row with two Aegis Clamps (⛨ 6 on every ≡2 Strike = full Phase 2/3 Strike immunity!). Route the Fork's center outlet up one Straight Pipe and an Elbow turning right on the front row into a Rail Cannon (6 on every ≡0 Shutter for zero Overflow!), and cap the Fork's right outlet directly with a Rail Cannon. Wins on tick 48.",
   ],
   description:
     "The Clockmaker drives Strike and Shutter from one visible escapement. Phase 1 ticks on cadence 2 (4-Strikes on even ticks, ⛨ 4 Shutters on odd ticks). Turn 11 cleanly swaps the core to cadence 3 (5-Strikes on ≡2, ⛨ 6 Shutters on ≡0). Turn 17 bolts on an Overflow Core: every unused Shutter point fires back +1 tick later on ≡1. Your two Heavy Cores start staggered by 1 row — latch them with your new Tuning Fork or Sync Gate to starve the wall, build a period-3 Mainspring Ring, retune live, or bank a Capacitor shield against the Overflow return.",
-  boardWidth: 7,
+  boardWidth: 6,
   boardHeight: 6,
   playerMaxHp: 22,
   enemyMaxHp: 136,
   playerMaxMana: 5,
   playerStarterPieces: [
-    { instanceId: "cm-seed-pulse-w", defId: "pulse_core", x: 1, y: 5, rotation: 0 },
-    { instanceId: "cm-seed-heavy-c", defId: "heavy_core", x: 3, y: 5, rotation: 0 },
-    { instanceId: "cm-seed-heavy-e", defId: "heavy_core", x: 5, y: 4, rotation: 0 },
+    { instanceId: "cm-seed-pulse-w", defId: "pulse_core", x: 0, y: 5, rotation: 0 },
+    { instanceId: "cm-seed-heavy-c", defId: "heavy_core", x: 2, y: 5, rotation: 0 },
+    { instanceId: "cm-seed-heavy-e", defId: "heavy_core", x: 4, y: 4, rotation: 0 },
   ],
   playerTrayDefIds: [
     "tuning_fork",
@@ -180,17 +180,17 @@ export const THE_CLOCKMAKER: EncounterDefinition = {
   ],
   enemyInitialPieces: [
     // Master escapement: Pulse Core (swapped to Heavy Core on turn 11) → Resonator #1.
-    { instanceId: "cm-clock-p1", defId: "enemy_emitter", x: 3, y: 1, rotation: 0 },
-    { instanceId: "cm-res-1", defId: "enemy_resonator", x: 4, y: 2, rotation: 0 },
-    // Strike branch (3 steps from clock): Left Wing (3,2) → Boost Cannon (3,3)-(3,4) → 4 (P1) / 5 (P2+) on tick 4.
-    { instanceId: "cm-strike-cannon", defId: "enemy_boost_cannon", x: 3, y: 3, rotation: 0 },
-    // Shutter branch (4 steps from clock): Core #1 (4,2) → Conduit (4,3) → Resonator #2 (5,4) → Clamps (4,5) & (5,5) → ⛨ 4 / ⛨ 6 on tick 5.
-    { instanceId: "cm-shutter-feed", defId: "enemy_conduit", x: 4, y: 3, rotation: 0 },
-    { instanceId: "cm-res-2", defId: "enemy_resonator", x: 5, y: 4, rotation: 0 },
-    { instanceId: "cm-shutter-l", defId: "enemy_barrier", x: 4, y: 5, rotation: 0 },
-    { instanceId: "cm-shutter-r", defId: "enemy_barrier", x: 5, y: 5, rotation: 0 },
-    // Overflow cannon (idle until Phase 3 bolts enemy_overflow_core directly above it at (2,4)).
-    { instanceId: "cm-overflow-cannon", defId: "enemy_cannon", x: 2, y: 5, rotation: 0 },
+    { instanceId: "cm-clock-p1", defId: "enemy_emitter", x: 2, y: 1, rotation: 0 },
+    { instanceId: "cm-res-1", defId: "enemy_resonator", x: 3, y: 2, rotation: 0 },
+    // Strike branch (3 steps from clock): Left Wing (2,2) → Boost Cannon (2,3)-(2,4) → 4 (P1) / 5 (P2+) on tick 4.
+    { instanceId: "cm-strike-cannon", defId: "enemy_boost_cannon", x: 2, y: 3, rotation: 0 },
+    // Shutter branch (4 steps from clock): Core #1 (3,2) → Conduit (3,3) → Resonator #2 (4,4) → Clamps (3,5) & (4,5) → ⛨ 4 / ⛨ 6 on tick 5.
+    { instanceId: "cm-shutter-feed", defId: "enemy_conduit", x: 3, y: 3, rotation: 0 },
+    { instanceId: "cm-res-2", defId: "enemy_resonator", x: 4, y: 4, rotation: 0 },
+    { instanceId: "cm-shutter-l", defId: "enemy_barrier", x: 3, y: 5, rotation: 0 },
+    { instanceId: "cm-shutter-r", defId: "enemy_barrier", x: 4, y: 5, rotation: 0 },
+    // Overflow cannon (idle until Phase 3 bolts enemy_overflow_core directly above it at (1,4)).
+    { instanceId: "cm-overflow-cannon", defId: "enemy_cannon", x: 1, y: 5, rotation: 0 },
   ],
   scriptedEvents: [
     ...phase2Tempo.map((action) => ({ turn: THE_CLOCKMAKER_TEMPO_TURN, announcement: PHASE_2_TEMPO, action })),

@@ -4,7 +4,8 @@ import { cellKey, getAccumulatorConfig } from "../../engine/geometry";
 import { createCombatState, getBoardCellMap, stepTick } from "../../engine/simulation";
 import type { CombatState, EncounterDefinition, PiecePlacementSpec } from "../../engine/types";
 import { pieceStats } from "../FloatingTooltip";
-import { computeAccumulatorLedState } from "./pcbBoardCompute";
+import { computeAccumulatorLedState, computeIntroElbowCues } from "./pcbBoardCompute";
+import { computeBoardSeams } from "../svgHelpers";
 
 function makeState(player: PiecePlacementSpec[]): CombatState {
   const encounter: EncounterDefinition = {
@@ -206,6 +207,70 @@ describe("computeAccumulatorLedState", () => {
       total: 1,
       filled: 1,
       remainingLabel: "OUT",
+    });
+  });
+});
+
+describe("computeIntroElbowCues", () => {
+  it("shows clickable F ⇄ cue on an unflipped chiral core_elbow in arc1-03-left-hand and hides it once flipped", () => {
+    const unflippedState = makeState([
+      { instanceId: "cannon", defId: "rail_cannon", x: 1, y: 0, rotation: 0, locked: true },
+      { instanceId: "ce-unflipped", defId: "core_elbow", x: 1, y: 1, rotation: 0, flipped: false },
+    ]);
+    const unflippedCues = computeIntroElbowCues({
+      side: "player",
+      anim: null,
+      isForecastScrub: false,
+      ghostFootprint: null,
+      encounterId: "arc1-03-left-hand",
+      displayBoard: unflippedState.player.board,
+      pieceDefs: PIECE_DEFS,
+      seams: computeBoardSeams(unflippedState.player.board, PIECE_DEFS, new Set()),
+      bounds: { width: 420, height: 420 },
+    });
+    expect(unflippedCues).toHaveLength(1);
+    expect(unflippedCues[0]).toMatchObject({
+      instanceId: "ce-unflipped",
+      label: "F ⇄",
+      clickable: true,
+    });
+
+    const flippedState = makeState([
+      { instanceId: "cannon", defId: "rail_cannon", x: 1, y: 0, rotation: 0, locked: true },
+      { instanceId: "ce-flipped", defId: "core_elbow", x: 2, y: 1, rotation: 0, flipped: true },
+    ]);
+    const flippedCues = computeIntroElbowCues({
+      side: "player",
+      anim: null,
+      isForecastScrub: false,
+      ghostFootprint: null,
+      encounterId: "arc1-03-left-hand",
+      displayBoard: flippedState.player.board,
+      pieceDefs: PIECE_DEFS,
+      seams: computeBoardSeams(flippedState.player.board, PIECE_DEFS, new Set()),
+      bounds: { width: 420, height: 420 },
+    });
+    expect(flippedCues).toEqual([]);
+  });
+
+  it("keeps the rotate cue on elbow_pipe in arc1-02-right-turn", () => {
+    const state = makeState([{ instanceId: "elb", defId: "elbow_pipe", x: 1, y: 2, rotation: 0 }]);
+    const cues = computeIntroElbowCues({
+      side: "player",
+      anim: null,
+      isForecastScrub: false,
+      ghostFootprint: null,
+      encounterId: "arc1-02-right-turn",
+      displayBoard: state.player.board,
+      pieceDefs: PIECE_DEFS,
+      seams: computeBoardSeams(state.player.board, PIECE_DEFS, new Set()),
+      bounds: { width: 420, height: 420 },
+    });
+    expect(cues).toHaveLength(1);
+    expect(cues[0]).toMatchObject({
+      instanceId: "elb",
+      label: "Click ↻ / R",
+      clickable: false,
     });
   });
 });
