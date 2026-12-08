@@ -6,9 +6,12 @@
 // the same asset type, e.g. Double Bend = 2x elbow_pipe).
 import * as THREE from "three";
 import type { TileLibrary } from "./tileLibrary";
-import type { TileAssetId } from "./types";
+import type { PortSide, TileAssetId } from "./types";
 
 const VALID = new THREE.Color(0.05, 0.62, 0.3), INVALID = new THREE.Color(0.78, 0.045, 0.07);
+const ARROW_IN = new THREE.Color(0x0f766e);
+const ARROW_OUT = new THREE.Color(0xd9531e);
+const ARROW_HALO = new THREE.Color(0xfbf9f2);
 const FRAME_GAIN = 1.25;
 
 // (the scene target's alpha is the AO mask of the frame: every blend here leaves it as it is)
@@ -22,6 +25,21 @@ export interface GhostCellFrame {
   readonly y: number;
   readonly z: number;
 }
+
+export interface GhostPortArrowWorld {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly dir: PortSide;
+  readonly role: "input" | "output";
+}
+
+const PORT_DIR_XZ: Readonly<Record<PortSide, readonly [number, number]>> = {
+  N: [0, -1],
+  E: [1, 0],
+  S: [0, 1],
+  W: [-1, 0],
+};
 
 export class GhostLayer {
   readonly group = new THREE.Group();
@@ -60,7 +78,11 @@ export class GhostLayer {
   });
   private readonly frame: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   private readonly fill: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  private readonly arrowHalo: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  private readonly arrowIn: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  private readonly arrowOut: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   private frameKey = "";
+  private arrowKey = "";
 
   constructor(private readonly library: TileLibrary, keyDir: THREE.Vector3) {
     this.group.name = "Ghost"; this.group.userData.noAO = true;
@@ -76,6 +98,15 @@ export class GhostLayer {
     this.frame = new THREE.Mesh(new THREE.BufferGeometry(), flat(0.92));
     this.fill = new THREE.Mesh(new THREE.BufferGeometry(), flat(0.16));
     for (const m of [this.fill, this.frame]) { m.castShadow = false; m.receiveShadow = false; m.visible = false; m.renderOrder = 8; this.group.add(m); }
+    const arrowMat = (name: string, color: THREE.Color, opacity: number): THREE.MeshBasicMaterial =>
+      new THREE.MeshBasicMaterial({ name, color: color.clone(), transparent: true, depthWrite: false, depthTest: false, side: THREE.DoubleSide, opacity, ...keepAlpha });
+    this.arrowHalo = new THREE.Mesh(new THREE.BufferGeometry(), arrowMat("GhostArrowHalo", ARROW_HALO, 0.94));
+    this.arrowIn = new THREE.Mesh(new THREE.BufferGeometry(), arrowMat("GhostArrowIn", ARROW_IN, 0.96));
+    this.arrowOut = new THREE.Mesh(new THREE.BufferGeometry(), arrowMat("GhostArrowOut", ARROW_OUT, 0.96));
+    this.arrowHalo.renderOrder = 12;
+    this.arrowIn.renderOrder = 13;
+    this.arrowOut.renderOrder = 13;
+    for (const m of [this.arrowHalo, this.arrowIn, this.arrowOut]) { m.castShadow = false; m.receiveShadow = false; m.visible = false; this.group.add(m); }
     this.group.add(this.tilesHolder);
   }
 
@@ -180,16 +211,85 @@ export class GhostLayer {
     this.frame.visible = this.fill.visible = true;
   }
 
+  /** Draws small crisp input/output triangles just outside external ports of directional pieces. */
+  setPortArrows(arrows: readonly GhostPortArrowWorld[]): void {
+    if (!arrows.length) {
+      this.arrowHalo.visible = this.arrowIn.visible = this.arrowOut.visible = false;
+      this.arrowKey = "";
+      return;
+    }
+    const key = arrows.map((a) => `${a.x.toFixed(3)},${a.y.toFixed(3)},${a.z.toFixed(3)}:${a.dir}:${a.role}`).join("|");
+    if (key === this.arrowKey) {
+      this.arrowHalo.visible = true;
+      this.arrowIn.visible = (this.arrowIn.geometry.attributes.position?.count ?? 0) > 0;
+      this.arrowOut.visible = (this.arrowOut.geometry.attributes.position?.count ?? 0) > 0;
+      return;
+    }
+    this.arrowKey = key;
+
+    const haloVerts: number[] = [];
+    const inVerts: number[] = [];
+    const outVerts: number[] = [];
+
+    const pushTri = (
+      buf: number[],
+      cx: number,
+      y: number,
+      cz: number,
+      dx: number,
+      dz: number,
+      dTip: number,
+      dBase: number,
+      halfW: number,
+    ): void => {
+      const tx = -dz, tz = dx;
+      const tipX = cx + dx * dTip, tipZ = cz + dz * dTip;
+      const bX = cx + dx * dBase, bZ = cz + dz * dBase;
+      const lX = bX - tx * halfW, lZ = bZ - tz * halfW;
+      const rX = bX + tx * halfW, rZ = bZ + tz * halfW;
+      if (dTip > dBase) buf.push(tipX, y, tipZ, lX, y, lZ, rX, y, rZ);
+      else buf.push(tipX, y, tipZ, rX, y, rZ, lX, y, lZ);
+    };
+
+    const dNear = 0.555, dFar = 0.715, halfW = 0.105;
+    const padTip = 0.028, padBase = 0.018, padW = 0.026;
+    for (const a of arrows) {
+      const [dx, dz] = PORT_DIR_XZ[a.dir];
+      if (a.role === "output") {
+        // Points outward away from the cell edge
+        pushTri(haloVerts, a.x, a.y, a.z, dx, dz, dFar + padTip, dNear - padBase, halfW + padW);
+        pushTri(outVerts, a.x, a.y, a.z, dx, dz, dFar, dNear, halfW);
+      } else {
+        // Points inward toward the cell edge
+        pushTri(haloVerts, a.x, a.y, a.z, dx, dz, dNear - padTip, dFar + padBase, halfW + padW);
+        pushTri(inVerts, a.x, a.y, a.z, dx, dz, dNear, dFar, halfW);
+      }
+    }
+
+    const setVerts = (mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>, verts: number[]): void => {
+      mesh.geometry.dispose();
+      const g = new THREE.BufferGeometry();
+      if (verts.length) g.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+      mesh.geometry = g;
+      mesh.visible = verts.length > 0;
+    };
+    setVerts(this.arrowHalo, haloVerts);
+    setVerts(this.arrowIn, inVerts);
+    setVerts(this.arrowOut, outVerts);
+  }
+
   setValid(valid: boolean): void {
     const c = valid ? VALID : INVALID;
     (this.color.uniforms.uColor.value as THREE.Color).copy(c);
     this.frame.material.color.copy(c).multiplyScalar(FRAME_GAIN);
     this.fill.material.color.copy(c);
+    this.arrowIn.material.color.copy(valid ? ARROW_IN : INVALID);
+    this.arrowOut.material.color.copy(valid ? ARROW_OUT : INVALID);
   }
 
   dispose(): void {
     this.depth.dispose(); this.color.dispose(); this.clear.dispose();
-    for (const m of [this.frame, this.fill]) { m.geometry.dispose(); m.material.dispose(); }
+    for (const m of [this.frame, this.fill, this.arrowHalo, this.arrowIn, this.arrowOut]) { m.geometry.dispose(); m.material.dispose(); }
     this.pools.clear();
     this.active.length = 0;
   }

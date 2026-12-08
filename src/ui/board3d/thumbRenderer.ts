@@ -12,7 +12,10 @@ import { buildThumbnailWeldMeshes } from "./weldBridges";
 import type { WeldSeam } from "./weldBridges";
 
 const THUMB_AZIMUTH_DEG = 47.9;
-const THUMB_ELEVATION_DEG = 39.4;
+const THUMB_ELEVATION_DEG = 55;
+const THUMB_WIDTH_PX = 224;
+const THUMB_HEIGHT_PX = 196;
+const THUMB_PAD = 1.03;
 
 export class PieceThumbnailRenderer {
   private readonly cache = new Map<string, string>();
@@ -23,7 +26,8 @@ export class PieceThumbnailRenderer {
   private readonly hdrRT: THREE.WebGLRenderTarget;
   private readonly outRT: THREE.WebGLRenderTarget;
   private readonly blitMat: THREE.ShaderMaterial;
-  private readonly sizePx: number;
+  private readonly widthPx: number;
+  private readonly heightPx: number;
   private readonly pixels: Uint8Array;
   private canvas: HTMLCanvasElement | null = null;
   private ctx2d: CanvasRenderingContext2D | null = null;
@@ -37,9 +41,11 @@ export class PieceThumbnailRenderer {
     keyDir: THREE.Vector3,
     keyColor: THREE.Color,
     keyStrength: number,
-    sizePx = 136,
+    widthPx = THUMB_WIDTH_PX,
+    heightPx = THUMB_HEIGHT_PX,
   ) {
-    this.sizePx = sizePx;
+    this.widthPx = widthPx;
+    this.heightPx = heightPx;
     this.scene.background = null;
     this.scene.environment = envMap;
     this.scene.environmentIntensity = 0.58;
@@ -49,12 +55,12 @@ export class PieceThumbnailRenderer {
     const fill = new THREE.HemisphereLight(0xfff9ef, 0xd8cbb8, 0.42);
     this.scene.add(key, fill, this.holder);
 
-    this.hdrRT = new THREE.WebGLRenderTarget(sizePx, sizePx, {
+    this.hdrRT = new THREE.WebGLRenderTarget(widthPx, heightPx, {
       type: THREE.HalfFloatType,
       samples: 4,
       depthBuffer: true,
     });
-    this.outRT = new THREE.WebGLRenderTarget(sizePx, sizePx, {
+    this.outRT = new THREE.WebGLRenderTarget(widthPx, heightPx, {
       type: THREE.UnsignedByteType,
       format: THREE.RGBAFormat,
       depthBuffer: false,
@@ -68,7 +74,7 @@ export class PieceThumbnailRenderer {
       blending: THREE.NoBlending,
       vertexShader: /* glsl */ `
         varying vec2 vUv;
-        void main() { vUv = uv; gl_Position = vec4(position.xy * 2.0, 0.0, 1.0); }
+        void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
       `,
       fragmentShader: /* glsl */ `
         uniform sampler2D tSrc;
@@ -99,7 +105,7 @@ export class PieceThumbnailRenderer {
         }
       `,
     });
-    this.pixels = new Uint8Array(sizePx * sizePx * 4);
+    this.pixels = new Uint8Array(widthPx * heightPx * 4);
   }
 
   render(tiles: readonly GhostTile3D[], cacheKey: string): string | null {
@@ -112,12 +118,14 @@ export class PieceThumbnailRenderer {
     for (const t of tiles) {
       const entry = this.library.get(t.assetId);
       const clone = entry.scene.clone(true);
+      const toDrop: THREE.Object3D[] = [];
       clone.traverse((o) => {
-        // Hide contact shadow decals and energy panes so the icon stays razor-crisp on transparent background
+        // Drop contact shadow decals and energy panes so the icon stays razor-crisp AND Box3 fits only visible geometry
         if (o.userData.noAO || o.name === "ContactShadow" || o.name === "ShieldPane" || o.name === "Spark") {
-          o.visible = false;
+          toDrop.push(o);
         }
       });
+      for (const o of toDrop) o.removeFromParent();
       clone.position.set(t.x, 0, t.y);
       clone.rotation.y = (normalizeQuarterTurns(t.quarterTurnsCCW) * Math.PI) / 2;
       clone.scale.x = t.flipped ? -1 : 1;
@@ -170,11 +178,13 @@ export class PieceThumbnailRenderer {
         }
       }
     }
-    const half = Math.max(maxR, maxU) * 1.12;
-    this.camera.left = -half;
-    this.camera.right = half;
-    this.camera.top = half;
-    this.camera.bottom = -half;
+    const aspect = this.widthPx / this.heightPx;
+    const halfH = Math.max(maxU, maxR / aspect) * THUMB_PAD;
+    const halfW = halfH * aspect;
+    this.camera.left = -halfW;
+    this.camera.right = halfW;
+    this.camera.top = halfH;
+    this.camera.bottom = -halfH;
     this.camera.near = 0.5;
     this.camera.far = 25;
     this.camera.updateProjectionMatrix();
@@ -205,7 +215,7 @@ export class PieceThumbnailRenderer {
     for (const s of savedAlpha) s.u.value = s.prev;
 
     this.quad.draw(this.blitMat, this.outRT);
-    this.renderer.readRenderTargetPixels(this.outRT, 0, 0, this.sizePx, this.sizePx, this.pixels);
+    this.renderer.readRenderTargetPixels(this.outRT, 0, 0, this.widthPx, this.heightPx, this.pixels);
 
     this.renderer.setRenderTarget(prevTarget);
     this.renderer.setClearColor(prevClearColor, prevClearAlpha);
@@ -217,15 +227,17 @@ export class PieceThumbnailRenderer {
     // Flip vertically into an offscreen 2D canvas -> PNG data URL
     if (!this.canvas) {
       this.canvas = document.createElement("canvas");
-      this.canvas.width = this.canvas.height = this.sizePx;
+      this.canvas.width = this.widthPx;
+      this.canvas.height = this.heightPx;
       this.ctx2d = this.canvas.getContext("2d");
     }
     if (!this.ctx2d) return null;
-    const N = this.sizePx;
-    const img = this.ctx2d.createImageData(N, N);
-    const rowBytes = N * 4;
-    for (let y = 0; y < N; y++) {
-      const srcOff = (N - 1 - y) * rowBytes;
+    const W = this.widthPx;
+    const H = this.heightPx;
+    const img = this.ctx2d.createImageData(W, H);
+    const rowBytes = W * 4;
+    for (let y = 0; y < H; y++) {
+      const srcOff = (H - 1 - y) * rowBytes;
       img.data.set(this.pixels.subarray(srcOff, srcOff + rowBytes), y * rowBytes);
     }
     this.ctx2d.putImageData(img, 0, 0);

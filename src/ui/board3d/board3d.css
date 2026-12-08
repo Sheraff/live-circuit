@@ -80,14 +80,42 @@
   position: fixed;
   top: 50px;
   left: 14px;
-  width: 228px;
+  width: 244px;
   height: auto;
-  max-height: clamp(230px, calc(100vh - 530px), 60vh);
+  max-height: clamp(250px, calc(100vh - 500px), 62vh);
+  padding: 10px;
+  gap: 8px;
   background: rgba(245, 242, 234, 0.9);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   border: 1px solid rgba(210, 201, 182, 0.92);
   box-shadow: 0 6px 22px rgba(29, 28, 26, 0.08), 0 1px 3px rgba(29, 28, 26, 0.06);
+}
+
+/* Edge-to-edge full-bleed 3D miniature cards in the Parts Bin */
+.workbench--3d .part-card {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+.workbench--3d .part-card-icon {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 8 / 7;
+  padding: 0;
+  background: linear-gradient(180deg, rgba(235, 231, 218, 0.42) 0%, rgba(251, 250, 246, 0) 100%);
+}
+
+.workbench--3d .part-card-footer {
+  padding: 4px 6px 5px;
+}
+
+.workbench--3d .part-card > .part-hotkey {
+  top: 4px;
+  right: 4px;
+  background: rgba(245, 242, 234, 0.86);
+  backdrop-filter: blur(4px);
 }
 
 .workbench--3d .parts-rail--remove-zone {
@@ -579,8 +607,8 @@
 
 /* 3D studio-rendered Parts Bin & drag-cursor thumbnails */
 .part-card-thumb3d {
-  width: 68px;
-  height: 68px;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
   display: block;
   pointer-events: none;
@@ -589,8 +617,8 @@
 }
 
 .drag-ghost-thumb3d {
-  width: 76px;
-  height: 76px;
+  width: 88px;
+  height: 77px;
   object-fit: contain;
   display: block;
   pointer-events: none;

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { PIECE_DEFS } from "../../content/pieces";
-import { DIRECTIONS, transformOffset, transformPorts } from "../../engine/geometry";
+import { DIRECTIONS, getFootprint, transformOffset, transformPorts } from "../../engine/geometry";
 import type { BoardState, Direction, PieceDefinition, PlacedPiece, Ports, Rotation } from "../../engine/types";
 import { TILE_METAS } from "./assetMeta";
 import { tileFootprintCells } from "./boardCoords";
-import { HERO_TILE_IDS, SINGLE_TILE_PORTS, ghostTilesFor, heroCells, mapBoard, posePorts } from "./pieceMapping";
+import { HERO_TILE_IDS, SINGLE_TILE_PORTS, ghostTilesFor, heroCells, mapBoard, piecePortArrows, posePorts } from "./pieceMapping";
 import type { HeroTileAssetId, SingleTileAssetId } from "./pieceMapping";
 import { sampleSegments } from "./trackMath";
 import type { PortSide, TileAssetId } from "./types";
@@ -212,5 +212,57 @@ describe("pieceMapping: welded and unmodelled hardware", () => {
       const ghost = ghostTilesFor(def, 2, 2, 0, false);
       expect(ghost.length, `${defId} hero ghost`).toBe(1);
     }
+  });
+});
+
+describe("piecePortArrows", () => {
+  it("emits zero arrows for pure bidirectional single-cell and welded pieces", () => {
+    for (const defId of ["straight_pipe", "elbow_pipe", "booster_coil", "momentum_elbow", "boost_elbow"]) {
+      const def = PIECE_DEFS[defId];
+      if (!def) continue;
+      for (const rotation of ROTATIONS) {
+        const foot = getFootprint(def, 3, 3, rotation, false);
+        expect(piecePortArrows(foot, "player"), `${defId} r=${rotation}`).toEqual([]);
+      }
+    }
+  });
+
+  it("emits inward/outward arrows on directional single-cell pieces", () => {
+    const core = piecePortArrows(getFootprint(PIECE_DEFS.pulse_core, 2, 2, 0, false), "player");
+    expect(core).toEqual([{ side: "player", x: 2, y: 2, dir: "N", role: "output" }]);
+
+    const cannon = piecePortArrows(getFootprint(PIECE_DEFS.rail_cannon, 2, 2, 0, false), "player");
+    expect(cannon).toEqual([{ side: "player", x: 2, y: 2, dir: "S", role: "input" }]);
+
+    const splitter = piecePortArrows(getFootprint(PIECE_DEFS.splitter_wedge, 2, 2, 0, false), "player");
+    expect(splitter.filter((a) => a.role === "input").length).toBe(1);
+    expect(splitter.filter((a) => a.role === "output").length).toBe(2);
+
+    const alt = piecePortArrows(getFootprint(PIECE_DEFS.alternator_gate, 2, 2, 0, false), "enemy");
+    expect(alt.filter((a) => a.role === "input").length).toBe(1);
+    expect(alt.filter((a) => a.role === "output").length).toBe(2);
+    expect(alt.every((a) => a.side === "enemy")).toBe(true);
+  });
+
+  it("skips internal seams and propagates directionality across welded chains (boost_cannon, core_elbow, split_guard, resonator)", () => {
+    // Boost Cannon: only external booster port is an input; internal seam to cannon gets no arrow
+    const bc = piecePortArrows(getFootprint(PIECE_DEFS.boost_cannon, 2, 2, 0, false), "player");
+    expect(bc).toHaveLength(1);
+    expect(bc[0].role).toBe("input");
+
+    // Core Elbow: only external elbow port is an output; internal seam from core gets no arrow
+    const ce = piecePortArrows(getFootprint(PIECE_DEFS.core_elbow, 2, 2, 0, false), "player");
+    expect(ce).toHaveLength(1);
+    expect(ce[0].role).toBe("output");
+
+    // Split Guard: 1 input + 1 open output (internal output into Aegis Clamp gets no arrow)
+    const sg = piecePortArrows(getFootprint(PIECE_DEFS.split_guard, 2, 2, 0, false), "player");
+    expect(sg.filter((a) => a.role === "input")).toHaveLength(1);
+    expect(sg.filter((a) => a.role === "output")).toHaveLength(1);
+
+    // Resonator: core output gets 1 outward arrow; bidirectional wings get 0 arrows
+    const res = piecePortArrows(getFootprint(PIECE_DEFS.resonator, 2, 2, 0, false), "player");
+    expect(res).toHaveLength(1);
+    expect(res[0].role).toBe("output");
   });
 });

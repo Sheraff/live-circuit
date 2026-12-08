@@ -526,6 +526,17 @@ export interface GhostTile3D {
   readonly flipped?: boolean;
 }
 
+export interface GhostPortArrow {
+  /** Default "player". */
+  readonly side?: BoardSide;
+  readonly x: number;
+  readonly y: number;
+  /** External port side of `(x, y)` where the indicator sits. */
+  readonly dir: PortSide;
+  /** `"input"` points inward toward the tile; `"output"` points outward away from the tile. */
+  readonly role: "input" | "output";
+}
+
 export interface Ghost3D {
   /** Emerald when the placement is legal, crimson when it is not. */
   readonly valid: boolean;
@@ -537,6 +548,8 @@ export interface Ghost3D {
   readonly hoverCell?: { readonly side?: BoardSide; readonly x: number; readonly y: number } | null;
   /** Unified outer-perimeter frame drawn around an entire hovered or dragged multi-cell piece. */
   readonly hoverCells?: readonly { readonly side?: BoardSide; readonly x: number; readonly y: number }[];
+  /** External directional port indicators (entries / exits) for non-bidirectional pieces. */
+  readonly portArrows?: readonly GhostPortArrow[];
 }
 
 // ---------------------------------------------------------------------------------------------

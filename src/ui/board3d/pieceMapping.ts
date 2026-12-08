@@ -14,11 +14,11 @@
 //     one-in / one-out cell stands in as a plain rail (orbs keep rolling on rails), anything else as the
 //     blank ceramic tile.
 //   * Pylons (`board.blockedCells`): the blank ceramic tile, on purpose.
-import { getAlternatorOutputs, getPieceCells, transformDir } from "../../engine/geometry";
-import type { BoardState, Direction, PieceCellDef, PieceDefinition, PieceDefs, PlacedPiece, TileKind } from "../../engine/types";
+import { DIR_DELTA, DIRECTIONS, getAlternatorOutputs, getPieceCells, isBidirectionalCell, OPPOSITE, transformDir } from "../../engine/geometry";
+import type { BoardState, Direction, PieceCellDef, PieceDefinition, PieceDefs, PlacedPiece, Ports, TileKind } from "../../engine/types";
 import { tileMeta } from "./assetMeta";
 import { normalizeQuarterTurns, tileLocalToGrid, transformPortSide } from "./boardCoords";
-import type { BoardSide, PlacedTile3D, PortSide, TileAssetId, TilePortRef } from "./types";
+import type { BoardSide, GhostPortArrow, PlacedTile3D, PortSide, TileAssetId, TilePortRef } from "./types";
 
 // ---------------------------------------------------------------------------------------------
 // the models' ports (tile frame). Single-cell roles follow each model's track: `TileMeta.path` runs
@@ -467,4 +467,60 @@ export function alternatorActiveDir(m: CellMapping): Direction | null {
 /** World direction of a model-frame side for a placement. */
 export function worldSide(tile: Pick<PlacedTile3D, "quarterTurnsCCW" | "flipped">, side: PortSide): Direction {
   return transformPortSide(side, tile.quarterTurnsCCW, tile.flipped);
+}
+
+/**
+ * External directional port arrows for a hovered or dragged piece (`getFootprint` / `getPieceCells`).
+ * - Internal welded seams between sibling cells of the same piece are skipped.
+ * - Pure bidirectional paths (e.g. straight/elbow pipes, booster coils, momentum bends, double bends,
+ *   resonator wings) emit NO arrows.
+ * - Welded chains that lead from a bidirectional cell into a directional sibling (e.g. Boost Cannon's
+ *   booster entry or Core Elbow's elbow exit) inherit that sibling's directionality so the piece's
+ *   true entry / exit is shown cleanly outside its perimeter.
+ */
+export function piecePortArrows(
+  cells: readonly { readonly x: number; readonly y: number; readonly cellDef: PieceCellDef; readonly ports: Ports }[],
+  side: BoardSide,
+): GhostPortArrow[] {
+  const byCoord = new Map(cells.map((c) => [`${c.x},${c.y}`, c]));
+  const arrows: GhostPortArrow[] = [];
+
+  for (const c of cells) {
+    for (const dir of DIRECTIONS) {
+      const portRole = c.ports[dir];
+      if (portRole === "closed") continue;
+      const d = DIR_DELTA[dir];
+      // Skip internal seams shared with another cell of the same piece
+      if (byCoord.has(`${c.x + d.dx},${c.y + d.dy}`)) continue;
+
+      if (!isBidirectionalCell(c.cellDef)) {
+        arrows.push({ side, x: c.x, y: c.y, dir, role: portRole });
+        continue;
+      }
+
+      // Bidirectional external port: trace inward through sibling cells to see if it feeds a directional cell
+      let cur = c;
+      let cameFrom: Direction = dir;
+      const visited = new Set<string>([`${cur.x},${cur.y}`]);
+      while (true) {
+        const nextDir = DIRECTIONS.find((nd) => nd !== cameFrom && cur.ports[nd] !== "closed");
+        if (!nextDir) break;
+        const nd = DIR_DELTA[nextDir];
+        const nextKey = `${cur.x + nd.dx},${cur.y + nd.dy}`;
+        const sib = byCoord.get(nextKey);
+        if (!sib || visited.has(nextKey)) break; // exited to another external port -> fully bidirectional
+        const entrySide = OPPOSITE[nextDir];
+        const sibRole = sib.ports[entrySide];
+        if (sibRole === "closed") break;
+        if (!isBidirectionalCell(sib.cellDef)) {
+          arrows.push({ side, x: c.x, y: c.y, dir, role: sibRole });
+          break;
+        }
+        visited.add(nextKey);
+        cur = sib;
+        cameFrom = entrySide;
+      }
+    }
+  }
+  return arrows;
 }

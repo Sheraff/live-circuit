@@ -534,7 +534,7 @@ class Engine implements Board3DEngine {
 
   private applyGhost(): void {
     const g = this.ghostState, layer = this.ghost;
-    if (!g) { layer.setTiles([]); layer.setFrames([]); return; }
+    if (!g) { layer.setTiles([]); layer.setFrames([]); layer.setPortArrows([]); return; }
     layer.setValid(g.valid);
     const tileList = g.tiles ?? (g.tile ? [g.tile] : []);
     if (tileList.length > 0) {
@@ -549,15 +549,23 @@ class Engine implements Board3DEngine {
     } else layer.setTiles([]);
 
     const hoverList = g.hoverCells ?? (g.hoverCell ? [g.hoverCell] : []);
+    const anyOccupied = hoverList.some((h) => this.occupied.has(cellKey(h.side ?? "player", h.x, h.y)));
+    const frameY = anyOccupied && tileList.length === 0 ? this.spec.trayH + GHOST_LIFT : GHOST_LIFT;
     if (hoverList.length > 0) {
-      const anyOccupied = hoverList.some((h) => this.occupied.has(cellKey(h.side ?? "player", h.x, h.y)));
-      const y = anyOccupied && tileList.length === 0 ? this.spec.trayH + GHOST_LIFT : GHOST_LIFT;
       layer.setFrames(hoverList.map((h) => {
         const side = h.side ?? "player";
         const at = cellToWorld(this.size, side, h.x, h.y);
-        return { gx: h.x, gy: h.y, x: at.x, y, z: at.z };
+        return { gx: h.x, gy: h.y, x: at.x, y: frameY, z: at.z };
       }));
     } else layer.setFrames([]);
+
+    const arrows = g.portArrows ?? [];
+    if (arrows.length > 0) {
+      layer.setPortArrows(arrows.map((a) => {
+        const at = cellToWorld(this.size, a.side ?? "player", a.x, a.y);
+        return { x: at.x, y: frameY, z: at.z, dir: a.dir, role: a.role };
+      }));
+    } else layer.setPortArrows([]);
   }
 
   // ---------------------------------------------------------------------------------------------

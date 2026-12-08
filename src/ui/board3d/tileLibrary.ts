@@ -60,6 +60,8 @@ export interface TileInstance {
 
 const DIM_GAIN = 0.5, DIM_GREY = 0.4, DIM_ENV = 0.6;
 const LUMA = new THREE.Color(0.2126, 0.7152, 0.0722);
+/** Runtime tone shift for `CopperRail` only (non-destructive; set desat=0, gain=1 to restore full GLB copper). */
+const COPPER_RAIL_TONE: { readonly desat: number; readonly gain: number } = { desat: 0.85, gain: 0.88 };
 
 function dimColor(c: THREE.Color): void {
   const l = c.r * LUMA.r + c.g * LUMA.g + c.b * LUMA.b;
@@ -162,6 +164,15 @@ export class TileLibrary {
       }
       if (!make[name]) {
         const source = m.clone(); // (kit.upgrade works in place: every material starts from this copy)
+        if (name === "CopperRail" && (COPPER_RAIL_TONE.desat > 0 || COPPER_RAIL_TONE.gain !== 1)) {
+          const c = source.color;
+          const l = c.r * LUMA.r + c.g * LUMA.g + c.b * LUMA.b;
+          c.setRGB(
+            THREE.MathUtils.lerp(c.r, l, COPPER_RAIL_TONE.desat) * COPPER_RAIL_TONE.gain,
+            THREE.MathUtils.lerp(c.g, l, COPPER_RAIL_TONE.desat) * COPPER_RAIL_TONE.gain,
+            THREE.MathUtils.lerp(c.b, l, COPPER_RAIL_TONE.desat) * COPPER_RAIL_TONE.gain,
+          );
+        }
         make[name] = (extra) => kit.upgrade(source.clone() as KitMaterial, extra);
       }
       // a material only moving parts use IS the live one (controllers find a BarrelGlow under its own name)

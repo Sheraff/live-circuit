@@ -16,7 +16,7 @@ import { KIT_SPEC } from "./assetMeta";
 import { Board3DOverlay } from "./Board3DOverlay";
 import { cellToWorld } from "./boardCoords";
 import { createBoard3DEngine } from "./engine";
-import { ghostTilesFor } from "./pieceMapping";
+import { ghostTilesFor, piecePortArrows } from "./pieceMapping";
 import { SceneAdapter } from "./sceneAdapter";
 import type { SceneFrame } from "./sceneAdapter";
 import type { Board3DEngine, CameraPresetId, Ghost3D, HpBars3D, PickedCell } from "./types";
@@ -115,13 +115,15 @@ export default function Board3DStage(props: Board3DStageProps) {
     const g = props.ghost, hover = props.hoverCell;
     if (g) {
       const def = props.pieceDefs[g.defId];
+      const foot = def ? getFootprint(def, g.x, g.y, g.rotation, !!g.flipped) : [];
       const tiles = def
         ? ghostTilesFor(def, g.x, g.y, g.rotation, !!g.flipped).map((t) => ({ ...t, side: "player" as const }))
         : [];
       const hoverCells = def
-        ? getFootprint(def, g.x, g.y, g.rotation, !!g.flipped).map((c) => ({ side: "player" as const, x: c.x, y: c.y }))
+        ? foot.map((c) => ({ side: "player" as const, x: c.x, y: c.y }))
         : [{ side: "player" as const, x: g.x, y: g.y }];
-      return { valid: g.valid, tiles, hoverCells };
+      const portArrows = def ? piecePortArrows(foot, "player") : [];
+      return { valid: g.valid, tiles, hoverCells, portArrows };
     }
     if (hover && !props.animation) {
       const board = props.boards[hover.side];
@@ -134,6 +136,7 @@ export default function Board3DStage(props: Board3DStageProps) {
           return {
             valid: true,
             hoverCells: cells.map((c) => ({ side: hover.side, x: c.x, y: c.y })),
+            portArrows: piecePortArrows(cells, hover.side),
           };
         }
       }
