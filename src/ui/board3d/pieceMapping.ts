@@ -37,6 +37,7 @@ export const SINGLE_TILE_PORTS = {
   rail_cannon: { ins: ["W"], outs: [] },
   aegis_clamp: { ins: ["W"], outs: [] },
   splitter: { ins: ["W"], outs: ["N", "S"] },
+  skim_pipe: { ins: ["W"], outs: ["E", "S"] },
   // outs: [turned (TileMeta.path), straight (anchors.straight)]
   alternator_gate: { ins: ["W"], outs: ["S", "E"] },
   momentum_bend: { ins: ["W"], outs: ["S"] },
@@ -139,6 +140,8 @@ function candidatesFor(cell: PieceCellDef): readonly SingleTileAssetId[] {
       return ["aegis_clamp"];
     case "splitter":
       return ["splitter"];
+    case "skimmer":
+      return ["skim_pipe"];
     case "alternator":
       return ["alternator_gate"];
     case "momentum":

@@ -19,6 +19,7 @@ export const TILE_ASSET_IDS = [
   "rail_cannon",
   "aegis_clamp",
   "splitter",
+  "skim_pipe",
   "alternator_gate",
   "momentum_bend",
   "momentum_rail",
@@ -106,7 +107,7 @@ export interface TilePortRef {
   readonly role: "in" | "out";
 }
 
-export type TileKind = "source" | "through" | "sink" | "blank" | "splitter" | "gate" | "resonator" | "shuttle" | "combiner" | "capacitor" | "echo";
+export type TileKind = "source" | "through" | "sink" | "blank" | "splitter" | "skim" | "gate" | "resonator" | "shuttle" | "combiner" | "capacitor" | "echo";
 
 export interface SeatAnchors {
   readonly marbleRest: Vec3;
@@ -175,6 +176,28 @@ export interface SplitterAnchors {
   readonly bendCentreY: number;
   readonly innerRailR: number;
   readonly rollZ: number;
+}
+export interface SkimPipeAnchors {
+  readonly branches: {
+    readonly primary: readonly TrackSegment[];
+    readonly skim: readonly TrackSegment[];
+  };
+  readonly childScale: number;
+  readonly mainScale: number;
+  readonly hit: Vec2;
+  readonly tip: Vec3;
+  readonly point: Vec3;
+  readonly rest: { readonly station: number; readonly at: Vec3; readonly clearance: number };
+  readonly rails: readonly (readonly Vec2[])[];
+  readonly railR: number;
+  readonly railZ: number;
+  readonly bedZ: number;
+  readonly blade?: {
+    readonly z0: number;
+    readonly z1: number;
+    readonly back: readonly Vec2[];
+    readonly cut: readonly Vec2[];
+  };
 }
 export interface AlternatorGateAnchors {
   /** The other lane (straight on); `TileMeta.path` is the turned one. */
@@ -363,6 +386,7 @@ export interface TileAnchorsMap {
   rail_cannon: RailCannonAnchors;
   aegis_clamp: AegisClampAnchors;
   splitter: SplitterAnchors;
+  skim_pipe: SkimPipeAnchors;
   alternator_gate: AlternatorGateAnchors;
   momentum_bend: MomentumBendAnchors;
   momentum_rail: MomentumRailAnchors;
@@ -521,6 +545,13 @@ export interface SplitterState extends MechanismBase {
   readonly sinceSplit?: number;
 }
 
+/** Skim Pipe: the glint on the paring blade as an orb is skimmed. */
+export interface SkimPipeState extends MechanismBase {
+  readonly kind: "skim_pipe";
+  /** Seconds since an orb met the paring blade. */
+  readonly sinceSkim?: number;
+}
+
 /** Alternator Gate: turntable + gear train and the two tell-tales. */
 export interface AlternatorGateState extends MechanismBase {
   readonly kind: "alternator_gate";
@@ -661,6 +692,7 @@ export type TileMechanismState =
   | RailCannonState
   | AegisClampState
   | SplitterState
+  | SkimPipeState
   | AlternatorGateState
   | MomentumBendState
   | MomentumRailState

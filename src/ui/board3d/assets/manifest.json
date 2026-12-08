@@ -433,6 +433,20 @@
      0
     ]
    ]
+  },
+  "skim_pipe": {
+   "title": "Skim Pipe",
+   "glb": "skim_pipe.glb",
+   "meta": "skim_pipe.json",
+   "kind": "skim",
+   "ports": [
+    "W",
+    "E",
+    "S"
+   ],
+   "contact": "1x1",
+   "triangles": 6828,
+   "bytes": 899056
   }
  }
 }

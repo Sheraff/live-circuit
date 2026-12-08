@@ -218,6 +218,18 @@ export function cellRoute(m: CellMapping, inDir: Direction | null, outDir: Direc
       model = branch ? "branch1" : "branch0";
       break;
     }
+    case "skim_pipe": {
+      const meta = tileMeta("skim_pipe");
+      const skim = outDir !== null && outDir === worldSide(t, "S");
+      if (skim) {
+        points = [...modelToGrid(m, [{ type: "line", a: [-0.5, 0], b: meta.anchors.hit }]), ...modelToGrid(m, meta.anchors.branches.skim)];
+        model = "branch1";
+      } else {
+        points = modelToGrid(m, meta.path);
+        model = "path";
+      }
+      break;
+    }
     case "resonator": {
       const meta = tileMeta("resonator");
       const [i, j] = m.modelCell;

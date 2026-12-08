@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PIECE_DEFS } from "../../content/pieces";
-import { DIRECTIONS, OPPOSITE, getFootprint } from "../../engine/geometry";
+import { DIRECTIONS, OPPOSITE, getFootprint, getSkimmerConfig, transformDir } from "../../engine/geometry";
 import type { BoardState, Direction, PlacedPiece, Rotation } from "../../engine/types";
 import { KIT_SPEC, tileMeta } from "./assetMeta";
 import { mapBoard } from "./pieceMapping";
@@ -57,6 +57,65 @@ describe("tileStations: the three rest stations", () => {
     const toHit = Math.hypot(p.x - hit.x, p.y - hit.y) - KIT_SPEC.marbleR;
     expect(toTip).toBeGreaterThanOrEqual(0.08);
     expect(toHit).toBeGreaterThanOrEqual(0.04);
+  });
+
+  it("Skim Pipe: ENTRY rest clears the paring blade and both primary (W -> E) and skim (W -> S) routes are continuous across all 8 poses", () => {
+    // Unturned model frame: skim_pipe r1 has in W, primary E, skim S (quarterTurnsCCW = 0, flipped = false)
+    const baseCells = cellsOf([piece("skim_pipe", 4, 4, 1)]);
+    const m0 = baseCells.get("4,4")!;
+    expect(m0.assetId).toBe("skim_pipe");
+    expect(m0.tile.quarterTurnsCCW).toBe(0);
+    expect(m0.tile.flipped).toBe(false);
+
+    const rPrim = cellRoute(m0, "W", "E");
+    const rSkim = cellRoute(m0, "W", "S");
+    expect(rPrim.model).toBe("path");
+    expect(rSkim.model).toBe("branch1");
+    expect(rPrim.station).toBe("ENTRY");
+    expect(rSkim.station).toBe("ENTRY");
+    expect(rPrim.restS).toBeCloseTo(0.17, 6);
+    expect(rSkim.restS).toBeCloseTo(0.17, 6);
+    expect(rPrim.length).toBeCloseTo(1.0, 5);
+    expect(rSkim.length).toBeCloseTo(0.9751, 3);
+
+    // Both branches share the exact entry rest point, clear of the blade tip and hit point
+    const pPrim = restPoint(rPrim), pSkim = restPoint(rSkim);
+    expect(Math.hypot(pPrim.x - pSkim.x, pPrim.y - pSkim.y)).toBeLessThan(1e-6);
+    const a = tileMeta("skim_pipe").anchors;
+    const tip = local(a.tip[0], a.tip[1]), hit = local(a.hit[0], a.hit[1]);
+    const toTip = Math.hypot(pPrim.x - tip.x, pPrim.y - tip.y) - KIT_SPEC.marbleR;
+    const toHit = Math.hypot(pPrim.x - hit.x, pPrim.y - hit.y) - KIT_SPEC.marbleR;
+    expect(toTip).toBeGreaterThanOrEqual(0.19);
+    expect(toHit).toBeGreaterThanOrEqual(0.16);
+
+    // All 8 poses for player and enemy twins: endpoints land exactly on port seams
+    const portCoord = (x: number, y: number, d: Direction): [number, number] =>
+      d === "N" ? [x, y - 0.5] : d === "S" ? [x, y + 0.5] : d === "E" ? [x + 0.5, y] : [x - 0.5, y];
+    for (const defId of ["skim_pipe", "enemy_skim_pipe"] as const) {
+      for (const rot of [0, 1, 2, 3] as Rotation[]) {
+        for (const flip of [false, true]) {
+          const cells = cellsOf([piece(defId, 4, 4, rot, flip)]);
+          const m = cells.get("4,4")!;
+          expect(m.assetId).toBe("skim_pipe");
+          const cfg = getSkimmerConfig(m.cellDef!);
+          const inDir = m.ports.ins[0];
+          const primaryDir = transformDir(cfg.primaryDir, rot, flip);
+          const skimDir = transformDir(cfg.skimDir, rot, flip);
+          const [ix, iy] = portCoord(4, 4, inDir);
+          const [px, py] = portCoord(4, 4, primaryDir);
+          const [sx, sy] = portCoord(4, 4, skimDir);
+
+          const rp = cellRoute(m, inDir, primaryDir);
+          const rs = cellRoute(m, inDir, skimDir);
+          expect(rp.model).toBe("path");
+          expect(rs.model).toBe("branch1");
+          expect(Math.hypot(rp.pts[0].x - ix, rp.pts[0].y - iy)).toBeLessThan(1e-5);
+          expect(Math.hypot(rp.pts[rp.pts.length - 1].x - px, rp.pts[rp.pts.length - 1].y - py)).toBeLessThan(1e-5);
+          expect(Math.hypot(rs.pts[0].x - ix, rs.pts[0].y - iy)).toBeLessThan(1e-5);
+          expect(Math.hypot(rs.pts[rs.pts.length - 1].x - sx, rs.pts[rs.pts.length - 1].y - sy)).toBeLessThan(1e-5);
+        }
+      }
+    }
   });
 
   it("Alternator Gate: the orb parks outside the swing of the cam (~8 cm)", () => {
@@ -257,11 +316,11 @@ describe("tileStations: convoy spacing", () => {
   const FEEDERS: [string, Rotation][] = [["straight_pipe", 0], ["booster_coil", 0], ["alternator_gate", 0], ["shuttle_doubler", 0], ["pulse_core", 0], ["heavy_core", 0]];
   const MIDDLES: [string, Rotation, boolean][] = [
     ["straight_pipe", 0, false], ["elbow_pipe", 0, false], ["elbow_pipe", 0, true], ["booster_coil", 0, false], ["alternator_gate", 0, false], ["alternator_gate", 0, true],
-    ["splitter_wedge", 0, false], ["shuttle_doubler", 0, false], ["shuttle_doubler", 0, true], ["momentum_elbow", 0, false], ["momentum_elbow", 0, true],
+    ["splitter_wedge", 0, false], ["skim_pipe", 0, false], ["skim_pipe", 0, true], ["shuttle_doubler", 0, false], ["shuttle_doubler", 0, true], ["momentum_elbow", 0, false], ["momentum_elbow", 0, true],
     ["momentum_straight", 0, false], ["momentum_straight", 0, true],
     ["combiner", 0, false], ["combiner", 0, true], ["capacitor", 0, false], ["capacitor", 0, true],
   ];
-  const RECEIVERS = ["straight_pipe", "splitter_wedge", "alternator_gate", "shuttle_doubler", "rail_cannon", "aegis_clamp", "booster_coil", "combiner", "capacitor"];
+  const RECEIVERS = ["straight_pipe", "splitter_wedge", "skim_pipe", "alternator_gate", "shuttle_doubler", "rail_cannon", "aegis_clamp", "booster_coil", "combiner", "capacitor"];
 
   /** A receiver posed so that its (first) input faces `from`, its footprint clear of `taken`. */
   function receiver(defId: string, x: number, y: number, inSide: Direction, taken: Set<string>): PlacedPiece | null {

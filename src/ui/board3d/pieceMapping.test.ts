@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { PIECE_DEFS } from "../../content/pieces";
-import { DIRECTIONS, getFootprint, transformOffset, transformPorts } from "../../engine/geometry";
+import { DIRECTIONS, getFootprint, getSkimmerConfig, transformDir, transformOffset, transformPorts } from "../../engine/geometry";
 import type { BoardState, Direction, PieceDefinition, PlacedPiece, Ports, Rotation } from "../../engine/types";
 import { TILE_METAS } from "./assetMeta";
 import { tileFootprintCells } from "./boardCoords";
-import { HERO_TILE_IDS, SINGLE_TILE_PORTS, ghostTilesFor, heroCells, mapBoard, piecePortArrows, posePorts } from "./pieceMapping";
+import { HERO_TILE_IDS, SINGLE_TILE_PORTS, ghostTilesFor, heroCells, mapBoard, piecePortArrows, posePorts, worldSide } from "./pieceMapping";
 import type { HeroTileAssetId, SingleTileAssetId } from "./pieceMapping";
 import { sampleSegments } from "./trackMath";
 import type { PortSide, TileAssetId } from "./types";
@@ -180,7 +180,7 @@ describe("pieceMapping: welded and unmodelled hardware", () => {
   });
 
   it("stands unmodelled Arc 2/3 hardware in with a HUD badge so every level renders", () => {
-    for (const defId of ["armor_block", "mana_sink", "cryo_rail", "crossover_bridge", "sync_gate", "portal_in", "portal_out", "doubler", "skim_pipe", "rotary_core"]) {
+    for (const defId of ["armor_block", "mana_sink", "cryo_rail", "crossover_bridge", "sync_gate", "portal_in", "portal_out", "doubler", "rotary_core"]) {
       const def = PIECE_DEFS[defId];
       for (const rotation of ROTATIONS) {
         const mapped = mapBoard("player", boardWith(def, rotation, rotation % 2 === 1), PIECE_DEFS);
@@ -338,6 +338,42 @@ describe("pieceMapping: welded and unmodelled hardware", () => {
           const sockCell = combined.cells.get(`${midX},${midY}`);
           expect(sockCell?.assetId, `${label} socket asset`).toBe("booster_coil");
           expect(sockCell?.tileId, `${label} socket distinct tileId`).not.toBe(hero.id);
+        }
+      }
+    }
+  });
+
+  it("maps skim_pipe, enemy_skim_pipe, skim_dynamo, pingpong_shuttle, and enemy_pingpong_shuttle skimmer cells to skim_pipe across all 8 poses with exact primary (E) and skim (S) alignment", () => {
+    for (const defId of ["skim_pipe", "enemy_skim_pipe", "skim_dynamo", "pingpong_shuttle", "enemy_pingpong_shuttle"] as const) {
+      const def = PIECE_DEFS[defId];
+      expect(def, defId).toBeDefined();
+      for (const rotation of ROTATIONS) {
+        for (const flipped of [false, true]) {
+          const label = `${defId} r${rotation}${flipped ? " flipped" : ""}`;
+          const mapped = mapBoard("player", boardWith(def, rotation, flipped), PIECE_DEFS);
+          const engine = engineWorldCells(def, rotation, flipped);
+          const skimmers = [...mapped.cells.values()].filter((c) => c.kind === "skimmer");
+          expect(skimmers.length, `${label} skimmer count`).toBe(1);
+          const m = skimmers[0];
+          expect(m.assetId, label).toBe("skim_pipe");
+          expect(m.fallback, label).toBe(false);
+          expect(m.badge, label).toBeNull();
+
+          const cfg = getSkimmerConfig(m.cellDef!);
+          const wantPrimary = transformDir(cfg.primaryDir, rotation, flipped);
+          const wantSkim = transformDir(cfg.skimDir, rotation, flipped);
+          const expectedPorts = engine.get(`${m.x},${m.y}`)!;
+          const pose = { quarterTurnsCCW: m.tile.quarterTurnsCCW as 0 | 1 | 2 | 3, flipped: !!m.tile.flipped };
+          const posed = posePorts(SINGLE_TILE_PORTS.skim_pipe, pose);
+          expect(sorted(posed.ins), `${label} ins`).toEqual(sorted(byRole(expectedPorts, "input")));
+          expect(sorted(posed.outs), `${label} outs`).toEqual(sorted(byRole(expectedPorts, "output")));
+          expect(worldSide(m.tile, "E"), `${label} primary E`).toBe(wantPrimary);
+          expect(worldSide(m.tile, "S"), `${label} skim S`).toBe(wantSkim);
+
+          if (defId === "pingpong_shuttle" || defId === "enemy_pingpong_shuttle") {
+            expect([...mapped.cells.values()].every((c) => !c.fallback), `${label} all modeled`).toBe(true);
+            expect(new Set(mapped.tiles.map((t) => t.assetId)), `${label} assets`).toEqual(new Set(["shuttle_2x", "skim_pipe", "elbow_pipe"]));
+          }
         }
       }
     }

@@ -13,7 +13,7 @@ import type {
   CapacitorAnchors, CapacitorState, CombinerAnchors, CombinerState, EchoFrameAnchors, EchoFrameState, HeavyCoreAnchors,
   HeavyCoreState, KitSpec, MomentumBendAnchors, MomentumBendState, MomentumRailAnchors, MomentumRailState,
   PulseCoreAnchors, PulseCoreState, RailCannonAnchors, RailCannonState, ResonatorAnchors, ResonatorState,
-  Shuttle2xAnchors, Shuttle2xState, SplitterAnchors, SplitterState, TileMechanismKind, TileMechanismState, Vec3,
+  Shuttle2xAnchors, Shuttle2xState, SkimPipeAnchors, SkimPipeState, SplitterAnchors, SplitterState, TileMechanismKind, TileMechanismState, Vec3,
 } from "./types";
 
 /** What the controllers share: the kit's dimensions, the camera, shared effect textures. */
@@ -946,17 +946,18 @@ const alternatorGate: Factory<AlternatorGateState> = (b) => {
   };
 };
 
-// Splitter: the glint at the prow. A flat star turned to the camera + a soft halo: a crisp flash as the
-// marble parts, then a small ember that lingers on the edge while the two halves roll out
-const splitter: Factory<SplitterState> = (b) => {
-  const A = b.inst.entry.meta.anchors as SplitterAnchors, tip = at(A.tip);
+// Splitter & Skim Pipe: the glint at the prow / paring blade. A flat star turned to the camera + a soft
+// halo: a crisp flash as the marble parts or is pared, then a small ember that lingers on the edge
+const bladeSpark = <S extends SplitterState | SkimPipeState>(b: Build) => {
+  const A = b.inst.entry.meta.anchors as SplitterAnchors | SkimPipeAnchors, tip = at(A.tip);
   const spark = b.part("Spark"), mat = b.mat("SparkWarm") as unknown as THREE.MeshBasicMaterial, base = mat.color.clone();
   const halo = b.sprite([1.0, 0.70, 0.34]); halo.position.copy(tip);
   const q = new THREE.Quaternion();
   return {
     muzzle: tip.clone(), dir: new THREE.Vector3(0, 1, 0), viewDependent: true, // where the flash lights the blade and the rails from
-    update(s) {
-      const ph = since(s?.sinceSplit), t = s?.time ?? 0;
+    update(s: S | undefined) {
+      const raw = !s ? undefined : s.kind === "skim_pipe" ? s.sinceSkim : s.sinceSplit;
+      const ph = since(raw), t = s?.time ?? 0;
       let fl = 0, glint = 0;
       if (ph >= 0) {
         fl = Math.exp(-ph / SPLIT.flash);
@@ -978,6 +979,9 @@ const splitter: Factory<SplitterState> = (b) => {
     },
   };
 };
+
+const splitter: Factory<SplitterState> = bladeSpark;
+const skimPipe: Factory<SkimPipeState> = bladeSpark;
 
 // Combiner: nothing moves. The fusion is light: the plasma column & haze filling the borosilicate tube
 // (kit.ts createEnergyMaterial), a soft halo + hot core where the two orbs meet, the glass catching it
@@ -1180,7 +1184,7 @@ const capacitor: Factory<CapacitorState> = (b) => {
 
 const FACTORIES: { [K in TileMechanismKind]: Factory<Extract<TileMechanismState, { kind: K }>> } = {
   pulse_core: pulseCore, heavy_core: heavyCore, booster_coil: boosterCoil, rail_cannon: railCannon, aegis_clamp: aegisClamp,
-  splitter, alternator_gate: alternatorGate, momentum_bend: momentumBend, momentum_rail: momentumRail, resonator,
+  splitter, skim_pipe: skimPipe, alternator_gate: alternatorGate, momentum_bend: momentumBend, momentum_rail: momentumRail, resonator,
   shuttle_2x: shuttle2x, echo_frame: echoFrame, combiner, capacitor,
 };
 

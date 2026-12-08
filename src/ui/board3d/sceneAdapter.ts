@@ -137,6 +137,7 @@ const SPEC = KIT_SPEC;
 const ROLL = rollRadius(SPEC);
 const GROW = tileMeta("shuttle_2x").anchors.grow;
 const SPLIT_AT = 0.3;
+const SKIM_AT = 0.24;
 
 // Post-tick wall-clock settle tail durations (seconds): each mechanism finishes its natural
 // prototype curve smoothly instead of snapping off at beat/tick boundaries, then drops to 0 fps.
@@ -900,6 +901,7 @@ export class SceneAdapter {
     const moved = new Set<number>();
     const splits = new Map<string, Extract<TickEvent, { type: "split" }>>();
     const splitChildren = new Set<number>();
+    const skims = new Map<string, Extract<TickEvent, { type: "skim" }>>();
     const skimChildren = new Set<number>();
     const clashCells = new Set<string>();
     const combineCells = new Set<string>();
@@ -909,8 +911,10 @@ export class SceneAdapter {
         splits.set(key2(ev.x, ev.y), ev);
         splitChildren.add(ev.orbId);
         splitChildren.add(ev.secondaryOrbId);
-      } else if (ev.type === "skim" && ev.side === side) skimChildren.add(ev.skimOrbId);
-      else if (ev.type === "combine" && ev.side === side) combineCells.add(key2(ev.x, ev.y));
+      } else if (ev.type === "skim" && ev.side === side) {
+        skims.set(key2(ev.x, ev.y), ev);
+        skimChildren.add(ev.skimOrbId);
+      } else if (ev.type === "combine" && ev.side === side) combineCells.add(key2(ev.x, ev.y));
       else if (ev.type === "orb_move" && ev.side === side) moveDests.add(key2(ev.toX, ev.toY));
     }
     for (const ev of anim.events) if (ev.type === "orb_clash" && ev.side === side && !ev.lane) clashCells.add(key2(ev.x, ev.y));
@@ -953,22 +957,33 @@ export class SceneAdapter {
         const split = splits.get(key2(ev.fromX, ev.fromY));
         const isSplitChild = !!split && splitChildren.has(ev.orbId);
         if (isSplitChild && raw < SPLIT_AT) continue;
+        const skim = skims.get(key2(ev.fromX, ev.fromY));
         const isSkimChild = skimChildren.has(ev.orbId);
+        if (isSkimChild && raw < SKIM_AT) continue;
+        const isSkimMain = !!skim && ev.orbId === skim.orbId;
         const a = this.leaveRoute(from, ev.dir), b = this.enterRoute(to, OPPOSITE[ev.dir]);
-        const startS = isSplitChild && from.assetId === "splitter" ? splitHitS(a) : a.restS;
+        const startS =
+          isSplitChild && from.assetId === "splitter"
+            ? splitHitS(a)
+            : isSkimChild && from.assetId === "skim_pipe"
+              ? skimHitS(a)
+              : a.restS;
         const legs: FlowLeg[] = [{ route: a, s0: startS, s1: a.length }, { route: b, s0: 0, s1: b.restS }];
         const move = flowMove(legs);
         const clash = clashCells.has(key2(ev.toX, ev.toY));
+        const skimU = clamp01((raw - SKIM_AT) / (1 - SKIM_AT));
         let k = u;
         if (isSplitChild) k = easeOutCubic((raw - SPLIT_AT) / (1 - SPLIT_AT));
-        else if (isSkimChild) k = easeOutCubic(clamp01((raw - 0.18) / 0.82));
+        else if (isSkimChild) k = easeOutCubic(skimU);
         if (clash) k = smooth(clamp01(raw / 0.46)) * 0.92;
         const d = k * move.length;
         const p = moveAt(move, d);
         const route = p.leg === 0 ? a : b;
-        // size: a split half starts small; the Shuttle grows the orb it doubles inside its tunnel
-        let scale = valueScale(ev.value);
+        // size: a split half / skimmed orb starts small; main orb pares at the blade; the Shuttle grows the orb it doubles inside its tunnel
+        const displayVal = isSkimMain && raw < SKIM_AT ? skim.inputValue : ev.value;
+        let scale = valueScale(displayVal);
         if (isSplitChild) scale *= lerp(tileMeta("splitter").anchors.childScale, 1, smooth((raw - SPLIT_AT) / 0.5));
+        else if (isSkimChild) scale *= lerp(tileMeta("skim_pipe").anchors.childScale, 1, smooth(skimU / 0.35));
         if (this.grown.has(ev.orbId)) {
           // it leaves a Shuttle: back to its size class over the move
           if (from.kind === "shuttle_doubler") scale = lerp(Math.max(scale, GROW), scale, smooth(d / Math.max(move.length, 1e-6)));
@@ -977,7 +992,7 @@ export class SceneAdapter {
         if (to.kind === "shuttle_doubler" && shuttleDoubles(anim, side, ev.orbId) && p.leg === 1) {
           scale = lerp(scale, Math.max(scale, GROW), smooth((p.s - 0.16) / Math.max(0.05, b.restS - 0.16)));
         }
-        let opacity = isSkimChild ? clamp01((raw - 0.18) / 0.2) : 1;
+        let opacity = isSkimChild ? clamp01((raw - SKIM_AT) / 0.10) : 1;
         if (clash) { scale *= clashScale; opacity *= clashOpacity; }
         else if (to.kind === "combiner" && combineCells.has(key2(ev.toX, ev.toY)) && raw > 0.78) {
           const uComb = smooth((raw - 0.78) / 0.22);
@@ -986,7 +1001,7 @@ export class SceneAdapter {
         }
         if (opacity <= 0.001) continue;
         const q = this.movingQuat(ev.orbId, move, d);
-        this.pushOrb(ctx, input, { id: ev.orbId, key: `${side}:${ev.orbId}`, value: ev.value, streak: prevStreak.get(ev.orbId), x: p.x, y: p.y, route, s: p.s, scale, opacity, q });
+        this.pushOrb(ctx, input, { id: ev.orbId, key: `${side}:${ev.orbId}`, value: displayVal, streak: prevStreak.get(ev.orbId), x: p.x, y: p.y, route, s: p.s, scale, opacity, q });
         // every tile the move touches sees the orb pass (arches, coils, tunnels)
         const sOnA = startS + d, sOnB = d - (a.length - startS);
         const w = anim.phaseWindows.flow, exitK = (a.length - startS) / Math.max(move.length, 1e-6);
@@ -997,18 +1012,39 @@ export class SceneAdapter {
       } else if ((ev.type === "orb_spill" || ev.type === "orb_blocked") && ev.side === side) {
         moved.add(ev.orbId);
         const split = splits.get(key2(ev.fromX, ev.fromY));
-        if (split && splitChildren.has(ev.orbId) && raw < SPLIT_AT) continue;
+        const isSplitChild = !!split && splitChildren.has(ev.orbId);
+        if (isSplitChild && raw < SPLIT_AT) continue;
+        const skim = skims.get(key2(ev.fromX, ev.fromY));
+        const isSkimChild = skimChildren.has(ev.orbId);
+        if (isSkimChild && raw < SKIM_AT) continue;
+        const isSkimMain = !!skim && ev.orbId === skim.orbId;
         const dir: Direction = ev.type === "orb_spill" ? ev.dir : dirBetween(ev.fromX, ev.fromY, ev.toX, ev.toY);
         leaving(ev, dir, (a, from) => {
-          const startS = split && from.assetId === "splitter" ? splitHitS(a) : a.restS;
+          const startS =
+            isSplitChild && from.assetId === "splitter"
+              ? splitHitS(a)
+              : isSkimChild && from.assetId === "skim_pipe"
+                ? skimHitS(a)
+                : a.restS;
           const run = ev.type === "orb_spill" ? a.length - startS + 0.35 : (a.length - startS) * 0.9;
           const move = flowMove([{ route: a, s0: startS, s1: startS + run }]);
-          const k = split ? easeOutCubic((raw - SPLIT_AT) / (1 - SPLIT_AT)) : u, d = k * run;
+          const skimU = clamp01((raw - SKIM_AT) / (1 - SKIM_AT));
+          const k = isSplitChild
+            ? easeOutCubic((raw - SPLIT_AT) / (1 - SPLIT_AT))
+            : isSkimChild
+              ? easeOutCubic(skimU)
+              : u;
+          const d = k * run;
           const p = moveAt(move, d);
           const fade = ev.type === "orb_spill" ? smooth((k - 0.45) / 0.55) : smooth((k - 0.7) / 0.3);
-          const scale = valueScale(ev.value) * lerp(1, 0.5, fade);
-          this.pushOrb(ctx, input, { id: ev.orbId, key: `${side}:${ev.orbId}`, value: ev.value, x: p.x, y: p.y, route: a, s: p.s, scale, opacity: 1 - fade, q: this.movingQuat(ev.orbId, move, d) });
-          this.note(ctx, from, { s: p.s, route: a, moving: true, scale, opacity: 1 - fade });
+          const displayVal = isSkimMain && raw < SKIM_AT ? skim.inputValue : ev.value;
+          let scale = valueScale(displayVal) * lerp(1, 0.5, fade);
+          if (isSplitChild) scale *= lerp(tileMeta("splitter").anchors.childScale, 1, smooth((raw - SPLIT_AT) / 0.5));
+          else if (isSkimChild) scale *= lerp(tileMeta("skim_pipe").anchors.childScale, 1, smooth(skimU / 0.35));
+          const opacity = (isSkimChild ? clamp01((raw - SKIM_AT) / 0.10) : 1) * (1 - fade);
+          if (opacity <= 0.001) return;
+          this.pushOrb(ctx, input, { id: ev.orbId, key: `${side}:${ev.orbId}`, value: displayVal, x: p.x, y: p.y, route: a, s: p.s, scale, opacity, q: this.movingQuat(ev.orbId, move, d) });
+          this.note(ctx, from, { s: p.s, route: a, moving: true, scale, opacity });
         });
       }
     }
@@ -1436,6 +1472,30 @@ export class SceneAdapter {
             }
           }
           out.set(id, { kind: "splitter", sinceSplit, time });
+          break;
+        }
+        case "skim_pipe": {
+          if (t && has("skim")) {
+            const rawSkim = since(t, "flow", SKIM_AT * 0.98);
+            if (rawSkim !== undefined && rawSkim >= 0) {
+              const existing = this.splitSpark.get(id);
+              if (!existing || existing.tickId !== t.anim.tickId) {
+                this.splitSpark.set(id, { tickId: t.anim.tickId, at: time - rawSkim });
+              }
+            }
+          }
+          let sinceSkim: number | undefined;
+          const spRec = this.splitSpark.get(id);
+          if (spRec) {
+            const elapsed = time - spRec.at;
+            if (elapsed >= 0 && elapsed < SPLIT_TAIL) {
+              sinceSkim = elapsed;
+              if (!anim) ctx.hasTail = true;
+            } else if (elapsed >= SPLIT_TAIL) {
+              this.splitSpark.delete(id);
+            }
+          }
+          out.set(id, { kind: "skim_pipe", sinceSkim, time });
           break;
         }
         case "alternator_gate": {
@@ -2598,6 +2658,11 @@ function splitHitS(route: CellRoute): number {
     if (cross > 0.02) return P[i - 1].s;
   }
   return route.length / 2;
+}
+
+/** Arc length of a skim_pipe route at its paring blade hit point. */
+function skimHitS(route: CellRoute): number {
+  return Math.min(route.length, 0.5 + tileMeta("skim_pipe").anchors.hit[0]);
 }
 
 /** x such that smooth(x) = y (y in 0..1). */

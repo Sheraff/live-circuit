@@ -351,6 +351,7 @@ describe("SceneAdapter", () => {
           }
           case "aegis_clamp": return { grip: st.grip, shield: st.shield };
           case "splitter": { const ph = since(st.sinceSplit); return { glint: ph >= 0 ? 0.26 * Math.exp(-ph / 0.80) : 0 }; }
+          case "skim_pipe": { const ph = since(st.sinceSkim); return { glint: ph >= 0 ? 0.26 * Math.exp(-ph / 0.80) : 0 }; }
           case "alternator_gate": return { f: st.f, turns: st.turns ?? st.f };
           case "momentum_bend": {
             const ex = since(st.sinceExit), u = ex / 0.55;
@@ -1448,5 +1449,181 @@ describe("SceneAdapter", () => {
       expect(settledEf.u).toBe(-1);
       expect(settledEf.merge).toBe(0);
     }
+  });
+
+  it("Skim Pipe: pares main orb at blade hit, launches skimmed 1-orb from hit along S curve, flashes blade spark with settle tail to 0 fps idle, and keeps zero jump-cuts", () => {
+    const emptyState = () => ({ orb: null, frozenTurns: 0, overheatTurns: 0, countdown: 0, storedValue: 0, altIndex: 0 as const, secondaryOrb: null });
+    const base = createCombatState(ALL_ENCOUNTERS[0], PIECE_DEFS);
+    const size = { width: 5, height: 5 };
+    // skim_pipe at (2,2) rot 0: in S, primary N -> (2,1), skim E -> (3,2). Pre-loaded with a 4-orb.
+    const state: CombatState = {
+      ...base,
+      player: {
+        ...base.player,
+        board: {
+          ...size,
+          pieces: [
+            { instanceId: "skm", defId: "skim_pipe", x: 2, y: 2, rotation: 0 as const, cellStates: [{ ...emptyState(), orb: { id: 901, value: 4 } }] },
+            { instanceId: "mainOut", defId: "straight_pipe", x: 2, y: 1, rotation: 0 as const, cellStates: [emptyState()] },
+            { instanceId: "skimOut", defId: "straight_pipe", x: 3, y: 2, rotation: 1 as const, cellStates: [emptyState()] },
+          ],
+        },
+      },
+      enemy: { ...base.enemy, board: { ...size, pieces: [] } },
+    };
+
+    const tick = stepTick(state, PIECE_DEFS);
+    const skimEv = tick.events.find((e): e is Extract<typeof e, { type: "skim" }> => e.type === "skim" && e.side === "player");
+    expect(skimEv).toBeDefined();
+    expect(skimEv!.inputValue).toBe(4);
+    expect(skimEv!.mainValue).toBe(3);
+    expect(skimEv!.skimValue).toBe(1);
+    expect(skimEv!.mainDir).toBe("N");
+    expect(skimEv!.skimDir).toBe("E");
+
+    const adapter = new SceneAdapter();
+    const a0 = animAt(tick, state, 0, 1);
+    const fw = a0.phaseWindows.flow!;
+    const hitOffset = 0.5 + tileMeta("skim_pipe").anchors.hit[0]; // ~0.4116 along W -> E (here S -> N)
+
+    // 1. Before paring blade (raw = 0.10 < 0.24): only pre-skim 4-orb is visible, blade spark is dark
+    const pre = adapter.frame({
+      size, pieceDefs: PIECE_DEFS,
+      boards: { player: state.player.board, enemy: state.enemy.board },
+      shields: { player: 0, enemy: 0 },
+      anim: animAt(tick, state, fw.start + 0.10 * (fw.end - fw.start), 1),
+      time: 0.04,
+    });
+    checkFrame(pre, "skim pre-blade");
+    expect(pre.orbs).toHaveLength(1);
+    expect(pre.orbBadges).toHaveLength(1);
+    expect(pre.orbBadges[0].value).toBe(4);
+    expect(pre.orbs[0].radiusScale).toBeCloseTo(valueScale(4), 4);
+    const preSkm = pre.mechanisms.get("player:skm:0");
+    expect(preSkm?.kind).toBe("skim_pipe");
+    if (preSkm?.kind === "skim_pipe") expect(preSkm.sinceSkim).toBeUndefined();
+
+    // 2. Just past paring blade (raw = 0.28 > 0.24): main orb pared to 3, skimmed 1-orb emerges near blade hit swelling from childScale, spark fires!
+    const post = adapter.frame({
+      size, pieceDefs: PIECE_DEFS,
+      boards: { player: state.player.board, enemy: state.enemy.board },
+      shields: { player: 0, enemy: 0 },
+      anim: animAt(tick, state, fw.start + 0.28 * (fw.end - fw.start), 1),
+      time: 0.12,
+    });
+    checkFrame(post, "skim post-blade");
+    expect(post.orbs).toHaveLength(2);
+    const mainIdx = post.orbBadges.findIndex((b) => b.key === `player:${skimEv!.orbId}`);
+    const childIdx = post.orbBadges.findIndex((b) => b.key === `player:${skimEv!.skimOrbId}`);
+    expect(mainIdx).toBeGreaterThanOrEqual(0);
+    expect(childIdx).toBeGreaterThanOrEqual(0);
+    expect(post.orbBadges[mainIdx].value).toBe(3);
+    expect(post.orbs[mainIdx].radiusScale).toBeCloseTo(valueScale(3), 4);
+    expect(post.orbBadges[childIdx].value).toBe(1);
+    expect(post.orbs[childIdx].radiusScale!).toBeLessThan(valueScale(1));
+    expect(post.orbs[childIdx].radiusScale!).toBeGreaterThanOrEqual(valueScale(1) * tileMeta("skim_pipe").anchors.childScale - 1e-4);
+    expect(post.orbs[childIdx].opacity!).toBeGreaterThan(0.2);
+    expect(post.orbs[childIdx].opacity!).toBeLessThan(0.6);
+    // Skim child starts near the blade hit point and moves east toward (3,2)
+    const hitWorld = cellToWorld(size, "player", 2, 2 + (0.5 - hitOffset), 0, 0, 0);
+    const skimOutWorld = cellToWorld(size, "player", 3, 2, 0, 0, 0);
+    expect(post.orbs[childIdx].x).toBeGreaterThan(hitWorld.x);
+    expect(post.orbs[childIdx].x).toBeLessThan(skimOutWorld.x);
+    const postSkm = post.mechanisms.get("player:skm:0");
+    expect(postSkm?.kind).toBe("skim_pipe");
+    if (postSkm?.kind === "skim_pipe") {
+      expect(postSkm.sinceSkim).toBeDefined();
+      expect(postSkm.sinceSkim!).toBeGreaterThanOrEqual(0);
+    }
+
+    // 3. Dense sweep across the entire tick + settle tail: verify zero jump-cuts on glint across phase & tick-end boundaries, and clean 0 fps idle!
+    const adapter2 = new SceneAdapter();
+    let clock = 0;
+    const steps = Math.max(24, Math.round(a0.durationMs / 16.67));
+    let lastPhase = "idle";
+    let lastGlint = 0;
+    const glintOf = (st: import("./types").TileMechanismState | undefined): number => {
+      if (st?.kind !== "skim_pipe") return 0;
+      const ph = st.sinceSkim === undefined ? -1 : st.sinceSkim;
+      return ph >= 0 ? 0.26 * Math.exp(-ph / 0.80) : 0;
+    };
+    const init = adapter2.frame({
+      size, pieceDefs: PIECE_DEFS,
+      boards: { player: state.player.board, enemy: state.enemy.board },
+      shields: { player: 0, enemy: 0 }, anim: null, time: clock,
+    });
+    lastGlint = glintOf(init.mechanisms.get("player:skm:0"));
+    for (let i = 0; i <= steps; i++) {
+      const anim = animAt(tick, state, i / steps, 1);
+      clock += (a0.durationMs / 1000) / steps;
+      const f = adapter2.frame({
+        size, pieceDefs: PIECE_DEFS,
+        boards: { player: state.player.board, enemy: state.enemy.board },
+        shields: { player: 0, enemy: 0 }, anim, time: clock,
+      });
+      const g = glintOf(f.mechanisms.get("player:skm:0"));
+      if (anim.phase !== lastPhase) {
+        expect(Math.abs(g - lastGlint), `skim glint ${lastPhase}->${anim.phase}`).toBeLessThan(0.05);
+      }
+      lastPhase = anim.phase;
+      lastGlint = g;
+    }
+
+    // Transition to idle: blade spark tail continues smoothly without snapping, then settles to 0 fps idle
+    let idle = adapter2.frame({
+      size, pieceDefs: PIECE_DEFS,
+      boards: { player: tick.nextState.player.board, enemy: tick.nextState.enemy.board },
+      shields: { player: 0, enemy: 0 }, anim: null, lastTickEvents: tick.events, time: clock,
+    });
+    expect(Math.abs(glintOf(idle.mechanisms.get("player:skm:0")) - lastGlint), "skim glint tick->idle").toBeLessThan(0.05);
+    expect(idle.animating).toBe(true);
+    expect(idle.orbs).toHaveLength(2);
+
+    let settleSteps = 0;
+    while (idle.animating && settleSteps < 80) {
+      clock += 1 / 60;
+      settleSteps++;
+      idle = adapter2.frame({
+        size, pieceDefs: PIECE_DEFS,
+        boards: { player: tick.nextState.player.board, enemy: tick.nextState.enemy.board },
+        shields: { player: 0, enemy: 0 }, anim: null, lastTickEvents: tick.events, time: clock,
+      });
+    }
+    expect(idle.animating).toBe(false);
+    const settledSkm = idle.mechanisms.get("player:skm:0");
+    expect(settledSkm?.kind).toBe("skim_pipe");
+    if (settledSkm?.kind === "skim_pipe") expect(settledSkm.sinceSkim).toBeUndefined();
+
+    // 4. Value-1 orb passes straight through whole without skimming or firing the blade spark
+    const state1: CombatState = {
+      ...state,
+      player: {
+        ...state.player,
+        board: {
+          ...size,
+          pieces: [
+            { instanceId: "skm", defId: "skim_pipe", x: 2, y: 2, rotation: 0 as const, cellStates: [{ ...emptyState(), orb: { id: 902, value: 1 } }] },
+            { instanceId: "mainOut", defId: "straight_pipe", x: 2, y: 1, rotation: 0 as const, cellStates: [emptyState()] },
+            { instanceId: "skimOut", defId: "straight_pipe", x: 3, y: 2, rotation: 1 as const, cellStates: [emptyState()] },
+          ],
+        },
+      },
+    };
+    const tick1 = stepTick(state1, PIECE_DEFS);
+    expect(tick1.events.some((e) => e.type === "skim")).toBe(false);
+    const adapter3 = new SceneAdapter();
+    const a1 = animAt(tick1, state1, 0, 1);
+    const fw1 = a1.phaseWindows.flow!;
+    const mid1 = adapter3.frame({
+      size, pieceDefs: PIECE_DEFS,
+      boards: { player: state1.player.board, enemy: state1.enemy.board },
+      shields: { player: 0, enemy: 0 },
+      anim: animAt(tick1, state1, fw1.start + 0.5 * (fw1.end - fw1.start), 1),
+      time: 0.2,
+    });
+    expect(mid1.orbs).toHaveLength(1);
+    expect(mid1.orbBadges[0].value).toBe(1);
+    const skm1 = mid1.mechanisms.get("player:skm:0");
+    if (skm1?.kind === "skim_pipe") expect(skm1.sinceSkim).toBeUndefined();
   });
 });
