@@ -106,24 +106,35 @@ export class TileLibrary {
     return entry;
   }
 
-  private contactShadow(meta: TileMeta): THREE.Mesh | null {
+  private contactShadow(meta: TileMeta): THREE.Object3D | null {
     const d = meta.contact && this.contactDecals.get(meta.contact.key);
     if (!d || !meta.contact) return null;
-    const [x0, x1, y0, y1] = meta.contact.quad, z = meta.contact.z, cells = d.asset.info.cells;
-    const turned = (x1 - x0 > y1 - y0) !== (cells[0] > cells[1]) && cells[0] !== cells[1];
-    const key = meta.contact.quad.join() + turned;
-    let geo = d.geometries.get(key);
-    if (!geo) {
-      geo = new THREE.BufferGeometry(); // blender (x, y, z) -> three (x, z, -y); UV (0, 0) at (x0, y0), as it was baked
-      geo.setAttribute("position", new THREE.Float32BufferAttribute([x0, z, -y0, x1, z, -y0, x1, z, -y1, x0, z, -y1], 3));
-      geo.setAttribute("normal", new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
-      geo.setAttribute("uv", new THREE.Float32BufferAttribute(turned ? [0, 1, 0, 0, 1, 0, 1, 1] : [0, 0, 1, 0, 1, 1, 0, 1], 2));
-      geo.setIndex([0, 1, 2, 0, 2, 3]);
-      d.geometries.set(key, geo);
+    const z = meta.contact.z, cells = d.asset.info.cells;
+    const makeQuad = (quad: readonly [number, number, number, number]): THREE.Mesh => {
+      const [x0, x1, y0, y1] = quad;
+      const turned = (x1 - x0 > y1 - y0) !== (cells[0] > cells[1]) && cells[0] !== cells[1];
+      const key = quad.join() + turned;
+      let geo = d.geometries.get(key);
+      if (!geo) {
+        geo = new THREE.BufferGeometry(); // blender (x, y, z) -> three (x, z, -y); UV (0, 0) at (x0, y0), as it was baked
+        geo.setAttribute("position", new THREE.Float32BufferAttribute([x0, z, -y0, x1, z, -y0, x1, z, -y1, x0, z, -y1], 3));
+        geo.setAttribute("normal", new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
+        geo.setAttribute("uv", new THREE.Float32BufferAttribute(turned ? [0, 1, 0, 0, 1, 0, 1, 1] : [0, 0, 1, 0, 1, 1, 0, 1], 2));
+        geo.setIndex([0, 1, 2, 0, 2, 3]);
+        d.geometries.set(key, geo);
+      }
+      const o = new THREE.Mesh(geo, d.material);
+      o.name = "ContactShadow"; o.castShadow = false; o.receiveShadow = false; o.renderOrder = 2; o.userData.noAO = true;
+      return o;
+    };
+    if (meta.contact.quads?.length) {
+      const g = new THREE.Group();
+      g.name = "ContactShadow";
+      g.userData.noAO = true;
+      for (const quad of meta.contact.quads) g.add(makeQuad(quad));
+      return g;
     }
-    const o = new THREE.Mesh(geo, d.material);
-    o.name = "ContactShadow"; o.castShadow = false; o.receiveShadow = false; o.renderOrder = 2; o.userData.noAO = true;
-    return o;
+    return makeQuad(meta.contact.quad);
   }
 
   private buildEntry({ type, gltf, meta }: TileAsset): TileLibEntry {
@@ -231,7 +242,7 @@ export class TileLibrary {
       }
     }
     const decal = this.contactShadow(meta);
-    if (decal) { (gltf.scene.getObjectByName(meta.root) || gltf.scene).add(decal); tris += 2; }
+    if (decal) { (gltf.scene.getObjectByName(meta.root) || gltf.scene).add(decal); tris += 2 * (meta.contact?.quads?.length || 1); }
     return { type, meta, scene: gltf.scene, mats, live, make, liveOnly, dim: new Map(), tris };
   }
 

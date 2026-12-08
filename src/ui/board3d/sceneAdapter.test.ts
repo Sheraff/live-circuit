@@ -5,9 +5,11 @@ import { createCombatState, stepTick } from "../../engine/simulation";
 import type { CombatState, TickEvent, TickResult } from "../../engine/types";
 import { TICK_PHASE_ORDER } from "../uiTypes";
 import type { PhaseWindow, TickAnimationPhase, TickAnimationState } from "../uiTypes";
-import { tileMeta } from "./assetMeta";
-import { SceneAdapter } from "./sceneAdapter";
+import { KIT_SPEC, tileMeta } from "./assetMeta";
+import { cellToWorld } from "./boardCoords";
+import { SceneAdapter, valueScale } from "./sceneAdapter";
 import type { SceneFrame } from "./sceneAdapter";
+import { rideZ } from "./trackMath";
 
 /** A tick's animation at `progress`, every beat it plays getting an equal window. */
 function animAt(tick: TickResult, prev: CombatState, progress: number, tickId: number): TickAnimationState {
@@ -22,7 +24,7 @@ function animAt(tick: TickResult, prev: CombatState, progress: number, tickId: n
       case "offense_rival":
         return tick.events.some((e) => (e.type === "damage" || e.type === "slow_hit" || e.type === "slow_miss") && e.sourceSide === "enemy");
       case "machine":
-        return tick.events.some((e) => ["produce", "transform", "shuttle_slide", "combine", "accumulate_charge", "accumulate_release", "mana_gain", "portal_warp", "harmonic_resonate"].includes(e.type));
+        return tick.events.some((e) => ["produce", "transform", "shuttle_slide", "combine", "accumulate_charge", "accumulate_release", "mana_gain", "portal_warp", "wrapper_echo", "harmonic_resonate"].includes(e.type));
       case "shift":
         return tick.events.some((e) => e.type === "script_event" && e.actions.length > 0);
     }
@@ -44,7 +46,7 @@ function checkFrame(f: SceneFrame, label: string): void {
   for (const o of f.orbs) {
     for (const v of [o.x, o.y, o.z, o.radiusScale ?? 1, o.opacity ?? 1]) expect(Number.isFinite(v), `${label}: finite orb ${JSON.stringify(o)}`).toBe(true);
     expect(o.y, `${label}: orb above the board`).toBeGreaterThan(0.02);
-    expect(o.y, `${label}: orb below the arches`).toBeLessThan(0.4);
+    expect(o.y, `${label}: orb within vertical play envelope`).toBeLessThan(0.95);
     const q = o.quaternion!;
     expect(Math.abs(Math.hypot(q[0], q[1], q[2], q[3]) - 1), `${label}: unit quaternion`).toBeLessThan(1e-6);
   }
@@ -312,6 +314,7 @@ describe("SceneAdapter", () => {
       "arc1-08-the-switchyard",
       "arc1-09-fork",
       "arc1-10-the-foreman",
+      "arc2-04-head-swap",
       "arc2-08-flywheel",
       "arc3-05-switchboard",
       "arc3-09-synchromesh",
@@ -357,6 +360,15 @@ describe("SceneAdapter", () => {
               streak: ex >= 0 && u < 1 ? 1 - smooth((u - 0.30) / 0.70) : 0,
             };
           }
+          case "momentum_rail": {
+            const ex = since(st.sinceExit), u = ex / 0.55;
+            return {
+              c2: st.pulse[2],
+              ribbon: st.lead ? smooth((st.lead.rush - 0.12) / 0.50) * (st.lead.opacity ?? 1) : 0,
+              streak: ex >= 0 && u < 1 ? 1 - smooth((u - 0.30) / 0.70) : 0,
+            };
+          }
+          case "echo_frame": return { charge: st.charge, launch: st.launch, land: st.land, tie: st.tie, merge: st.merge };
           case "resonator": return { c0: st.coupler[0], c1: st.coupler[1], ring: st.ring, charge: st.charge ?? 0 };
           case "shuttle_2x": return { f: st.f, flare: st.flare ?? 0 };
           case "combiner": return { flash: st.flash, warm: st.warm, react: st.react / 2, fill: st.fill };
@@ -1103,6 +1115,338 @@ describe("SceneAdapter", () => {
       expect(t1.cap.charge).toBeCloseTo(2 / 3, 4);
       expect(t1.maxTicks[1]).toBe(0);
       expect(t1.maxMotes[2]).toBe(0);
+    }
+  });
+
+  it("drives Momentum Rail 3-coil pulse, reversible lead ribbon, exit streak, and 0 fps idle settle", () => {
+    const enc = ALL_ENCOUNTERS.find((e) => e.id === "arc1-01-first-light")!;
+    const base = createCombatState(enc, PIECE_DEFS);
+    const emptyState = () => ({ orb: null, frozenTurns: 0, overheatTurns: 0, countdown: 1, storedValue: 0, altIndex: 0 as const, secondaryOrb: null });
+
+    // Forward rail at (1,2) (rot 0: S -> N) + reversed rail at (1,1) (rot 2: canonical N -> S, traversed S -> N!) -> straight_pipe at (1,0)
+    let state: CombatState = {
+      ...base,
+      player: {
+        ...base.player,
+        board: {
+          width: 4,
+          height: 4,
+          pieces: [
+            { instanceId: "feed", defId: "straight_pipe", x: 1, y: 3, rotation: 0 as const, cellStates: [{ ...emptyState(), orb: { id: 601, value: 2 } }] },
+            { instanceId: "m_fwd", defId: "momentum_straight", x: 1, y: 2, rotation: 0 as const, cellStates: [emptyState()] },
+            { instanceId: "m_rev", defId: "momentum_straight", x: 1, y: 1, rotation: 2 as const, cellStates: [emptyState()] },
+            { instanceId: "out", defId: "straight_pipe", x: 1, y: 0, rotation: 0 as const, cellStates: [emptyState()] },
+          ],
+        },
+      },
+      enemy: { ...base.enemy, board: { width: 4, height: 4, pieces: [] } },
+    };
+
+    const adapter = new SceneAdapter();
+    let clock = 0;
+    const fwdMaxPulse = [0, 0, 0];
+    const revMaxPulse = [0, 0, 0];
+    let fwdSawLead = false, fwdSawExit = false;
+    let revSawLeadReversed = false, revSawExitReversed = false;
+
+    for (let tickId = 1; tickId <= 3; tickId++) {
+      const tick = stepTick(state, PIECE_DEFS);
+      const a0 = animAt(tick, state, 0, tickId);
+      const steps = 36;
+      for (let i = 0; i <= steps; i++) {
+        const p = i / steps;
+        const anim = animAt(tick, state, p, tickId);
+        clock += (a0.durationMs / 1000) / steps;
+        const f = adapter.frame({
+          size: { width: 4, height: 4 }, pieceDefs: PIECE_DEFS,
+          boards: { player: state.player.board, enemy: state.enemy.board },
+          shields: { player: 0, enemy: 0 }, anim, time: clock,
+        });
+        checkFrame(f, `mom_rail t${tickId} p=${p}`);
+        const fwd = f.mechanisms.get("player:m_fwd:0");
+        const rev = f.mechanisms.get("player:m_rev:0");
+        expect(fwd?.kind).toBe("momentum_rail");
+        expect(rev?.kind).toBe("momentum_rail");
+        if (fwd?.kind === "momentum_rail") {
+          expect(fwd.pulse).toHaveLength(3);
+          for (let c = 0; c < 3; c++) fwdMaxPulse[c] = Math.max(fwdMaxPulse[c], fwd.pulse[c]);
+          if (fwd.lead && !fwd.reverse) fwdSawLead = true;
+          if (fwd.sinceExit !== undefined && !fwd.reverse) fwdSawExit = true;
+        }
+        if (rev?.kind === "momentum_rail") {
+          expect(rev.pulse).toHaveLength(3);
+          for (let c = 0; c < 3; c++) revMaxPulse[c] = Math.max(revMaxPulse[c], rev.pulse[c]);
+          if (rev.lead && rev.reverse) revSawLeadReversed = true;
+          if (rev.sinceExit !== undefined && rev.reverse) revSawExitReversed = true;
+        }
+      }
+      state = tick.nextState;
+      let idle = adapter.frame({
+        size: { width: 4, height: 4 }, pieceDefs: PIECE_DEFS,
+        boards: { player: state.player.board, enemy: state.enemy.board },
+        shields: { player: 0, enemy: 0 }, anim: null, lastTickEvents: tick.events, time: clock,
+      });
+      for (let s = 0; s < 80 && idle.animating; s++) {
+        clock += 1 / 60;
+        idle = adapter.frame({
+          size: { width: 4, height: 4 }, pieceDefs: PIECE_DEFS,
+          boards: { player: state.player.board, enemy: state.enemy.board },
+          shields: { player: 0, enemy: 0 }, anim: null, lastTickEvents: tick.events, time: clock,
+        });
+      }
+      expect(idle.animating, `mom_rail t${tickId} settles to 0 fps`).toBe(false);
+    }
+
+    for (let c = 0; c < 3; c++) {
+      expect(fwdMaxPulse[c], `fwd coil ${c}`).toBeGreaterThan(0.5);
+      expect(revMaxPulse[c], `rev coil ${c}`).toBeGreaterThan(0.5);
+    }
+    expect(fwdSawLead).toBe(true);
+    expect(fwdSawExit).toBe(true);
+    expect(revSawLeadReversed).toBe(true);
+    expect(revSawExitReversed).toBe(true);
+  });
+
+  it("drives Echo Frame parabolic wrapper_echo flight over the open socket with zero jump-cuts and 0 fps idle settle", () => {
+    const enc = ALL_ENCOUNTERS.find((e) => e.id === "arc1-01-first-light")!;
+    const base = createCombatState(enc, PIECE_DEFS);
+    const emptyState = () => ({ orb: null, frozenTurns: 0, overheatTurns: 0, countdown: 1, storedValue: 0, altIndex: 0 as const, secondaryOrb: null });
+    const apex = tileMeta("echo_frame").anchors.flight.apex;
+
+    // echo_frame at (1,3) rot 0: wrapper_in (1,3), open socket (1,2) holding booster_coil, wrapper_out (1,1)
+    // Start orb on booster_coil at (1,2) so tick 1 immediately enters wrapper_out (1,1) and echoes back to wrapper_in (1,3)!
+    const state: CombatState = {
+      ...base,
+      player: {
+        ...base.player,
+        board: {
+          width: 4,
+          height: 4,
+          pieces: [
+            { instanceId: "ef", defId: "echo_frame", x: 1, y: 3, rotation: 0 as const, cellStates: [emptyState(), emptyState()] },
+            { instanceId: "sock", defId: "booster_coil", x: 1, y: 2, rotation: 0 as const, cellStates: [{ ...emptyState(), orb: { id: 701, value: 4 } }] },
+            { instanceId: "can", defId: "rail_cannon", x: 1, y: 0, rotation: 0 as const, cellStates: [emptyState()] },
+          ],
+        },
+      },
+      enemy: { ...base.enemy, board: { width: 4, height: 4, pieces: [] } },
+    };
+
+    const tick = stepTick(state, PIECE_DEFS);
+    const echoEv = tick.events.find((e) => e.type === "wrapper_echo" && e.side === "player");
+    expect(echoEv).toBeDefined();
+
+    const adapter = new SceneAdapter();
+    let clock = 0;
+    const a0 = animAt(tick, state, 0, 1);
+    const mw = a0.phaseWindows.machine!;
+    expect(mw).toBeDefined();
+
+    const socketWorld = cellToWorld({ width: 4, height: 4 }, "player", 1, 2);
+    const expectedApexY = rideZ(KIT_SPEC, KIT_SPEC.marbleR * valueScale(4)) + apex;
+
+    let peakOrbY = 0, peakBadgeY = 0;
+    let apexXZErr = Infinity;
+    let peakCharge = 0, peakLaunch = 0, peakTie = 0, peakNear = 0, peakLand = 0, maxU = -1;
+    let prevMetrics: { phase: string; vals: Record<string, number> } | null = null;
+
+    const steps = 60;
+    for (let i = 0; i <= steps; i++) {
+      const p = i / steps;
+      const anim = animAt(tick, state, p, 1);
+      clock += (a0.durationMs / 1000) / steps;
+      const f = adapter.frame({
+        size: { width: 4, height: 4 }, pieceDefs: PIECE_DEFS,
+        boards: { player: state.player.board, enemy: state.enemy.board },
+        shields: { player: 0, enemy: 0 }, anim, time: clock,
+      });
+      checkFrame(f, `echo p=${p}`);
+
+      // Exactly 1 orb (never duplicated or missing during flight or landing!)
+      expect(f.orbs.length, `echo orb count p=${p}`).toBe(1);
+      const orb = f.orbs[0];
+      const badge = f.orbBadges.find((b) => b.key === "player:701");
+      expect(badge, `echo badge present p=${p}`).toBeDefined();
+      if (orb.y > peakOrbY) {
+        peakOrbY = orb.y;
+        apexXZErr = Math.hypot(orb.x - socketWorld.x, orb.z - socketWorld.z);
+      }
+      if (badge) {
+        expect(badge.y, `badge rides at exact orb parabolic height p=${p}`).toBeCloseTo(orb.y, 5);
+        peakBadgeY = Math.max(peakBadgeY, badge.y);
+      }
+
+      const ef = f.mechanisms.get("player:ef:0");
+      expect(ef?.kind).toBe("echo_frame");
+      if (ef?.kind === "echo_frame") {
+        peakCharge = Math.max(peakCharge, ef.charge);
+        peakLaunch = Math.max(peakLaunch, ef.launch);
+        peakTie = Math.max(peakTie, ef.tie);
+        peakNear = Math.max(peakNear, ef.near);
+        peakLand = Math.max(peakLand, ef.land);
+        maxU = Math.max(maxU, ef.u);
+        expect(ef.merge).toBe(0);
+
+        const vals = { charge: ef.charge, launch: ef.launch, land: ef.land, tie: ef.tie, merge: ef.merge };
+        if (prevMetrics && prevMetrics.phase !== anim.phase) {
+          for (const k of Object.keys(vals) as (keyof typeof vals)[]) {
+            expect(Math.abs(vals[k] - prevMetrics.vals[k]), `echo boundary ${prevMetrics.phase}->${anim.phase} ${k}`).toBeLessThan(0.15);
+          }
+        }
+        prevMetrics = { phase: anim.phase, vals };
+      }
+    }
+
+    // Reaches parabolic apex height directly over the open middle socket cell
+    expect(peakOrbY).toBeCloseTo(expectedApexY, 2);
+    expect(peakBadgeY).toBeCloseTo(expectedApexY, 2);
+    expect(apexXZErr).toBeLessThan(0.1);
+    expect(peakCharge).toBeGreaterThan(0.7);
+    expect(peakLaunch).toBeGreaterThan(0.6);
+    expect(peakTie).toBeGreaterThan(0.95);
+    expect(peakNear).toBeGreaterThan(0.8);
+    expect(peakLand).toBeGreaterThan(0.5);
+    expect(maxU).toBeGreaterThan(1.0);
+
+    // Post-tick idle handoff has zero jump-cut and settles cleanly to 0 fps idle
+    const nextState = tick.nextState;
+    let idle = adapter.frame({
+      size: { width: 4, height: 4 }, pieceDefs: PIECE_DEFS,
+      boards: { player: nextState.player.board, enemy: nextState.enemy.board },
+      shields: { player: 0, enemy: 0 }, anim: null, lastTickEvents: tick.events, time: clock,
+    });
+    const efHandoff = idle.mechanisms.get("player:ef:0");
+    if (efHandoff?.kind === "echo_frame" && prevMetrics) {
+      expect(Math.abs(efHandoff.land - prevMetrics.vals.land)).toBeLessThan(0.05);
+      expect(Math.abs(efHandoff.tie - prevMetrics.vals.tie)).toBeLessThan(0.05);
+    }
+    expect(idle.animating).toBe(true);
+    for (let s = 0; s < 60 && idle.animating; s++) {
+      clock += 1 / 60;
+      idle = adapter.frame({
+        size: { width: 4, height: 4 }, pieceDefs: PIECE_DEFS,
+        boards: { player: nextState.player.board, enemy: nextState.enemy.board },
+        shields: { player: 0, enemy: 0 }, anim: null, lastTickEvents: tick.events, time: clock,
+      });
+    }
+    expect(idle.animating).toBe(false);
+    const settledEf = idle.mechanisms.get("player:ef:0");
+    expect(settledEf?.kind).toBe("echo_frame");
+    if (settledEf?.kind === "echo_frame") {
+      expect(settledEf.u).toBe(-1);
+      expect(settledEf.land).toBe(0);
+      expect(settledEf.tie).toBe(0);
+      expect(settledEf.launch).toBe(0);
+      expect(settledEf.charge).toBe(0);
+      expect(settledEf.merge).toBe(0);
+    }
+  });
+
+  it("handles wrapper_echo + combine merge at wrapper_in: fresh orb stays visible during flow and flight, merges cleanly on landing with merge > 0", () => {
+    const enc = ALL_ENCOUNTERS.find((e) => e.id === "arc1-01-first-light")!;
+    const base = createCombatState(enc, PIECE_DEFS);
+    const emptyState = () => ({ orb: null, frozenTurns: 0, overheatTurns: 0, countdown: 1, storedValue: 0, altIndex: 0 as const, secondaryOrb: null });
+
+    // Pipe at (1,4) holds fresh orb (val 2, id 802) entering wrapper_in (1,3);
+    // Socket booster_coil at (1,2) holds echoing orb (val 4, id 801) entering wrapper_out (1,1) and echoing to wrapper_in (1,3)!
+    // Both arrive on tick 1 -> wrapper_echo (val 4) + combine (2 + 4 = 6) at (1,3)!
+    const state: CombatState = {
+      ...base,
+      player: {
+        ...base.player,
+        board: {
+          width: 4,
+          height: 5,
+          pieces: [
+            { instanceId: "feed", defId: "straight_pipe", x: 1, y: 4, rotation: 0 as const, cellStates: [{ ...emptyState(), orb: { id: 802, value: 2 } }] },
+            { instanceId: "ef", defId: "echo_frame", x: 1, y: 3, rotation: 0 as const, cellStates: [emptyState(), emptyState()] },
+            { instanceId: "sock", defId: "booster_coil", x: 1, y: 2, rotation: 0 as const, cellStates: [{ ...emptyState(), orb: { id: 801, value: 4 } }] },
+            { instanceId: "can", defId: "rail_cannon", x: 1, y: 0, rotation: 0 as const, cellStates: [emptyState()] },
+          ],
+        },
+      },
+      enemy: { ...base.enemy, board: { width: 4, height: 5, pieces: [] } },
+    };
+
+    const tick = stepTick(state, PIECE_DEFS);
+    expect(tick.events.some((e) => e.type === "wrapper_echo" && e.side === "player" && e.value === 4)).toBe(true);
+    expect(tick.events.some((e) => e.type === "combine" && e.side === "player" && e.x === 1 && e.y === 3 && e.outputValue === 6)).toBe(true);
+
+    const adapter = new SceneAdapter();
+    const a0 = animAt(tick, state, 0, 1);
+    const fw = a0.phaseWindows.flow!;
+    const mw = a0.phaseWindows.machine!;
+
+    // 1. Late in flow (raw = 0.95): fresh orb entering wrapper_in MUST remain fully visible (opacity === 1, NOT Combiner-shrunk!)
+    const lateFlow = adapter.frame({
+      size: { width: 4, height: 5 }, pieceDefs: PIECE_DEFS,
+      boards: { player: state.player.board, enemy: state.enemy.board },
+      shields: { player: 0, enemy: 0 },
+      anim: animAt(tick, state, fw.start + 0.95 * (fw.end - fw.start), 1),
+      time: 0.2,
+    });
+    const freshFlowBadge = lateFlow.orbBadges.find((b) => b.key === "player:802");
+    expect(freshFlowBadge).toBeDefined();
+    expect(freshFlowBadge!.opacity).toBe(1);
+    expect(freshFlowBadge!.value).toBe(2);
+
+    // 2. Mid parabolic flight (mt = 0.47 -> u = 0.5): BOTH the waiting fresh orb (2) on wrapper_in AND the flying echo orb (4) overhead are visible!
+    const midFlight = adapter.frame({
+      size: { width: 4, height: 5 }, pieceDefs: PIECE_DEFS,
+      boards: { player: state.player.board, enemy: state.enemy.board },
+      shields: { player: 0, enemy: 0 },
+      anim: animAt(tick, state, mw.start + 0.47 * (mw.end - mw.start), 1),
+      time: 0.4,
+    });
+    checkFrame(midFlight, "echo merge mid-flight");
+    expect(midFlight.orbs).toHaveLength(2);
+    const freshWait = midFlight.orbBadges.find((b) => b.value === 2);
+    const flyingEcho = midFlight.orbBadges.find((b) => b.value === 4);
+    expect(freshWait, "fresh orb waiting on wrapper_in").toBeDefined();
+    expect(flyingEcho, "echoing orb flying overhead").toBeDefined();
+    expect(flyingEcho!.y).toBeGreaterThan(freshWait!.y + 0.55);
+
+    // 3. After landing (mt = 0.90 -> u >= 1): EXACTLY ONE merged orb (value 6) at wrapper_in, zero duplicates, merge > 0!
+    const afterLand = adapter.frame({
+      size: { width: 4, height: 5 }, pieceDefs: PIECE_DEFS,
+      boards: { player: state.player.board, enemy: state.enemy.board },
+      shields: { player: 0, enemy: 0 },
+      anim: animAt(tick, state, mw.start + 0.90 * (mw.end - mw.start), 1),
+      time: 0.5,
+    });
+    checkFrame(afterLand, "echo merge landed");
+    expect(afterLand.orbs).toHaveLength(1);
+    expect(afterLand.orbBadges).toHaveLength(1);
+    expect(afterLand.orbBadges[0].value).toBe(6);
+    const efMerged = afterLand.mechanisms.get("player:ef:0");
+    expect(efMerged?.kind).toBe("echo_frame");
+    if (efMerged?.kind === "echo_frame") {
+      expect(efMerged.merge).toBeGreaterThan(0.3);
+      expect(efMerged.land).toBeGreaterThan(0.3);
+    }
+
+    // 4. Settles cleanly to 0 fps idle
+    let clock = 0.5;
+    let idle = adapter.frame({
+      size: { width: 4, height: 5 }, pieceDefs: PIECE_DEFS,
+      boards: { player: tick.nextState.player.board, enemy: tick.nextState.enemy.board },
+      shields: { player: 0, enemy: 0 }, anim: null, lastTickEvents: tick.events, time: clock,
+    });
+    for (let s = 0; s < 60 && idle.animating; s++) {
+      clock += 1 / 60;
+      idle = adapter.frame({
+        size: { width: 4, height: 5 }, pieceDefs: PIECE_DEFS,
+        boards: { player: tick.nextState.player.board, enemy: tick.nextState.enemy.board },
+        shields: { player: 0, enemy: 0 }, anim: null, lastTickEvents: tick.events, time: clock,
+      });
+    }
+    expect(idle.animating).toBe(false);
+    expect(idle.orbs).toHaveLength(1);
+    expect(idle.orbBadges[0].value).toBe(6);
+    const settledEf = idle.mechanisms.get("player:ef:0");
+    if (settledEf?.kind === "echo_frame") {
+      expect(settledEf.u).toBe(-1);
+      expect(settledEf.merge).toBe(0);
     }
   });
 });

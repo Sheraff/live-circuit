@@ -363,6 +363,76 @@
    "contact": "1x1",
    "triangles": 23988,
    "bytes": 987184
+  },
+  "momentum_rail": {
+   "title": "Momentum Rail",
+   "glb": "momentum_rail.glb",
+   "meta": "momentum_rail.json",
+   "kind": "through",
+   "ports": [
+    "W",
+    "E"
+   ],
+   "contact": "1x1",
+   "triangles": 9879,
+   "bytes": 924452
+  },
+  "echo_frame": {
+   "title": "Echo Frame",
+   "glb": "echo_frame.glb",
+   "meta": "echo_frame.json",
+   "kind": "echo",
+   "ports": [
+    {
+     "key": "W@-1,0",
+     "side": "W",
+     "cell": [
+      -1,
+      0
+     ],
+     "role": "in"
+    },
+    {
+     "key": "E@-1,0",
+     "side": "E",
+     "cell": [
+      -1,
+      0
+     ],
+     "role": "out"
+    },
+    {
+     "key": "W@1,0",
+     "side": "W",
+     "cell": [
+      1,
+      0
+     ],
+     "role": "in"
+    },
+    {
+     "key": "E@1,0",
+     "side": "E",
+     "cell": [
+      1,
+      0
+     ],
+     "role": "out"
+    }
+   ],
+   "contact": "1x1",
+   "triangles": 18074,
+   "bytes": 1038184,
+   "cells": [
+    [
+     -1,
+     0
+    ],
+    [
+     1,
+     0
+    ]
+   ]
   }
  }
 }

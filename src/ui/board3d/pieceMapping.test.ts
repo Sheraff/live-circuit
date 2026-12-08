@@ -88,6 +88,7 @@ describe("3D tile port tables match the bundled tile metadata", () => {
   it("multi-cell heroes: cells and roles come from <tile>.json", () => {
     expect(heroCells("resonator").map((c) => c.cell)).toEqual([[0, -1], [0, 0], [0, 1]]);
     expect(heroCells("shuttle_2x").map((c) => c.cell)).toEqual([[0, 0], [0, 1]]);
+    expect(heroCells("echo_frame").map((c) => c.cell)).toEqual([[-1, 0], [1, 0]]);
     for (const id of HERO_TILE_IDS) for (const c of heroCells(id)) expect(c.ins.length + c.outs.length).toBeGreaterThan(0);
   });
 });
@@ -220,10 +221,125 @@ describe("pieceMapping: welded and unmodelled hardware", () => {
       expect(ghost.length, `${defId} ghost tile count`).toBe(def.cells.length);
     }
     // Native multi-cell hero models emit a single tile in both mapBoard and ghostTilesFor
-    for (const defId of ["resonator", "shuttle_doubler"]) {
+    for (const defId of ["resonator", "shuttle_doubler", "echo_frame"]) {
       const def = PIECE_DEFS[defId];
       const ghost = ghostTilesFor(def, 2, 2, 0, false);
       expect(ghost.length, `${defId} hero ghost`).toBe(1);
+    }
+  });
+
+  it("maps momentum_straight, enemy_momentum_straight, momentum_bar, and enemy_rail_spur to momentum_rail across all 8 poses", () => {
+    for (const defId of ["momentum_straight", "enemy_momentum_straight", "momentum_bar", "enemy_rail_spur"] as const) {
+      const def = PIECE_DEFS[defId];
+      expect(def, defId).toBeDefined();
+      const isWelded = def.cells.length === 2;
+      for (const rotation of ROTATIONS) {
+        for (const flipped of [false, true]) {
+          const label = `${defId} r${rotation}${flipped ? " flipped" : ""}`;
+          const mapped = mapBoard("player", boardWith(def, rotation, flipped), PIECE_DEFS);
+          const engine = engineWorldCells(def, rotation, flipped);
+          expect(mapped.cells.size, label).toBe(def.cells.length);
+          expect(mapped.tiles.length, label).toBe(def.cells.length);
+          expect(new Set(mapped.tiles.map((t) => t.assetId)), label).toEqual(new Set(["momentum_rail"]));
+          if (isWelded) {
+            expect(new Set(mapped.tiles.map((t) => t.groupId)), label).toEqual(new Set(["player:p1"]));
+          }
+          for (const [key, ports] of engine) {
+            const m = mapped.cells.get(key);
+            expect(m, `${label} ${key}`).toBeDefined();
+            if (!m) continue;
+            expect(m.assetId, label).toBe("momentum_rail");
+            expect(m.fallback, label).toBe(false);
+            expect(m.badge, label).toBeNull();
+            const posed = posePorts(SINGLE_TILE_PORTS.momentum_rail, {
+              quarterTurnsCCW: m.tile.quarterTurnsCCW as 0 | 1 | 2 | 3,
+              flipped: !!m.tile.flipped,
+            });
+            expect(sorted(posed.ins), `${label} ${key} ins`).toEqual(sorted(byRole(ports, "input")));
+            expect(sorted(posed.outs), `${label} ${key} outs`).toEqual(sorted(byRole(ports, "output")));
+          }
+        }
+      }
+      if (isWelded) {
+        const ghost = ghostTilesFor(def, 4, 4, 1, true);
+        expect(ghost.length, `${defId} ghost count`).toBe(2);
+        expect(ghost.every((g) => g.assetId === "momentum_rail")).toBe(true);
+      }
+    }
+  });
+
+  it("maps echo_frame and enemy_echo_frame as a single hero tile centered on the open socket across all 8 poses, with independent socket placement", () => {
+    for (const defId of ["echo_frame", "enemy_echo_frame"] as const) {
+      const def = PIECE_DEFS[defId];
+      expect(def, defId).toBeDefined();
+      const capRoles = heroCells("echo_frame");
+      for (const rotation of ROTATIONS) {
+        for (const flipped of [false, true]) {
+          const label = `${defId} r${rotation}${flipped ? " flipped" : ""}`;
+          const mapped = mapBoard("player", boardWith(def, rotation, flipped), PIECE_DEFS);
+          const engine = engineWorldCells(def, rotation, flipped);
+          expect(mapped.tiles.length, label).toBe(1);
+          const hero = mapped.tiles[0];
+          expect(hero.assetId, label).toBe("echo_frame");
+          expect(mapped.cells.size, label).toBe(2);
+
+          const cells = [...mapped.cells.values()];
+          const wIn = cells.find((c) => c.kind === "wrapper_in");
+          const wOut = cells.find((c) => c.kind === "wrapper_out");
+          expect(wIn, label).toBeDefined();
+          expect(wOut, label).toBeDefined();
+          expect(wIn!.fallback, label).toBe(false);
+          expect(wOut!.fallback, label).toBe(false);
+          expect(wIn!.badge, label).toBeNull();
+          expect(wOut!.badge, label).toBeNull();
+          expect(wIn!.modelCell, label).toEqual([-1, 0]);
+          expect(wOut!.modelCell, label).toEqual([1, 0]);
+
+          // Origin sits on the open middle socket cell (exact midpoint of wrapper_in and wrapper_out)
+          const midX = (wIn!.x + wOut!.x) / 2;
+          const midY = (wIn!.y + wOut!.y) / 2;
+          expect(hero.x, `${label} origin x`).toBe(midX);
+          expect(hero.y, `${label} origin y`).toBe(midY);
+          expect(mapped.cells.has(`${midX},${midY}`), `${label} open socket unoccupied`).toBe(false);
+
+          // Both cap cells match engine ports & footprint
+          const pose = { quarterTurnsCCW: hero.quarterTurnsCCW as 0 | 1 | 2 | 3, flipped: !!hero.flipped };
+          for (const cap of [wIn!, wOut!]) {
+            const role = capRoles.find((r) => r.cell[0] === cap.modelCell[0] && r.cell[1] === cap.modelCell[1])!;
+            const [at] = tileFootprintCells({ x: hero.x, y: hero.y, quarterTurnsCCW: pose.quarterTurnsCCW, flipped: pose.flipped }, [cap.modelCell]);
+            expect(`${at.x},${at.y}`, label).toBe(`${cap.x},${cap.y}`);
+            const posed = posePorts(role, pose);
+            const expectedPorts = engine.get(`${cap.x},${cap.y}`)!;
+            expect(sorted(posed.ins), `${label} ${cap.kind} ins`).toEqual(sorted(byRole(expectedPorts, "input")));
+            expect(sorted(posed.outs), `${label} ${cap.kind} outs`).toEqual(sorted(byRole(expectedPorts, "output")));
+          }
+
+          // Placing a booster_coil directly inside the open middle socket maps independently with zero collision
+          const socketDef = PIECE_DEFS.booster_coil;
+          const withSocket: BoardState = {
+            width: SIZE,
+            height: SIZE,
+            pieces: [
+              ...boardWith(def, rotation, flipped).pieces,
+              {
+                instanceId: "sock1",
+                defId: socketDef.id,
+                x: midX,
+                y: midY,
+                rotation,
+                flipped,
+                cellStates: socketDef.cells.map(() => ({ orb: null, frozenTurns: 0, overheatTurns: 0, countdown: 0, storedValue: 0, altIndex: 0, secondaryOrb: null })),
+              },
+            ],
+          };
+          const combined = mapBoard("player", withSocket, PIECE_DEFS);
+          expect(combined.tiles.length, `${label} + socket tiles`).toBe(2);
+          expect(combined.cells.size, `${label} + socket cells`).toBe(3);
+          const sockCell = combined.cells.get(`${midX},${midY}`);
+          expect(sockCell?.assetId, `${label} socket asset`).toBe("booster_coil");
+          expect(sockCell?.tileId, `${label} socket distinct tileId`).not.toBe(hero.id);
+        }
+      }
     }
   });
 });

@@ -156,6 +156,8 @@ const CAP_TICK_ON = 0.14;
 const CAP_SIZE = [0, 0.56, 0.80, 1.0] as const;
 const CAP_SPIN = [0.55, 1.9, 3.6, 6.4] as const;
 const CAP_DOME_Z = tileMeta("capacitor").anchors.dome[2];
+const ECHO_APEX = tileMeta("echo_frame").anchors.flight.apex;
+const ECHO_TAIL = 0.45;
 const BEAM_TAIL = 0.46;
 const BEAM_HIT_DELAY = 0.06;
 const SHIELD_BARRIER_Z = DUEL_GAP / 2 - 0.032;
@@ -267,6 +269,13 @@ interface CapAnimRecord {
   swellTickId: number;
 }
 
+interface EchoAnimRecord {
+  readonly tickId: number;
+  readonly merged: boolean;
+  launchAt: number | null;
+  landAt: number | null;
+}
+
 interface Ctx {
   readonly side: BoardSide;
   readonly mapping: BoardMapping;
@@ -326,6 +335,7 @@ export class SceneAdapter {
   private readonly shuttleFlare = new Map<string, number>();
   private readonly combFusion = new Map<string, CombFusionRecord>();
   private readonly capState = new Map<string, CapAnimRecord>();
+  private readonly echoAnim = new Map<string, EchoAnimRecord>();
   private readonly boardShields: Record<BoardSide, BoardShieldRecord> = {
     enemy: { level: 0, strength: 0, fade: null, raiseTickId: -1, breakTickId: -1, expireTickId: -1 },
     player: { level: 0, strength: 0, fade: null, raiseTickId: -1, breakTickId: -1, expireTickId: -1 },
@@ -406,6 +416,7 @@ export class SceneAdapter {
     this.coilSmooth.clear();
     this.shuttleFlare.clear();
     this.combFusion.clear();
+    this.echoAnim.clear();
     for (const rec of this.capState.values()) {
       rec.release = null;
       rec.swell = null;
@@ -439,6 +450,7 @@ export class SceneAdapter {
     for (const id of this.shuttleFlare.keys()) if (!present.has(id)) this.shuttleFlare.delete(id);
     for (const id of this.combFusion.keys()) if (!present.has(id)) this.combFusion.delete(id);
     for (const id of this.capState.keys()) if (!present.has(id)) this.capState.delete(id);
+    for (const id of this.echoAnim.keys()) if (!present.has(id)) this.echoAnim.delete(id);
     for (const id of [...this.shieldedClamps]) if (!present.has(id)) this.shieldedClamps.delete(id);
   }
 
@@ -639,6 +651,10 @@ export class SceneAdapter {
     const anim = t?.anim ?? null;
     // what this tick did, by orb (only after flow)
     const produced = new Map<number, string>(), released = new Set<number>(), combined = new Set<number>(), warped = new Map<number, { fromX: number; fromY: number }>();
+    const echoed = new Map<number, Extract<TickEvent, { type: "wrapper_echo" }>>();
+    const echoAt = new Map<string, Extract<TickEvent, { type: "wrapper_echo" }>>();
+    const combineEvAt = new Map<string, Extract<TickEvent, { type: "combine" }>>();
+    const moveTo = new Map<string, Extract<TickEvent, { type: "orb_move" }>[]>();
     const transforms = new Map<number, { from: number; to: number; streak?: number }>();
     const enteredFrom = new Map<number, Direction>();
     const consumed: { ev: Extract<TickEvent, { type: "orb_move" }>; phase: TickAnimationPhase }[] = [];
@@ -653,11 +669,20 @@ export class SceneAdapter {
             if (ev.side === side) released.add(ev.orbId);
             break;
           case "combine":
-            if (ev.side === side) combined.add(ev.orbId);
+            if (ev.side === side) {
+              combined.add(ev.orbId);
+              combineEvAt.set(key2(ev.x, ev.y), ev);
+            }
             break;
           case "portal_warp":
-          case "wrapper_echo":
             if (ev.side === side) warped.set(ev.orbId, { fromX: ev.fromX, fromY: ev.fromY });
+            break;
+          case "wrapper_echo":
+            if (ev.side === side) {
+              echoed.set(ev.orbId, ev);
+              echoAt.set(key2(ev.toX, ev.toY), ev);
+              echoAt.set(key2(ev.fromX, ev.fromY), ev);
+            }
             break;
           case "transform":
             if (ev.side === side) transforms.set(ev.orbId, { from: ev.fromValue, to: ev.toValue, streak: ev.momentumStreak });
@@ -692,17 +717,23 @@ export class SceneAdapter {
       for (const ev of anim.events) {
         if (ev.type !== "orb_move" || ev.side !== side) continue;
         enteredFrom.set(ev.orbId, OPPOSITE[ev.dir]);
-        const ph = sinkPhase.get(key2(ev.toX, ev.toY));
+        const destKey = key2(ev.toX, ev.toY);
+        const list = moveTo.get(destKey);
+        if (list) list.push(ev);
+        else moveTo.set(destKey, [ev]);
+        const ph = sinkPhase.get(destKey);
         if (ph) consumed.push({ ev, phase: ph });
-        else if (warped.has(ev.orbId) === false) {
-          const m = mapping.cells.get(key2(ev.toX, ev.toY));
-          if (m && (m.kind === "portal_in" || m.kind === "wrapper_out")) consumed.push({ ev, phase: "machine" });
+        else if (!warped.has(ev.orbId) && !echoed.has(ev.orbId)) {
+          const m = mapping.cells.get(destKey);
+          if (m && m.kind === "portal_in") consumed.push({ ev, phase: "machine" });
         }
       }
     }
     const machineStarted = anim ? phaseReached(anim, "machine") : true;
     const machineDone = anim ? phasePassed(anim, "machine") : true;
     const machineT = t ? beatT(t, "machine") : 1;
+    const mw = anim?.phaseWindows.machine;
+    const machineDur = t ? Math.max(0.12, (mw ? mw.end - mw.start : 0.35) * t.dur) : 0.35;
 
     for (const m of mapping.cells.values()) {
       const st = m.piece?.cellStates[m.cellIndex];
@@ -711,7 +742,50 @@ export class SceneAdapter {
       for (const [orb, lane] of lanes) {
         if (!orb) continue;
         let opacity = 1, scale = this.orbScale(orb), value = orb.value, streak = orb.momentumStreak ?? 0;
-        if (anim) {
+        let extraLiftY = 0;
+        const echoEv = anim ? (echoed.get(orb.id) ?? echoAt.get(key2(m.x, m.y))) : undefined;
+        if (anim && echoEv && echoEv.toX === m.x && echoEv.toY === m.y && !machineDone) {
+          if (machineT < 0.80) {
+            // Returning echo has not landed yet: if a fresh orb also arrived to merge here, keep it visible waiting on wrapper_in.
+            const combEv = combineEvAt.get(key2(m.x, m.y));
+            if (!combEv) continue;
+            const freshMove = (moveTo.get(key2(m.x, m.y)) ?? []).find((e) => e.orbId !== echoEv.orbId);
+            let freshId = freshMove?.orbId;
+            if (freshId === undefined && m.instanceId) {
+              const prevPiece = anim.prevState[side].board.pieces.find((p) => p.instanceId === m.instanceId);
+              const prevOrb = prevPiece?.cellStates[m.cellIndex]?.orb;
+              if (prevOrb && prevOrb.id !== echoEv.orbId) freshId = prevOrb.id;
+            }
+            const freshVal = Math.max(1, combEv.outputValue - echoEv.value);
+            const freshScale = valueScale(freshVal);
+            const route = this.restRoute(m, freshMove ? OPPOSITE[freshMove.dir] : (orb.enteredFrom ?? null), lane);
+            const p = restPoint(route);
+            const liftY = orbLiftByCell?.get(key2(m.x, m.y)) ?? 0;
+            this.pushOrb(ctx, input, {
+              id: freshId ?? orb.id,
+              key: freshId !== undefined ? `${side}:${freshId}` : `${side}:${orb.id}:fresh`,
+              value: freshVal,
+              streak: 0,
+              x: p.x,
+              y: p.y,
+              route,
+              s: route.restS,
+              scale: freshScale,
+              opacity: 1,
+              q: this.restQuat(freshId ?? orb.id),
+              liftY,
+            });
+            this.note(ctx, m, { s: route.restS, route, moving: false, scale: freshScale, opacity: 1 });
+            continue;
+          }
+          // Catch landing bounce at wrapper_in (mt in [0.80, 1.0]) + crisp pop if merged with a fresh arrival.
+          const landed = Math.max(0, (machineT - 0.80) * machineDur);
+          extraLiftY = 0.013 * Math.exp(-landed / 0.055) * Math.abs(Math.sin(landed * 34));
+          if (combined.has(orb.id)) {
+            const mergeP = clamp01((machineT - 0.80) / 0.20);
+            scale *= lerp(0.80, 1, easeOutBack(mergeP));
+          }
+        } else if (anim) {
           const src = produced.get(orb.id);
           if ((src !== undefined || released.has(orb.id) || combined.has(orb.id)) && !machineStarted) continue;
           if (warped.has(orb.id) && !machineDone && machineT < 0.5) continue;
@@ -743,9 +817,53 @@ export class SceneAdapter {
         let s = route.restS;
         if (m.kind === "crossover" && lane === "B" && st.orb) s = route.length * 0.3; // two orbs on a crossover: apart
         const p = restPoint({ ...route, restS: s });
-        const liftY = orbLiftByCell?.get(key2(m.x, m.y)) ?? 0;
+        const liftY = (orbLiftByCell?.get(key2(m.x, m.y)) ?? 0) + extraLiftY;
         this.pushOrb(ctx, input, { id: orb.id, key: `${side}:${orb.id}`, value, streak, x: p.x, y: p.y, route, s, scale, opacity, q: this.restQuat(orb.id), liftY });
         this.note(ctx, m, { s, route, moving: false, scale, opacity });
+      }
+    }
+
+    // Parabolic Echo Frame flight: pre-launch shiver at wrapper_out (mt in [0, 0.14]), parabolic arc over open socket (mt in [0.14, 0.80]).
+    if (anim && t && !machineDone && machineT < 0.80) {
+      for (const ev of echoed.values()) {
+        const fromM = mapping.cells.get(key2(ev.fromX, ev.fromY));
+        const toM = mapping.cells.get(key2(ev.toX, ev.toY));
+        if (!fromM || !toM) continue;
+        const fromRoute = this.restRoute(fromM, enteredFrom.get(ev.orbId) ?? null);
+        const fromP = restPoint(fromRoute);
+        const toP = restPoint(this.restRoute(toM));
+        const scale = valueScale(ev.value);
+        let x = fromP.x, y = fromP.y, liftY = 0;
+        let glow: number | undefined, hot: number | undefined;
+        if (machineT < 0.14) {
+          const charge = machineT > 0 ? smooth(machineT / 0.14) : 0;
+          liftY = 0.0016 * charge * Math.sin(input.time * 67);
+          glow = lerp(valueGlow(ev.value), 0.62, charge);
+          hot = lerp(valueHot(ev.value), 1, charge);
+        } else {
+          const u = clamp01((machineT - 0.14) / 0.66);
+          x = lerp(fromP.x, toP.x, u);
+          y = lerp(fromP.y, toP.y, u);
+          liftY = 4 * ECHO_APEX * u * (1 - u);
+          hot = 1;
+          glow = 0.62;
+        }
+        this.pushOrb(ctx, input, {
+          id: ev.orbId,
+          key: `${side}:${ev.orbId}`,
+          value: ev.value,
+          x,
+          y,
+          route: fromRoute,
+          s: fromRoute.restS,
+          scale,
+          opacity: 1,
+          q: this.restQuat(ev.orbId),
+          glow,
+          hot,
+          liftY,
+        });
+        if (machineT < 0.14) this.note(ctx, fromM, { s: fromRoute.restS, route: fromRoute, moving: false, scale, opacity: 1 });
       }
     }
 
@@ -861,7 +979,7 @@ export class SceneAdapter {
         }
         let opacity = isSkimChild ? clamp01((raw - 0.18) / 0.2) : 1;
         if (clash) { scale *= clashScale; opacity *= clashOpacity; }
-        else if (combineCells.has(key2(ev.toX, ev.toY)) && raw > 0.78) {
+        else if (to.kind === "combiner" && combineCells.has(key2(ev.toX, ev.toY)) && raw > 0.78) {
           const uComb = smooth((raw - 0.78) / 0.22);
           scale *= lerp(1, 0.55, uComb);
           opacity *= 1 - uComb;
@@ -945,6 +1063,7 @@ export class SceneAdapter {
         if ("side" in ev && ev.side === side && "x" in ev && "y" in ev) k = key2(ev.x, ev.y);
         else if (ev.type === "damage" && ev.sourceSide === side) k = key2(ev.x, ev.y);
         else if (ev.type === "shuttle_slide" && ev.side === side) k = `inst:${ev.instanceId}`;
+        else if (ev.type === "wrapper_echo" && ev.side === side) k = `echo:${ev.toX},${ev.toY}`;
         else if (ev.type === "orb_move" && ev.side === side) k = `from:${ev.fromX},${ev.fromY}`;
         if (!k) continue;
         const list = evAt.get(k);
@@ -1340,12 +1459,12 @@ export class SceneAdapter {
           }
           break;
         }
-        case "momentum_bend": {
-          const meta = tileMeta("momentum_bend");
-          const coils = meta.anchors.coils;
+        case "momentum_bend":
+        case "momentum_rail": {
+          const isBend = m.assetId === "momentum_bend";
+          const coils = isBend ? tileMeta("momentum_bend").anchors.coils : tileMeta("momentum_rail").anchors.coils;
           const rawPulse = coils.map((c) => pulseAt(m, c.s, 0.07, 0.3, true));
           const smoothed = smoothCoils(id, rawPulse);
-          const pulse = [smoothed[0], smoothed[1], smoothed[2], smoothed[3]] as [number, number, number, number];
           let lead: { s: number; rush: number; opacity?: number; radiusScale?: number } | null = null;
           let leadScore = 0;
           let reverse = false;
@@ -1354,7 +1473,7 @@ export class SceneAdapter {
             if (!o.moving) continue;
             const rev = isReversed(m, o);
             if (o.s > 0 && o.s < o.route.length) {
-              // Smooth envelope so the curved ribbon never snaps ON at flow@0 or snaps OFF at restS / exit.
+              // Smooth envelope so the boost ribbon never snaps ON at flow@0 or snaps OFF at restS / exit.
               const startEnv = smooth(flowRaw / 0.22);
               const stopEnv = o.entering
                 ? 1 - smooth((flowRaw - 0.55) / 0.33)
@@ -1387,7 +1506,109 @@ export class SceneAdapter {
               this.bendExit.delete(id);
             }
           }
-          out.set(id, { kind: "momentum_bend", pulse, lead, sinceExit, reverse, time });
+          if (isBend) {
+            const pulse = [smoothed[0], smoothed[1], smoothed[2], smoothed[3]] as [number, number, number, number];
+            out.set(id, { kind: "momentum_bend", pulse, lead, sinceExit, reverse, time });
+          } else {
+            const pulse = [smoothed[0], smoothed[1], smoothed[2]] as [number, number, number];
+            out.set(id, { kind: "momentum_rail", pulse, lead, sinceExit, reverse, time });
+          }
+          break;
+        }
+        case "echo_frame": {
+          if (seenTiles.has(id)) break;
+          seenTiles.add(id);
+          const parts = [...mapping.cells.values()].filter((c) => c.tileId === id);
+          const entryCell = parts.find((c) => c.modelCell[0] < 0);
+          const exitCell = parts.find((c) => c.modelCell[0] > 0);
+
+          let rawPass0 = 0, rawPass1 = 0;
+          for (const o of passes(id)) {
+            if (!o.moving) continue;
+            const glint = 0.45 * proximityPulse(o.s - 0.5, 0.11, 0.22) * clamp01(o.opacity);
+            if (entryCell && sameRoute(o.route, entryCell)) rawPass0 = Math.max(rawPass0, glint);
+            if (exitCell && sameRoute(o.route, exitCell)) rawPass1 = Math.max(rawPass1, glint);
+          }
+          const smoothPass = smoothCoils(id, [rawPass0, rawPass1]);
+          const pass: [number, number] = [smoothPass[0], smoothPass[1]];
+
+          const echoEv = t && entryCell
+            ? (evAt.get(`echo:${entryCell.x},${entryCell.y}`) ?? []).find((e): e is Extract<TickEvent, { type: "wrapper_echo" }> => e.type === "wrapper_echo")
+            : undefined;
+          const merged = !!(echoEv && entryCell && (evAt.get(key2(entryCell.x, entryCell.y)) ?? []).some((e) => e.type === "combine"));
+
+          let charge = 0, launch = 0, land = 0, u = -1, sinceLaunch = -1, landed = -1, near = 0, tie = 0, merge = 0;
+
+          const evalLanded = (landSec: number, sinceSec: number, isMerged: boolean): boolean => {
+            if (landSec >= ECHO_TAIL) return false;
+            const fade = 1 - smooth((landSec - 0.28) / (ECHO_TAIL - 0.28));
+            landed = landSec;
+            sinceLaunch = sinceSec;
+            land = smooth(landSec / 0.025) * Math.exp(-landSec / 0.16) * fade;
+            launch = sinceSec >= 0 ? smooth(sinceSec / 0.025) * Math.exp(-sinceSec / 0.20) * fade : 0;
+            near = 1 - smooth(landSec / 0.10);
+            tie = Math.exp(-landSec / 0.18) * fade;
+            merge = isMerged ? land : 0;
+            u = 1 + (landSec / 0.34) * 0.44;
+            return true;
+          };
+
+          if (t && echoEv) {
+            let rec = this.echoAnim.get(id);
+            if (!rec || rec.tickId !== t.anim.tickId) {
+              rec = { tickId: t.anim.tickId, merged, launchAt: null, landAt: null };
+              this.echoAnim.set(id, rec);
+            }
+            const mw = t.anim.phaseWindows.machine;
+            const machineDur = Math.max(0.12, (mw ? mw.end - mw.start : 0.35) * t.dur);
+            if (phaseReached(t.anim, "machine")) {
+              const mt = beatT(t, "machine");
+              if (mt < 0.14) {
+                charge = smooth(mt / 0.14);
+                tie = 0.35 * charge;
+              } else if (mt < 0.80) {
+                u = clamp01((mt - 0.14) / 0.66);
+                sinceLaunch = Math.max(0, (mt - 0.14) * machineDur);
+                rec.launchAt = time - sinceLaunch;
+                charge = 1 - smooth(u / 0.12);
+                launch = smooth(u / 0.08) * Math.exp(-sinceLaunch / 0.20);
+                tie = lerp(0.35, 1.0, smooth(u / 0.14));
+                near = smooth((u - 0.5) / 0.5);
+              } else if (mt < 1) {
+                const landSec = Math.max(0, (mt - 0.80) * machineDur);
+                const sinceSec = Math.max(0, (mt - 0.14) * machineDur);
+                rec.landAt = time - landSec;
+                rec.launchAt = time - sinceSec;
+                evalLanded(landSec, sinceSec, rec.merged);
+              } else {
+                if (rec.landAt === null) {
+                  const rawLanded = mw ? Math.max(0, (t.anim.progress - (mw.start + 0.80 * (mw.end - mw.start))) * t.dur) : 0.20 * machineDur;
+                  rec.landAt = time - rawLanded;
+                }
+                if (rec.launchAt === null) rec.launchAt = rec.landAt - 0.66 * machineDur;
+                const landSec = Math.max(0, time - rec.landAt);
+                const sinceSec = Math.max(0, time - rec.launchAt);
+                if (!evalLanded(landSec, sinceSec, rec.merged)) {
+                  this.echoAnim.delete(id);
+                }
+              }
+            }
+          } else {
+            const rec = this.echoAnim.get(id);
+            if (rec && rec.landAt !== null) {
+              const landSec = Math.max(0, time - rec.landAt);
+              const sinceSec = rec.launchAt !== null ? Math.max(0, time - rec.launchAt) : landSec + 0.3;
+              if (evalLanded(landSec, sinceSec, rec.merged)) {
+                if (!anim) ctx.hasTail = true;
+              } else {
+                this.echoAnim.delete(id);
+              }
+            } else if (rec) {
+              this.echoAnim.delete(id);
+            }
+          }
+
+          out.set(id, { kind: "echo_frame", charge, launch, land, u, since: sinceLaunch, landed, near, pass, tie, merge, time });
           break;
         }
         case "resonator": {

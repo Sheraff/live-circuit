@@ -40,17 +40,18 @@ export const SINGLE_TILE_PORTS = {
   // outs: [turned (TileMeta.path), straight (anchors.straight)]
   alternator_gate: { ins: ["W"], outs: ["S", "E"] },
   momentum_bend: { ins: ["W"], outs: ["S"] },
+  momentum_rail: { ins: ["W"], outs: ["E"] },
   combiner: { ins: ["W", "S"], outs: ["E"] },
   capacitor: { ins: ["W", "S"], outs: ["E"] },
   straight_pipe: { ins: ["W"], outs: ["E"] },
   elbow_pipe: { ins: ["E"], outs: ["N"] },
   empty_ceramic: { ins: [], outs: [] },
-} as const satisfies Record<Exclude<TileAssetId, "resonator" | "shuttle_2x">, PortRoles>;
+} as const satisfies Record<Exclude<TileAssetId, "resonator" | "shuttle_2x" | "echo_frame">, PortRoles>;
 
 export type SingleTileAssetId = keyof typeof SINGLE_TILE_PORTS;
-export type HeroTileAssetId = "resonator" | "shuttle_2x";
+export type HeroTileAssetId = "resonator" | "shuttle_2x" | "echo_frame";
 
-export const HERO_TILE_IDS: readonly HeroTileAssetId[] = ["resonator", "shuttle_2x"];
+export const HERO_TILE_IDS: readonly HeroTileAssetId[] = ["resonator", "shuttle_2x", "echo_frame"];
 
 /** A cell of a multi-cell model (tile frame, `[i, j]` with j north) with its ports. */
 export interface HeroCell {
@@ -141,7 +142,7 @@ function candidatesFor(cell: PieceCellDef): readonly SingleTileAssetId[] {
     case "alternator":
       return ["alternator_gate"];
     case "momentum":
-      return ["momentum_bend"];
+      return ["momentum_bend", "momentum_rail"];
     case "combiner":
       return ["combiner"];
     case "accumulator":
@@ -247,12 +248,13 @@ interface GroupCell {
   readonly y: number;
   readonly cellIndex: number;
   readonly ports: WorldPorts;
+  readonly kind?: TileKind;
 }
 
 export interface HeroMatch {
   readonly assetId: HeroTileAssetId;
   readonly pose: TilePose3D;
-  /** The engine cell the model's origin cell `[0, 0]` stands on. */
+  /** The engine cell (or open socket cell, for Echo Frame) the model's origin `[0, 0]` stands on. */
   readonly origin: { readonly x: number; readonly y: number; readonly cellIndex: number };
   /** Engine cell index -> the model cell (tile frame) it is. */
   readonly cellOf: ReadonlyMap<number, readonly [number, number]>;
@@ -261,27 +263,38 @@ export interface HeroMatch {
 /** Fits a multi-cell model onto exactly the cells `group` (positions AND ports), or null. */
 export function matchHero(assetId: HeroTileAssetId, group: readonly GroupCell[]): HeroMatch | null {
   const model = heroCells(assetId);
-  if (model.length !== group.length) return null;
+  if (model.length !== group.length || !model.length) return null;
   const at = new Map(group.map((c) => [`${c.x},${c.y}`, c]));
-  for (const origin of group) {
+  for (const g0 of group) {
     for (const pose of POSES_3D) {
+      const d0 = tileLocalToGrid(model[0].cell[0], model[0].cell[1], pose.quarterTurnsCCW, pose.flipped);
+      const ox = g0.x - Math.round(d0.dx);
+      const oy = g0.y - Math.round(d0.dy);
       const cellOf = new Map<number, readonly [number, number]>();
       let ok = true;
       for (const m of model) {
         const { dx, dy } = tileLocalToGrid(m.cell[0], m.cell[1], pose.quarterTurnsCCW, pose.flipped);
-        const g = at.get(`${origin.x + Math.round(dx)},${origin.y + Math.round(dy)}`);
+        const g = at.get(`${ox + Math.round(dx)},${oy + Math.round(dy)}`);
         if (!g || cellOf.has(g.cellIndex)) { ok = false; break; }
+        if (assetId === "echo_frame") {
+          const wantKind: TileKind = m.cell[0] < 0 ? "wrapper_in" : "wrapper_out";
+          if (g.kind !== undefined && g.kind !== wantKind) { ok = false; break; }
+        }
         const p = posePorts(m, pose);
         if (!sameSet(p.ins, g.ports.ins) || !sameSet(p.outs, g.ports.outs)) { ok = false; break; }
         cellOf.set(g.cellIndex, m.cell);
       }
-      if (ok && cellOf.size === group.length) return { assetId, pose, origin: { x: origin.x, y: origin.y, cellIndex: origin.cellIndex }, cellOf };
+      if (ok && cellOf.size === group.length) {
+        const originCell = at.get(`${ox},${oy}`);
+        const cellIndex = originCell ? originCell.cellIndex : group[0].cellIndex;
+        return { assetId, pose, origin: { x: ox, y: oy, cellIndex }, cellOf };
+      }
     }
   }
   return null;
 }
 
-/** The groups of a piece's cells that could be one hero model: a Resonator core + its wings, a Shuttle's two lanes. */
+/** The groups of a piece's cells that could be one hero model: a Resonator core + its wings, a Shuttle's two lanes, or an Echo Frame's entry + exit caps. */
 function heroGroups(def: PieceDefinition): { assetId: HeroTileAssetId; cells: number[] }[] {
   const out: { assetId: HeroTileAssetId; cells: number[] }[] = [];
   def.cells.forEach((c, i) => {
@@ -291,6 +304,9 @@ function heroGroups(def: PieceDefinition): { assetId: HeroTileAssetId; cells: nu
   });
   const lanes = def.cells.flatMap((c, i) => (c.kind === "shuttle_doubler" ? [i] : []));
   if (lanes.length === 2) out.push({ assetId: "shuttle_2x", cells: lanes });
+  const win = def.cells.flatMap((c, i) => (c.kind === "wrapper_in" ? [i] : []));
+  const wout = def.cells.flatMap((c, i) => (c.kind === "wrapper_out" ? [i] : []));
+  if (win.length === 1 && wout.length === 1) out.push({ assetId: "echo_frame", cells: [win[0], wout[0]] });
   return out;
 }
 
@@ -354,7 +370,7 @@ export function mapBoard(side: BoardSide, board: BoardState, pieceDefs: PieceDef
 
     for (const group of heroGroups(def)) {
       if (group.cells.some((i) => done.has(i) || !byIndex.has(i))) continue;
-      const match = matchHero(group.assetId, group.cells.map((i) => ({ x: byIndex.get(i)!.x, y: byIndex.get(i)!.y, cellIndex: i, ports: portsOf(i) })));
+      const match = matchHero(group.assetId, group.cells.map((i) => ({ x: byIndex.get(i)!.x, y: byIndex.get(i)!.y, cellIndex: i, ports: portsOf(i), kind: byIndex.get(i)!.cellDef.kind })));
       if (!match) continue;
       const tile: PlacedTile3D = {
         id: tileIdFor(side, piece.instanceId, match.origin.cellIndex),

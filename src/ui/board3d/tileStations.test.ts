@@ -159,6 +159,97 @@ describe("tileStations: the three rest stations", () => {
     expect(Math.hypot(end(b).x - c.pts[0].x, end(b).y - c.pts[0].y)).toBeLessThan(1e-6);
     expect(end(c).x).toBeCloseTo(3.5, 6); // the splitter's W branch ends on the W port
   });
+
+  it("Momentum Rail: bidirectional forward & reversed routes across all 8 poses have length 1 and restS 0.5", () => {
+    const portCoord = (x: number, y: number, d: Direction): [number, number] =>
+      d === "N" ? [x, y - 0.5] : d === "S" ? [x, y + 0.5] : d === "E" ? [x + 0.5, y] : [x - 0.5, y];
+
+    for (const defId of ["momentum_straight", "enemy_momentum_straight"] as const) {
+      for (const rot of [0, 1, 2, 3] as Rotation[]) {
+        for (const flip of [false, true]) {
+          const cells = cellsOf([piece(defId, 4, 4, rot, flip)]);
+          const m = cells.get("4,4")!;
+          expect(m.assetId).toBe("momentum_rail");
+          const fwdIn = m.ports.ins[0], fwdOut = m.ports.outs[0];
+
+          // Forward traversal
+          const fwd = cellRoute(m, fwdIn, fwdOut);
+          expect(fwd.model).toBe("path");
+          expect(fwd.station).toBe("CENTER");
+          expect(fwd.length).toBeCloseTo(1.0, 5);
+          expect(fwd.restS).toBeCloseTo(0.5, 5);
+          const [fix, fiy] = portCoord(4, 4, fwdIn), [fox, foy] = portCoord(4, 4, fwdOut);
+          expect(Math.hypot(fwd.pts[0].x - fix, fwd.pts[0].y - fiy)).toBeLessThan(1e-5);
+          expect(Math.hypot(fwd.pts[fwd.pts.length - 1].x - fox, fwd.pts[fwd.pts.length - 1].y - foy)).toBeLessThan(1e-5);
+
+          // Reversed traversal (entering through canonical output, exiting through canonical input)
+          const rev = cellRoute(m, fwdOut, fwdIn);
+          expect(rev.model).toBe("path");
+          expect(rev.station).toBe("CENTER");
+          expect(rev.length).toBeCloseTo(1.0, 5);
+          expect(rev.restS).toBeCloseTo(0.5, 5);
+          expect(Math.hypot(rev.pts[0].x - fox, rev.pts[0].y - foy)).toBeLessThan(1e-5);
+          expect(Math.hypot(rev.pts[rev.pts.length - 1].x - fix, rev.pts[rev.pts.length - 1].y - fiy)).toBeLessThan(1e-5);
+          const rest = restPoint(rev);
+          expect(Math.hypot(rest.x - 4, rest.y - 4)).toBeLessThan(1e-5);
+        }
+      }
+    }
+  });
+
+  it("Echo Frame: entry & exit caps have length 1, restS 0.5, and connect seamlessly across a socketed middle tile across all 8 poses", () => {
+    const portCoord = (x: number, y: number, d: Direction): [number, number] =>
+      d === "N" ? [x, y - 0.5] : d === "S" ? [x, y + 0.5] : d === "E" ? [x + 0.5, y] : [x - 0.5, y];
+
+    for (const defId of ["echo_frame", "enemy_echo_frame"] as const) {
+      for (const rot of [0, 1, 2, 3] as Rotation[]) {
+        for (const flip of [false, true]) {
+          const frame = piece(defId, 5, 5, rot, flip, "ef");
+          const baseCells = cellsOf([frame]);
+          const wIn = [...baseCells.values()].find((c) => c.kind === "wrapper_in")!;
+          const wOut = [...baseCells.values()].find((c) => c.kind === "wrapper_out")!;
+          const midX = (wIn.x + wOut.x) / 2;
+          const midY = (wIn.y + wOut.y) / 2;
+          // Slot a booster_coil directly into the open middle socket, aligned with the Echo Frame's flow
+          const socketRot: Rotation = defId === "enemy_echo_frame" ? (((rot + 2) % 4) as Rotation) : rot;
+          const cells = cellsOf([frame, piece("booster_coil", midX, midY, socketRot, flip, "sock")]);
+
+          const mIn = cells.get(`${wIn.x},${wIn.y}`)!;
+          const mSock = cells.get(`${midX},${midY}`)!;
+          const mOut = cells.get(`${wOut.x},${wOut.y}`)!;
+          expect(mIn.assetId).toBe("echo_frame");
+          expect(mOut.assetId).toBe("echo_frame");
+          expect(mSock.assetId).toBe("booster_coil");
+
+          const inDir = mIn.ports.ins[0], outDir = mIn.ports.outs[0];
+          const rIn = cellRoute(mIn, inDir, outDir);
+          const rSock = cellRoute(mSock, inDir, outDir);
+          const rOut = cellRoute(mOut, inDir, outDir);
+
+          for (const [tag, r, cell] of [["entry", rIn, mIn], ["exit", rOut, mOut]] as const) {
+            expect(r.model, `${defId} r${rot}${flip ? "~" : ""} ${tag}`).toBe("path");
+            expect(r.station, `${defId} r${rot}${flip ? "~" : ""} ${tag}`).toBe("CENTER");
+            expect(r.length, `${defId} r${rot}${flip ? "~" : ""} ${tag} length`).toBeCloseTo(1.0, 5);
+            expect(r.restS, `${defId} r${rot}${flip ? "~" : ""} ${tag} restS`).toBeCloseTo(0.5, 5);
+            const [ix, iy] = portCoord(cell.x, cell.y, inDir);
+            const [ox, oy] = portCoord(cell.x, cell.y, outDir);
+            expect(Math.hypot(r.pts[0].x - ix, r.pts[0].y - iy)).toBeLessThan(1e-5);
+            expect(Math.hypot(r.pts[r.pts.length - 1].x - ox, r.pts[r.pts.length - 1].y - oy)).toBeLessThan(1e-5);
+            const rp = restPoint(r);
+            expect(Math.hypot(rp.x - cell.x, rp.y - cell.y)).toBeLessThan(1e-5);
+          }
+
+          // Continuous seams across entry -> socket -> exit
+          const endIn = rIn.pts[rIn.pts.length - 1];
+          const startSock = rSock.pts[0];
+          const endSock = rSock.pts[rSock.pts.length - 1];
+          const startOut = rOut.pts[0];
+          expect(Math.hypot(endIn.x - startSock.x, endIn.y - startSock.y)).toBeLessThan(1e-6);
+          expect(Math.hypot(endSock.x - startOut.x, endSock.y - startOut.y)).toBeLessThan(1e-6);
+        }
+      }
+    }
+  });
 });
 
 describe("tileStations: convoy spacing", () => {
@@ -167,6 +258,7 @@ describe("tileStations: convoy spacing", () => {
   const MIDDLES: [string, Rotation, boolean][] = [
     ["straight_pipe", 0, false], ["elbow_pipe", 0, false], ["elbow_pipe", 0, true], ["booster_coil", 0, false], ["alternator_gate", 0, false], ["alternator_gate", 0, true],
     ["splitter_wedge", 0, false], ["shuttle_doubler", 0, false], ["shuttle_doubler", 0, true], ["momentum_elbow", 0, false], ["momentum_elbow", 0, true],
+    ["momentum_straight", 0, false], ["momentum_straight", 0, true],
     ["combiner", 0, false], ["combiner", 0, true], ["capacitor", 0, false], ["capacitor", 0, true],
   ];
   const RECEIVERS = ["straight_pipe", "splitter_wedge", "alternator_gate", "shuttle_doubler", "rail_cannon", "aegis_clamp", "booster_coil", "combiner", "capacitor"];

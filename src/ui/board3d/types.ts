@@ -21,8 +21,10 @@ export const TILE_ASSET_IDS = [
   "splitter",
   "alternator_gate",
   "momentum_bend",
+  "momentum_rail",
   "resonator",
   "shuttle_2x",
+  "echo_frame",
   "combiner",
   "capacitor",
   "straight_pipe",
@@ -104,7 +106,7 @@ export interface TilePortRef {
   readonly role: "in" | "out";
 }
 
-export type TileKind = "source" | "through" | "sink" | "blank" | "splitter" | "gate" | "resonator" | "shuttle" | "combiner" | "capacitor";
+export type TileKind = "source" | "through" | "sink" | "blank" | "splitter" | "gate" | "resonator" | "shuttle" | "combiner" | "capacitor" | "echo";
 
 export interface SeatAnchors {
   readonly marbleRest: Vec3;
@@ -201,6 +203,58 @@ export interface MomentumBendAnchors {
   readonly bendEnd: number;
   /** The track is banked through the bend, about `pivot` ([across, z]). */
   readonly bank: { readonly deg: number; readonly ramp: number; readonly pivot: Vec2 };
+}
+export interface MomentumRailAnchors {
+  /** The three coil pod pairs: arc length along `TileMeta.path`, center, and both pod slit positions. */
+  readonly coils: readonly { readonly s: number; readonly at: Vec3; readonly ats: readonly Vec3[] }[];
+  /** Exit speed / entry speed. */
+  readonly gain: number;
+  readonly runStart: number;
+  readonly runEnd: number;
+  readonly podTop: number;
+  readonly collarLip: number;
+  readonly rest: { readonly station: number; readonly at: Vec3 };
+}
+export interface EchoFrameAnchors {
+  readonly socket: {
+    readonly cell: Vec2;
+    readonly footprint: readonly [number, number, number, number];
+    readonly tray: number;
+  };
+  readonly caps: {
+    readonly entry: {
+      readonly cell: Vec2;
+      readonly path: readonly TrackSegment[];
+      readonly centre: Vec2;
+      readonly ring: Vec3;
+      readonly ringR: number;
+      readonly catcherR: number;
+      readonly catcherZ: number;
+      readonly catcherY: number;
+      readonly rest: { readonly station: number; readonly at: Vec3 };
+    };
+    readonly exit: {
+      readonly cell: Vec2;
+      readonly path: readonly TrackSegment[];
+      readonly centre: Vec2;
+      readonly ring: Vec3;
+      readonly ringR: number;
+      readonly muzzles: readonly Vec3[];
+      readonly axis: Vec3;
+      readonly rest: { readonly station: number; readonly at: Vec3 };
+    };
+  };
+  readonly flight: {
+    readonly start: Vec2;
+    readonly end: Vec2;
+    readonly apex: number;
+  };
+  readonly ties: readonly {
+    readonly y: number;
+    readonly x: Vec2;
+    readonly z: number;
+    readonly halfWidth: number;
+  }[];
 }
 export interface ResonatorAnchors {
   readonly wings: readonly {
@@ -311,8 +365,10 @@ export interface TileAnchorsMap {
   splitter: SplitterAnchors;
   alternator_gate: AlternatorGateAnchors;
   momentum_bend: MomentumBendAnchors;
+  momentum_rail: MomentumRailAnchors;
   resonator: ResonatorAnchors;
   shuttle_2x: Shuttle2xAnchors;
+  echo_frame: EchoFrameAnchors;
   combiner: CombinerAnchors;
   capacitor: CapacitorAnchors;
   straight_pipe: Record<string, never>;
@@ -341,7 +397,12 @@ export interface TileMeta<K extends TileAssetId = TileAssetId> {
   readonly casters: readonly string[];
   readonly movers: readonly string[];
   readonly emissive: readonly string[];
-  readonly contact?: { readonly key: string; readonly quad: readonly [number, number, number, number]; readonly z: number };
+  readonly contact?: {
+    readonly key: string;
+    readonly quad: readonly [number, number, number, number];
+    readonly quads?: readonly (readonly [number, number, number, number])[];
+    readonly z: number;
+  };
   readonly trianglesTotal: number;
 }
 
@@ -490,6 +551,52 @@ export interface MomentumBendState extends MechanismBase {
   readonly reverse?: boolean;
 }
 
+/** Momentum Rail: three coil pod pairs, the boost trail behind the orb, the streak out of the exit. */
+export interface MomentumRailState extends MechanismBase {
+  readonly kind: "momentum_rail";
+  /** Level of each coil pod pair, in the order of `anchors.coils`. */
+  readonly pulse: readonly [number, number, number];
+  /** The orb that drags the trail, if one is in the rail. */
+  readonly lead?: {
+    /** Its arc length along the tile's path, from the port it came in through. */
+    readonly s: number;
+    /** 0..1: how far it is up to its exit speed. */
+    readonly rush: number;
+    /** Its presence (`Orb3D.opacity`) and its size class (`Orb3D.radiusScale`). */
+    readonly opacity?: number;
+    readonly radiusScale?: number;
+  } | null;
+  /** Seconds since an orb shot out of the exit. */
+  readonly sinceExit?: number;
+  /** The orbs run the path backwards (in through its last port). */
+  readonly reverse?: boolean;
+}
+
+/** Echo Frame: cyan catcher/launcher/tie strips, launch & catch bed rings, and the parabolic echo arc. */
+export interface EchoFrameState extends MechanismBase {
+  readonly kind: "echo_frame";
+  /** Launchers winding up before throwing (0..1). */
+  readonly charge: number;
+  /** Launch flash intensity (0..1). */
+  readonly launch: number;
+  /** Catch/landing flash intensity (0..1). */
+  readonly land: number;
+  /** Progress along the parabolic echo arc (< 0: not flying; runs past 1 while tail closes). */
+  readonly u: number;
+  /** Seconds since the orb was launched (< 0: none). */
+  readonly since: number;
+  /** Seconds since the orb landed (< 0: still in flight or none). */
+  readonly landed: number;
+  /** Catcher wake-up intensity as the orb approaches (0..1). */
+  readonly near: number;
+  /** Glint of [entry, exit] bed rings as an orb rolls across them (0..1). */
+  readonly pass: readonly [number, number];
+  /** Illumination of the two tie strips spanning the open socket (0..1). */
+  readonly tie: number;
+  /** Extra flare when a returning echo merges with a fresh arrival at entry (0..1). */
+  readonly merge: number;
+}
+
 /** Resonator: the two arches, the two couplers, the core ring and the dish. */
 export interface ResonatorState extends MechanismBase {
   readonly kind: "resonator";
@@ -556,8 +663,10 @@ export type TileMechanismState =
   | SplitterState
   | AlternatorGateState
   | MomentumBendState
+  | MomentumRailState
   | ResonatorState
   | Shuttle2xState
+  | EchoFrameState
   | CombinerState
   | CapacitorState;
 

@@ -1,0 +1,639 @@
+{
+ "tile": "echo_frame",
+ "title": "Echo Frame",
+ "root": "EchoFrame",
+ "ports": [
+  {
+   "key": "W@-1,0",
+   "side": "W",
+   "cell": [
+    -1,
+    0
+   ],
+   "role": "in"
+  },
+  {
+   "key": "E@-1,0",
+   "side": "E",
+   "cell": [
+    -1,
+    0
+   ],
+   "role": "out"
+  },
+  {
+   "key": "W@1,0",
+   "side": "W",
+   "cell": [
+    1,
+    0
+   ],
+   "role": "in"
+  },
+  {
+   "key": "E@1,0",
+   "side": "E",
+   "cell": [
+    1,
+    0
+   ],
+   "role": "out"
+  }
+ ],
+ "kind": "echo",
+ "spec": {
+  "tileSize": 1.0,
+  "portPlane": 0.5,
+  "traySize": 0.992,
+  "trayH": 0.135,
+  "floorZ": 0.1,
+  "portW": 0.262,
+  "slateTopZ": 0.084,
+  "railGauge": 0.162,
+  "railR": 0.024,
+  "railZ": 0.11400000000000002,
+  "marbleR": 0.072,
+  "marbleRideZ": 0.16552669211195303,
+  "marbleBoost": 1.15
+ },
+ "cells": [
+  [
+   -1,
+   0
+  ],
+  [
+   1,
+   0
+  ]
+ ],
+ "footprint": [
+  -1.5,
+  1.5,
+  -0.5,
+  0.5
+ ],
+ "path": [
+  {
+   "type": "line",
+   "a": [
+    -1.5,
+    0.0
+   ],
+   "b": [
+    1.5,
+    0.0
+   ]
+  }
+ ],
+ "anchors": {
+  "socket": {
+   "cell": [
+    0,
+    0
+   ],
+   "footprint": [
+    -0.5,
+    0.5,
+    -0.5,
+    0.5
+   ],
+   "tray": 0.992
+  },
+  "caps": {
+   "entry": {
+    "cell": [
+     -1,
+     0
+    ],
+    "path": [
+     {
+      "type": "line",
+      "a": [
+       -1.5,
+       0.0
+      ],
+      "b": [
+       -0.5,
+       0.0
+      ]
+     }
+    ],
+    "centre": [
+     -1.0,
+     0.0
+    ],
+    "ring": [
+     -1.0,
+     0.0,
+     0.08560000000000001
+    ],
+    "ringR": 0.052,
+    "catcherR": 0.183,
+    "catcherZ": 0.176,
+    "catcherY": 0.16,
+    "rest": {
+     "station": 0.5,
+     "at": [
+      -1.0,
+      0.0,
+      0.16552669211195303
+     ]
+    }
+   },
+   "exit": {
+    "cell": [
+     1,
+     0
+    ],
+    "path": [
+     {
+      "type": "line",
+      "a": [
+       0.5,
+       0.0
+      ],
+      "b": [
+       1.5,
+       0.0
+      ]
+     }
+    ],
+    "centre": [
+     1.0,
+     0.0
+    ],
+    "ring": [
+     1.0,
+     0.0,
+     0.08560000000000001
+    ],
+    "ringR": 0.052,
+    "muzzles": [
+     [
+      1.0464063879557373,
+      0.289,
+      0.3459371315644566
+     ],
+     [
+      1.0464063879557373,
+      -0.289,
+      0.3459371315644566
+     ]
+    ],
+    "axis": [
+     0.5000000000000001,
+     0.0,
+     0.8660254037844386
+    ],
+    "rest": {
+     "station": 0.5,
+     "at": [
+      1.0,
+      0.0,
+      0.16552669211195303
+     ]
+    }
+   }
+  },
+  "flight": {
+   "start": [
+    1.0,
+    0.0
+   ],
+   "end": [
+    -1.0,
+    0.0
+   ],
+   "apex": 0.62
+  },
+  "ties": [
+   {
+    "y": 0.34199999999999997,
+    "x": [
+     -0.5,
+     0.5
+    ],
+    "z": 0.007,
+    "halfWidth": 0.088
+   },
+   {
+    "y": -0.34199999999999997,
+    "x": [
+     -0.5,
+     0.5
+    ],
+    "z": 0.007,
+    "halfWidth": 0.088
+   }
+  ],
+  "railGauge": 0.162,
+  "railR": 0.024,
+  "railZ": 0.11400000000000002
+ },
+ "casters": [
+  "S_AnodBlue",
+  "S_Ceramic",
+  "S_CeramicFloorBlue",
+  "S_CopperCoil",
+  "S_CopperRail",
+  "S_Gunmetal",
+  "S_LaunchWind",
+  "S_Steel"
+ ],
+ "movers": [],
+ "emissive": [
+  "S_CatchGlow_Lit",
+  "S_LaunchGlow_Lit",
+  "S_TieGlow_Lit"
+ ],
+ "contact": {
+  "key": "1x1",
+  "quad": [
+   -1.66,
+   1.66,
+   -0.66,
+   0.66
+  ],
+  "z": 0.0012,
+  "quads": [
+   [
+    -1.66,
+    -0.33999999999999997,
+    -0.66,
+    0.66
+   ],
+   [
+    0.33999999999999997,
+    1.66,
+    -0.66,
+    0.66
+   ]
+  ]
+ },
+ "portCheck": {
+  "W@-1,0": {
+   "railEnd": 0.5,
+   "railCentreY": [
+    -0.08099999837577337,
+    0.08099999837577349
+   ],
+   "railCentreZ": [
+    0.11400000005960464,
+    0.11400000005960464
+   ],
+   "railRadius": [
+    0.023999996483325958,
+    0.023999996483325958
+   ],
+   "slateEnd": 0.5,
+   "slateTopZ": 0.08399999886751175,
+   "slateHalfWidth": 0.1309999972581864,
+   "linerEnd": 0.5,
+   "linerHalfWidth": 0.1480000019073487,
+   "trayEdge": 0.49600005149841314,
+   "maxError": 3.5166740422476472e-09
+  },
+  "E@-1,0": {
+   "railEnd": 0.5,
+   "railCentreY": [
+    -0.08099999837577343,
+    0.08099999837577343
+   ],
+   "railCentreZ": [
+    0.11400000005960464,
+    0.11400000005960464
+   ],
+   "railRadius": [
+    0.023999996483325958,
+    0.023999996483325958
+   ],
+   "slateEnd": 0.5,
+   "slateTopZ": 0.08399999886751175,
+   "slateHalfWidth": 0.13099999725818634,
+   "linerEnd": 0.5,
+   "linerHalfWidth": 0.14800000190734863,
+   "trayEdge": 0.4959999918937683,
+   "maxError": 3.5166740422476472e-09
+  },
+  "W@1,0": {
+   "railEnd": 0.5,
+   "railCentreY": [
+    -0.08099999837577337,
+    0.08099999837577349
+   ],
+   "railCentreZ": [
+    0.11400000005960464,
+    0.11400000005960464
+   ],
+   "railRadius": [
+    0.023999996483325958,
+    0.023999996483325958
+   ],
+   "slateEnd": 0.5,
+   "slateTopZ": 0.08399999886751175,
+   "slateHalfWidth": 0.1309999972581864,
+   "linerEnd": 0.5,
+   "linerHalfWidth": 0.1480000019073487,
+   "trayEdge": 0.49599999189376837,
+   "maxError": 3.5166740422476472e-09
+  },
+  "E@1,0": {
+   "railEnd": 0.5,
+   "railCentreY": [
+    -0.08099999837577343,
+    0.08099999837577343
+   ],
+   "railCentreZ": [
+    0.11400000005960464,
+    0.11400000005960464
+   ],
+   "railRadius": [
+    0.023999996483325958,
+    0.023999996483325958
+   ],
+   "slateEnd": 0.5,
+   "slateTopZ": 0.08399999886751175,
+   "slateHalfWidth": 0.13099999725818634,
+   "linerEnd": 0.5,
+   "linerHalfWidth": 0.14800000190734863,
+   "trayEdge": 0.4960000514984131,
+   "maxError": 3.5166740422476472e-09
+  }
+ },
+ "triangles": {
+  "Tray": 2496,
+  "TroughLiner": 568,
+  "TroughSlate": 28,
+  "Rails": 1872,
+  "Catchers": 1956,
+  "CatcherSteps": 220,
+  "CatchLED": 968,
+  "LauncherBases": 432,
+  "Launchers": 1514,
+  "LauncherCoils": 7184,
+  "LaunchLED": 804,
+  "Ties": 20,
+  "TieLED": 12
+ },
+ "trianglesTotal": 18074,
+ "trianglesBeforeCull": 21024,
+ "batches": {
+  "S_AnodBlue": {
+   "material": "AnodBlue",
+   "triangles": 2730,
+   "parts": [
+    "Catchers",
+    "Launchers"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Bore_NoShadow": {
+   "material": "Bore",
+   "triangles": 48,
+   "parts": [
+    "LauncherBases"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_CatchGlow_Lit": {
+   "material": "CatchGlow",
+   "triangles": 968,
+   "parts": [
+    "CatchLED"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_Ceramic": {
+   "material": "Ceramic",
+   "triangles": 2480,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CeramicFloorBlue": {
+   "material": "CeramicFloorBlue",
+   "triangles": 16,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CopperCoil": {
+   "material": "CopperCoil",
+   "triangles": 220,
+   "parts": [
+    "CatcherSteps"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CopperRail": {
+   "material": "CopperRail",
+   "triangles": 1872,
+   "parts": [
+    "Rails"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Gunmetal": {
+   "material": "Gunmetal",
+   "triangles": 384,
+   "parts": [
+    "LauncherBases"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_LaunchGlow_Lit": {
+   "material": "LaunchGlow",
+   "triangles": 804,
+   "parts": [
+    "LaunchLED"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_LaunchWind": {
+   "material": "LaunchWind",
+   "triangles": 7184,
+   "parts": [
+    "LauncherCoils"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Slate_NoShadow": {
+   "material": "Slate",
+   "triangles": 28,
+   "parts": [
+    "TroughSlate"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Steel_NoShadow": {
+   "material": "Steel",
+   "triangles": 20,
+   "parts": [
+    "Ties"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Steel": {
+   "material": "Steel",
+   "triangles": 1308,
+   "parts": [
+    "TroughLiner",
+    "Catchers"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_TieGlow_Lit": {
+   "material": "TieGlow",
+   "triangles": 12,
+   "parts": [
+    "TieLED"
+   ],
+   "caster": false,
+   "emissive": true
+  }
+ },
+ "materials": [
+  "AnodBlue",
+  "Bore",
+  "CatchGlow",
+  "Ceramic",
+  "CeramicFloorBlue",
+  "CopperCoil",
+  "CopperRail",
+  "Gunmetal",
+  "LaunchGlow",
+  "LaunchWind",
+  "Slate",
+  "Steel",
+  "TieGlow"
+ ],
+ "clones": {
+  "CatchGlow": "LEDCyan",
+  "LaunchGlow": "LEDCyan",
+  "LaunchWind": "CopperCoil",
+  "TieGlow": "LEDCyan"
+ },
+ "drawCalls": 14,
+ "atlas": {
+  "size": 2048,
+  "fill": 0.437
+ },
+ "bytes": {
+  "glb": 1038184,
+  "aoWebp": 929068
+ },
+ "glb": {
+  "nodes": [
+   "S_AnodBlue",
+   "S_Bore_NoShadow",
+   "S_CatchGlow_Lit",
+   "S_Ceramic",
+   "S_CeramicFloorBlue",
+   "S_CopperCoil",
+   "S_CopperRail",
+   "S_Gunmetal",
+   "S_LaunchGlow_Lit",
+   "S_LaunchWind",
+   "S_Slate_NoShadow",
+   "S_Steel",
+   "S_Steel_NoShadow",
+   "S_TieGlow_Lit",
+   "EchoFrame"
+  ],
+  "primitives": 14,
+  "materials": [
+   [
+    "AnodBlue",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Bore",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CatchGlow",
+    "OPAQUE",
+    false
+   ],
+   [
+    "Ceramic",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CeramicFloorBlue",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CopperCoil",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CopperRail",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Gunmetal",
+    "OPAQUE",
+    true
+   ],
+   [
+    "LaunchGlow",
+    "OPAQUE",
+    false
+   ],
+   [
+    "LaunchWind",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Slate",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Steel",
+    "OPAQUE",
+    true
+   ],
+   [
+    "TieGlow",
+    "OPAQUE",
+    false
+   ]
+  ],
+  "images": [
+   [
+    "echo_frame_ao",
+    "image/webp",
+    929068
+   ]
+  ],
+  "extensions": [
+   "KHR_draco_mesh_compression",
+   "KHR_materials_emissive_strength",
+   "EXT_texture_webp"
+  ]
+ }
+}

@@ -19,7 +19,7 @@ import { cellToWorld, dualBoardHalfExtents, normalizeQuarterTurns, tileFootprint
 import { createFinalMaterial } from "./composite";
 import type { FinalUniforms } from "./composite";
 import { CombatFxLayer } from "./combatFx";
-import { createController, createStreakTexture } from "./controllers";
+import { createController, createRingTexture, createStreakTexture } from "./controllers";
 import type { ControllerContext, TileController } from "./controllers";
 import { GhostLayer } from "./ghost";
 import { Ground } from "./ground";
@@ -95,6 +95,7 @@ class Engine implements Board3DEngine {
   private readonly cubeRT: THREE.WebGLCubeRenderTarget;
   private readonly glowTexture: THREE.Texture;
   private readonly streakTexture: THREE.Texture;
+  private readonly ringTexture: THREE.Texture;
   private readonly key: THREE.DirectionalLight;
   private readonly fxLight = new THREE.PointLight(FX_WARM.clone(), 0, 1.6, 2); // muzzle / splitter flash
   private readonly shuttleLight = new THREE.PointLight(0x33ff80, 0, 1.6, 2); // Shuttle 2x tunnel glow (never stolen by a cannon's flash)
@@ -255,6 +256,7 @@ class Engine implements Board3DEngine {
     // ---- marbles ------------------------------------------------------------------------------------------
     this.glowTexture = createGlowTexture();
     this.streakTexture = createStreakTexture();
+    this.ringTexture = createRingTexture();
     const boxes = (rig.studio ?? rig.tent)?.softboxes ?? []; // the panels baked into the HDR
     const keyCard = boxes.find((c) => c.name.startsWith("key softbox")), fillCard = boxes.find((c) => c.name.startsWith("fill"));
     const cardDir = (card: { dir: readonly [number, number, number] } | undefined): THREE.Vector3 => (card ? b2t(card.dir[0], card.dir[1], card.dir[2]) : b2t(rig.key.dir[0], rig.key.dir[1], rig.key.dir[2]));
@@ -265,7 +267,7 @@ class Engine implements Board3DEngine {
     for (const o of this.marbles.excluded) this.excluded.add(o);
     this.marbles.decals.uniforms.uPlaneY.value = this.spec.slateTopZ + 0.012;
 
-    this.controllerContext = { spec: this.spec, camera, viewDir: this.viewDir, keyXZ: new THREE.Vector2(keyDir.x, keyDir.z).normalize(), glowTexture: this.glowTexture, streakTexture: this.streakTexture };
+    this.controllerContext = { spec: this.spec, camera, viewDir: this.viewDir, keyXZ: new THREE.Vector2(keyDir.x, keyDir.z).normalize(), glowTexture: this.glowTexture, streakTexture: this.streakTexture, ringTexture: this.ringTexture };
 
     // ---- combat fx (board shield barriers + cross-lane elevated laser lances) ---------------------------
     this.combatFx = new CombatFxLayer(this.glowTexture, this.streakTexture);
@@ -1013,7 +1015,7 @@ class Engine implements Board3DEngine {
     this.movers.dispose(); this.bloom.dispose(); this.gtao.dispose(); this.finish.material.dispose(); this.quad.dispose();
     this.sceneRT.dispose(); this.tiny.dispose(); this.nullMaterial.dispose();
     this.key.shadow.dispose(); this.key.dispose(); this.fxLight.dispose(); this.shuttleLight.dispose();
-    this.glowTexture.dispose(); this.streakTexture.dispose(); this.cubeRT.dispose(); this.envMap.dispose();
+    this.glowTexture.dispose(); this.streakTexture.dispose(); this.ringTexture.dispose(); this.cubeRT.dispose(); this.envMap.dispose();
     for (const t of Object.values(this.kit.micro)) t?.dispose();
     this.kit.brushGrain.dispose();
     this.renderer.dispose();

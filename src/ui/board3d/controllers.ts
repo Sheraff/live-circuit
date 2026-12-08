@@ -10,13 +10,13 @@ import { bendBankAngle, clamp01, easeOutCubic, lerp, rideZ, sampleSegments, smoo
 import type { TrackPoint, TrackPolyline } from "./trackMath";
 import type {
   AegisClampAnchors, AegisClampState, AlternatorGateAnchors, AlternatorGateState, BoosterCoilAnchors, BoosterCoilState,
-  CapacitorAnchors, CapacitorState, CombinerAnchors, CombinerState, HeavyCoreAnchors, HeavyCoreState, KitSpec,
-  MomentumBendAnchors, MomentumBendState, PulseCoreAnchors, PulseCoreState, RailCannonAnchors, RailCannonState,
-  ResonatorAnchors, ResonatorState, Shuttle2xAnchors, Shuttle2xState, SplitterAnchors, SplitterState, TileMechanismKind,
-  TileMechanismState, Vec3,
+  CapacitorAnchors, CapacitorState, CombinerAnchors, CombinerState, EchoFrameAnchors, EchoFrameState, HeavyCoreAnchors,
+  HeavyCoreState, KitSpec, MomentumBendAnchors, MomentumBendState, MomentumRailAnchors, MomentumRailState,
+  PulseCoreAnchors, PulseCoreState, RailCannonAnchors, RailCannonState, ResonatorAnchors, ResonatorState,
+  Shuttle2xAnchors, Shuttle2xState, SplitterAnchors, SplitterState, TileMechanismKind, TileMechanismState, Vec3,
 } from "./types";
 
-/** What the controllers share: the kit's dimensions, the camera, two textures. */
+/** What the controllers share: the kit's dimensions, the camera, shared effect textures. */
 export interface ControllerContext {
   readonly spec: KitSpec;
   camera: THREE.Camera;
@@ -26,6 +26,7 @@ export interface ControllerContext {
   readonly keyXZ: THREE.Vector2;
   readonly glowTexture: THREE.Texture;
   readonly streakTexture: THREE.Texture;
+  readonly ringTexture: THREE.Texture;
   /** Look-dev overrides of the seated orb's dish decals (studio_rig.json `look.socket`). */
   readonly socket?: Partial<DishLook>;
 }
@@ -54,6 +55,7 @@ const SPLIT = { flash: 0.15, glint: 0.80 };
 const BEND = { trail: [0.12, 0.58] as const, streak: 0.22 };
 const BOLT = { reach: 2.1, seconds: 0.5 };
 const CAPA_TRAIL = [1.0, 1.5] as const;
+const ECHO = { flight: 0.92, tail: 0.44 };
 
 interface DishLook { glow: number; glowSigma: number; glowOffset: number; occ: number; occSigma: number; occOffset: number }
 const DISH: DishLook = { glow: 0.50, glowSigma: 0.040, glowOffset: 0.045, occ: 0.90, occSigma: 0.080, occOffset: 0.006 };
@@ -79,6 +81,22 @@ export function createStreakTexture(w = 256, h = 64): THREE.CanvasTexture {
     const a = along * Math.exp((-v * v * 9.0) / (0.15 + 0.85 * u));
     const i = (y * w + x) * 4;
     img.data[i] = img.data[i + 1] = img.data[i + 2] = 255; img.data[i + 3] = Math.round(255 * clamp01(a));
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** Soft-edged ring for the Echo Frame's launch / catch pulses on the bed. */
+export function createRingTexture(n = 128): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = c.height = n;
+  const g = c.getContext("2d")!, img = g.createImageData(n, n);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const r = Math.hypot((x / (n - 1)) * 2 - 1, (y / (n - 1)) * 2 - 1), i = (y * n + x) * 4;
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = 255;
+    img.data[i + 3] = Math.round(255 * smooth((r - 0.76) / 0.07) * smooth((1.0 - r) / 0.05));
   }
   g.putImageData(img, 0, 0);
   const t = new THREE.CanvasTexture(c);
@@ -546,14 +564,19 @@ const aegisClamp: Factory<AegisClampState> = (b) => {
   };
 };
 
-// Momentum Bend: four coil bands, each with its own LED material, that flare one after the other as the
-// marble sweeps past; a boost trail that follows the curve behind the marble; a streak out of the exit
-const momentumBend: Factory<MomentumBendState> = (b) => {
-  const meta = b.inst.entry.meta, A = meta.anchors as MomentumBendAnchors, spec = b.ctx.spec;
+// Momentum Bend & Momentum Rail: coil bands/pod pairs, each with its own LED material, that flare one after
+// the other as the marble sweeps past; a boost trail along the track behind the marble; a streak out of the exit
+const momentumAccelerator = <S extends MomentumBendState | MomentumRailState>(b: Build) => {
+  const meta = b.inst.entry.meta, A = meta.anchors as MomentumBendAnchors | MomentumRailAnchors, spec = b.ctx.spec;
   const coils = A.coils.map((c, j) => {
-    const led = b.mat(`CoilGlow${j + 1}`), base = led.emissiveIntensity, halo = b.sprite([1.0, 0.60, 0.20]);
-    halo.position.copy(at(c.at)); halo.position.y += 0.012;
-    return { led, base, halo };
+    const led = b.mat(`CoilGlow${j + 1}`), base = led.emissiveIntensity;
+    // (a Momentum Rail lights a pair of pods at once: `ats`, one halo over each slit)
+    const halos = ("ats" in c ? c.ats : [c.at]).map((p) => {
+      const halo = b.sprite([1.0, 0.60, 0.20]);
+      halo.position.copy(at(p)); halo.position.y += 0.012;
+      return halo;
+    });
+    return { led, base, halos };
   });
   // the trail: two ribbons (warm halo + hot HDR core) laid along the track behind the marble, turned to the camera
   const N = 14;
@@ -575,16 +598,18 @@ const momentumBend: Factory<MomentumBendState> = (b) => {
   ];
   [...ribbons, ...bolts].forEach((m, i) => { m.renderOrder = 6 + (i & 1); });
   const flash = b.sprite([3.0, 2.1, 0.9], 6); // let go: a glint on the rails at the exit
-  // the track in the tile's own frame, either way round; the bend's span along each
+  // the track in the tile's own frame, either way round; the bend/run span along each
   const tracks: (TrackPolyline | null)[] = [null, null];
   const trackOf = (reverse: boolean): TrackPolyline => (tracks[+reverse] ??= sampleSegments(meta.path, reverse));
   const inv3 = new THREE.Matrix3(), V = new THREE.Vector3(), X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), side = new THREE.Vector3();
   const pts = Array.from({ length: N + 1 }, () => new THREE.Vector3()), q: TrackPoint = { x: 0, y: 0, tx: 0, ty: 0, s: 0 };
   const head = new THREE.Vector3(), basis = new THREE.Matrix4();
-  // The track is banked through the bend and dead flat at both ends: the very rotation of the cross-section
-  // blender/momentum_bend.py sweeps its trough and rails with, about the inner lip of the trough.
+  const spanStart = "bendStart" in A ? A.bendStart : A.runStart;
+  const spanEnd = "bendEnd" in A ? A.bendEnd : A.runEnd;
+  // Momentum Bend's track is banked through the bend and dead flat at both ends (Momentum Rail has no bank).
   const bank = (track: TrackPolyline, reverse: boolean, p: TrackPoint, z: number, out: THREE.Vector3): void => {
-    const s0 = reverse ? track.length - A.bendEnd : A.bendStart, s1 = reverse ? track.length - A.bendStart : A.bendEnd;
+    if (!("bank" in A)) return;
+    const s0 = reverse ? track.length - spanEnd : spanStart, s1 = reverse ? track.length - spanStart : spanEnd;
     const th = bendBankAngle(p.s, s0, s1, A.bank.deg, A.bank.ramp);
     if (!th) return;
     const [up, zp] = A.bank.pivot, du = -up, dz = z - zp, u = up + du * Math.cos(th) - dz * Math.sin(th), across = reverse ? -u : u;
@@ -592,11 +617,11 @@ const momentumBend: Factory<MomentumBendState> = (b) => {
   };
   return {
     viewDependent: true,
-    update(s) {
+    update(s: S | undefined) {
       coils.forEach((c, j) => {
         const p = s?.pulse[j] ?? 0;
         c.led.emissiveIntensity = c.base * (0.50 + 3.6 * p); // idles as a dull amber slit, flares far over the bloom threshold
-        opacity(c.halo, 0.26 * p); c.halo.scale.setScalar(0.20 + 0.16 * p);
+        for (const halo of c.halos) { opacity(halo, 0.26 * p); halo.scale.setScalar(0.20 + 0.16 * p); }
       });
       const reverse = !!s?.reverse, track = trackOf(reverse), lead = s?.lead ?? null, exited = since(s?.sinceExit);
       inv3.setFromMatrix4(b.inst.root.matrixWorld).invert();
@@ -636,6 +661,180 @@ const momentumBend: Factory<MomentumBendState> = (b) => {
           m.material.opacity = m.userData.fx.level * (1 - smooth((v - 0.22) / 0.78));
         }
       } else for (const m of bolts) m.visible = false;
+    },
+  };
+};
+
+const momentumBend: Factory<MomentumBendState> = momentumAccelerator;
+const momentumRail: Factory<MomentumRailState> = momentumAccelerator;
+
+// Echo Frame: three sets of cyan tell-tales (catchers, launchers, the two strips across the socket),
+// an expanding launch ring and contracting catch ring on the bed, muzzle/ring halos, and the parabolic
+// flight arc (whole-arc guide ribbon + covering saturated blue tail + bright cyan HDR additive core).
+const echoFrame: Factory<EchoFrameState> = (b) => {
+  const A = b.inst.entry.meta.anchors as EchoFrameAnchors, F = A.flight;
+  const HDR: Rgb = [0.55, 3.2, 5.2];
+  const lamp = (name: string) => { const m = b.mat(name); return { m, base: m.emissiveIntensity }; };
+  const leds = { catch: lamp("CatchGlow"), launch: lamp("LaunchGlow"), tie: lamp("TieGlow") };
+  const mkRing = (pos: Vec3, r: number) => {
+    const m = new THREE.Mesh(
+      new THREE.PlaneGeometry(2, 2),
+      new THREE.MeshBasicMaterial({
+        map: b.ctx.ringTexture,
+        color: rgb(HDR),
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        depthWrite: false,
+        opacity: 0,
+        side: THREE.DoubleSide,
+      }),
+    );
+    m.rotation.x = -Math.PI / 2;
+    m.position.copy(b2t(pos[0], pos[1], pos[2] + 0.004));
+    m.renderOrder = 5;
+    b.fx(m, { r });
+    return m as typeof m & { userData: { fx: { r: number } } };
+  };
+  const rings = {
+    launch: mkRing(A.caps.exit.ring, A.caps.exit.ringR),
+    catch: mkRing(A.caps.entry.ring, A.caps.entry.ringR),
+  };
+  const halo = (pos: Vec3, dz = 0.02) => {
+    const h = b.sprite([0.20, 0.80, 1.0]);
+    h.position.copy(b2t(pos[0], pos[1], pos[2] + dz));
+    return h;
+  };
+  const halos = {
+    launch: halo(A.caps.exit.ring),
+    catch: halo(A.caps.entry.ring),
+    muzzles: A.caps.exit.muzzles.map((p) => halo(p, 0.0)),
+  };
+  // Over a pale board added light is all but lost: the guide line and tail COVER in saturated blue, preserving
+  // target alpha so the GTAO alpha mask stays spotless; only the bright cyan core is additive.
+  const keepAlpha = {
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.SrcAlphaFactor,
+    blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendSrcAlpha: THREE.ZeroFactor,
+    blendDstAlpha: THREE.OneFactor,
+  } as const;
+  const N = 30;
+  const start = b2t(F.start[0], F.start[1], b.ctx.spec.marbleRideZ);
+  const end = b2t(F.end[0], F.end[1], b.ctx.spec.marbleRideZ);
+  const mkRibbon = (color: Rgb, width: number, whole: boolean, additive = false) => {
+    const geo = new THREE.BufferGeometry();
+    const pos = new Float32Array((N + 1) * 6), uv = new Float32Array((N + 1) * 4), idx: number[] = [];
+    for (let i = 0; i <= N; i++) {
+      uv.set([whole ? 0.86 : 1 - i / N, 0, whole ? 0.86 : 1 - i / N, 1], i * 4);
+      if (i < N) idx.push(2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2);
+    }
+    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    const m = new THREE.Mesh(
+      geo,
+      new THREE.MeshBasicMaterial({
+        map: b.ctx.streakTexture,
+        color: rgb(color),
+        ...(additive ? { blending: THREE.AdditiveBlending } : keepAlpha),
+        transparent: true,
+        depthWrite: false,
+        opacity: 0,
+        side: THREE.DoubleSide,
+      }),
+    );
+    m.frustumCulled = false;
+    m.renderOrder = additive ? 7 : 6;
+    b.fx(m, { width, whole });
+    return m as typeof m & { userData: { fx: { width: number; whole: boolean } } };
+  };
+  const ribbons = [
+    mkRibbon([0.02, 0.36, 1.0], 0.034, true, false),
+    mkRibbon([0.0, 0.40, 1.0], 0.230, false, false),
+    mkRibbon([0.30, 1.9, 3.1], 0.060, false, true),
+  ];
+  const inv3 = new THREE.Matrix3(), V = new THREE.Vector3(), X = new THREE.Vector3(), side = new THREE.Vector3();
+  const pts = Array.from({ length: N + 1 }, () => new THREE.Vector3());
+  const arc = (t: number, out: THREE.Vector3): THREE.Vector3 => out.lerpVectors(start, end, t).setY(start.y + 4 * F.apex * t * (1 - t));
+  return {
+    viewDependent: true,
+    update(s) {
+      const charge = clamp01(s?.charge ?? 0);
+      const launch = Math.max(0, s?.launch ?? 0);
+      const land = Math.max(0, s?.land ?? 0);
+      const u = s?.u ?? -1;
+      const sinceLaunch = s?.since ?? -1;
+      const landed = s?.landed ?? -1;
+      const near = clamp01(s?.near ?? 0);
+      const pass0 = clamp01(s?.pass[0] ?? 0);
+      const pass1 = clamp01(s?.pass[1] ?? 0);
+      const tie = Math.max(0, s?.tie ?? 0);
+      const merge = Math.max(0, s?.merge ?? 0);
+
+      const lv = {
+        catch: Math.max(land, 0.55 * near, pass0) + 0.9 * merge,
+        launch: Math.max(launch, 0.75 * charge, pass1),
+        tie,
+      };
+      leds.catch.m.emissiveIntensity = leds.catch.base * (0.42 + 4.6 * Math.min(lv.catch, 1.6));
+      leds.launch.m.emissiveIntensity = leds.launch.base * (0.42 + 4.6 * Math.min(lv.launch, 1.6));
+      leds.tie.m.emissiveIntensity = leds.tie.base * (0.42 + 4.6 * Math.min(lv.tie, 1.6));
+
+      // Bed rings: one expands with launch, one contracts into catch
+      const open = sinceLaunch >= 0 ? clamp01(sinceLaunch / 0.34) : -1;
+      const close = u >= 0 && landed < 0.10 ? clamp01((ECHO.flight * (1 - Math.min(u, 1)) - Math.max(landed, 0)) / 0.30) : -1;
+      const setRing = (m: typeof rings.launch, r: number, a: number): void => {
+        m.visible = a > 0.01;
+        m.material.opacity = a;
+        m.scale.setScalar(Math.max(r, 1e-3));
+      };
+      setRing(
+        rings.launch,
+        open >= 0 && open < 1 ? lerp(rings.launch.userData.fx.r, 0.30, easeOutCubic(open)) : 0,
+        open >= 0 && open < 1 ? 0.9 * (1 - open) ** 1.4 : 0,
+      );
+      setRing(
+        rings.catch,
+        close >= 0 && close < 1 ? lerp(rings.catch.userData.fx.r, 0.30, close) : 0,
+        close >= 0 && close < 1 ? 0.9 * (1 - close) ** 1.2 : 0,
+      );
+
+      opacity(halos.launch, Math.min(0.55 * launch + 0.22 * charge + 0.3 * pass1, 0.7));
+      halos.launch.scale.setScalar(0.22 + 0.30 * launch);
+      opacity(halos.catch, Math.min(0.55 * land + 0.16 * near + 0.3 * pass0 + 0.3 * merge, 0.8));
+      halos.catch.scale.setScalar(0.22 + 0.30 * land + 0.2 * merge);
+      for (const h of halos.muzzles) {
+        opacity(h, Math.min(0.5 * launch + 0.30 * charge, 0.6));
+        h.scale.setScalar(0.14 + 0.16 * launch);
+      }
+
+      // Parabolic arc ribbons
+      const flying = u >= 0 && u < 1 + ECHO.tail;
+      const head = Math.min(u, 1), tail = clamp01(u - ECHO.tail);
+      if (flying) {
+        inv3.setFromMatrix4(b.inst.root.matrixWorld).invert();
+        V.copy(b.ctx.viewDir).applyMatrix3(inv3).normalize();
+        for (const rb of ribbons) {
+          const { width, whole } = rb.userData.fx;
+          const a = whole ? 0 : tail, bEnd = whole ? 1 : head;
+          const pos = rb.geometry.attributes.position as THREE.BufferAttribute;
+          for (let i = 0; i <= N; i++) arc(lerp(bEnd, a, i / N), pts[i]);
+          for (let i = 0; i <= N; i++) {
+            X.subVectors(pts[Math.max(i - 1, 0)], pts[Math.min(i + 1, N)]);
+            side.crossVectors(X, V).normalize().multiplyScalar(0.5 * width);
+            pos.setXYZ(2 * i, pts[i].x - side.x, pts[i].y - side.y, pts[i].z - side.z);
+            pos.setXYZ(2 * i + 1, pts[i].x + side.x, pts[i].y + side.y, pts[i].z + side.z);
+          }
+          pos.needsUpdate = true;
+          rb.visible = bEnd - a > 0.004;
+          rb.material.opacity = whole
+            ? 0.9 * (u < 1 ? smooth(u / 0.08) : 1 - smooth((u - 1) / (0.6 * ECHO.tail)))
+            : smooth((bEnd - a) / 0.10);
+        }
+      } else {
+        for (const rb of ribbons) rb.visible = false;
+      }
+      return 0;
     },
   };
 };
@@ -981,8 +1180,8 @@ const capacitor: Factory<CapacitorState> = (b) => {
 
 const FACTORIES: { [K in TileMechanismKind]: Factory<Extract<TileMechanismState, { kind: K }>> } = {
   pulse_core: pulseCore, heavy_core: heavyCore, booster_coil: boosterCoil, rail_cannon: railCannon, aegis_clamp: aegisClamp,
-  splitter, alternator_gate: alternatorGate, momentum_bend: momentumBend, resonator, shuttle_2x: shuttle2x,
-  combiner, capacitor,
+  splitter, alternator_gate: alternatorGate, momentum_bend: momentumBend, momentum_rail: momentumRail, resonator,
+  shuttle_2x: shuttle2x, echo_frame: echoFrame, combiner, capacitor,
 };
 
 export const isMechanismKind = (type: string): type is TileMechanismKind => Object.prototype.hasOwnProperty.call(FACTORIES, type);

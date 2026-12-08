@@ -257,10 +257,17 @@ export function cellRoute(m: CellMapping, inDir: Direction | null, outDir: Direc
       }
       break;
     }
+    case "echo_frame": {
+      const meta = tileMeta("echo_frame");
+      points = modelToGrid(m, m.modelCell[0] < 0 ? meta.anchors.caps.entry.path : meta.anchors.caps.exit.path);
+      model = "path";
+      break;
+    }
     case "straight_pipe":
     case "elbow_pipe":
     case "booster_coil":
-    case "momentum_bend": {
+    case "momentum_bend":
+    case "momentum_rail": {
       points = modelToGrid(m, tileMeta(m.assetId).path);
       if (reversed) points.reverse();
       model = "path";
