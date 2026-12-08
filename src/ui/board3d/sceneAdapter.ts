@@ -149,6 +149,13 @@ const AEGIS_RELEASE_DUR = 0.26;
 const AEGIS_RENEW_DUR = 0.22;
 const AEGIS_SETTLE_FLARE = 0.85;
 const COIL_COOL_TAU = 0.14;
+const COMB_TAIL = 0.55;
+const CAP_TAIL = 0.55;
+const CAP_SWELL_DUR = 0.34;
+const CAP_TICK_ON = 0.14;
+const CAP_SIZE = [0, 0.56, 0.80, 1.0] as const;
+const CAP_SPIN = [0.55, 1.9, 3.6, 6.4] as const;
+const CAP_DOME_Z = tileMeta("capacitor").anchors.dome[2];
 const BEAM_TAIL = 0.46;
 const BEAM_HIT_DELAY = 0.06;
 const SHIELD_BARRIER_Z = DUEL_GAP / 2 - 0.032;
@@ -246,6 +253,20 @@ interface AegisAnimRecord {
   renewTickId: number;
 }
 
+interface CombFusionRecord {
+  readonly tickId: number;
+  readonly startAt: number;
+  tailAt: number | null;
+}
+
+interface CapAnimRecord {
+  angle: number;
+  release: { tickId: number; at: number; fromLit: number } | null;
+  swell: { tickId: number; at: number; fromLit: number; toLit: number } | null;
+  releaseTickId: number;
+  swellTickId: number;
+}
+
 interface Ctx {
   readonly side: BoardSide;
   readonly mapping: BoardMapping;
@@ -303,6 +324,8 @@ export class SceneAdapter {
   private readonly aegisState = new Map<string, AegisAnimRecord>();
   private readonly coilSmooth = new Map<string, number[]>();
   private readonly shuttleFlare = new Map<string, number>();
+  private readonly combFusion = new Map<string, CombFusionRecord>();
+  private readonly capState = new Map<string, CapAnimRecord>();
   private readonly boardShields: Record<BoardSide, BoardShieldRecord> = {
     enemy: { level: 0, strength: 0, fade: null, raiseTickId: -1, breakTickId: -1, expireTickId: -1 },
     player: { level: 0, strength: 0, fade: null, raiseTickId: -1, breakTickId: -1, expireTickId: -1 },
@@ -382,6 +405,11 @@ export class SceneAdapter {
     this.bendExit.clear();
     this.coilSmooth.clear();
     this.shuttleFlare.clear();
+    this.combFusion.clear();
+    for (const rec of this.capState.values()) {
+      rec.release = null;
+      rec.swell = null;
+    }
     this.activeLasers.clear();
     for (const rec of Object.values(this.boardShields)) {
       if (rec.fade) {
@@ -409,6 +437,8 @@ export class SceneAdapter {
     for (const id of this.aegisState.keys()) if (!present.has(id)) this.aegisState.delete(id);
     for (const id of this.coilSmooth.keys()) if (!present.has(id)) this.coilSmooth.delete(id);
     for (const id of this.shuttleFlare.keys()) if (!present.has(id)) this.shuttleFlare.delete(id);
+    for (const id of this.combFusion.keys()) if (!present.has(id)) this.combFusion.delete(id);
+    for (const id of this.capState.keys()) if (!present.has(id)) this.capState.delete(id);
     for (const id of [...this.shieldedClamps]) if (!present.has(id)) this.shieldedClamps.delete(id);
   }
 
@@ -493,6 +523,12 @@ export class SceneAdapter {
     if (route.seat === "cup") {
       const k = smooth((route.seatS - s) / 0.12);
       return lerp(route.seatZ + (scale - 1) * SPEC.marbleR, ride, k);
+    }
+    if (route.tube) {
+      const { inLift, outDrop, axisZ } = route.tube;
+      const liftIn = smooth((s - inLift[0]) / Math.max(1e-4, inLift[1] - inLift[0]));
+      const liftOut = 1 - smooth((s - 0.5 - outDrop[0]) / Math.max(1e-4, outDrop[1] - outDrop[0]));
+      return lerp(ride, axisZ, liftIn * liftOut);
     }
     return ride;
   }
@@ -602,7 +638,7 @@ export class SceneAdapter {
     const { side, mapping, t } = ctx;
     const anim = t?.anim ?? null;
     // what this tick did, by orb (only after flow)
-    const produced = new Map<number, string>(), released = new Set<number>(), warped = new Map<number, { fromX: number; fromY: number }>();
+    const produced = new Map<number, string>(), released = new Set<number>(), combined = new Set<number>(), warped = new Map<number, { fromX: number; fromY: number }>();
     const transforms = new Map<number, { from: number; to: number; streak?: number }>();
     const enteredFrom = new Map<number, Direction>();
     const consumed: { ev: Extract<TickEvent, { type: "orb_move" }>; phase: TickAnimationPhase }[] = [];
@@ -615,6 +651,9 @@ export class SceneAdapter {
             break;
           case "accumulate_release":
             if (ev.side === side) released.add(ev.orbId);
+            break;
+          case "combine":
+            if (ev.side === side) combined.add(ev.orbId);
             break;
           case "portal_warp":
           case "wrapper_echo":
@@ -674,9 +713,14 @@ export class SceneAdapter {
         let opacity = 1, scale = this.orbScale(orb), value = orb.value, streak = orb.momentumStreak ?? 0;
         if (anim) {
           const src = produced.get(orb.id);
-          if ((src !== undefined || released.has(orb.id)) && !machineStarted) continue;
+          if ((src !== undefined || released.has(orb.id) || combined.has(orb.id)) && !machineStarted) continue;
           if (warped.has(orb.id) && !machineDone && machineT < 0.5) continue;
-          if (src !== undefined || released.has(orb.id)) {
+          if (combined.has(orb.id)) {
+            const pt = clamp01((machineT - 0.42) / 0.58);
+            if (pt <= 0) continue;
+            opacity = clamp01(pt / 0.25);
+            scale *= lerp(0.25, 1, easeOutBack(pt));
+          } else if (src !== undefined || released.has(orb.id)) {
             const pt = clamp01((machineT - (src === "resonator" ? 0.3 : 0)) / 0.7);
             opacity = clamp01(pt / 0.25);
             scale *= lerp(0.25, 1, easeOutBack(pt));
@@ -740,6 +784,7 @@ export class SceneAdapter {
     const splitChildren = new Set<number>();
     const skimChildren = new Set<number>();
     const clashCells = new Set<string>();
+    const combineCells = new Set<string>();
     const moveDests = new Set<string>();
     for (const ev of anim.events) {
       if (ev.type === "split" && ev.side === side) {
@@ -747,6 +792,7 @@ export class SceneAdapter {
         splitChildren.add(ev.orbId);
         splitChildren.add(ev.secondaryOrbId);
       } else if (ev.type === "skim" && ev.side === side) skimChildren.add(ev.skimOrbId);
+      else if (ev.type === "combine" && ev.side === side) combineCells.add(key2(ev.x, ev.y));
       else if (ev.type === "orb_move" && ev.side === side) moveDests.add(key2(ev.toX, ev.toY));
     }
     for (const ev of anim.events) if (ev.type === "orb_clash" && ev.side === side && !ev.lane) clashCells.add(key2(ev.x, ev.y));
@@ -815,6 +861,11 @@ export class SceneAdapter {
         }
         let opacity = isSkimChild ? clamp01((raw - 0.18) / 0.2) : 1;
         if (clash) { scale *= clashScale; opacity *= clashOpacity; }
+        else if (combineCells.has(key2(ev.toX, ev.toY)) && raw > 0.78) {
+          const uComb = smooth((raw - 0.78) / 0.22);
+          scale *= lerp(1, 0.55, uComb);
+          opacity *= 1 - uComb;
+        }
         if (opacity <= 0.001) continue;
         const q = this.movingQuat(ev.orbId, move, d);
         this.pushOrb(ctx, input, { id: ev.orbId, key: `${side}:${ev.orbId}`, value: ev.value, streak: prevStreak.get(ev.orbId), x: p.x, y: p.y, route, s: p.s, scale, opacity, q });
@@ -1397,6 +1448,282 @@ export class SceneAdapter {
             this.shuttleFlare.delete(id);
           }
           out.set(id, { kind: "shuttle_2x", f, slide, flare, time });
+          break;
+        }
+        case "combiner": {
+          const combineEv = t ? evs.some((e) => e.type === "combine") : false;
+          // Gentle warm glow & local X offset for any orb traveling through or resting inside the glass tube.
+          let tubeWarm = 0;
+          let orbX = 0;
+          let bestW = 0;
+          for (const o of passes(id)) {
+            const inTube = (1 - smooth((Math.abs(o.s - 0.5) - 0.14) / 0.18)) * clamp01(o.opacity);
+            if (inTube > bestW) {
+              bestW = inTube;
+              tubeWarm = 0.34 * inTube;
+              if (o.s >= 0.5) orbX = Math.min(0.24, o.s - 0.5);
+              else if (o.route.model === "input0") orbX = Math.max(-0.24, o.s - 0.5);
+              else orbX = 0;
+            }
+          }
+
+          let flash = 0;
+          let warm = tubeWarm;
+          let x = orbX;
+          let react = 0;
+          let fill = 0;
+          let flow = 0;
+
+          if (t && combineEv) {
+            x = 0;
+            const flowWin = t.anim.phaseWindows.flow;
+            const rawStart = flowWin ? (t.anim.progress - (flowWin.start + 0.78 * (flowWin.end - flowWin.start))) * t.dur : 0;
+            let rec = this.combFusion.get(id);
+            if (!rec || rec.tickId !== t.anim.tickId) {
+              rec = { tickId: t.anim.tickId, startAt: time - Math.max(0, rawStart), tailAt: null };
+              this.combFusion.set(id, rec);
+            }
+            const churnT = Math.max(0, time - rec.startAt);
+            flow = -13.0 * churnT;
+
+            if (t.anim.phase === "flow") {
+              const pre = smooth((clamp01(t.anim.phaseProgress) - 0.78) / 0.22);
+              flash = 0.35 * pre;
+              fill = 0.40 * pre;
+              react = 0.65 * pre;
+              warm = Math.max(tubeWarm, 0.30 * pre);
+            } else if (!phaseReached(t.anim, "machine")) {
+              // Hold pre-ignition plasma containment steadily across intermediate beats (shields / offense).
+              flash = 0.35;
+              fill = 0.40;
+              react = 0.65;
+              warm = Math.max(tubeWarm, 0.30);
+            } else {
+              const mt = beatT(t, "machine");
+              if (mt < 1) {
+                const ignite = smooth(mt / 0.14) * Math.exp(-Math.max(0, mt - 0.08) * 4.2);
+                const condenseFlash = 0.42 * smooth((mt - 0.48) / 0.10) * Math.exp(-Math.max(0, mt - 0.54) * 5.2);
+                const baseFlash = 0.35 * (1 - smooth(mt / 0.25));
+                flash = clamp01(Math.max(baseFlash, ignite + condenseFlash));
+                const spread = lerp(0.40, 1.0, smooth(mt / 0.22));
+                const draw = smooth((mt - 0.55) / 0.45);
+                fill = spread * (1 - 0.88 * draw);
+                const surge = lerp(0.65, 2.0, smooth(mt / 0.18));
+                react = surge * (1 - 0.90 * draw) * (1 + 0.06 * smooth(mt / 0.10) * Math.sin(churnT * 36.0));
+                warm = Math.max(tubeWarm, lerp(0.30, 0.55, smooth((mt - 0.45) / 0.55)));
+              } else {
+                if (rec.tailAt === null) {
+                  const rawEnd = since(t, "machine", 1);
+                  rec.tailAt = time - Math.max(0, rawEnd ?? 0);
+                }
+                const elapsed = Math.max(0, time - rec.tailAt);
+                if (elapsed < COMB_TAIL) {
+                  const k = 1 - smooth(elapsed / COMB_TAIL);
+                  flash = 0.05 * k;
+                  fill = 0.12 * k;
+                  react = 0.20 * k;
+                  warm = Math.max(tubeWarm, lerp(tubeWarm, 0.55, k));
+                }
+              }
+            }
+          } else {
+            const rec = this.combFusion.get(id);
+            if (rec) {
+              if (rec.tailAt === null) rec.tailAt = time;
+              const elapsed = Math.max(0, time - rec.tailAt);
+              if (elapsed < COMB_TAIL) {
+                const k = 1 - smooth(elapsed / COMB_TAIL);
+                flash = 0.05 * k;
+                fill = 0.12 * k;
+                react = 0.20 * k;
+                warm = Math.max(tubeWarm, lerp(tubeWarm, 0.55, k));
+                flow = -13.0 * Math.max(0, time - rec.startAt);
+                if (!anim) ctx.hasTail = true;
+              } else {
+                this.combFusion.delete(id);
+              }
+            }
+          }
+
+          out.set(id, { kind: "combiner", flash, warm, x, react, fill, flow, time });
+          break;
+        }
+        case "capacitor": {
+          const releaseEvery = m.cellDef?.accumulator?.releaseEvery ?? 3;
+          const prevPiece = t && m.instanceId ? t.anim.prevState[side].board.pieces.find((p) => p.instanceId === m.instanceId) : undefined;
+          const nextPiece = t && m.instanceId ? t.anim.nextState[side].board.pieces.find((p) => p.instanceId === m.instanceId) : undefined;
+          const prevSt = prevPiece?.cellStates[m.cellIndex];
+          const nextSt = nextPiece?.cellStates[m.cellIndex];
+
+          const litOf = (cs: typeof st): number => {
+            if (!cs || cs.storedValue <= 0) return 0;
+            if (cs.orb !== null) return 3; // blocked release: all 3 ticks ready
+            const cd = cs.countdown || releaseEvery;
+            return Math.min(3, Math.max(1, Math.round(((releaseEvery - cd) / Math.max(1, releaseEvery)) * 3)));
+          };
+
+          let rec = this.capState.get(id);
+          if (!rec) {
+            rec = { angle: 0, release: null, swell: null, releaseTickId: -1, swellTickId: -1 };
+            this.capState.set(id, rec);
+          }
+
+          const relEv = t ? has("accumulate_release") : false;
+          const prevLit = litOf(t ? prevSt : st);
+          const nextLit = litOf(t ? nextSt : st);
+
+          let ticks: [number, number, number] = [0, 0, 0];
+          let motes: [number, number, number] = [0, 0, 0];
+          let charge = 0;
+          let flare = 0;
+          let size = 0;
+
+          const steadyFor = (lit: number): void => {
+            ticks = [lit >= 1 ? 1 : 0, lit >= 2 ? 1 : 0, lit >= 3 ? 1 : 0];
+            motes = [lit >= 1 ? 1 : 0, lit >= 2 ? 1 : 0, lit >= 3 ? 1 : 0];
+            charge = lit / 3;
+            flare = 0;
+            size = CAP_SIZE[lit] ?? 0;
+          };
+
+          const evalRelease = (fromLit: number, elapsed: number): boolean => {
+            if (elapsed >= CAP_TAIL) return false;
+            const rise = smooth(elapsed / 0.06);
+            const fl = smooth(elapsed / 0.035) * Math.exp(-elapsed / 0.18) * (1 - smooth((elapsed - 0.42) / 0.13));
+            const fade = 1 - smooth((elapsed - 0.14) / 0.36);
+            const collapse = smooth((elapsed - 0.04) / 0.44);
+            ticks = [0, 1, 2].map((j) => (j < fromLit ? 1 + 0.6 * fl : rise * (1 + 0.6 * fl)) * fade) as [number, number, number];
+            motes = [0, 1, 2].map((j) => (j < fromLit ? 1 : rise) * (1 - collapse)) as [number, number, number];
+            flare = fl;
+            size = lerp(CAP_SIZE[fromLit] ?? 0, 1.0, rise) * (1 + 0.22 * fl) * (1 - collapse);
+            charge = lerp(fromLit / 3, 1.0, rise) * Math.exp(-elapsed / 0.26) * (1 - smooth((elapsed - 0.36) / 0.19));
+            return true;
+          };
+
+          const evalSwell = (fromLit: number, toLit: number, elapsed: number): boolean => {
+            if (elapsed >= CAP_SWELL_DUR) return false;
+            const onK = smooth(elapsed / CAP_TICK_ON);
+            const swK = smooth(elapsed / CAP_SWELL_DUR);
+            ticks = [0, 1, 2].map((j) => (j < fromLit ? 1 : j < toLit ? onK : 0)) as [number, number, number];
+            motes = [0, 1, 2].map((j) => (j < fromLit ? 1 : j < toLit ? swK : 0)) as [number, number, number];
+            flare = 0;
+            size = lerp(CAP_SIZE[fromLit] ?? 0, CAP_SIZE[toLit] ?? 0, easeOutBack(clamp01(elapsed / CAP_SWELL_DUR)));
+            charge = lerp(fromLit / 3, toLit / 3, swK);
+            return true;
+          };
+
+          const continuePriorTail = (fallbackLit: number): void => {
+            if (rec.release && (!t || rec.release.tickId !== t.anim.tickId)) {
+              if (evalRelease(rec.release.fromLit, Math.max(0, time - rec.release.at))) return;
+              rec.release = null;
+            }
+            if (rec.swell && (!t || rec.swell.tickId !== t.anim.tickId)) {
+              if (evalSwell(rec.swell.fromLit, rec.swell.toLit, Math.max(0, time - rec.swell.at))) return;
+              rec.swell = null;
+            }
+            steadyFor(fallbackLit);
+          };
+
+          if (t && relEv) {
+            if (!phaseReached(t.anim, "machine")) {
+              continuePriorTail(prevLit);
+            } else {
+              if (rec.releaseTickId !== t.anim.tickId) {
+                const rawRel = since(t, "machine", 0) ?? 0;
+                rec.releaseTickId = t.anim.tickId;
+                rec.swell = null;
+                rec.release = { tickId: t.anim.tickId, at: time - Math.max(0, rawRel), fromLit: prevLit };
+              }
+              if (rec.release) {
+                if (!evalRelease(rec.release.fromLit, Math.max(0, time - rec.release.at))) {
+                  rec.release = null;
+                  steadyFor(nextLit);
+                }
+              } else {
+                steadyFor(nextLit);
+              }
+            }
+          } else if (t && nextLit > prevLit) {
+            const hasMachine = !!t.anim.phaseWindows.machine;
+            const started = hasMachine ? phaseReached(t.anim, "machine") : t.anim.progress >= 0.5;
+            if (!started) {
+              continuePriorTail(prevLit);
+            } else {
+              if (rec.swellTickId !== t.anim.tickId) {
+                const rawSw = hasMachine ? (since(t, "machine", 0) ?? 0) : Math.max(0, (t.anim.progress - 0.5) * t.dur);
+                rec.swellTickId = t.anim.tickId;
+                rec.release = null;
+                rec.swell = { tickId: t.anim.tickId, at: time - Math.max(0, rawSw), fromLit: prevLit, toLit: nextLit };
+              }
+              if (rec.swell) {
+                if (!evalSwell(rec.swell.fromLit, rec.swell.toLit, Math.max(0, time - rec.swell.at))) {
+                  rec.swell = null;
+                  steadyFor(nextLit);
+                }
+              } else {
+                steadyFor(nextLit);
+              }
+            }
+          } else if (!anim && rec.release) {
+            if (evalRelease(rec.release.fromLit, Math.max(0, time - rec.release.at))) {
+              ctx.hasTail = true;
+            } else {
+              rec.release = null;
+              steadyFor(nextLit);
+            }
+          } else if (!anim && rec.swell) {
+            if (evalSwell(rec.swell.fromLit, rec.swell.toLit, Math.max(0, time - rec.swell.at))) {
+              ctx.hasTail = true;
+            } else {
+              rec.swell = null;
+              steadyFor(nextLit);
+            }
+          } else {
+            continuePriorTail(t ? prevLit : nextLit);
+          }
+
+          // Advance vortex angle smoothly ONLY during active tick animations or transient tails (never at idle -> 0 fps idle).
+          const activelySpinning = !!anim || rec.release !== null || rec.swell !== null;
+          if (activelySpinning && ctx.dt > 0 && ctx.dt < 0.5 && (size > 0.004 || flare > 0.004)) {
+            const spinSpeed = lerp(CAP_SPIN[0], CAP_SPIN[3], clamp01(charge + 0.5 * flare));
+            rec.angle -= spinSpeed * ctx.dt;
+          }
+
+          out.set(id, { kind: "capacitor", ticks, charge, flare, angle: rec.angle, size, motes, time });
+
+          // Emit banked charge numeral centered inside the glass dome when storedValue > 0 (and not covered by a released orb).
+          let bankedVal = 0;
+          let bankedOpacity = 1;
+          if (t) {
+            const machineStarted = phaseReached(t.anim, "machine");
+            const mt = beatT(t, "machine");
+            if (relEv) {
+              if (!machineStarted && (prevSt?.storedValue ?? 0) > 0 && !prevSt?.orb) {
+                bankedVal = prevSt!.storedValue;
+              }
+            } else if (!machineStarted) {
+              if ((prevSt?.storedValue ?? 0) > 0 && !prevSt?.orb) bankedVal = prevSt!.storedValue;
+            } else if ((nextSt?.storedValue ?? 0) > 0 && !nextSt?.orb) {
+              const hadPrev = (prevSt?.storedValue ?? 0) > 0 && !prevSt?.orb;
+              bankedVal = hadPrev && mt < 0.25 ? prevSt!.storedValue : nextSt!.storedValue;
+              bankedOpacity = hadPrev ? 1 : smooth((mt - 0.12) / 0.32);
+            }
+          } else if ((st?.storedValue ?? 0) > 0 && !st?.orb) {
+            bankedVal = st!.storedValue;
+          }
+          if (bankedVal > 0 && bankedOpacity > 0.05) {
+            const w = this.world(side, m.x, m.y, CAP_DOME_Z, input);
+            ctx.badges.push({
+              key: `${side}:cap:${m.x},${m.y}`,
+              side,
+              x: w.x,
+              y: w.y,
+              z: w.z,
+              value: bankedVal,
+              streak: 0,
+              opacity: bankedOpacity,
+            });
+          }
           break;
         }
         default:

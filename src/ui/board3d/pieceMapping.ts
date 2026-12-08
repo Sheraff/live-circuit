@@ -40,6 +40,8 @@ export const SINGLE_TILE_PORTS = {
   // outs: [turned (TileMeta.path), straight (anchors.straight)]
   alternator_gate: { ins: ["W"], outs: ["S", "E"] },
   momentum_bend: { ins: ["W"], outs: ["S"] },
+  combiner: { ins: ["W", "S"], outs: ["E"] },
+  capacitor: { ins: ["W", "S"], outs: ["E"] },
   straight_pipe: { ins: ["W"], outs: ["E"] },
   elbow_pipe: { ins: ["E"], outs: ["N"] },
   empty_ceramic: { ins: [], outs: [] },
@@ -140,6 +142,10 @@ function candidatesFor(cell: PieceCellDef): readonly SingleTileAssetId[] {
       return ["alternator_gate"];
     case "momentum":
       return ["momentum_bend"];
+    case "combiner":
+      return ["combiner"];
+    case "accumulator":
+      return ["capacitor"];
     default:
       return [];
   }

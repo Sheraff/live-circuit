@@ -120,8 +120,17 @@ export class PieceThumbnailRenderer {
       const clone = entry.scene.clone(true);
       const toDrop: THREE.Object3D[] = [];
       clone.traverse((o) => {
-        // Drop contact shadow decals and energy panes so the icon stays razor-crisp AND Box3 fits only visible geometry
-        if (o.userData.noAO || o.name === "ContactShadow" || o.name === "ShieldPane" || o.name === "Spark") {
+        // Drop contact shadows, energy/shield panes, and hidden FX nodes so the icon stays crisp and Box3
+        // fits only visible hardware (keep LabGlass visible so Combiner tubes & Capacitor domes gleam!).
+        const mat = (o as THREE.Mesh).material as THREE.Material | undefined;
+        if (
+          o.name === "ContactShadow" ||
+          o.name === "ShieldPane" ||
+          o.name === "Spark" ||
+          !o.visible ||
+          mat?.userData?.shield ||
+          mat?.userData?.energy
+        ) {
           toDrop.push(o);
         }
       });

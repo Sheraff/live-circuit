@@ -31,6 +31,10 @@ const ARC1: readonly [string, TileAssetId][] = [
   ["enemy_resonator", "resonator"],
   ["shuttle_doubler", "shuttle_2x"],
   ["enemy_shuttle_doubler", "shuttle_2x"],
+  ["combiner", "combiner"],
+  ["enemy_combiner", "combiner"],
+  ["capacitor", "capacitor"],
+  ["enemy_capacitor", "capacitor"],
   ["straight_pipe", "straight_pipe"],
   ["enemy_conduit", "straight_pipe"],
   ["elbow_pipe", "elbow_pipe"],
@@ -141,7 +145,7 @@ describe("pieceMapping: every Arc 1 piece and rival twin, all 8 poses", () => {
 
 describe("pieceMapping: welded and unmodelled hardware", () => {
   it("decomposes welded multi-cell pieces cell by cell with stable per-cell ids", () => {
-    for (const defId of ["split_guard", "enemy_split_guard", "boost_elbow", "core_elbow", "boost_cannon", "enemy_boost_cannon", "t_regulator"]) {
+    for (const defId of ["split_guard", "enemy_split_guard", "boost_elbow", "core_elbow", "boost_cannon", "enemy_boost_cannon", "t_regulator", "cap_elbow", "forge_junction", "fuse_cannon", "flywheel_base", "enemy_flywheel_base"]) {
       const def = PIECE_DEFS[defId];
       for (const rotation of ROTATIONS) {
         for (const flipped of [false, true]) {
@@ -163,10 +167,19 @@ describe("pieceMapping: welded and unmodelled hardware", () => {
     expect(bc.tiles.map((t) => t.assetId).sort()).toEqual(["booster_coil", "rail_cannon"]);
     const ce = mapBoard("player", boardWith(PIECE_DEFS.core_elbow, 1, true), PIECE_DEFS);
     expect(ce.tiles.map((t) => t.assetId).sort()).toEqual(["elbow_pipe", "pulse_core"]);
+    const capEl = mapBoard("player", boardWith(PIECE_DEFS.cap_elbow, 0, false), PIECE_DEFS);
+    expect(capEl.tiles.map((t) => t.assetId).sort()).toEqual(["capacitor", "elbow_pipe"]);
+    expect([...capEl.cells.values()].every((c) => !c.fallback)).toBe(true);
+    const fj = mapBoard("player", boardWith(PIECE_DEFS.forge_junction, 2, true), PIECE_DEFS);
+    expect(fj.tiles.map((t) => t.assetId).sort()).toEqual(["booster_coil", "combiner"]);
+    expect([...fj.cells.values()].every((c) => !c.fallback)).toBe(true);
+    const fc = mapBoard("player", boardWith(PIECE_DEFS.fuse_cannon, 1, false), PIECE_DEFS);
+    expect(fc.tiles.map((t) => t.assetId).sort()).toEqual(["capacitor", "rail_cannon"]);
+    expect([...fc.cells.values()].every((c) => !c.fallback)).toBe(true);
   });
 
   it("stands unmodelled Arc 2/3 hardware in with a HUD badge so every level renders", () => {
-    for (const defId of ["armor_block", "combiner", "capacitor", "mana_sink", "cryo_rail", "crossover_bridge", "sync_gate", "portal_in", "portal_out", "doubler", "skim_pipe", "rotary_core"]) {
+    for (const defId of ["armor_block", "mana_sink", "cryo_rail", "crossover_bridge", "sync_gate", "portal_in", "portal_out", "doubler", "skim_pipe", "rotary_core"]) {
       const def = PIECE_DEFS[defId];
       for (const rotation of ROTATIONS) {
         const mapped = mapBoard("player", boardWith(def, rotation, rotation % 2 === 1), PIECE_DEFS);

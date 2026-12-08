@@ -335,6 +335,34 @@
    "contact": "1x1",
    "triangles": 822,
    "bytes": 36572
+  },
+  "combiner": {
+   "title": "Combiner",
+   "glb": "combiner.glb",
+   "meta": "combiner.json",
+   "kind": "combiner",
+   "ports": [
+    "W",
+    "S",
+    "E"
+   ],
+   "contact": "1x1",
+   "triangles": 27899,
+   "bytes": 1142916
+  },
+  "capacitor": {
+   "title": "Capacitor",
+   "glb": "capacitor.glb",
+   "meta": "capacitor.json",
+   "kind": "capacitor",
+   "ports": [
+    "W",
+    "S",
+    "E"
+   ],
+   "contact": "1x1",
+   "triangles": 23988,
+   "bytes": 987184
   }
  }
 }

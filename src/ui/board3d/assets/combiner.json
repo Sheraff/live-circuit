@@ -1,0 +1,488 @@
+{
+ "tile": "combiner",
+ "title": "Combiner",
+ "root": "Combiner",
+ "ports": [
+  "W",
+  "S",
+  "E"
+ ],
+ "kind": "combiner",
+ "spec": {
+  "tileSize": 1.0,
+  "portPlane": 0.5,
+  "traySize": 0.992,
+  "trayH": 0.135,
+  "floorZ": 0.1,
+  "portW": 0.262,
+  "slateTopZ": 0.084,
+  "railGauge": 0.162,
+  "railR": 0.024,
+  "railZ": 0.11400000000000002,
+  "marbleR": 0.072,
+  "marbleRideZ": 0.16552669211195303,
+  "marbleBoost": 1.15
+ },
+ "path": [
+  {
+   "type": "line",
+   "a": [
+    -0.5,
+    0.0
+   ],
+   "b": [
+    0.5,
+    0.0
+   ]
+  }
+ ],
+ "anchors": {
+  "inputs": [
+   {
+    "name": "w",
+    "port": "W",
+    "path": [
+     {
+      "type": "line",
+      "a": [
+       -0.5,
+       0.0
+      ],
+      "b": [
+       0.0,
+       0.0
+      ]
+     }
+    ],
+    "lift": [
+     0.16199999999999998,
+     0.21800000000000003
+    ],
+    "hidden": [
+     0.18199999999999997,
+     0.33199999999999996
+    ]
+   },
+   {
+    "name": "s",
+    "port": "S",
+    "path": [
+     {
+      "type": "line",
+      "a": [
+       0.0,
+       -0.5
+      ],
+      "b": [
+       0.0,
+       0.0
+      ]
+     }
+    ],
+    "lift": [
+     0.198,
+     0.268
+    ],
+    "hidden": [
+     0.218,
+     0.388
+    ]
+   }
+  ],
+  "exit": {
+   "path": [
+    {
+     "type": "line",
+     "a": [
+      0.0,
+      0.0
+     ],
+     "b": [
+      0.5,
+      0.0
+     ]
+    }
+   ],
+   "nozzle": [
+    0.168,
+    0.338
+   ]
+  },
+  "grow": 1.18,
+  "axisZ": 0.1868785400512387,
+  "fuse": [
+   0.0,
+   0.0,
+   0.1868785400512387
+  ],
+  "tube": {
+   "x0": -0.168,
+   "x1": 0.168,
+   "r": 0.112,
+   "wall": 0.006
+  },
+  "plasma": {
+   "x0": -0.165,
+   "x1": 0.165,
+   "r": 0.098,
+   "core": 0.04
+  },
+  "collarR": 0.14,
+  "funnelMouthR": 0.118,
+  "nozzleMouthR": 0.128,
+  "bridgeZ": 0.3398785400512387,
+  "wellZ": 0.066,
+  "railGauge": 0.162,
+  "railR": 0.024,
+  "railZ": 0.11400000000000002
+ },
+ "casters": [
+  "S_Brass",
+  "S_Ceramic",
+  "S_CeramicFloor",
+  "S_CopperCoil",
+  "S_CopperRail",
+  "S_Steel",
+  "S_SteelFunnel"
+ ],
+ "movers": [],
+ "emissive": [
+  "S_CombHaze_Lit",
+  "S_CombPlasma_Lit",
+  "S_LabGlass_Lit"
+ ],
+ "contact": {
+  "key": "1x1",
+  "quad": [
+   -0.66,
+   0.66,
+   -0.66,
+   0.66
+  ],
+  "z": 0.0012
+ },
+ "portCheck": {
+  "W": {
+   "railEnd": 0.5,
+   "railCentreY": [
+    -0.08100004307925696,
+    0.0809999536722899
+   ],
+   "railCentreZ": [
+    0.11400000005960464,
+    0.11400000005960464
+   ],
+   "railRadius": [
+    0.023999996483325958,
+    0.023999996483325958
+   ],
+   "slateEnd": 0.5,
+   "slateTopZ": 0.08399999886751175,
+   "slateHalfWidth": 0.1309999972581864,
+   "linerEnd": 0.5,
+   "linerHalfWidth": 0.1480000019073487,
+   "trayEdge": 0.49599999189376837,
+   "maxError": 4.6327710098714725e-08
+  },
+  "S": {
+   "railEnd": 0.5,
+   "railCentreY": [
+    -0.08100002072751525,
+    0.08099997602403161
+   ],
+   "railCentreZ": [
+    0.11400000005960464,
+    0.11400000005960464
+   ],
+   "railRadius": [
+    0.023999996483325958,
+    0.023999996483325958
+   ],
+   "slateEnd": 0.5,
+   "slateTopZ": 0.08399999886751175,
+   "slateHalfWidth": 0.13099999725818637,
+   "linerEnd": 0.5,
+   "linerHalfWidth": 0.14800000190734866,
+   "trayEdge": 0.4959999918937683,
+   "maxError": 2.3975968391209967e-08
+  },
+  "E": {
+   "railEnd": 0.5,
+   "railCentreY": [
+    -0.08099999837577343,
+    0.08099999837577343
+   ],
+   "railCentreZ": [
+    0.11400000005960464,
+    0.11400000005960464
+   ],
+   "railRadius": [
+    0.023999996483325958,
+    0.023999996483325958
+   ],
+   "slateEnd": 0.5,
+   "slateTopZ": 0.08399999886751175,
+   "slateHalfWidth": 0.13099999725818634,
+   "linerEnd": 0.5,
+   "linerHalfWidth": 0.14800000190734863,
+   "trayEdge": 0.4959999918937683,
+   "maxError": 3.5166740422476472e-09
+  }
+ },
+ "triangles": {
+  "Tray": 1578,
+  "TroughLiner": 529,
+  "TroughSlate": 102,
+  "Rails": 2254,
+  "Funnels": 6434,
+  "Collars": 8463,
+  "Bridge": 1057,
+  "BridgeScrews": 518,
+  "Tube": 748,
+  "Nozzle": 3676,
+  "Plasma": 1268,
+  "PlasmaHaze": 1272
+ },
+ "trianglesTotal": 27899,
+ "trianglesBeforeCull": 31308,
+ "batches": {
+  "S_Bore_NoShadow": {
+   "material": "Bore",
+   "triangles": 114,
+   "parts": [
+    "BridgeScrews"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Brass": {
+   "material": "Brass",
+   "triangles": 9520,
+   "parts": [
+    "Collars",
+    "Bridge"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_Ceramic": {
+   "material": "Ceramic",
+   "triangles": 1566,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CeramicFloor": {
+   "material": "CeramicFloor",
+   "triangles": 12,
+   "parts": [
+    "Tray"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CombHaze_Lit": {
+   "material": "CombHaze",
+   "triangles": 1272,
+   "parts": [
+    "PlasmaHaze"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_CombPlasma_Lit": {
+   "material": "CombPlasma",
+   "triangles": 1268,
+   "parts": [
+    "Plasma"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_CopperCoil": {
+   "material": "CopperCoil",
+   "triangles": 3676,
+   "parts": [
+    "Nozzle"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_CopperRail": {
+   "material": "CopperRail",
+   "triangles": 2254,
+   "parts": [
+    "Rails"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_LabGlass_Lit": {
+   "material": "LabGlass",
+   "triangles": 748,
+   "parts": [
+    "Tube"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_Slate_NoShadow": {
+   "material": "Slate",
+   "triangles": 102,
+   "parts": [
+    "TroughSlate"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Steel_NoShadow": {
+   "material": "Steel",
+   "triangles": 404,
+   "parts": [
+    "BridgeScrews"
+   ],
+   "caster": false,
+   "emissive": false
+  },
+  "S_Steel": {
+   "material": "Steel",
+   "triangles": 529,
+   "parts": [
+    "TroughLiner"
+   ],
+   "caster": true,
+   "emissive": false
+  },
+  "S_SteelFunnel": {
+   "material": "SteelFunnel",
+   "triangles": 6434,
+   "parts": [
+    "Funnels"
+   ],
+   "caster": true,
+   "emissive": false
+  }
+ },
+ "materials": [
+  "Bore",
+  "Brass",
+  "Ceramic",
+  "CeramicFloor",
+  "CombHaze",
+  "CombPlasma",
+  "CopperCoil",
+  "CopperRail",
+  "LabGlass",
+  "Slate",
+  "Steel",
+  "SteelFunnel"
+ ],
+ "clones": {
+  "CombHaze": "EnergyGold",
+  "CombPlasma": "EnergyGold"
+ },
+ "drawCalls": 13,
+ "atlas": {
+  "size": 2048,
+  "fill": 0.398
+ },
+ "bytes": {
+  "glb": 1142916,
+  "aoWebp": 1001626
+ },
+ "glb": {
+  "nodes": [
+   "S_Bore_NoShadow",
+   "S_Brass",
+   "S_Ceramic",
+   "S_CeramicFloor",
+   "S_CombHaze_Lit",
+   "S_CombPlasma_Lit",
+   "S_CopperCoil",
+   "S_CopperRail",
+   "S_LabGlass_Lit",
+   "S_Slate_NoShadow",
+   "S_Steel",
+   "S_Steel_NoShadow",
+   "S_SteelFunnel",
+   "Combiner"
+  ],
+  "primitives": 13,
+  "materials": [
+   [
+    "Bore",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Brass",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Ceramic",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CeramicFloor",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CombHaze",
+    "OPAQUE",
+    false
+   ],
+   [
+    "CombPlasma",
+    "OPAQUE",
+    false
+   ],
+   [
+    "CopperCoil",
+    "OPAQUE",
+    true
+   ],
+   [
+    "CopperRail",
+    "OPAQUE",
+    true
+   ],
+   [
+    "LabGlass",
+    "BLEND",
+    false
+   ],
+   [
+    "Slate",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Steel",
+    "OPAQUE",
+    true
+   ],
+   [
+    "SteelFunnel",
+    "OPAQUE",
+    true
+   ]
+  ],
+  "images": [
+   [
+    "combiner_ao",
+    "image/webp",
+    1001626
+   ]
+  ],
+  "extensions": [
+   "KHR_draco_mesh_compression",
+   "KHR_materials_emissive_strength",
+   "EXT_texture_webp"
+  ]
+ }
+}

@@ -36,7 +36,7 @@ describe("tileStations: the three rest stations", () => {
     expect(stationOf("alternator")).toBe("ENTRY");
     expect(stationOf("shuttle_doubler")).toBe("EXIT");
     expect(stationOf("portal_out")).toBe("EXIT");
-    for (const k of ["producer", "adder", "combiner", "conduit", "momentum", "harmonic", "resonator", "damage_sink", "shield_sink"] as const) {
+    for (const k of ["producer", "adder", "combiner", "accumulator", "conduit", "momentum", "harmonic", "resonator", "damage_sink", "shield_sink"] as const) {
       expect(stationOf(k), k).toBe("CENTER");
     }
   });
@@ -115,6 +115,42 @@ describe("tileStations: the three rest stations", () => {
     expect(elbow.restS).toBeCloseTo(elbow.length / 2, 6);
   });
 
+  it("Combiner & Capacitor: both input ports route continuously through center to exit", () => {
+    const portCoord = (x: number, y: number, d: Direction): [number, number] =>
+      d === "N" ? [x, y - 0.5] : d === "S" ? [x, y + 0.5] : d === "E" ? [x + 0.5, y] : [x - 0.5, y];
+
+    for (const [defId, expectedAsset] of [["combiner", "combiner"], ["capacitor", "capacitor"]] as const) {
+      for (const rot of [0, 1, 2, 3] as Rotation[]) {
+        for (const flip of [false, true]) {
+          const cells = cellsOf([piece(defId, 4, 4, rot, flip)]);
+          const m = cells.get("4,4")!;
+          expect(m.assetId).toBe(expectedAsset);
+          expect(m.ports.ins.length).toBe(2);
+          expect(m.ports.outs.length).toBe(1);
+          const outDir = m.ports.outs[0];
+          const [ex, ey] = portCoord(4, 4, outDir);
+
+          for (const inDir of m.ports.ins) {
+            const r = cellRoute(m, inDir, outDir);
+            expect(r.station).toBe("CENTER");
+            expect(r.length).toBeCloseTo(1.0, 5);
+            expect(r.restS).toBeCloseTo(0.5, 5);
+            const [ix, iy] = portCoord(4, 4, inDir);
+            const start = r.pts[0], end = r.pts[r.pts.length - 1], rest = restPoint(r);
+            expect(Math.hypot(start.x - ix, start.y - iy), `${defId} r${rot}${flip ? "~" : ""} in ${inDir} start`).toBeLessThan(1e-5);
+            expect(Math.hypot(rest.x - 4, rest.y - 4), `${defId} r${rot}${flip ? "~" : ""} in ${inDir} center`).toBeLessThan(1e-5);
+            expect(Math.hypot(end.x - ex, end.y - ey), `${defId} r${rot}${flip ? "~" : ""} in ${inDir} exit`).toBeLessThan(1e-5);
+            if (expectedAsset === "combiner") {
+              expect(r.tube?.axisZ).toBeCloseTo(tileMeta("combiner").anchors.axisZ, 6);
+            } else {
+              expect(r.tube).toBeNull();
+            }
+          }
+        }
+      }
+    }
+  });
+
   it("routes are continuous across every port seam", () => {
     const cells = cellsOf([piece("straight_pipe", 4, 6, 0), piece("alternator_gate", 4, 5, 0), piece("splitter_wedge", 4, 4, 0), piece("elbow_pipe", 3, 4, 3)]);
     const a = cellRoute(cells.get("4,6")!, "S", "N"), b = cellRoute(cells.get("4,5")!, "S", "N"), c = cellRoute(cells.get("4,4")!, "S", "W");
@@ -131,8 +167,9 @@ describe("tileStations: convoy spacing", () => {
   const MIDDLES: [string, Rotation, boolean][] = [
     ["straight_pipe", 0, false], ["elbow_pipe", 0, false], ["elbow_pipe", 0, true], ["booster_coil", 0, false], ["alternator_gate", 0, false], ["alternator_gate", 0, true],
     ["splitter_wedge", 0, false], ["shuttle_doubler", 0, false], ["shuttle_doubler", 0, true], ["momentum_elbow", 0, false], ["momentum_elbow", 0, true],
+    ["combiner", 0, false], ["combiner", 0, true], ["capacitor", 0, false], ["capacitor", 0, true],
   ];
-  const RECEIVERS = ["straight_pipe", "splitter_wedge", "alternator_gate", "shuttle_doubler", "rail_cannon", "aegis_clamp", "booster_coil", "combiner"];
+  const RECEIVERS = ["straight_pipe", "splitter_wedge", "alternator_gate", "shuttle_doubler", "rail_cannon", "aegis_clamp", "booster_coil", "combiner", "capacitor"];
 
   /** A receiver posed so that its (first) input faces `from`, its footprint clear of `taken`. */
   function receiver(defId: string, x: number, y: number, inSide: Direction, taken: Set<string>): PlacedPiece | null {

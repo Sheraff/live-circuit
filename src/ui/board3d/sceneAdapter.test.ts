@@ -5,6 +5,7 @@ import { createCombatState, stepTick } from "../../engine/simulation";
 import type { CombatState, TickEvent, TickResult } from "../../engine/types";
 import { TICK_PHASE_ORDER } from "../uiTypes";
 import type { PhaseWindow, TickAnimationPhase, TickAnimationState } from "../uiTypes";
+import { tileMeta } from "./assetMeta";
 import { SceneAdapter } from "./sceneAdapter";
 import type { SceneFrame } from "./sceneAdapter";
 
@@ -358,6 +359,8 @@ describe("SceneAdapter", () => {
           }
           case "resonator": return { c0: st.coupler[0], c1: st.coupler[1], ring: st.ring, charge: st.charge ?? 0 };
           case "shuttle_2x": return { f: st.f, flare: st.flare ?? 0 };
+          case "combiner": return { flash: st.flash, warm: st.warm, react: st.react / 2, fill: st.fill };
+          case "capacitor": return { t0: st.ticks[0], t1: st.ticks[1], t2: st.ticks[2], charge: st.charge, flare: st.flare, size: st.size, m0: st.motes[0], m1: st.motes[1], m2: st.motes[2] };
         }
       };
 
@@ -675,5 +678,263 @@ describe("SceneAdapter", () => {
     });
     expect(forecast.shiftFx.highlights).toHaveLength(0);
     expect(forecast.shiftBadges).toHaveLength(0);
+  });
+
+  it("drives Combiner fusion plasma, borosilicate tube height (axisZ), single-orb warm glow, and 0 fps idle settle", () => {
+    const enc = ALL_ENCOUNTERS.find((e) => e.id === "arc1-01-first-light")!;
+    const base = createCombatState(enc, PIECE_DEFS);
+    const axisZ = tileMeta("combiner").anchors.axisZ;
+    const emptyState = () => ({ orb: null, frozenTurns: 0, overheatTurns: 0, countdown: 1, storedValue: 0, altIndex: 0 as const, secondaryOrb: null });
+
+    // Two cores feeding a combiner (S & E -> N) simultaneously at (1,1):
+    // Core A at (1,2, rot 0 -> out N) feeds combiner's S input; Core B at (2,1, rot 3 -> out W) feeds combiner's E input.
+    const state: CombatState = {
+      ...base,
+      player: {
+        ...base.player,
+        board: {
+          width: 4,
+          height: 4,
+          pieces: [
+            { instanceId: "c1", defId: "pulse_core", x: 1, y: 2, rotation: 0 as const, cellStates: [{ ...emptyState(), orb: { id: 101, value: 2 }, countdown: 2 }] },
+            { instanceId: "c2", defId: "pulse_core", x: 2, y: 1, rotation: 3 as const, cellStates: [{ ...emptyState(), orb: { id: 102, value: 3 }, countdown: 2 }] },
+            { instanceId: "cmb", defId: "combiner", x: 1, y: 1, rotation: 0 as const, cellStates: [emptyState()] },
+          ],
+        },
+      },
+      enemy: { ...base.enemy, board: { width: 4, height: 4, pieces: [] } },
+    };
+
+    const tick = stepTick(state, PIECE_DEFS);
+    expect(tick.events.some((e) => e.type === "combine" && e.side === "player" && e.outputValue === 5)).toBe(true);
+
+    const adapter = new SceneAdapter();
+    let clock = 0;
+    let peakReact = 0, peakFill = 0, peakFlash = 0;
+    const steps = 40;
+    const a0 = animAt(tick, state, 0, 1);
+    for (let i = 0; i <= steps; i++) {
+      const p = i / steps;
+      const anim = animAt(tick, state, p, 1);
+      clock += (a0.durationMs / 1000) / steps;
+      const f = adapter.frame({
+        size: { width: 4, height: 4 }, pieceDefs: PIECE_DEFS,
+        boards: { player: state.player.board, enemy: state.enemy.board },
+        shields: { player: 0, enemy: 0 }, anim, time: clock,
+      });
+      checkFrame(f, `comb p=${p}`);
+      const st = f.mechanisms.get("player:cmb:0");
+      expect(st?.kind).toBe("combiner");
+      if (st?.kind === "combiner") {
+        peakReact = Math.max(peakReact, st.react);
+        peakFill = Math.max(peakFill, st.fill);
+        peakFlash = Math.max(peakFlash, st.flash);
+      }
+    }
+    expect(peakReact).toBeGreaterThan(1.0);
+    expect(peakFill).toBeGreaterThan(0.8);
+    expect(peakFlash).toBeGreaterThan(0.4);
+
+    // Post-tick idle: orb rests at axisZ inside the borosilicate glass tube; tail settles cleanly to 0 fps idle!
+    const nextState = tick.nextState;
+    let idle = adapter.frame({
+      size: { width: 4, height: 4 }, pieceDefs: PIECE_DEFS,
+      boards: { player: nextState.player.board, enemy: nextState.enemy.board },
+      shields: { player: 0, enemy: 0 }, anim: null, lastTickEvents: tick.events, time: clock,
+    });
+    expect(idle.animating).toBe(true); // active condensation/cool-down tail
+    for (let s = 0; s < 60 && idle.animating; s++) {
+      clock += 1 / 60;
+      idle = adapter.frame({
+        size: { width: 4, height: 4 }, pieceDefs: PIECE_DEFS,
+        boards: { player: nextState.player.board, enemy: nextState.enemy.board },
+        shields: { player: 0, enemy: 0 }, anim: null, lastTickEvents: tick.events, time: clock,
+      });
+    }
+    expect(idle.animating).toBe(false);
+    // The resting merged orb sits centered inside the glass tube at axisZ and gives gentle warm glass glow
+    const mergedBadge = idle.orbBadges.find((b) => b.value === 5);
+    expect(mergedBadge).toBeDefined();
+    expect(mergedBadge!.y).toBeCloseTo(axisZ, 4);
+    const settledCmb = idle.mechanisms.get("player:cmb:0");
+    expect(settledCmb?.kind).toBe("combiner");
+    if (settledCmb?.kind === "combiner") {
+      expect(settledCmb.react).toBe(0);
+      expect(settledCmb.flash).toBe(0);
+      expect(settledCmb.fill).toBe(0);
+      expect(settledCmb.warm).toBeGreaterThan(0.1);
+      expect(settledCmb.warm).toBeLessThanOrEqual(0.4);
+    }
+  });
+
+  it("drives Capacitor 3-tick charge -> release lifecycle, dome charge badge, blocked-release state, and 0 fps idle with storedValue > 0", () => {
+    const enc = ALL_ENCOUNTERS.find((e) => e.id === "arc1-01-first-light")!;
+    const base = createCombatState(enc, PIECE_DEFS);
+    const domeZ = tileMeta("capacitor").anchors.dome[2];
+    const emptyState = () => ({ orb: null, frozenTurns: 0, overheatTurns: 0, countdown: 3, storedValue: 0, altIndex: 0 as const, secondaryOrb: null });
+
+    // Pulse Core at (1,2, out N) -> Capacitor at (1,1, in S & W -> out N) -> Straight Pipe at (1,0)
+    // Start core with an orb on tick 0 so tick 1 immediately feeds the capacitor!
+    let state: CombatState = {
+      ...base,
+      player: {
+        ...base.player,
+        board: {
+          width: 4,
+          height: 4,
+          pieces: [
+            { instanceId: "c1", defId: "pulse_core", x: 1, y: 2, rotation: 0 as const, cellStates: [{ ...emptyState(), orb: { id: 201, value: 2 }, countdown: 2 }] },
+            { instanceId: "cap", defId: "capacitor", x: 1, y: 1, rotation: 0 as const, cellStates: [emptyState()] },
+            { instanceId: "p1", defId: "straight_pipe", x: 1, y: 0, rotation: 0 as const, cellStates: [{ ...emptyState(), countdown: 0 }] },
+          ],
+        },
+      },
+      enemy: { ...base.enemy, board: { width: 4, height: 4, pieces: [] } },
+    };
+
+    const adapter = new SceneAdapter();
+    let clock = 0;
+
+    // Initial empty idle state: 0 ticks lit, no dome badge, 0 fps idle.
+    const f0 = adapter.frame({
+      size: { width: 4, height: 4 }, pieceDefs: PIECE_DEFS,
+      boards: { player: state.player.board, enemy: state.enemy.board },
+      shields: { player: 0, enemy: 0 }, anim: null, time: clock,
+    });
+    expect(f0.animating).toBe(false);
+    expect(f0.orbBadges.find((b) => b.key === "player:cap:1,1")).toBeUndefined();
+    const cap0 = f0.mechanisms.get("player:cap:0");
+    expect(cap0?.kind).toBe("capacitor");
+    if (cap0?.kind === "capacitor") {
+      expect(cap0.ticks).toEqual([0, 0, 0]);
+      expect(cap0.motes).toEqual([0, 0, 0]);
+      expect(cap0.size).toBe(0);
+      expect(cap0.charge).toBe(0);
+    }
+
+    const runTickAndSettle = (tickId: number) => {
+      const tick = stepTick(state, PIECE_DEFS);
+      const a0 = animAt(tick, state, 0, tickId);
+      const steps = 36;
+      let peakFlare = 0;
+      let maxTick2 = 0;
+      for (let i = 0; i <= steps; i++) {
+        const p = i / steps;
+        const anim = animAt(tick, state, p, tickId);
+        clock += (a0.durationMs / 1000) / steps;
+        const f = adapter.frame({
+          size: { width: 4, height: 4 }, pieceDefs: PIECE_DEFS,
+          boards: { player: state.player.board, enemy: state.enemy.board },
+          shields: { player: 0, enemy: 0 }, anim, time: clock,
+        });
+        checkFrame(f, `cap t${tickId} p=${p}`);
+        const st = f.mechanisms.get("player:cap:0");
+        if (st?.kind === "capacitor") {
+          peakFlare = Math.max(peakFlare, st.flare);
+          maxTick2 = Math.max(maxTick2, st.ticks[2]);
+        }
+      }
+      state = tick.nextState;
+      let idle = adapter.frame({
+        size: { width: 4, height: 4 }, pieceDefs: PIECE_DEFS,
+        boards: { player: state.player.board, enemy: state.enemy.board },
+        shields: { player: 0, enemy: 0 }, anim: null, lastTickEvents: tick.events, time: clock,
+      });
+      for (let s = 0; s < 60 && idle.animating; s++) {
+        clock += 1 / 60;
+        idle = adapter.frame({
+          size: { width: 4, height: 4 }, pieceDefs: PIECE_DEFS,
+          boards: { player: state.player.board, enemy: state.enemy.board },
+          shields: { player: 0, enemy: 0 }, anim: null, lastTickEvents: tick.events, time: clock,
+        });
+      }
+      expect(idle.animating, `t${tickId} settles to 0 fps`).toBe(false);
+      return { tick, idle, peakFlare, maxTick2 };
+    };
+
+    // Tick 1: first orb enters -> 1 tick lit, size 0.56, banked dome badge = 2, idle freezes angle at 0 fps!
+    const r1 = runTickAndSettle(1);
+    expect(r1.tick.events.some((e) => e.type === "accumulate_charge")).toBe(true);
+    const cap1 = r1.idle.mechanisms.get("player:cap:0");
+    expect(cap1?.kind).toBe("capacitor");
+    if (cap1?.kind === "capacitor") {
+      expect(cap1.ticks).toEqual([1, 0, 0]);
+      expect(cap1.motes).toEqual([1, 0, 0]);
+      expect(cap1.size).toBeCloseTo(0.56, 4);
+      expect(cap1.charge).toBeCloseTo(1 / 3, 4);
+      expect(cap1.flare).toBe(0);
+      // Verify 0 fps idle holds angle frozen even as wall-clock advances while storedValue > 0!
+      const idleLater = adapter.frame({
+        size: { width: 4, height: 4 }, pieceDefs: PIECE_DEFS,
+        boards: { player: state.player.board, enemy: state.enemy.board },
+        shields: { player: 0, enemy: 0 }, anim: null, time: clock + 0.5,
+      });
+      expect(idleLater.animating).toBe(false);
+      const capLater = idleLater.mechanisms.get("player:cap:0");
+      if (capLater?.kind === "capacitor") expect(capLater.angle).toBe(cap1.angle);
+    }
+    const domeBadge1 = r1.idle.orbBadges.find((b) => b.key === "player:cap:1,1");
+    expect(domeBadge1).toBeDefined();
+    expect(domeBadge1!.value).toBe(2);
+    expect(domeBadge1!.y).toBeCloseTo(domeZ, 4);
+
+    // Tick 2: fuse counts down -> 2 ticks lit, size 0.80, banked dome badge still visible, 0 fps idle!
+    const r2 = runTickAndSettle(2);
+    const cap2 = r2.idle.mechanisms.get("player:cap:0");
+    expect(cap2?.kind).toBe("capacitor");
+    if (cap2?.kind === "capacitor") {
+      expect(cap2.ticks).toEqual([1, 1, 0]);
+      expect(cap2.motes).toEqual([1, 1, 0]);
+      expect(cap2.size).toBeCloseTo(0.80, 4);
+      expect(cap2.charge).toBeCloseTo(2 / 3, 4);
+    }
+    expect(r2.idle.orbBadges.find((b) => b.key === "player:cap:1,1")?.value).toBe(2);
+
+    // Tick 3: release tick! accumulate_release fires -> all 3 ticks flash, dome flares, motes collapse -> 0 ticks idle!
+    const r3 = runTickAndSettle(3);
+    expect(r3.tick.events.some((e) => e.type === "accumulate_release")).toBe(true);
+    expect(r3.peakFlare).toBeGreaterThan(0.4);
+    expect(r3.maxTick2).toBeGreaterThan(0.8);
+    const cap3 = r3.idle.mechanisms.get("player:cap:0");
+    expect(cap3?.kind).toBe("capacitor");
+    if (cap3?.kind === "capacitor") {
+      expect(cap3.ticks).toEqual([0, 0, 0]);
+      expect(cap3.motes).toEqual([0, 0, 0]);
+      expect(cap3.size).toBe(0);
+      expect(cap3.flare).toBe(0);
+    }
+    // Released orb has its own orb badge; no duplicate dome badge on top of it!
+    expect(r3.idle.orbBadges.find((b) => b.key === "player:cap:1,1")).toBeUndefined();
+    expect(r3.idle.orbBadges.some((b) => b.value >= 2)).toBe(true);
+
+    // Blocked release state (storedValue > 0 && st.orb !== null): shows all 3 ticks ready, 0 fps idle, no duplicate dome badge.
+    const blockedBoard = {
+      width: 4,
+      height: 4,
+      pieces: [
+        {
+          instanceId: "cap",
+          defId: "capacitor",
+          x: 1,
+          y: 1,
+          rotation: 0 as const,
+          cellStates: [{ ...emptyState(), orb: { id: 999, value: 4 }, storedValue: 6, countdown: 1 }],
+        },
+      ],
+    };
+    const blockedFrame = adapter.frame({
+      size: { width: 4, height: 4 }, pieceDefs: PIECE_DEFS,
+      boards: { player: blockedBoard, enemy: state.enemy.board },
+      shields: { player: 0, enemy: 0 }, anim: null, settled: true, time: clock + 2,
+    });
+    expect(blockedFrame.animating).toBe(false);
+    const capBlocked = blockedFrame.mechanisms.get("player:cap:0");
+    expect(capBlocked?.kind).toBe("capacitor");
+    if (capBlocked?.kind === "capacitor") {
+      expect(capBlocked.ticks).toEqual([1, 1, 1]);
+      expect(capBlocked.motes).toEqual([1, 1, 1]);
+      expect(capBlocked.size).toBe(1.0);
+    }
+    expect(blockedFrame.orbBadges.find((b) => b.key === "player:cap:1,1")).toBeUndefined();
   });
 });

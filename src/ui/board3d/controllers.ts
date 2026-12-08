@@ -4,14 +4,16 @@
 // Cannons on one board charge and fire on their own; everything else stays shared and instanced.
 // Positions are in the tile's own frame, so a turned or mirrored placement needs nothing special.
 import * as THREE from "three";
-import { b2t, kitUniforms, shieldUniforms } from "./kit";
+import { b2t, energyData, glassUniforms, kitUniforms, shieldUniforms } from "./kit";
 import type { TileInstance } from "./tileLibrary";
 import { bendBankAngle, clamp01, easeOutCubic, lerp, rideZ, sampleSegments, smooth, trackAt } from "./trackMath";
 import type { TrackPoint, TrackPolyline } from "./trackMath";
 import type {
-  AegisClampAnchors, AegisClampState, AlternatorGateAnchors, AlternatorGateState, BoosterCoilAnchors, BoosterCoilState, HeavyCoreAnchors,
-  HeavyCoreState, KitSpec, MomentumBendAnchors, MomentumBendState, PulseCoreAnchors, PulseCoreState, RailCannonAnchors, RailCannonState,
-  ResonatorAnchors, ResonatorState, Shuttle2xAnchors, Shuttle2xState, SplitterAnchors, SplitterState, TileMechanismKind, TileMechanismState, Vec3,
+  AegisClampAnchors, AegisClampState, AlternatorGateAnchors, AlternatorGateState, BoosterCoilAnchors, BoosterCoilState,
+  CapacitorAnchors, CapacitorState, CombinerAnchors, CombinerState, HeavyCoreAnchors, HeavyCoreState, KitSpec,
+  MomentumBendAnchors, MomentumBendState, PulseCoreAnchors, PulseCoreState, RailCannonAnchors, RailCannonState,
+  ResonatorAnchors, ResonatorState, Shuttle2xAnchors, Shuttle2xState, SplitterAnchors, SplitterState, TileMechanismKind,
+  TileMechanismState, Vec3,
 } from "./types";
 
 /** What the controllers share: the kit's dimensions, the camera, two textures. */
@@ -51,6 +53,7 @@ const AEGIS_RISE = 0.34; // seconds the barrier takes to form
 const SPLIT = { flash: 0.15, glint: 0.80 };
 const BEND = { trail: [0.12, 0.58] as const, streak: 0.22 };
 const BOLT = { reach: 2.1, seconds: 0.5 };
+const CAPA_TRAIL = [1.0, 1.5] as const;
 
 interface DishLook { glow: number; glowSigma: number; glowOffset: number; occ: number; occSigma: number; occOffset: number }
 const DISH: DishLook = { glow: 0.50, glowSigma: 0.040, glowOffset: 0.045, occ: 0.90, occSigma: 0.080, occOffset: 0.006 };
@@ -596,9 +599,209 @@ const splitter: Factory<SplitterState> = (b) => {
   };
 };
 
+// Combiner: nothing moves. The fusion is light: the plasma column & haze filling the borosilicate tube
+// (kit.ts createEnergyMaterial), a soft halo + hot core where the two orbs meet, the glass catching it
+// (uGlassGlow), and the shared flash light over the brass and slate bed.
+const combiner: Factory<CombinerState> = (b) => {
+  const A = b.inst.entry.meta.anchors as CombinerAnchors, fuseAt = at(A.fuse);
+  const glass = glassUniforms(b.mat("LabGlass"));
+  glass.uGlassGlow.value.set(1.0, 0.34, 0.04, 0);
+  const halo = b.sprite([1.0, 0.60, 0.20]), core = b.sprite([2.4, 1.6, 0.7], 6);
+  halo.position.copy(fuseAt); core.position.copy(fuseAt);
+  const plasma = b.mat("CombPlasma") as unknown as THREE.MeshBasicMaterial;
+  const mist = b.mat("CombHaze") as unknown as THREE.MeshBasicMaterial;
+  const fx = energyData(plasma).fx, hx = energyData(mist).fx;
+  const P = A.plasma, half = (P.x1 - P.x0) / 2;
+  const tubeCenter = b2t((P.x0 + P.x1) / 2, 0, A.axisZ);
+  energyData(plasma).setAxis(new THREE.Vector3(1, 0, 0), tubeCenter);
+  energyData(mist).setAxis(new THREE.Vector3(1, 0, 0), tubeCenter);
+  plasma.color.setRGB(1.0, 0.66, 0.06);
+  mist.color.setRGB(1.0, 0.28, 0.010);
+  fx.uEnergyRamp.value.set(0.45, 0.75, 0.6);
+  fx.uEnergyHot.value.setRGB(1.0, 0.80, 0.20);
+  const columns: THREE.Mesh[] = [];
+  b.inst.root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (m.isMesh && (m.material === plasma || m.material === mist)) columns.push(m);
+  });
+  return {
+    muzzle: fuseAt.clone(), dir: new THREE.Vector3(0, 1, 0),
+    update(s) {
+      const flash = clamp01(s?.flash ?? 0);
+      const warm = clamp01(s?.warm ?? 0);
+      const x = s?.x ?? 0;
+      const react = Math.max(0, s?.react ?? 0);
+      const fill = clamp01(s?.fill ?? 0);
+      const flow = s?.flow ?? 0;
+      const lit = react > 0.004;
+      for (const o of columns) o.visible = lit;
+      const span = lerp(0.045, half + 0.03, fill);
+      fx.uEnergyFlow.value.set(flow, span, 0.05, 2.0 * react);
+      fx.uEnergyHeat.value = clamp01(0.9 * flash + 0.25 * (react - 1));
+      hx.uEnergyFlow.value.set(-0.6 * flow, span + 0.012, 0.07, 1.15 * Math.min(react, 1.6));
+      hx.uEnergyHeat.value = clamp01(0.55 * flash);
+      halo.position.x = fuseAt.x + x; core.position.x = fuseAt.x + x;
+      opacity(halo, Math.min(0.40 * flash + 0.10 * react + 0.14 * warm, 0.6));
+      halo.scale.setScalar(0.32 + 0.26 * flash + 0.22 * fill);
+      opacity(core, 0.85 * flash);
+      core.scale.setScalar(0.09 + 0.15 * flash);
+      glass.uGlassGlow.value.w = 1.1 * flash + 0.70 * Math.min(react, 1.5) + 0.30 * warm;
+      return Math.min(0.75 * flash + 0.34 * Math.min(react, 1.4) + 0.10 * warm, 1);
+    },
+  };
+};
+
+// Capacitor: 3-tick charge gauges on all 4 pillars, swirling instanced mote swarm + amber haze inside the
+// borosilicate dome, warming copper coil, archway underglow, and bright discharge flare.
+const capacitor: Factory<CapacitorState> = (b) => {
+  const A = b.inst.entry.meta.anchors as CapacitorAnchors;
+  const OFF = new THREE.Color(0.030, 0.029, 0.031);
+  const ticks = A.ticks.map((_, i) => {
+    const mat = b.mat(`Tick${i + 1}Glow`);
+    return { mat, base: mat.emissiveIntensity, lit: mat.color.clone() };
+  });
+  const gauges = A.gauges.map((g) => ({
+    n: new THREE.Vector3(g.normal[0], g.normal[2], -g.normal[1]),
+    halos: g.ticks.map((p) => {
+      const h = b.sprite([1.0, 0.60, 0.20]);
+      h.position.copy(b2t(p[0] + 0.010 * g.normal[0], p[1] + 0.010 * g.normal[1], p[2]));
+      return h;
+    }),
+  }));
+  const mote = b.part("Mote") as THREE.Mesh;
+  const glow = b.mat("VortexGlow") as unknown as THREE.MeshBasicMaterial;
+  const fx = energyData(glow).fx;
+  const DIM = new THREE.Color(1.0, 0.56, 0.05), LIT = new THREE.Color(1.0, 0.69, 0.06);
+  const haze = b.part("VortexHaze");
+  const mist = b.mat("VortexHaze") as unknown as THREE.MeshBasicMaterial;
+  const hx = energyData(mist).fx;
+  energyData(glow).setAxis(new THREE.Vector3(0, 1, 0), new THREE.Vector3());
+  energyData(mist).setAxis(new THREE.Vector3(0, 1, 0), new THREE.Vector3());
+  mist.color.setRGB(0.42, 0.07, 0.003);
+  fx.uEnergyRamp.value.set(0.45, 0.75, 0.6);
+  fx.uEnergyHot.value.setRGB(1.0, 0.80, 0.20);
+
+  const MT = A.motes, N = MT.per * A.tickCount;
+  const rnd = (i: number, seed: number): number => {
+    const x = Math.sin(i * 127.1 + seed * 311.7) * 43758.5453;
+    return x - Math.floor(x);
+  };
+  const TAIL = [1, 0.70, 0.46];
+  const swarm = new THREE.InstancedMesh(mote.geometry, glow, N * TAIL.length);
+  swarm.name = "Motes";
+  swarm.position.copy(mote.position);
+  swarm.renderOrder = mote.renderOrder;
+  swarm.frustumCulled = false;
+  swarm.castShadow = false;
+  swarm.receiveShadow = false;
+  swarm.userData.noAO = true;
+  swarm.count = 0;
+  swarm.visible = false;
+  mote.visible = false;
+  mote.parent?.add(swarm);
+  b.inst.excluded.push(swarm);
+  b.inst.disposables.push(swarm);
+
+  const orbits = Array.from({ length: N }, (_, i) => {
+    const tilt = lerp(0.12, 1.05, rnd(i, 2)), az = 2 * Math.PI * rnd(i, 3);
+    const f = clamp01(((i % MT.per) + 0.5 + 0.7 * (rnd(i, 1) - 0.5)) / MT.per);
+    const n = new THREE.Vector3(Math.sin(tilt) * Math.cos(az), Math.cos(tilt), Math.sin(tilt) * Math.sin(az));
+    const u = new THREE.Vector3(0, 1, 0).cross(n).normalize();
+    const v = new THREE.Vector3().crossVectors(n, u);
+    return {
+      g: Math.floor(i / MT.per), u, v, R: lerp(MT.orbit[0], MT.orbit[1], f),
+      ph: 2 * Math.PI * rnd(i, 4), w: lerp(1.55, 0.80, f) * lerp(0.9, 1.1, rnd(i, 5)),
+      wob: 2 * Math.PI * rnd(i, 6), sz: lerp(0.8, 1.2, rnd(i, 7)),
+    };
+  });
+  const vp = new THREE.Vector3(), mm = new THREE.Matrix4(), eye = new THREE.Vector3(), gn = new THREE.Vector3();
+  const pad = b.mat("CapUnderGlow"), p0 = pad.emissiveIntensity;
+  const coil = b.mat("CapCoilWind");
+  const glass = glassUniforms(b.mat("LabGlass"));
+  coil.emissive = new THREE.Color(1.0, 0.34, 0.07); coil.emissiveIntensity = 0;
+  glass.uGlassGlow.value.set(1.0, 0.56, 0.16, 0);
+  const mouths = [...A.inputs.map((i) => i.mouth), A.exit.mouth].map((p) => {
+    const h = b.sprite([1.0, 0.52, 0.14]);
+    h.position.copy(b2t(0.80 * p[0], 0.80 * p[1], p[2] + 0.035));
+    return h;
+  });
+  const heart = b.sprite([1.0, 0.66, 0.24]);
+  heart.position.copy(at(A.vortex));
+
+  return {
+    muzzle: at(A.vortex), dir: new THREE.Vector3(0, 1, 0), viewDependent: true,
+    update(s) {
+      const lv = s?.ticks ?? [0, 0, 0];
+      const charge = clamp01(s?.charge ?? 0);
+      const flare = clamp01(s?.flare ?? 0);
+      const angle = s?.angle ?? 0;
+      const size = Math.max(0, s?.size ?? 0);
+      const motes = s?.motes ?? [0, 0, 0];
+
+      const on = clamp01(size * 6), level = on * (1.0 + 0.2 * charge) + 1.2 * flare;
+      const shown = size > 0.012 && level > 0.004;
+      const lag = MT.r * (CAPA_TRAIL[0] + CAPA_TRAIL[1] * charge);
+      let count = 0;
+      for (const o of orbits) {
+        const a = motes[o.g] ?? 0;
+        if (a <= 0.004) continue;
+        for (let j = 0; j < TAIL.length; j++) {
+          const th = o.ph + o.w * angle + (j * lag) / o.R;
+          const r = o.R * (1 + 0.12 * Math.sin(2.3 * th + o.wob)) * smooth(a);
+          const sc = o.sz * TAIL[j] * Math.min(1, 2.5 * a) * (1 + 0.5 * flare);
+          vp.copy(o.u).multiplyScalar(r * Math.cos(th)).addScaledVector(o.v, r * Math.sin(th));
+          swarm.setMatrixAt(count++, mm.makeScale(sc, sc, sc).setPosition(vp));
+        }
+      }
+      swarm.count = count;
+      swarm.visible = count > 0;
+      if (count) swarm.instanceMatrix.needsUpdate = true;
+
+      fx.uEnergyFlow.value.set(0, 1e3, 0.05, level);
+      fx.uEnergyHeat.value = clamp01(1.1 * flare + 0.08 * charge);
+      glow.color.copy(DIM).lerp(LIT, clamp01(charge + flare));
+
+      haze.visible = shown;
+      haze.rotation.y = 0.35 * angle;
+      haze.scale.setScalar(Math.max(Math.min(size, 1), 0.001));
+      hx.uEnergyFlow.value.set(-0.8 * angle, 1e3, 0.05, on * (0.62 + 0.22 * charge) + 0.9 * flare);
+      hx.uEnergyHeat.value = clamp01(0.6 * flare);
+
+      opacity(heart, shown ? Math.min(0.04 * charge + 0.55 * flare, 0.7) : 0);
+      heart.scale.setScalar(0.10 + 0.20 * size + 0.20 * flare);
+
+      b.ctx.camera.getWorldDirection(eye);
+      for (const g of gauges) {
+        const seen = gn.copy(g.n).transformDirection(b.inst.root.matrixWorld).dot(eye) < -0.08;
+        g.halos.forEach((h, i) => {
+          const v = lv[i] ?? 0;
+          opacity(h, seen ? 0.30 * clamp01(v) : 0);
+          h.scale.setScalar(0.11 + 0.03 * Math.max(v - 1, 0));
+        });
+      }
+      ticks.forEach((tk, i) => {
+        const v = lv[i] ?? 0;
+        tk.mat.color.copy(OFF).lerp(tk.lit, clamp01(v));
+        tk.mat.emissiveIntensity = tk.base * 2.6 * v;
+      });
+
+      const under = 0.30 + 0.90 * charge + 2.4 * flare;
+      pad.emissiveIntensity = p0 * (0.6 + 1.6 * under);
+      for (const h of mouths) {
+        opacity(h, Math.min(0.10 * under, 0.42));
+        h.scale.setScalar(0.40 + 0.06 * under);
+      }
+      coil.emissiveIntensity = 0.10 * charge + 0.55 * flare;
+      glass.uGlassGlow.value.w = 0.10 * charge * clamp01(size * 4) + 1.3 * flare;
+      return 0.85 * flare;
+    },
+  };
+};
+
 const FACTORIES: { [K in TileMechanismKind]: Factory<Extract<TileMechanismState, { kind: K }>> } = {
   pulse_core: pulseCore, heavy_core: heavyCore, booster_coil: boosterCoil, rail_cannon: railCannon, aegis_clamp: aegisClamp,
   splitter, alternator_gate: alternatorGate, momentum_bend: momentumBend, resonator, shuttle_2x: shuttle2x,
+  combiner, capacitor,
 };
 
 export const isMechanismKind = (type: string): type is TileMechanismKind => Object.prototype.hasOwnProperty.call(FACTORIES, type);

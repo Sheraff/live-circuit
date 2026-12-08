@@ -14,7 +14,7 @@
 // stay right; mirrored instances are batched apart, under a mirrored InstancedMesh, for the same reason.
 import * as THREE from "three";
 import type { ContactAsset, TileAsset } from "./assets";
-import { createGlassMaterial, createShieldMaterial } from "./kit";
+import { createEnergyMaterial, createGlassMaterial, createShieldMaterial } from "./kit";
 import type { Kit, KitExtras, KitMaterial } from "./kit";
 import { MOVER_LAYER } from "./moverShadow";
 import type { TileAssetId, TileMeta } from "./types";
@@ -160,6 +160,17 @@ export class TileLibrary {
         make[name] ||= () => createGlassMaterial(m, { env: env.map, envIntensity: env.metal, keyDir });
         o.material = (mats[name] ||= make[name]()) as THREE.MeshStandardMaterial;
         o.castShadow = false; o.receiveShadow = false; o.userData.noAO = true; o.renderOrder = 4;
+        continue;
+      }
+      if (m.userData.energy) {
+        // light with no body (kit.ts createEnergyMaterial): the Capacitor's vortex, the Combiner's reaction,
+        // and the haze each burns in. Blended layers drawn with the marbles (3: haze, 3.5: core), under the
+        // glass (4); out of the shadow map and GTAO, and hidden until their controller lights them.
+        make[name] ||= () => createEnergyMaterial(m);
+        o.material = (mats[name] ||= make[name]()) as unknown as THREE.MeshStandardMaterial;
+        o.castShadow = false; o.receiveShadow = false; o.userData.noAO = true;
+        o.renderOrder = 3 + 0.5 * ((m.userData.layer as number) || 0);
+        o.visible = false;
         continue;
       }
       if (!make[name]) {

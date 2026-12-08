@@ -11,7 +11,7 @@
 
 export type BoardSide = "player" | "enemy";
 
-/** The finalized Arc 1 tile set bundled from `src/ui/board3d/assets/`. */
+/** The finalized tile set bundled from `src/ui/board3d/assets/`. */
 export const TILE_ASSET_IDS = [
   "pulse_core",
   "heavy_core",
@@ -23,6 +23,8 @@ export const TILE_ASSET_IDS = [
   "momentum_bend",
   "resonator",
   "shuttle_2x",
+  "combiner",
+  "capacitor",
   "straight_pipe",
   "elbow_pipe",
   "empty_ceramic",
@@ -102,7 +104,7 @@ export interface TilePortRef {
   readonly role: "in" | "out";
 }
 
-export type TileKind = "source" | "through" | "sink" | "blank" | "splitter" | "gate" | "resonator" | "shuttle";
+export type TileKind = "source" | "through" | "sink" | "blank" | "splitter" | "gate" | "resonator" | "shuttle" | "combiner" | "capacitor";
 
 export interface SeatAnchors {
   readonly marbleRest: Vec3;
@@ -242,6 +244,59 @@ export interface Shuttle2xAnchors {
   readonly growSpan: Vec2;
   readonly head: { readonly hx: number; readonly z0: number; readonly z1: number };
 }
+export interface CombinerAnchors {
+  readonly inputs: readonly {
+    readonly name: string;
+    readonly port: PortSide;
+    readonly path: readonly TrackSegment[];
+    readonly lift: Vec2;
+    readonly hidden: Vec2;
+  }[];
+  readonly exit: {
+    readonly path: readonly TrackSegment[];
+    readonly nozzle: Vec2;
+  };
+  readonly grow: number;
+  readonly axisZ: number;
+  readonly fuse: Vec3;
+  readonly tube: { readonly x0: number; readonly x1: number; readonly r: number; readonly wall: number };
+  readonly plasma: { readonly x0: number; readonly x1: number; readonly r: number; readonly core: number };
+  readonly collarR: number;
+  readonly funnelMouthR: number;
+  readonly nozzleMouthR: number;
+  readonly bridgeZ: number;
+  readonly wellZ: number;
+}
+export interface CapacitorAnchors {
+  readonly inputs: readonly {
+    readonly name: string;
+    readonly port: PortSide;
+    readonly path: readonly TrackSegment[];
+    readonly mouth: Vec3;
+  }[];
+  readonly exit: {
+    readonly path: readonly TrackSegment[];
+    readonly mouth: Vec3;
+  };
+  readonly grow: number;
+  readonly ticks: readonly Vec3[];
+  readonly tickNormal: Vec3;
+  readonly tickCount: number;
+  readonly gauges: readonly { readonly ticks: readonly Vec3[]; readonly normal: Vec3 }[];
+  readonly railStop: number;
+  readonly mouthS: number;
+  readonly tunnel: { readonly hw: number; readonly crest: number };
+  readonly bodyR: number;
+  readonly bodyTop: number;
+  readonly emitter: Vec3;
+  readonly coil: Vec3;
+  readonly coilR: number;
+  readonly dome: Vec3;
+  readonly domeR: number;
+  readonly bowlRim: number;
+  readonly vortex: Vec3;
+  readonly motes: { readonly r: number; readonly orbit: Vec2; readonly per: number };
+}
 export interface ElbowPipeAnchors {
   readonly bendCentre: Vec2;
   readonly bendRadius: number;
@@ -258,6 +313,8 @@ export interface TileAnchorsMap {
   momentum_bend: MomentumBendAnchors;
   resonator: ResonatorAnchors;
   shuttle_2x: Shuttle2xAnchors;
+  combiner: CombinerAnchors;
+  capacitor: CapacitorAnchors;
   straight_pipe: Record<string, never>;
   elbow_pipe: ElbowPipeAnchors;
   empty_ceramic: Record<string, never>;
@@ -456,6 +513,40 @@ export interface Shuttle2xState extends MechanismBase {
   readonly flare?: number;
 }
 
+/** Combiner: plasma reaction column, haze, glass tube glow, and fusion flash. */
+export interface CombinerState extends MechanismBase {
+  readonly kind: "combiner";
+  /** Ignition / condensation flash (0..1). */
+  readonly flash: number;
+  /** Residual warmth cast onto the borosilicate glass wall by an orb inside the tube (0..1). */
+  readonly warm: number;
+  /** Local X offset of the orb/halo along the tube axis (0 = fuse center). */
+  readonly x: number;
+  /** Plasma reaction intensity (0..2.5). */
+  readonly react: number;
+  /** How far the plasma column has spread from the center toward both collars (0..1). */
+  readonly fill: number;
+  /** Phase angle of the churning plasma bands (radians). */
+  readonly flow: number;
+}
+
+/** Capacitor: 3-tick charge gauge on all 4 pillars, swirling dome motes + haze, underglow & discharge flare. */
+export interface CapacitorState extends MechanismBase {
+  readonly kind: "capacitor";
+  /** Glow level of each of the 3 gauge ticks (0 dark .. 1 lit .. >1 discharge flash). */
+  readonly ticks: readonly [number, number, number];
+  /** Overall normalized charge (0..1). */
+  readonly charge: number;
+  /** Discharge flare (0..1). */
+  readonly flare: number;
+  /** Cumulative vortex rotation angle (radians). */
+  readonly angle: number;
+  /** Vortex haze & heart size (0..1.2). */
+  readonly size: number;
+  /** Visibility / orbit expansion of each of the 3 mote tiers (0..1). */
+  readonly motes: readonly [number, number, number];
+}
+
 export type TileMechanismState =
   | PulseCoreState
   | HeavyCoreState
@@ -466,7 +557,9 @@ export type TileMechanismState =
   | AlternatorGateState
   | MomentumBendState
   | ResonatorState
-  | Shuttle2xState;
+  | Shuttle2xState
+  | CombinerState
+  | CapacitorState;
 
 export type TileMechanismKind = TileMechanismState["kind"];
 

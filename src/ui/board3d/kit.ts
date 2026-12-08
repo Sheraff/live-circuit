@@ -94,6 +94,8 @@ export interface KitExtras {
   shield?: readonly number[];
   glass?: readonly number[];
   streak?: readonly number[];
+  energy?: readonly number[];
+  layer?: number;
   opacity?: number;
   roughness?: number;
 }
@@ -138,6 +140,24 @@ export interface GlassUniforms {
   uGlassStreak: U<THREE.Vector4>;
   uGlassKey: U<THREE.Vector3>;
   uGlassGlow: U<THREE.Vector4>;
+}
+
+export interface EnergyUniforms {
+  uEnergyCover: U<THREE.Vector2>;
+  uEnergyHeat: U<number>;
+  uEnergy: U<THREE.Vector4>;
+  uEnergyFlow: U<THREE.Vector4>;
+  uEnergyAt: U<THREE.Vector3>;
+  uEnergyAxis: U<THREE.Vector3>;
+  uEnergyT: U<THREE.Vector3>;
+  uEnergyB: U<THREE.Vector3>;
+  uEnergyHot: U<THREE.Color>;
+  uEnergyRamp: U<THREE.Vector3>;
+}
+
+export interface EnergyMaterialData {
+  fx: EnergyUniforms;
+  setAxis: (axis: THREE.Vector3, at?: THREE.Vector3) => void;
 }
 
 export interface KitMoverUniforms {
@@ -190,6 +210,8 @@ export type KitMaterial = THREE.MeshStandardMaterial | THREE.MeshPhysicalMateria
 /** The kit uniforms of an upgraded material (`createKit().upgrade()`). */
 export const kitUniforms = (m: THREE.Material): KitUniforms => m.userData.kit as KitUniforms;
 export const shieldUniforms = (m: THREE.Material): ShieldUniforms => m.userData.shield as ShieldUniforms;
+export const glassUniforms = (m: THREE.Material): GlassUniforms => m.userData.lab as GlassUniforms;
+export const energyData = (m: THREE.Material): EnergyMaterialData => m.userData as EnergyMaterialData;
 
 const vec3Of = (a: readonly number[]): THREE.Vector3 => new THREE.Vector3(a[0], a[1], a[2]);
 const colorOf = (a: readonly number[]): THREE.Color => new THREE.Color().setRGB(a[0], a[1], a[2]);
@@ -382,6 +404,71 @@ export function createGlassMaterial(
     shader.fragmentShader = fs;
   };
   m.customProgramCacheKey = () => 'kit:glass';
+  return m;
+}
+
+// ---------------------------------------------------------------------------------------------
+// light with no body: the Capacitor's vortex motes & haze, the Combiner's plasma column & haze.
+// Material extras:
+//   energy = [softness, bands round the axis, twist (rad/unit), depth of bands, cover, hot-core gain]
+// ---------------------------------------------------------------------------------------------
+export function createEnergyMaterial(
+  src: THREE.MeshStandardMaterial,
+  { axis = new THREE.Vector3(0, 1, 0), at = new THREE.Vector3(), overrides = {} }: { axis?: THREE.Vector3; at?: THREE.Vector3; overrides?: KitExtras } = {},
+): THREE.MeshBasicMaterial {
+  const k: KitExtras = { ...((src.userData || {}) as KitExtras), ...overrides }, e = k.energy || [1.8, 3, 12, 0.6, 0.9, 0.6];
+  const m = new THREE.MeshBasicMaterial({
+    name: src.name, color: new THREE.Color(1.0, 0.30, 0.014), transparent: true, depthWrite: false, side: THREE.FrontSide, fog: false,
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+  });
+  const u: EnergyUniforms = {
+    uEnergyCover: { value: new THREE.Vector2(e[4] ?? 0.9, e[5] ?? 0.6) },
+    uEnergyHeat: { value: 0 },
+    uEnergy: { value: new THREE.Vector4(e[0], Math.round(e[1]), e[2], e[3]) },
+    uEnergyFlow: { value: new THREE.Vector4(0, 1e3, 0.05, 0) }, // phase, fill, feather of the fill, level
+    uEnergyAt: { value: at.clone() },
+    uEnergyAxis: { value: axis.clone().normalize() },
+    uEnergyT: { value: new THREE.Vector3() },
+    uEnergyB: { value: new THREE.Vector3() },
+    uEnergyHot: { value: new THREE.Color(1.0, 0.75, 0.30) },
+    uEnergyRamp: { value: new THREE.Vector3(0.85, 1.05, 0.9) },
+  };
+  const setAxis = (ax: THREE.Vector3, o?: THREE.Vector3): void => {
+    u.uEnergyAxis.value.copy(ax).normalize();
+    if (o) u.uEnergyAt.value.copy(o);
+    const ref = Math.abs(u.uEnergyAxis.value.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+    u.uEnergyT.value.crossVectors(ref, u.uEnergyAxis.value).normalize();
+    u.uEnergyB.value.crossVectors(u.uEnergyAxis.value, u.uEnergyT.value);
+  };
+  setAxis(axis, at);
+  m.userData = { ...src.userData, fx: u, setAxis };
+  m.onBeforeCompile = (shader: ShaderParams) => {
+    Object.assign(shader.uniforms, u);
+    let vs = shader.vertexShader, fs = shader.fragmentShader;
+    vs = inject(vs, '#include <common>', 'varying vec3 kEP;\nvarying vec3 kEN;\nvarying vec3 kEV;');
+    vs = inject(vs, '#include <project_vertex>', 'kEP = position;\n#ifdef USE_INSTANCING\n  mat3 kIM = mat3( instanceMatrix );\n  kEN = normalize( normalMatrix * ( kIM * ( normal / vec3( dot( kIM[ 0 ], kIM[ 0 ] ), dot( kIM[ 1 ], kIM[ 1 ] ), dot( kIM[ 2 ], kIM[ 2 ] ) ) ) ) );\n#else\n  kEN = normalize( normalMatrix * normal );\n#endif\nkEV = isOrthographic ? vec3( 0.0, 0.0, 1.0 ) : normalize( - mvPosition.xyz );');
+    fs = inject(fs, '#include <common>', 'varying vec3 kEP;\nvarying vec3 kEN;\nvarying vec3 kEV;\nuniform vec4 uEnergy;\nuniform vec4 uEnergyFlow;\nuniform vec3 uEnergyAt;\nuniform vec3 uEnergyAxis;\nuniform vec3 uEnergyT;\nuniform vec3 uEnergyB;\nuniform vec3 uEnergyHot;\nuniform vec2 uEnergyCover;\nuniform float uEnergyHeat;\nuniform vec3 uEnergyRamp;');
+    fs = inject(fs, '#include <opaque_fragment>', /* glsl */`
+    {
+      vec3 kD = kEP - uEnergyAt;
+      float kAlong = dot( kD, uEnergyAxis );
+      vec3 kR = kD - kAlong * uEnergyAxis;
+      float kSoft = pow( abs( dot( normalize( kEN ), normalize( kEV ) ) ), uEnergy.x );
+      float kTh = atan( dot( kR, uEnergyB ), dot( kR, uEnergyT ) );
+      float kB1 = 0.5 + 0.5 * sin( uEnergy.y * kTh + uEnergy.z * kAlong + uEnergyFlow.x );
+      float kB2 = 0.5 + 0.5 * sin( - ( uEnergy.y + 1.0 ) * kTh + 1.7 * uEnergy.z * kAlong - 1.31 * uEnergyFlow.x );
+      float kBand = mix( 1.0, ( 0.20 + 1.60 * kB1 * kB1 ) * ( 0.55 + 0.45 * kB2 ), uEnergy.w );
+      float kFill = 1.0 - smoothstep( uEnergyFlow.y - uEnergyFlow.z, uEnergyFlow.y, abs( kAlong ) );
+      float kI = uEnergyFlow.w * kSoft * kBand * kFill;
+      float kA = saturate( uEnergyCover.x * kI );
+      vec3 kCol = mix( diffuseColor.rgb * vec3( 0.72, 0.36, 0.30 ), diffuseColor.rgb, smoothstep( 0.15, uEnergyRamp.x, kI ) );
+      float kHot = smoothstep( uEnergyRamp.y, uEnergyRamp.y + uEnergyRamp.z, kI );
+      gl_FragColor = vec4( kCol * kA + uEnergyHot * ( uEnergyCover.y * kHot + 1.9 * uEnergyHeat * kA ), kA );
+    }`, 'replace');
+    shader.vertexShader = vs; shader.fragmentShader = fs;
+  };
+  m.customProgramCacheKey = () => 'kit:energy';
   return m;
 }
 

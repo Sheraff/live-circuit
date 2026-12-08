@@ -73,7 +73,9 @@ export interface CellRoute {
   readonly inDir: Direction | null;
   readonly outDir: Direction | null;
   /** The model track the route follows (`null`: a synthesized one over a stand-in). */
-  readonly model: "path" | "straight" | "branch0" | "branch1" | "wing" | "core" | "lane" | null;
+  readonly model: "path" | "straight" | "branch0" | "branch1" | "wing" | "core" | "lane" | "input0" | "input1" | null;
+  /** Combiner borosilicate tube height envelope (lifts orb from rails to `axisZ` across the tube). */
+  readonly tube?: { readonly inLift: readonly [number, number]; readonly outDrop: readonly [number, number]; readonly axisZ: number } | null;
 }
 
 const SAMPLE = 0.01;
@@ -165,6 +167,7 @@ export function cellRoute(m: CellMapping, inDir: Direction | null, outDir: Direc
   let points: GridPoint[] = [];
   let seat: CellRoute["seat"] = null, seatZ = rideZ(spec, spec.marbleR), seatPoint: GridPoint | null = null;
   let model: CellRoute["model"] = null;
+  let tube: CellRoute["tube"] = null;
   const t = m.tile;
   const ins = m.ports.ins, outs = m.ports.outs;
   const bidir = m.cellDef ? isBidirectionalCell(m.cellDef) : false;
@@ -240,6 +243,20 @@ export function cellRoute(m: CellMapping, inDir: Direction | null, outDir: Direc
       model = "lane";
       break;
     }
+    case "combiner":
+    case "capacitor": {
+      const meta = tileMeta(m.assetId);
+      const idx = meta.anchors.inputs.findIndex((i) => worldSide(t, i.port) === inDir);
+      const inpIdx = idx >= 0 ? idx : 0;
+      const inp = meta.anchors.inputs[inpIdx];
+      points = [...modelToGrid(m, inp.path), ...modelToGrid(m, meta.anchors.exit.path)];
+      model = inpIdx === 1 ? "input1" : "input0";
+      if (m.assetId === "combiner") {
+        const cm = tileMeta("combiner").anchors;
+        tube = { inLift: cm.inputs[inpIdx].lift, outDrop: cm.exit.nozzle, axisZ: cm.axisZ };
+      }
+      break;
+    }
     case "straight_pipe":
     case "elbow_pipe":
     case "booster_coil":
@@ -265,7 +282,7 @@ export function cellRoute(m: CellMapping, inDir: Direction | null, outDir: Direc
   } else if (station === "ENTRY") restS = restFraction(m.kind);
   else if (station === "EXIT") restS = length - (1 - restFraction(m.kind));
   else restS = length / 2;
-  return { pts, length, restS: clamp01(restS / length) * length, station, seat, seatZ, seatS, inDir, outDir, model };
+  return { pts, length, restS: clamp01(restS / length) * length, station, seat, seatZ, seatS, inDir, outDir, model, tube };
 }
 
 export interface RoutePoint {
