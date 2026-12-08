@@ -664,15 +664,15 @@
   "Rails": 2622,
   "RailCaps": 608,
   "Turntable": 3816,
-  "GearIdler": 1352,
-  "GearDriven": 1748,
+  "GearIdler": 1436,
+  "GearDriven": 1820,
   "GearPinion": 424,
   "Bridge": 2078,
   "LEDTurn": 100,
   "LEDStraight": 100,
   "LEDBezels": 200
  },
- "trianglesTotal": 18122,
+ "trianglesTotal": 18278,
  "trianglesBeforeCull": 12644,
  "batches": {
   "S_Bore_NoShadow": {
@@ -775,6 +775,7 @@
   "Ceramic",
   "CeramicFloorBlue",
   "CopperRail",
+  "FrostSilver",
   "Gunmetal",
   "Heatsink",
   "LEDStraightGlow",
@@ -789,11 +790,11 @@
  "drawCalls": 15,
  "atlas": {
   "size": 2048,
-  "fill": 0.446
+  "fill": 0.447
  },
  "bytes": {
-  "glb": 853244,
-  "aoWebp": 727488
+  "glb": 840588,
+  "aoWebp": 714046
  },
  "glb": {
   "nodes": [
@@ -816,7 +817,7 @@
   "primitives": 15,
   "materials": [
    [
-    "Brass",
+    "FrostSilver",
     "OPAQUE",
     true
    ],
@@ -869,13 +870,18 @@
     "Steel",
     "OPAQUE",
     true
+   ],
+   [
+    "Brass",
+    "OPAQUE",
+    true
    ]
   ],
   "images": [
    [
     "alternator_gate_ao",
     "image/webp",
-    727488
+    714046
    ]
   ],
   "extensions": [

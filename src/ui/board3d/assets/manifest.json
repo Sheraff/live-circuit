@@ -80,8 +80,8 @@
     "E"
    ],
    "contact": "1x1",
-   "triangles": 10062,
-   "bytes": 721960
+   "triangles": 9886,
+   "bytes": 719708
   },
   "heavy_core": {
    "title": "Heavy Core",
@@ -157,8 +157,8 @@
     "S"
    ],
    "contact": "1x1",
-   "triangles": 18122,
-   "bytes": 853244
+   "triangles": 18278,
+   "bytes": 840588
   },
   "momentum_bend": {
    "title": "Momentum Bend",
@@ -375,7 +375,7 @@
    ],
    "contact": "1x1",
    "triangles": 9879,
-   "bytes": 924452
+   "bytes": 754568
   },
   "echo_frame": {
    "title": "Echo Frame",
@@ -422,7 +422,7 @@
    ],
    "contact": "1x1",
    "triangles": 18074,
-   "bytes": 1038184,
+   "bytes": 875684,
    "cells": [
     [
      -1,
@@ -446,7 +446,7 @@
    ],
    "contact": "1x1",
    "triangles": 6828,
-   "bytes": 899056
+   "bytes": 737144
   }
  }
 }

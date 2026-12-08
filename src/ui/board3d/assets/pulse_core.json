@@ -42,18 +42,23 @@
   ],
   "railStart": 0.168,
   "hopZ": 0.199,
-  "leds": [
+  "chargeBars": [
    [
-    -0.378,
-    0.05,
+    -0.357,
+    -0.0245,
     0.18
    ],
    [
-    -0.35,
-    -0.055,
+    -0.357,
+    0.0245,
     0.18
    ]
   ],
+  "chargeBarSize": [
+   0.074,
+   0.036
+  ],
+  "ticks": 2,
   "socketR": 0.127,
   "socketRimZ": 0.09,
   "plungerAxis": [
@@ -77,7 +82,8 @@
   "Plunger"
  ],
  "emissive": [
-  "S_LEDAmber_Lit"
+  "S_ChargeBar1_Lit",
+  "S_ChargeBar2_Lit"
  ],
  "contact": {
   "key": "1x1",
@@ -121,13 +127,23 @@
   "Coil": 1008,
   "Socket": 2624,
   "Plunger": 716,
-  "Heatsink": 1354,
-  "LEDs": 200,
+  "Heatsink": 1254,
+  "ChargeBar1": 62,
+  "ChargeBar2": 62,
   "Rails": 662
  },
- "trianglesTotal": 10062,
- "trianglesBeforeCull": 11164,
+ "trianglesTotal": 9886,
+ "trianglesBeforeCull": 11060,
  "batches": {
+  "S_Bore_NoShadow": {
+   "material": "Bore",
+   "triangles": 6,
+   "parts": [
+    "Heatsink"
+   ],
+   "caster": false,
+   "emissive": false
+  },
   "S_Ceramic": {
    "material": "Ceramic",
    "triangles": 1124,
@@ -154,6 +170,24 @@
    ],
    "caster": false,
    "emissive": false
+  },
+  "S_ChargeBar1_Lit": {
+   "material": "ChargeBar1",
+   "triangles": 62,
+   "parts": [
+    "ChargeBar1"
+   ],
+   "caster": false,
+   "emissive": true
+  },
+  "S_ChargeBar2_Lit": {
+   "material": "ChargeBar2",
+   "triangles": 62,
+   "parts": [
+    "ChargeBar2"
+   ],
+   "caster": false,
+   "emissive": true
   },
   "S_CopperRail": {
    "material": "CopperRail",
@@ -193,21 +227,12 @@
   },
   "S_Heatsink": {
    "material": "Heatsink",
-   "triangles": 490,
+   "triangles": 384,
    "parts": [
     "Heatsink"
    ],
    "caster": true,
    "emissive": false
-  },
-  "S_LEDAmber_Lit": {
-   "material": "LEDAmber",
-   "triangles": 200,
-   "parts": [
-    "LEDs"
-   ],
-   "caster": false,
-   "emissive": true
   },
   "S_Slate_NoShadow": {
    "material": "Slate",
@@ -240,53 +265,64 @@
   }
  },
  "materials": [
+  "Bore",
   "Brass",
   "Ceramic",
   "CeramicFloor",
   "Champagne",
+  "ChargeBar1",
+  "ChargeBar2",
   "CopperRail",
   "CoreCoilWind",
   "Gold",
   "Gunmetal",
   "Heatsink",
-  "LEDAmber",
   "Slate",
   "Steel",
   "SteelFunnel"
  ],
  "clones": {
+  "ChargeBar1": "LEDAmber",
+  "ChargeBar2": "LEDAmber",
   "CoreCoilWind": "CopperCoil"
  },
- "drawCalls": 13,
+ "drawCalls": 15,
  "atlas": {
   "size": 2048,
-  "fill": 0.461
+  "fill": 0.478
  },
  "bytes": {
-  "glb": 721960,
-  "aoWebp": 653950
+  "glb": 719708,
+  "aoWebp": 649406
  },
  "glb": {
   "nodes": [
    "Plunger",
+   "S_Bore_NoShadow",
    "S_Ceramic",
    "S_CeramicFloor",
    "S_Champagne_NoShadow",
+   "S_ChargeBar1_Lit",
+   "S_ChargeBar2_Lit",
    "S_CopperRail",
    "S_CoreCoilWind",
    "S_Gold_NoShadow",
    "S_Gunmetal",
    "S_Heatsink",
-   "S_LEDAmber_Lit",
    "S_Slate_NoShadow",
    "S_Steel",
    "S_SteelFunnel",
    "PulseCore"
   ],
-  "primitives": 13,
+  "primitives": 15,
   "materials": [
    [
     "Brass",
+    "OPAQUE",
+    true
+   ],
+   [
+    "Bore",
     "OPAQUE",
     true
    ],
@@ -304,6 +340,16 @@
     "Champagne",
     "OPAQUE",
     true
+   ],
+   [
+    "ChargeBar1",
+    "OPAQUE",
+    false
+   ],
+   [
+    "ChargeBar2",
+    "OPAQUE",
+    false
    ],
    [
     "CopperRail",
@@ -331,11 +377,6 @@
     true
    ],
    [
-    "LEDAmber",
-    "OPAQUE",
-    false
-   ],
-   [
     "Slate",
     "OPAQUE",
     true
@@ -355,7 +396,7 @@
    [
     "pulse_core_ao",
     "image/webp",
-    653950
+    649406
    ]
   ],
   "extensions": [

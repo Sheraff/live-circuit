@@ -360,8 +360,8 @@
   "fill": 0.457
  },
  "bytes": {
-  "glb": 924452,
-  "aoWebp": 853940
+  "glb": 754568,
+  "aoWebp": 684056
  },
  "glb": {
   "nodes": [
@@ -448,7 +448,7 @@
    [
     "momentum_rail_ao",
     "image/webp",
-    853940
+    684056
    ]
   ],
   "extensions": [

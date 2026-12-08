@@ -577,8 +577,8 @@
   "fill": 0.484
  },
  "bytes": {
-  "glb": 899056,
-  "aoWebp": 847308
+  "glb": 737144,
+  "aoWebp": 685396
  },
  "glb": {
   "nodes": [
@@ -646,7 +646,7 @@
    [
     "skim_pipe_ao",
     "image/webp",
-    847308
+    685396
    ]
   ],
   "extensions": [

@@ -534,8 +534,8 @@
   "fill": 0.437
  },
  "bytes": {
-  "glb": 1038184,
-  "aoWebp": 929068
+  "glb": 875684,
+  "aoWebp": 766572
  },
  "glb": {
   "nodes": [
@@ -627,7 +627,7 @@
    [
     "echo_frame_ao",
     "image/webp",
-    929068
+    766572
    ]
   ],
   "extensions": [

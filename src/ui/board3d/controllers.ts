@@ -172,54 +172,32 @@ const since = (v: number | undefined): number => (v === undefined || !Number.isF
 
 type Factory<S extends TileMechanismState> = (b: Build) => Omit<TileController, "kind" | "apply" | "flash" | "viewDependent"> & { viewDependent?: boolean; update(state: S | undefined): number | void };
 
-// Pulse Core: coil heat, status LEDs, plunger stroke, dish caustic
-const pulseCore: Factory<PulseCoreState> = (b) => {
-  const A = b.inst.entry.meta.anchors as PulseCoreAnchors;
-  const coil = b.mat("CoreCoilWind"), led = b.mat("LEDAmber");
-  coil.emissive = new THREE.Color(1.0, 0.30, 0.05); coil.emissiveIntensity = 0;
-  const dish = b.dish(at(A.marbleRest));
-  const plunger = b.part("Plunger"), plungerRest = plunger.position.clone();
-  const dots = A.leds.map((p) => { const s = b.sprite([1.0, 0.66, 0.28]); s.position.copy(at(p)); s.position.y += 0.004; s.scale.setScalar(0.055); return s; });
-  return {
-    update(s) {
-      const charge = clamp01(s?.charge ?? 0), sinceFire = since(s?.sinceFire), fired = sinceFire >= 0, seat = s?.seat ?? 0, t = s?.time ?? 0;
-      const after = fired ? Math.exp(-sinceFire * 3.2) : 0;
-      // coil + LEDs: warm pulse that ripples while charging, flashes on fire, then cools
-      const ripple = 0.5 + 0.5 * Math.sin(t * 18.0);
-      coil.emissiveIntensity = 0.40 * Math.max(after * 1.25, charge * (0.75 + 0.25 * ripple));
-      const lv = 0.35 + Math.max(1.4 * after, charge * (0.9 + 0.5 * ripple));
-      led.emissiveIntensity = 1.3 + 5.0 * lv;
-      dots.forEach((d, i) => opacity(d, 0.05 + 0.25 * clamp01(lv - 0.35 - 0.25 * i)));
-      // plunger: slow cock back, snap forward into the marble, relax cleanly back to cock position
-      let px = -0.016 * charge;
-      if (fired) { const k = sinceFire / 0.07; px = k < 1 ? lerp(-0.016, 0.030, easeOutCubic(k)) : lerp(0.030, -0.016 * charge, smooth((sinceFire - 0.07) / 0.55)); }
-      plunger.position.set(plungerRest.x + px, plungerRest.y, plungerRest.z);
-      // the caustic pooled on the dish and the contact shadow both fade the moment the marble leaves its seat
-      dish.glow.w = (dish.D.glow + 1.5 * charge) * seat;
-      dish.occ.w = dish.D.occ * seat;
-    },
-  };
-};
+const CORE_BAR_OFF = new THREE.Color(0.028, 0.026, 0.026); // unlit: dark matte charcoal (high contrast against lit amber)
 
-// Heavy Core: three charge bars counting the ticks, coil heat, twin-yoke plunger, dish caustic
-const heavyCore: Factory<HeavyCoreState> = (b) => {
-  const A = b.inst.entry.meta.anchors as HeavyCoreAnchors;
+// Shared charge-bar core controller (Pulse Core: 2 bars; Heavy Core: 3 bars)
+const chargeCore = <S extends PulseCoreState | HeavyCoreState>(
+  b: Build,
+  plungerSpec: { cock: number; stroke: number; relax: number },
+) => {
+  const A = b.inst.entry.meta.anchors as PulseCoreAnchors | HeavyCoreAnchors;
+  const barCount = A.chargeBars.length;
   const coil = b.mat("CoreCoilWind");
   coil.emissive = new THREE.Color(1.0, 0.30, 0.05); coil.emissiveIntensity = 0;
-  const OFF = new THREE.Color(0.028, 0.026, 0.026); // unlit: dark matte charcoal (high contrast against lit amber)
-  const bars = [1, 2, 3].map((n, i) => {
-    const mat = b.mat(`ChargeBar${n}`);
+  const bars = A.chargeBars.map((p, i) => {
+    const mat = b.mat(`ChargeBar${i + 1}`);
     const dot = b.sprite([1.0, 0.72, 0.24]);
-    dot.position.copy(at(A.chargeBars[i]));
+    dot.position.copy(at(p));
     dot.position.y += 0.012;
     return { mat, base: Math.max(mat.emissiveIntensity, 1.0), litColor: mat.color.clone(), dot };
   });
   const dish = b.dish(at(A.marbleRest));
   const plunger = b.part("Plunger"), plungerRest = plunger.position.clone();
   const halo = b.sprite([1.0, 0.70, 0.24]); // wide soft wash over the charge panel
-  halo.position.copy(at(A.chargeBars[1])); halo.position.y += 0.022;
+  if (barCount === 2) halo.position.copy(at(A.chargeBars[0])).lerp(at(A.chargeBars[1]), 0.5);
+  else halo.position.copy(at(A.chargeBars[Math.floor(barCount / 2)]));
+  halo.position.y += 0.022;
   return {
-    update(s) {
+    update(s: S | undefined) {
       const charge = clamp01(s?.charge ?? 0), sinceFire = since(s?.sinceFire), fired = sinceFire >= 0, seat = s?.seat ?? 0, t = s?.time ?? 0;
       const after = fired ? Math.exp(-sinceFire * 3.2) : 0;
       const ripple = 0.5 + 0.5 * Math.sin(t * 18.0);
@@ -233,30 +211,43 @@ const heavyCore: Factory<HeavyCoreState> = (b) => {
           lit += Math.min(lv, 1.5);
           return lv;
         }
-        const on = since(s?.barSince[i]);
+        const on = since(s?.barSince?.[i]);
         const held = on >= 0 && (!fired || on < sinceFire) ? smooth(on / HEAVY.on) * (1 + 0.45 * Math.exp(-Math.max(on - HEAVY.on, 0) * 9.0)) : 0;
         const lv = Math.max(fired ? 1.8 * Math.exp(-sinceFire * 4.2) : 0, held);
         if (lv > 0.5) litCount++;
         lit += Math.min(lv, 1.5);
         return lv;
       });
-      const readyBoost = litCount === 3 ? 1.35 : 1.0; // all 3 pips on = fires next tick (extra crisp pop)
+      const readyBoost = litCount === barCount ? 1.35 : 1.0; // all pips on = fires next tick (extra crisp pop)
       bars.forEach((bar, i) => {
         const lv = levels[i], k = clamp01(lv);
-        bar.mat.color.copy(OFF).lerp(bar.litColor, k);
+        bar.mat.color.copy(CORE_BAR_OFF).lerp(bar.litColor, k);
         bar.mat.emissiveIntensity = bar.base * 3.0 * lv * readyBoost; // unlit: 0 (charcoal); lit: well over bloom threshold
         opacity(bar.dot, 0.32 * Math.min(lv, 1.2) * readyBoost);
         bar.dot.scale.setScalar(0.085 + 0.025 * Math.min(lv, 1.2));
       });
       opacity(halo, 0.055 * lit * readyBoost); halo.scale.setScalar(0.22 + 0.03 * lit);
-      // the plunger (the Pulse Core's, between the two static arms): slow cock back, snap forward into the marble, relax cleanly
-      let px = HEAVY.cock * charge;
-      if (fired) { const k = sinceFire / 0.07; px = k < 1 ? lerp(HEAVY.cock, A.plungerStroke, easeOutCubic(k)) : lerp(A.plungerStroke, HEAVY.cock * charge, smooth((sinceFire - 0.07) / 0.6)); }
+      // plunger: slow cock back, snap forward into the marble, relax cleanly back to cock position
+      let px = plungerSpec.cock * charge;
+      if (fired) {
+        const k = sinceFire / 0.07;
+        px = k < 1 ? lerp(plungerSpec.cock, plungerSpec.stroke, easeOutCubic(k)) : lerp(plungerSpec.stroke, plungerSpec.cock * charge, smooth((sinceFire - 0.07) / plungerSpec.relax));
+      }
       plunger.position.set(plungerRest.x + px, plungerRest.y, plungerRest.z);
+      // the caustic pooled on the dish and the contact shadow both fade the moment the marble leaves its seat
       dish.glow.w = (dish.D.glow + 1.5 * charge) * seat;
       dish.occ.w = dish.D.occ * seat;
     },
   };
+};
+
+// Pulse Core: coil heat, two charge bars counting the ticks, plunger stroke, dish caustic
+const pulseCore: Factory<PulseCoreState> = (b) => chargeCore<PulseCoreState>(b, { cock: -0.016, stroke: 0.030, relax: 0.55 });
+
+// Heavy Core: three charge bars counting the ticks, coil heat, twin-yoke plunger, dish caustic
+const heavyCore: Factory<HeavyCoreState> = (b) => {
+  const A = b.inst.entry.meta.anchors as HeavyCoreAnchors;
+  return chargeCore<HeavyCoreState>(b, { cock: HEAVY.cock, stroke: A.plungerStroke, relax: 0.6 });
 };
 
 // Booster Coil: each arch owns its LED strip + winding material, so they pulse one after the other

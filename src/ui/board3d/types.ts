@@ -118,7 +118,9 @@ export interface SeatAnchors {
   readonly plungerAxis: Vec3;
 }
 export interface PulseCoreAnchors extends SeatAnchors {
-  readonly leds: readonly Vec3[];
+  readonly chargeBars: readonly Vec3[];
+  readonly chargeBarSize: Vec2;
+  readonly ticks: number;
 }
 export interface HeavyCoreAnchors extends SeatAnchors {
   readonly plungerStroke: number;
@@ -469,7 +471,7 @@ interface MechanismBase {
   readonly time?: number;
 }
 
-/** Pulse Core: coil heat, status LEDs, plunger stroke, the caustic of the seated orb. */
+/** Pulse Core: coil heat, two charge bars, plunger stroke, the caustic of the seated orb. */
 export interface PulseCoreState extends MechanismBase {
   readonly kind: "pulse_core";
   /**
@@ -481,6 +483,13 @@ export interface PulseCoreState extends MechanismBase {
   readonly sinceFire?: number;
   /** How firmly an orb sits in the dish, 0..1 (its caustic and contact shade on the dish). */
   readonly seat?: number;
+  /**
+   * Seconds since each charge bar switched on (negative: still dark). Both flash with the kick and
+   * go out; a bar lit again after it (`barSince[i] < sinceFire`) counts for the next cycle.
+   */
+  readonly barSince?: readonly [number, number];
+  /** Optional direct per-bar level (0 = dark charcoal, 1 = steady lit, >1 = produce pulse). Overrides `barSince` when set. */
+  readonly bars?: readonly [number, number];
 }
 
 /** Heavy Core: the Pulse Core's cycle counted out on three charge bars. */

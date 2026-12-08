@@ -69,7 +69,7 @@ function sceneAt(t: number): { states: Map<string, TileMechanismState>; orbs: Or
     switch (tile.assetId) {
       case "pulse_core": {
         const fire = 1.5, charge = tt < fire ? smooth((tt - 0.35) / (fire - 0.35)) : 0, rest = engine.getTileMeta("pulse_core").anchors.marbleRest;
-        states.set(id, { kind: "pulse_core", charge, sinceFire: tt >= fire ? tt - fire : undefined, seat: tt < fire ? 1 : 0, time: t });
+        states.set(id, { kind: "pulse_core", charge, sinceFire: tt >= fire ? tt - fire : undefined, seat: tt < fire ? 1 : 0, barSince: [tt - 0.35, tt - 0.925], time: t });
         if (tt < fire) local(rest[0], rest[1], rest[2], { seated: 1, below: 0, glow: 0.12 + 0.6 * charge, hot: charge });
         else local(rest[0] + (tt - fire) * 0.9, 0, spec.marbleRideZ, { glow: 0.5, opacity: clamp01((0.6 - (tt - fire)) / 0.2), roll: { headingX: 1, headingZ: 0, distance: (tt - fire) * 0.9 } });
         break;

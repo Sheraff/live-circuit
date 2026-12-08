@@ -62,17 +62,6 @@ const DIM_GAIN = 0.5, DIM_GREY = 0.4, DIM_ENV = 0.6;
 const LUMA = new THREE.Color(0.2126, 0.7152, 0.0722);
 /** Runtime tone shift for `CopperRail` only (non-destructive; set desat=0, gain=1 to restore full GLB copper). */
 const COPPER_RAIL_TONE: { readonly desat: number; readonly gain: number } = { desat: 0.85, gain: 0.88 };
-/** Side gears on `alternator_gate` recessed into the well and finished in frosted white-silver so the golden cam wedge stays the sole brass focal point. */
-const ALTERNATOR_SIDE_GEARS = new Set(["GearIdler", "GearDriven", "GearPinion"]);
-const ALTERNATOR_GEAR_SILVER = {
-  color: 0xdbe0e4,
-  metalness: 0.45,
-  roughness: 0.42,
-  env: 0.55,
-  keySpec: 0.45,
-} as const;
-/** Vertical recess applied once to each side gear mover node in `alternator_gate` (top face 0.106 -> 0.092, just below the 0.100 ceramic lip). */
-const ALTERNATOR_GEAR_RECESS = 0.014;
 
 function dimColor(c: THREE.Color): void {
   const l = c.r * LUMA.r + c.g * LUMA.g + c.b * LUMA.b;
@@ -142,20 +131,17 @@ export class TileLibrary {
     const mats: Record<string, THREE.Material> = {}, live: Record<string, THREE.Material> = {}, make: Record<string, MaterialFactory> = {};
     const liveOnly = new Set<string>(), casters = new Set(meta.casters), moverNames = new Set(meta.movers);
     let tris = 0;
-    const moverOf = (o: THREE.Object3D): string | null => {
-      for (let p: THREE.Object3D | null = o; p && p !== gltf.scene; p = p.parent) if (moverNames.has(p.name)) return p.name;
-      return null;
+    const isMover = (o: THREE.Object3D): boolean => {
+      for (let p: THREE.Object3D | null = o; p && p !== gltf.scene; p = p.parent) if (moverNames.has(p.name)) return true;
+      return false;
     };
     const meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
     gltf.scene.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>);
     });
-    const staticNames = new Set(meshes.filter((o) => !moverOf(o)).map((o) => o.material.name));
-    const steelSource = type === "alternator_gate"
-      ? meshes.find((o) => o.material.name === "Steel")?.material
-      : undefined;
+    const staticNames = new Set(meshes.filter((o) => !isMover(o)).map((o) => o.material.name));
     for (const o of meshes) {
-      const m = o.material, name = m.name, moverName = moverOf(o), mover = moverName !== null;
+      const m = o.material, name = m.name, mover = isMover(o);
       tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
       // multi-material meshes arrive as a Group of primitives named after the node: inherit the flag
       const parent = o.parent;
@@ -163,23 +149,6 @@ export class TileLibrary {
       o.castShadow = casters.has(owner); o.receiveShadow = true;
       if (meta.emissive.includes(owner)) { o.castShadow = false; o.receiveShadow = false; }
       o.userData.live = mover; // not in the static bake, never instanced
-      if (steelSource && moverName && ALTERNATOR_SIDE_GEARS.has(moverName) && name === "Brass") {
-        let gearSteel = live.GearSteel;
-        if (!gearSteel) {
-          const copy = steelSource.clone();
-          copy.name = "GearSteel";
-          copy.color.setHex(ALTERNATOR_GEAR_SILVER.color);
-          copy.metalness = ALTERNATOR_GEAR_SILVER.metalness;
-          copy.roughness = ALTERNATOR_GEAR_SILVER.roughness;
-          gearSteel = live.GearSteel = kit.upgrade(copy as KitMaterial, {
-            live: true,
-            env: ALTERNATOR_GEAR_SILVER.env,
-            keySpec: ALTERNATOR_GEAR_SILVER.keySpec,
-          });
-        }
-        o.material = gearSteel as THREE.MeshStandardMaterial;
-        continue;
-      }
       if (name === "SparkWarm") {
         // the Splitter's glint: light, not a surface. One additive HDR star drawn over everything; its
         // controller turns it to the camera, scales it and sets its level. Hidden until a marble parts
@@ -234,12 +203,6 @@ export class TileLibrary {
       else if (staticNames.has(name)) material = live[name] ||= make[name]({ live: true });
       else { material = mats[name] ||= make[name]({ live: true }); liveOnly.add(name); }
       o.material = material as THREE.MeshStandardMaterial;
-    }
-    if (type === "alternator_gate") {
-      for (const name of ALTERNATOR_SIDE_GEARS) {
-        const node = gltf.scene.getObjectByName(name);
-        if (node) node.position.y -= ALTERNATOR_GEAR_RECESS;
-      }
     }
     const decal = this.contactShadow(meta);
     if (decal) { (gltf.scene.getObjectByName(meta.root) || gltf.scene).add(decal); tris += 2 * (meta.contact?.quads?.length || 1); }

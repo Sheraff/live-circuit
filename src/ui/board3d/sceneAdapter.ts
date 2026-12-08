@@ -1236,40 +1236,46 @@ export class SceneAdapter {
             }
           }
 
-          if (m.assetId === "pulse_core") out.set(id, { kind: "pulse_core", charge, sinceFire, seat, time });
-          else {
-            // Smooth 1 -> 2 -> 3 -> (produce pulse) -> 1 cadence, never blinking off when an orb launches.
-            const pipsOf = (rawCd: number | undefined): number => {
-              const cd = Math.max(1, Math.min(cadence, rawCd || cadence));
-              return Math.min(3, Math.max(1, cadence - cd + 1));
-            };
-            let bars: [number, number, number];
-            if (!t) {
-              const lit = pipsOf(k);
-              bars = [lit >= 1 ? 1 : 0, lit >= 2 ? 1 : 0, lit >= 3 ? 1 : 0];
+          // Smooth 1 -> ... -> barCount -> (produce pulse) -> 1 cadence, never blinking off when an orb launches.
+          const barCount = m.assetId === "pulse_core" ? 2 : 3;
+          const pipsOf = (rawCd: number | undefined): number => {
+            const cd = Math.max(1, Math.min(cadence, rawCd || cadence));
+            return Math.min(barCount, Math.max(1, cadence - cd + 1));
+          };
+          const indices = barCount === 2 ? [0, 1] : [0, 1, 2];
+          let rawBars: number[];
+          if (!t) {
+            const lit = pipsOf(k);
+            rawBars = indices.map((i) => (i < lit ? 1 : 0));
+          } else {
+            const prevLit = pipsOf(prevSt?.countdown ?? k);
+            const nextLit = pipsOf(nextSt?.countdown ?? k);
+            if (has("produce")) {
+              // Held at prevLit pips until `machine`, then smooth pulse on lit bars and fade down to nextLit.
+              const mt = beatT(t, "machine");
+              const pulse = 1 + 0.45 * Math.sin(Math.PI * clamp01(mt / 0.55));
+              const fade = 1 - smooth((mt - 0.30) / 0.65);
+              rawBars = indices.map((i) => {
+                const wasLit = i < prevLit;
+                const staysLit = i < nextLit;
+                if (mt <= 0) return wasLit ? 1 : 0;
+                if (staysLit) return lerp(wasLit ? pulse : smooth(mt / 0.35), 1, smooth((mt - 0.40) / 0.55));
+                return wasLit ? pulse * fade : 0;
+              });
+            } else if (nextLit > prevLit) {
+              // Smoothly light the new pip during `machine` (or second half of tick if no `machine` beat); prior pips stay steady.
+              const ramp = t.anim.phaseWindows.machine ? smooth(beatT(t, "machine") / 0.65) : smooth((t.anim.progress - 0.5) / 0.45);
+              rawBars = indices.map((i) => (i < prevLit ? 1 : i < nextLit ? ramp : 0));
             } else {
-              const prevLit = pipsOf(prevSt?.countdown ?? k);
-              const nextLit = pipsOf(nextSt?.countdown ?? k);
-              if (has("produce")) {
-                // Held at prevLit pips until `machine`, then smooth pulse on lit bars and fade down to nextLit.
-                const mt = beatT(t, "machine");
-                const pulse = 1 + 0.45 * Math.sin(Math.PI * clamp01(mt / 0.55));
-                const fade = 1 - smooth((mt - 0.30) / 0.65);
-                bars = [0, 1, 2].map((i) => {
-                  const wasLit = i < prevLit;
-                  const staysLit = i < nextLit;
-                  if (mt <= 0) return wasLit ? 1 : 0;
-                  if (staysLit) return lerp(wasLit ? pulse : smooth(mt / 0.35), 1, smooth((mt - 0.40) / 0.55));
-                  return wasLit ? pulse * fade : 0;
-                }) as [number, number, number];
-              } else if (nextLit > prevLit) {
-                // Smoothly light the new pip during `machine` (or second half of tick if no `machine` beat); prior pips stay steady.
-                const ramp = t.anim.phaseWindows.machine ? smooth(beatT(t, "machine") / 0.65) : smooth((t.anim.progress - 0.5) / 0.45);
-                bars = [0, 1, 2].map((i) => (i < prevLit ? 1 : i < nextLit ? ramp : 0)) as [number, number, number];
-              } else {
-                bars = [nextLit >= 1 ? 1 : 0, nextLit >= 2 ? 1 : 0, nextLit >= 3 ? 1 : 0];
-              }
+              rawBars = indices.map((i) => (i < nextLit ? 1 : 0));
             }
+          }
+          if (m.assetId === "pulse_core") {
+            const bars: [number, number] = [rawBars[0], rawBars[1]];
+            const barSince: [number, number] = [bars[0] > 0.5 ? 4 : -1, bars[1] > 0.5 ? 4 : -1];
+            out.set(id, { kind: "pulse_core", charge, sinceFire, seat, barSince, bars, time });
+          } else {
+            const bars: [number, number, number] = [rawBars[0], rawBars[1], rawBars[2]];
             const barSince: [number, number, number] = [bars[0] > 0.5 ? 4 : -1, bars[1] > 0.5 ? 4 : -1, bars[2] > 0.5 ? 4 : -1];
             out.set(id, { kind: "heavy_core", charge, sinceFire, seat, barSince, bars, time });
           }

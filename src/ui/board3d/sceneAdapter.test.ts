@@ -232,6 +232,37 @@ describe("SceneAdapter", () => {
     expect(dropsObserved).toBeGreaterThan(6);
   });
 
+  it("steps Pulse Core charge bars smoothly 1 -> 2 -> 1 without blinking off", () => {
+    const enc = ALL_ENCOUNTERS.find((e) => e.id === "arc1-01-first-light")!;
+    let state = createCombatState(enc, PIECE_DEFS);
+    const adapter = new SceneAdapter();
+    const seenCounts = new Set<number>();
+    for (let n = 0; n < 6 && state.outcome === "ongoing"; n++) {
+      const idle = adapter.frame({
+        size: { width: enc.boardWidth, height: enc.boardHeight }, pieceDefs: PIECE_DEFS,
+        boards: { player: state.player.board, enemy: state.enemy.board },
+        shields: { player: state.player.shield, enemy: state.enemy.shield }, anim: null, time: n,
+      });
+      for (const st of idle.mechanisms.values()) {
+        if (st.kind === "pulse_core" && st.bars) seenCounts.add(st.bars.filter((v) => v >= 0.5).length);
+      }
+      const tick = stepTick(state, PIECE_DEFS, enc);
+      // Verify bar 0 NEVER blinks dark (0) at any frame of any tick!
+      for (let i = 0; i <= 20; i++) {
+        const f = adapter.frame({
+          size: { width: enc.boardWidth, height: enc.boardHeight }, pieceDefs: PIECE_DEFS,
+          boards: { player: state.player.board, enemy: state.enemy.board },
+          shields: { player: state.player.shield, enemy: state.enemy.shield }, anim: animAt(tick, state, i / 20, n + 1), time: n + i / 20,
+        });
+        for (const st of f.mechanisms.values()) {
+          if (st.kind === "pulse_core" && st.bars) expect(st.bars[0], `t${n + 1} p=${i / 20}: bar 0 stays lit`).toBeGreaterThanOrEqual(0.95);
+        }
+      }
+      state = tick.nextState;
+    }
+    expect(seenCounts).toEqual(new Set([1, 2]));
+  });
+
   it("steps Heavy Core charge bars smoothly 1 -> 2 -> 3 -> 1 without blinking off", () => {
     const enc = ALL_ENCOUNTERS.find((e) => e.id === "arc1-10-the-foreman")!;
     let state = createCombatState(enc, PIECE_DEFS);
@@ -333,7 +364,7 @@ describe("SceneAdapter", () => {
             const c = Math.max(0, Math.min(1, st.charge)), sf = since(st.sinceFire);
             let px = -0.016 * c;
             if (sf >= 0) { const k = sf / 0.07; px = k < 1 ? lerp(-0.016, 0.030, easeOutCubic(k)) : lerp(0.030, -0.016 * c, smooth((sf - 0.07) / 0.55)); }
-            return { charge: c, plunger: px / 0.046 };
+            return { charge: c, plunger: px / 0.046, b0: st.bars?.[0] ?? 0, b1: st.bars?.[1] ?? 0 };
           }
           case "heavy_core": {
             const c = Math.max(0, Math.min(1, st.charge)), sf = since(st.sinceFire);
