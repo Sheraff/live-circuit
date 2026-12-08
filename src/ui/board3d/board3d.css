@@ -95,36 +95,9 @@
   border-color: var(--dmg);
 }
 
-/* Floating Fighter Cards: Rival at Top-Right (by rival board), You at Bottom-Left (by player board) */
+/* Hide floating corner FighterStrips in 3D: HP gauges live diegetically along the boards' East tabletop edge. */
 .workbench--3d .fighter-strip {
-  position: fixed;
-  width: 264px;
-  margin: 0;
-  padding: 8px 11px 9px;
-  border-radius: var(--radius-md);
-  background: rgba(245, 242, 234, 0.9);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid rgba(210, 201, 182, 0.92);
-  box-shadow: 0 6px 22px rgba(29, 28, 26, 0.08), 0 1px 3px rgba(29, 28, 26, 0.06);
-}
-
-.workbench--3d .fighter-strip--rival {
-  top: 50px;
-  right: 14px;
-}
-
-.workbench--3d .fighter-strip--player {
-  bottom: 14px;
-  left: 14px;
-}
-
-.workbench--3d .fighter-strip--provenance {
-  background: rgba(252, 234, 231, 0.95);
-}
-
-.workbench--3d .fighter-strip--provenance-shd {
-  background: rgba(232, 239, 252, 0.95);
+  display: none;
 }
 
 /* Bottom-Right corner: Time Spine + Transport Dock (stays below rival board NE edge) */

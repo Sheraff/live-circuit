@@ -143,7 +143,7 @@ const SPLIT_AT = 0.3;
 const CORE_FIRE_TAIL = 0.72;
 const CANNON_SHOT_TAIL = 0.72;
 const SPLIT_TAIL = 0.90;
-const BEND_EXIT_TAIL = 0.62;
+const BEND_EXIT_TAIL = 0.24;
 const AEGIS_SINK_DUR = 0.45;
 const AEGIS_RELEASE_DUR = 0.26;
 const AEGIS_RENEW_DUR = 0.22;
@@ -1290,7 +1290,7 @@ export class SceneAdapter {
               // Smooth envelope so the curved ribbon never snaps ON at flow@0 or snaps OFF at restS / exit.
               const startEnv = smooth(flowRaw / 0.22);
               const stopEnv = o.entering
-                ? 1 - smooth((flowRaw - 0.72) / 0.28)
+                ? 1 - smooth((flowRaw - 0.55) / 0.33)
                 : 1 - smooth((o.s - (o.route.length - 0.36)) / 0.36);
               const envOp = clamp01(o.opacity) * startEnv * stopEnv;
               const rush = clamp01(o.s / 0.9);

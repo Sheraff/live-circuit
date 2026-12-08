@@ -49,7 +49,7 @@ export interface TileController {
 const HEAVY = { on: 0.10, cock: -0.018 };
 const AEGIS_RISE = 0.34; // seconds the barrier takes to form
 const SPLIT = { flash: 0.15, glint: 0.80 };
-const BEND = { trail: [0.12, 0.62] as const, streak: 0.55 };
+const BEND = { trail: [0.12, 0.58] as const, streak: 0.22 };
 const BOLT = { reach: 2.1, seconds: 0.5 };
 
 interface DishLook { glow: number; glowSigma: number; glowOffset: number; occ: number; occSigma: number; occOffset: number }
@@ -419,8 +419,9 @@ const momentumBend: Factory<MomentumBendState> = (b) => {
       V.copy(b.ctx.viewDir).applyMatrix3(inv3).normalize();
       const level = lead ? smooth((lead.rush - BEND.trail[0]) / (BEND.trail[1] - BEND.trail[0])) * clamp01(lead.opacity ?? 1) : 0;
       if (lead && level > 0.004) {
-        const len = Math.min(0.18 + 0.44 * level, lead.s + 0.035 - 0.03), z = rideZ(spec, spec.marbleR * (lead.radiusScale ?? 1)); // the tail stays on this tile
-        for (let i = 0; i <= N; i++) { trackAt(track, lead.s + 0.035 - (len * i) / N, q); pts[i].set(q.x, z, -q.y); bank(track, reverse, q, z, pts[i]); }
+        const headS = Math.max(0.04, lead.s - 0.02);
+        const len = Math.min(0.18 + 0.40 * level, headS - 0.02), z = rideZ(spec, spec.marbleR * (lead.radiusScale ?? 1)); // stay cleanly behind the marble on this tile
+        for (let i = 0; i <= N; i++) { trackAt(track, headS - (len * i) / N, q); pts[i].set(q.x, z, -q.y); bank(track, reverse, q, z, pts[i]); }
         for (const rb of ribbons) {
           const pos = rb.geometry.attributes.position as THREE.BufferAttribute, hw = 0.5 * rb.userData.fx.width * (0.75 + 0.25 * level);
           for (let i = 0; i <= N; i++) {
@@ -432,23 +433,23 @@ const momentumBend: Factory<MomentumBendState> = (b) => {
           pos.needsUpdate = true; rb.visible = true; rb.material.opacity = rb.userData.fx.level * level;
         }
       } else for (const rb of ribbons) rb.visible = false;
-      // the streak: it leaves with the marble and outruns the fade-out run, over the board
+      // Exit burst: crisp glint & short speed streaks contained inside the exit mouth (never overshooting past a stopped orb in the next tile)
       const u = exited / BEND.streak, on = exited >= 0 && u < 1;
       trackAt(track, track.length, q);
       X.set(q.tx, 0, -q.ty);
       head.set(q.x, rideZ(spec, spec.marbleR), -q.y);
       flash.position.copy(head);
-      opacity(flash, exited >= 0 ? 0.85 * Math.exp(-exited / 0.11) : 0); flash.scale.setScalar(0.20 + 0.30 * clamp01(u));
+      opacity(flash, exited >= 0 ? 0.80 * Math.exp(-exited / 0.09) : 0); flash.scale.setScalar(0.18 + 0.24 * clamp01(u));
       if (on) {
         Z.copy(V).addScaledVector(X, -V.dot(X)).normalize(); Y.crossVectors(Z, X);
         basis.makeBasis(X, Y, Z);
         for (const m of bolts) {
           const [w, off, part, lag] = m.userData.fx.shape, v = clamp01((u - lag) / (1 - lag));
-          const reach = 0.10 + 0.95 * part * easeOutCubic(v), len = Math.min((0.34 + 0.50 * v) * part, reach + 0.16);
+          const reach = 0.04 + 0.24 * part * easeOutCubic(v), len = Math.min((0.18 + 0.16 * v) * part, reach + 0.12);
           m.visible = u >= lag;
           m.position.copy(head).addScaledVector(X, reach - 0.5 * len).addScaledVector(Y, off); m.quaternion.setFromRotationMatrix(basis);
           m.scale.set(len, w * (1 - 0.35 * v), 1);
-          m.material.opacity = m.userData.fx.level * (1 - smooth((v - 0.30) / 0.70));
+          m.material.opacity = m.userData.fx.level * (1 - smooth((v - 0.22) / 0.78));
         }
       } else for (const m of bolts) m.visible = false;
     },

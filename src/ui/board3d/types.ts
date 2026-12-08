@@ -630,6 +630,27 @@ export interface ShiftFx3D {
 }
 
 // ---------------------------------------------------------------------------------------------
+// diegetic 3D tabletop HP bars (along the East / bottom-right edge of each slab, 0 toward center)
+// ---------------------------------------------------------------------------------------------
+
+export interface HpSide3D {
+  readonly hp: number;
+  readonly maxHp: number;
+  readonly infiniteHp?: boolean;
+  /** Previewed HP loss on the next tick (rendered as a striped warning chunk at the outer tip). */
+  readonly previewLoss?: number;
+  /** HP lost on the just-finished tick (brief subtle notch). */
+  readonly lastLoss?: number;
+  /** Brief impact highlight flash when this side just took HP damage. */
+  readonly flash?: boolean;
+}
+
+export interface HpBars3D {
+  readonly player: HpSide3D;
+  readonly enemy: HpSide3D;
+}
+
+// ---------------------------------------------------------------------------------------------
 // engine
 // ---------------------------------------------------------------------------------------------
 
@@ -750,6 +771,9 @@ export interface Board3DEngine {
 
   /** Live Rival Shift 3D tile choreography + persistent post-shift highlight outlines. Never rebuilds static bake. */
   syncShiftFx(fx: ShiftFx3D): void;
+
+  /** Diegetic tabletop HP gauge bars & isometric numbers along the East edge of both slabs. Never rebuilds static bake. */
+  syncHpBars(hp: HpBars3D): void;
 
   /** The placement ghost and / or the hovered-cell frame. Never rebuilds the static bake. */
   setGhost(ghost: Ghost3D | null): void;

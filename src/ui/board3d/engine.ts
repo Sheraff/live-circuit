@@ -24,6 +24,7 @@ import type { ControllerContext, TileController } from "./controllers";
 import { GhostLayer } from "./ghost";
 import { Ground } from "./ground";
 import { GtaoBaker } from "./gtaoBake";
+import { HpBarsLayer } from "./hpBars";
 import { b2t, createKit } from "./kit";
 import type { Kit } from "./kit";
 import { LockBolts } from "./lockBolts";
@@ -37,7 +38,7 @@ import { StaticBatcher, TileLibrary } from "./tileLibrary";
 import type { TileInstance } from "./tileLibrary";
 import { PieceThumbnailRenderer } from "./thumbRenderer";
 import type {
-  Board3DEngine, Board3DOptions, Board3DSpec, Board3DStats, BoardSide, BoardSize, CameraPresetId, CameraReadout, CombatFx3D, Ghost3D, GhostTile3D, Orb3D, PickedCell, PlacedTile3D, ScreenPoint,
+  Board3DEngine, Board3DOptions, Board3DSpec, Board3DStats, BoardSide, BoardSize, CameraPresetId, CameraReadout, CombatFx3D, Ghost3D, GhostTile3D, HpBars3D, Orb3D, PickedCell, PlacedTile3D, ScreenPoint,
   ShiftFx3D, TileAssetId, TileMechanismState, TileMeta, ViewInsets,
 } from "./types";
 import { WeldBridges } from "./weldBridges";
@@ -123,6 +124,7 @@ class Engine implements Board3DEngine {
   private readonly marbles: MarblePool;
   private readonly combatFx: CombatFxLayer;
   private readonly shiftFx: ShiftFxLayer;
+  private readonly hpBars: HpBarsLayer;
   private readonly ghost: GhostLayer;
   private readonly thumbs: PieceThumbnailRenderer;
   private readonly controllerContext: ControllerContext;
@@ -275,6 +277,11 @@ class Engine implements Board3DEngine {
     scene.add(this.shiftFx.group);
     this.excluded.add(this.shiftFx.group);
 
+    // ---- diegetic tabletop HP gauge bars (along East edge of both slabs, 0 toward center) ---------------
+    this.hpBars = new HpBarsLayer(manifest.board.thickness, this.envMap);
+    scene.add(this.hpBars.group);
+    this.excluded.add(this.hpBars.group);
+
     // ---- ghost ------------------------------------------------------------------------------------------
     this.ghost = new GhostLayer(this.library, keyDir);
     scene.add(this.ghost.group);
@@ -342,6 +349,7 @@ class Engine implements Board3DEngine {
     this.ground.setRect(halfX, halfZ);
     this.combatFx.setBoardSize(size);
     this.shiftFx.setBoardSize(size);
+    this.hpBars.setBoardSize(size);
     this.marbles.decals.setArea(0, 0, Math.max(halfX, halfZ) + 0.3); // the grid in which metals find the marbles near them
 
     // The shadow frustum follows the boards. Texel density is kept that of the prototype's views (or what a
@@ -512,6 +520,10 @@ class Engine implements Board3DEngine {
 
   syncShiftFx(fx: ShiftFx3D): void {
     if (this.shiftFx.sync(fx)) this.invalidate();
+  }
+
+  syncHpBars(hp: HpBars3D): void {
+    if (this.hpBars.sync(hp)) this.invalidate();
   }
 
   setGhost(ghost: Ghost3D | null): void {
@@ -989,7 +1001,7 @@ class Engine implements Board3DEngine {
     this.canvas.style.touchAction = this.touchAction;
     this.batcher.release();
     for (const p of [...this.placements.values()]) this.removePlacement(p);
-    this.ghost.dispose(); this.thumbs.dispose(); this.combatFx.dispose(); this.shiftFx.dispose(); this.marbles.dispose(); this.bolts.dispose(); this.welds.dispose(); this.library.dispose(); this.boards.dispose(); this.ground.dispose();
+    this.ghost.dispose(); this.thumbs.dispose(); this.combatFx.dispose(); this.shiftFx.dispose(); this.hpBars.dispose(); this.marbles.dispose(); this.bolts.dispose(); this.welds.dispose(); this.library.dispose(); this.boards.dispose(); this.ground.dispose();
     this.movers.dispose(); this.bloom.dispose(); this.gtao.dispose(); this.finish.material.dispose(); this.quad.dispose();
     this.sceneRT.dispose(); this.tiny.dispose(); this.nullMaterial.dispose();
     this.key.shadow.dispose(); this.key.dispose(); this.fxLight.dispose(); this.shuttleLight.dispose();

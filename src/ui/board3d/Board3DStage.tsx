@@ -19,7 +19,7 @@ import { createBoard3DEngine } from "./engine";
 import { ghostTilesFor } from "./pieceMapping";
 import { SceneAdapter } from "./sceneAdapter";
 import type { SceneFrame } from "./sceneAdapter";
-import type { Board3DEngine, CameraPresetId, Ghost3D, PickedCell } from "./types";
+import type { Board3DEngine, CameraPresetId, Ghost3D, HpBars3D, PickedCell } from "./types";
 import "./board3d.css";
 
 const CAM_PRESETS: readonly CameraPresetId[] = ["iso-ortho", "tabletop", "angled", "iso-persp", "wide-iso"];
@@ -55,6 +55,7 @@ export interface Board3DStageProps {
   pieceDefs: PieceDefs;
   boards: { player: BoardState; enemy: BoardState };
   shields: { player: number; enemy: number };
+  hp?: HpBars3D;
   animation: TickAnimationState | null;
   previewTick: TickResult | null;
   lastTickEvents?: readonly TickEvent[] | null;
@@ -143,8 +144,8 @@ export default function Board3DStage(props: Board3DStageProps) {
 
   let tilesKey = "";
   createEffect(
-    () => ({ e: engine(), f: frame(), w: props.width, h: props.height }),
-    ({ e, f, w, h }) => {
+    () => ({ e: engine(), f: frame(), w: props.width, h: props.height, hp: props.hp }),
+    ({ e, f, w, h, hp }) => {
       if (!e) return;
       const size = e.getBoardSize();
       if (size.width !== w || size.height !== h) {
@@ -159,6 +160,7 @@ export default function Board3DStage(props: Board3DStageProps) {
       e.syncOrbs(f.orbs);
       e.syncCombatFx(f.combatFx);
       e.syncShiftFx(f.shiftFx);
+      if (hp) e.syncHpBars(hp);
       // Keep advancing wall-clock post-tick settle tails (recoil, plunger, shield dissolve, streaks) until settled, then drop to 0 fps.
       if (f.animating && !props.animation && !props.forecast) {
         if (!settleRaf) {
