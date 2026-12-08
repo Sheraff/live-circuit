@@ -878,19 +878,19 @@ describe("SceneAdapter", () => {
     expect(domeBadge1!.value).toBe(2);
     expect(domeBadge1!.y).toBeCloseTo(domeZ, 4);
 
-    // Tick 2: fuse counts down -> 2 ticks lit, size 0.80, banked dome badge still visible, 0 fps idle!
+    // Tick 2: fuse counts down with 0 new orbs -> leg ticks advance to 2, while globe motes/size STAY at tier 1!
     const r2 = runTickAndSettle(2);
     const cap2 = r2.idle.mechanisms.get("player:cap:0");
     expect(cap2?.kind).toBe("capacitor");
     if (cap2?.kind === "capacitor") {
       expect(cap2.ticks).toEqual([1, 1, 0]);
-      expect(cap2.motes).toEqual([1, 1, 0]);
-      expect(cap2.size).toBeCloseTo(0.80, 4);
-      expect(cap2.charge).toBeCloseTo(2 / 3, 4);
+      expect(cap2.motes).toEqual([1, 0, 0]);
+      expect(cap2.size).toBeCloseTo(0.56, 4);
+      expect(cap2.charge).toBeCloseTo(1 / 3, 4);
     }
     expect(r2.idle.orbBadges.find((b) => b.key === "player:cap:1,1")?.value).toBe(2);
 
-    // Tick 3: release tick! accumulate_release fires -> all 3 ticks flash, dome flares, motes collapse -> 0 ticks idle!
+    // Tick 3: release tick! accumulate_release fires (core also delivers a 2nd orb) -> all 3 ticks flash, dome flares, motes collapse -> 0 ticks idle!
     const r3 = runTickAndSettle(3);
     expect(r3.tick.events.some((e) => e.type === "accumulate_release")).toBe(true);
     expect(r3.peakFlare).toBeGreaterThan(0.4);
@@ -907,7 +907,7 @@ describe("SceneAdapter", () => {
     expect(r3.idle.orbBadges.find((b) => b.key === "player:cap:1,1")).toBeUndefined();
     expect(r3.idle.orbBadges.some((b) => b.value >= 2)).toBe(true);
 
-    // Blocked release state (storedValue > 0 && st.orb !== null): shows all 3 ticks ready, 0 fps idle, no duplicate dome badge.
+    // Blocked release state (storedValue > 0 && st.orb !== null): shows all 3 ticks ready while motes reflect storedCount (fallback 1 if omitted), 0 fps idle, no duplicate dome badge.
     const blockedBoard = {
       width: 4,
       height: 4,
@@ -918,7 +918,7 @@ describe("SceneAdapter", () => {
           x: 1,
           y: 1,
           rotation: 0 as const,
-          cellStates: [{ ...emptyState(), orb: { id: 999, value: 4 }, storedValue: 6, countdown: 1 }],
+          cellStates: [{ ...emptyState(), orb: { id: 999, value: 4 }, storedValue: 6, storedCount: 2, countdown: 1 }],
         },
       ],
     };
@@ -932,9 +932,177 @@ describe("SceneAdapter", () => {
     expect(capBlocked?.kind).toBe("capacitor");
     if (capBlocked?.kind === "capacitor") {
       expect(capBlocked.ticks).toEqual([1, 1, 1]);
-      expect(capBlocked.motes).toEqual([1, 1, 1]);
-      expect(capBlocked.size).toBe(1.0);
+      expect(capBlocked.motes).toEqual([1, 1, 0]);
+      expect(capBlocked.size).toBeCloseTo(0.80, 4);
     }
     expect(blockedFrame.orbBadges.find((b) => b.key === "player:cap:1,1")).toBeUndefined();
+  });
+
+  it("decouples Capacitor leg ticks (turn fuse) from dome motes/vortex (ingested orb count) across 1-orb, 2-orb, and simultaneous arrivals", () => {
+    const enc = ALL_ENCOUNTERS.find((e) => e.id === "arc1-01-first-light")!;
+    const base = createCombatState(enc, PIECE_DEFS);
+    const emptyState = () => ({ orb: null, frozenTurns: 0, overheatTurns: 0, countdown: 3, storedValue: 0, altIndex: 0 as const, secondaryOrb: null });
+
+    const runScenario = (pieces: CombatState["player"]["board"]["pieces"]) => {
+      let state: CombatState = {
+        ...base,
+        player: { ...base.player, board: { width: 4, height: 4, pieces } },
+        enemy: { ...base.enemy, board: { width: 4, height: 4, pieces: [] } },
+      };
+      const adapter = new SceneAdapter();
+      let clock = 0;
+
+      const step = (tickId: number) => {
+        const tick = stepTick(state, PIECE_DEFS);
+        const a0 = animAt(tick, state, 0, tickId);
+        const steps = 36;
+        const maxMotes = [0, 0, 0];
+        const maxTicks = [0, 0, 0];
+        let peakFlare = 0;
+        let maxSize = 0;
+        const record = (f: ReturnType<SceneAdapter["frame"]>) => {
+          const st = f.mechanisms.get("player:cap:0");
+          if (st?.kind === "capacitor") {
+            for (let j = 0; j < 3; j++) {
+              maxMotes[j] = Math.max(maxMotes[j], st.motes[j]);
+              maxTicks[j] = Math.max(maxTicks[j], st.ticks[j]);
+            }
+            peakFlare = Math.max(peakFlare, st.flare);
+            maxSize = Math.max(maxSize, st.size);
+          }
+        };
+        for (let i = 0; i <= steps; i++) {
+          const p = i / steps;
+          const anim = animAt(tick, state, p, tickId);
+          clock += (a0.durationMs / 1000) / steps;
+          const f = adapter.frame({
+            size: { width: 4, height: 4 }, pieceDefs: PIECE_DEFS,
+            boards: { player: state.player.board, enemy: state.enemy.board },
+            shields: { player: 0, enemy: 0 }, anim, time: clock,
+          });
+          checkFrame(f, `cap-decouple t${tickId} p=${p}`);
+          record(f);
+        }
+        state = tick.nextState;
+        let idle = adapter.frame({
+          size: { width: 4, height: 4 }, pieceDefs: PIECE_DEFS,
+          boards: { player: state.player.board, enemy: state.enemy.board },
+          shields: { player: 0, enemy: 0 }, anim: null, lastTickEvents: tick.events, time: clock,
+        });
+        record(idle);
+        for (let s = 0; s < 60 && idle.animating; s++) {
+          clock += 1 / 60;
+          idle = adapter.frame({
+            size: { width: 4, height: 4 }, pieceDefs: PIECE_DEFS,
+            boards: { player: state.player.board, enemy: state.enemy.board },
+            shields: { player: 0, enemy: 0 }, anim: null, lastTickEvents: tick.events, time: clock,
+          });
+          record(idle);
+        }
+        expect(idle.animating, `t${tickId} settles to 0 fps`).toBe(false);
+        const cap = idle.mechanisms.get("player:cap:0");
+        if (!cap || cap.kind !== "capacitor") throw new Error("Expected capacitor mechanism state");
+        return { tick, idle, cap, maxMotes, maxTicks, peakFlare, maxSize, state };
+      };
+      return { step };
+    };
+
+    // Scenario A: 1 orb on Turn 1, 0 orbs on Turn 2, 0 orbs on Turn 3 release.
+    {
+      const sc = runScenario([
+        { instanceId: "feed", defId: "straight_pipe", x: 1, y: 2, rotation: 0 as const, cellStates: [{ ...emptyState(), countdown: 0, orb: { id: 301, value: 3 } }] },
+        { instanceId: "cap", defId: "capacitor", x: 1, y: 1, rotation: 0 as const, cellStates: [emptyState()] },
+        { instanceId: "out", defId: "straight_pipe", x: 1, y: 0, rotation: 0 as const, cellStates: [{ ...emptyState(), countdown: 0 }] },
+      ]);
+
+      // Turn 1: 1 orb ingested -> leg ticks = 1, dome motes = tier 1 ([1, 0, 0], size 0.56).
+      const t1 = sc.step(1);
+      expect(t1.state.player.board.pieces.find((p) => p.instanceId === "cap")!.cellStates[0].storedCount).toBe(1);
+      expect(t1.cap.ticks).toEqual([1, 0, 0]);
+      expect(t1.cap.motes).toEqual([1, 0, 0]);
+      expect(t1.cap.size).toBeCloseTo(0.56, 4);
+      expect(t1.maxMotes[1]).toBe(0);
+      expect(t1.maxMotes[2]).toBe(0);
+
+      // Turn 2: 0 orbs ingested -> leg ticks advance to 2 ([1, 1, 0]), dome motes STAY at tier 1 ([1, 0, 0], size 0.56, zero false swell!).
+      const t2 = sc.step(2);
+      expect(t2.tick.events.some((e) => e.type === "accumulate_charge")).toBe(false);
+      expect(t2.cap.ticks).toEqual([1, 1, 0]);
+      expect(t2.cap.motes).toEqual([1, 0, 0]);
+      expect(t2.cap.size).toBeCloseTo(0.56, 4);
+      expect(t2.maxSize).toBeCloseTo(0.56, 4);
+      expect(t2.maxMotes[1]).toBe(0);
+      expect(t2.maxMotes[2]).toBe(0);
+
+      // Turn 3: release with 0 new orbs -> leg ticks flash all 3, dome flares & collapses from tier 1 (tier 2 and tier 3 motes NEVER appear!).
+      const t3 = sc.step(3);
+      expect(t3.tick.events.some((e) => e.type === "accumulate_release")).toBe(true);
+      expect(t3.state.player.board.pieces.find((p) => p.instanceId === "cap")!.cellStates[0].storedCount).toBeUndefined();
+      expect(t3.maxTicks[2]).toBeGreaterThan(0.8);
+      expect(t3.peakFlare).toBeGreaterThan(0.4);
+      expect(t3.maxMotes[0]).toBeGreaterThan(0.9);
+      expect(t3.maxMotes[1]).toBe(0);
+      expect(t3.maxMotes[2]).toBe(0);
+      expect(t3.cap.ticks).toEqual([0, 0, 0]);
+      expect(t3.cap.motes).toEqual([0, 0, 0]);
+      expect(t3.cap.size).toBe(0);
+    }
+
+    // Scenario B: 1 orb on Turn 1, 1 orb on Turn 2, 0 orbs on Turn 3 release.
+    {
+      const sc = runScenario([
+        { instanceId: "feed2", defId: "straight_pipe", x: 1, y: 3, rotation: 0 as const, cellStates: [{ ...emptyState(), countdown: 0, orb: { id: 402, value: 2 } }] },
+        { instanceId: "feed1", defId: "straight_pipe", x: 1, y: 2, rotation: 0 as const, cellStates: [{ ...emptyState(), countdown: 0, orb: { id: 401, value: 2 } }] },
+        { instanceId: "cap", defId: "capacitor", x: 1, y: 1, rotation: 0 as const, cellStates: [emptyState()] },
+        { instanceId: "out", defId: "straight_pipe", x: 1, y: 0, rotation: 0 as const, cellStates: [{ ...emptyState(), countdown: 0 }] },
+      ]);
+
+      // Turn 1: 1st orb ingested -> ticks 1, motes tier 1.
+      const t1 = sc.step(1);
+      expect(t1.cap.ticks).toEqual([1, 0, 0]);
+      expect(t1.cap.motes).toEqual([1, 0, 0]);
+      expect(t1.cap.size).toBeCloseTo(0.56, 4);
+
+      // Turn 2: 2nd orb ingested -> ticks 2, motes tier 2.
+      const t2 = sc.step(2);
+      expect(t2.state.player.board.pieces.find((p) => p.instanceId === "cap")!.cellStates[0].storedCount).toBe(2);
+      expect(t2.cap.ticks).toEqual([1, 1, 0]);
+      expect(t2.cap.motes).toEqual([1, 1, 0]);
+      expect(t2.cap.size).toBeCloseTo(0.80, 4);
+      expect(t2.maxMotes[2]).toBe(0);
+
+      // Turn 3: release with 0 new orbs -> ticks flash all 3, dome collapses from tier 2 (tier 3 motes NEVER appear!).
+      const t3 = sc.step(3);
+      expect(t3.tick.events.some((e) => e.type === "accumulate_release")).toBe(true);
+      expect(t3.maxTicks[2]).toBeGreaterThan(0.8);
+      expect(t3.peakFlare).toBeGreaterThan(0.4);
+      expect(t3.maxMotes[0]).toBeGreaterThan(0.9);
+      expect(t3.maxMotes[1]).toBeGreaterThan(0.9);
+      expect(t3.maxMotes[2]).toBe(0);
+      expect(t3.cap.ticks).toEqual([0, 0, 0]);
+      expect(t3.cap.motes).toEqual([0, 0, 0]);
+      expect(t3.cap.size).toBe(0);
+    }
+
+    // Scenario C: Simultaneous 2-orb arrival from S and W on Turn 1 -> leg ticks = 1, dome jumps directly to tier 2 ([1, 1, 0], size 0.80).
+    {
+      const sc = runScenario([
+        { instanceId: "feedS", defId: "straight_pipe", x: 1, y: 2, rotation: 0 as const, cellStates: [{ ...emptyState(), countdown: 0, orb: { id: 501, value: 2 } }] },
+        { instanceId: "feedW", defId: "straight_pipe", x: 0, y: 1, rotation: 1 as const, cellStates: [{ ...emptyState(), countdown: 0, orb: { id: 502, value: 3 } }] },
+        { instanceId: "cap", defId: "capacitor", x: 1, y: 1, rotation: 0 as const, cellStates: [emptyState()] },
+        { instanceId: "out", defId: "straight_pipe", x: 1, y: 0, rotation: 0 as const, cellStates: [{ ...emptyState(), countdown: 0 }] },
+      ]);
+
+      const t1 = sc.step(1);
+      const capCell = t1.state.player.board.pieces.find((p) => p.instanceId === "cap")!.cellStates[0];
+      expect(capCell.storedValue).toBe(5);
+      expect(capCell.storedCount).toBe(2);
+      expect(t1.cap.ticks).toEqual([1, 0, 0]);
+      expect(t1.cap.motes).toEqual([1, 1, 0]);
+      expect(t1.cap.size).toBeCloseTo(0.80, 4);
+      expect(t1.cap.charge).toBeCloseTo(2 / 3, 4);
+      expect(t1.maxTicks[1]).toBe(0);
+      expect(t1.maxMotes[2]).toBe(0);
+    }
   });
 });

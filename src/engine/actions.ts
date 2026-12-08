@@ -434,7 +434,7 @@ export function movePiece(
             restoredCells ??
             p.cellStates.map((c, i) => {
               const cellDef = def.cells[i];
-              const { storedEchoFromPieceId: _droppedEcho, heldSinkTrigger: _droppedHeld, ...rest } = c;
+              const { storedCount: _droppedCount, storedEchoFromPieceId: _droppedEcho, heldSinkTrigger: _droppedHeld, ...rest } = c;
               return {
                 ...rest,
                 orb: null,

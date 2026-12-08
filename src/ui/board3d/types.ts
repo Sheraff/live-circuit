@@ -530,12 +530,12 @@ export interface CombinerState extends MechanismBase {
   readonly flow: number;
 }
 
-/** Capacitor: 3-tick charge gauge on all 4 pillars, swirling dome motes + haze, underglow & discharge flare. */
+/** Capacitor: 3-tick fuse gauge on all 4 pillars, swirling dome motes + haze (ingested orb count), underglow & discharge flare. */
 export interface CapacitorState extends MechanismBase {
   readonly kind: "capacitor";
-  /** Glow level of each of the 3 gauge ticks (0 dark .. 1 lit .. >1 discharge flash). */
+  /** Glow level of each of the 3 fuse/turn gauge ticks (0 dark .. 1 lit .. >1 discharge flash). */
   readonly ticks: readonly [number, number, number];
-  /** Overall normalized charge (0..1). */
+  /** Overall normalized dome charge from ingested orbs (0..1). */
   readonly charge: number;
   /** Discharge flare (0..1). */
   readonly flare: number;
@@ -543,7 +543,7 @@ export interface CapacitorState extends MechanismBase {
   readonly angle: number;
   /** Vortex haze & heart size (0..1.2). */
   readonly size: number;
-  /** Visibility / orbit expansion of each of the 3 mote tiers (0..1). */
+  /** Visibility / orbit expansion of each of the 3 ingested-orb mote tiers (0..1). */
   readonly motes: readonly [number, number, number];
 }
 

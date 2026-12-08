@@ -1265,6 +1265,7 @@ export function stepTick(
           if (list) {
             const added = list.reduce((sum, a) => sum + a.orb.value, 0);
             st.storedValue += added;
+            st.storedCount = (st.storedCount ?? 0) + list.length;
             for (const a of list) {
               if (!a.orb.echoedFromPieceId) continue;
               const tagged = scopeEchoToCell(a.orb, key);
@@ -1288,6 +1289,7 @@ export function stepTick(
           // Lit-fuse rule: an empty accumulator stays inert and never ticks down.
           if (st.storedValue <= 0) {
             st.countdown = releaseEvery;
+            delete st.storedCount;
             delete st.storedEchoFromPieceId;
             continue;
           }
@@ -1303,6 +1305,7 @@ export function stepTick(
                 : { id: orbId, value: st.storedValue };
               events.push({ type: "accumulate_release", side, x: ref.x, y: ref.y, orbId, value: st.storedValue });
               st.storedValue = 0;
+              delete st.storedCount;
               delete st.storedEchoFromPieceId;
               st.countdown = releaseEvery;
             } else {

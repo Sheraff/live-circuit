@@ -261,8 +261,8 @@ interface CombFusionRecord {
 
 interface CapAnimRecord {
   angle: number;
-  release: { tickId: number; at: number; fromLit: number } | null;
-  swell: { tickId: number; at: number; fromLit: number; toLit: number } | null;
+  release: { tickId: number; at: number; fromLit: number; fromOrbs: number; peakOrbs: number } | null;
+  swell: { tickId: number; at: number; fromLit: number; toLit: number; fromOrbs: number; toOrbs: number } | null;
   releaseTickId: number;
   swellTickId: number;
 }
@@ -1555,12 +1555,20 @@ export class SceneAdapter {
           const prevSt = prevPiece?.cellStates[m.cellIndex];
           const nextSt = nextPiece?.cellStates[m.cellIndex];
 
+          // Leg gauge LEDs track turn/fuse countdown along `releaseEvery`.
           const litOf = (cs: typeof st): number => {
             if (!cs || cs.storedValue <= 0) return 0;
             if (cs.orb !== null) return 3; // blocked release: all 3 ticks ready
             const cd = cs.countdown || releaseEvery;
             return Math.min(3, Math.max(1, Math.round(((releaseEvery - cd) / Math.max(1, releaseEvery)) * 3)));
           };
+
+          // Glass dome motes / vortex size track the number of orbs ingested since last release (clamped to 3 tiers).
+          const rawOrbsOf = (cs: typeof st): number => {
+            if (!cs || cs.storedValue <= 0) return 0;
+            return Math.max(1, cs.storedCount ?? 1);
+          };
+          const orbsOf = (cs: typeof st): number => Math.min(3, rawOrbsOf(cs));
 
           let rec = this.capState.get(id);
           if (!rec) {
@@ -1569,8 +1577,11 @@ export class SceneAdapter {
           }
 
           const relEv = t ? has("accumulate_release") : false;
+          const chargeEv = t ? has("accumulate_charge") : false;
           const prevLit = litOf(t ? prevSt : st);
           const nextLit = litOf(t ? nextSt : st);
+          const prevOrbs = orbsOf(t ? prevSt : st);
+          const nextOrbs = orbsOf(t ? nextSt : st);
 
           let ticks: [number, number, number] = [0, 0, 0];
           let motes: [number, number, number] = [0, 0, 0];
@@ -1578,108 +1589,139 @@ export class SceneAdapter {
           let flare = 0;
           let size = 0;
 
-          const steadyFor = (lit: number): void => {
+          const steadyFor = (lit: number, orbs: number): void => {
             ticks = [lit >= 1 ? 1 : 0, lit >= 2 ? 1 : 0, lit >= 3 ? 1 : 0];
-            motes = [lit >= 1 ? 1 : 0, lit >= 2 ? 1 : 0, lit >= 3 ? 1 : 0];
-            charge = lit / 3;
+            motes = [orbs >= 1 ? 1 : 0, orbs >= 2 ? 1 : 0, orbs >= 3 ? 1 : 0];
+            charge = orbs / 3;
             flare = 0;
-            size = CAP_SIZE[lit] ?? 0;
+            size = CAP_SIZE[orbs] ?? 0;
           };
 
-          const evalRelease = (fromLit: number, elapsed: number): boolean => {
+          const evalRelease = (fromLit: number, fromOrbs: number, peakOrbs: number, elapsed: number): boolean => {
             if (elapsed >= CAP_TAIL) return false;
             const rise = smooth(elapsed / 0.06);
             const fl = smooth(elapsed / 0.035) * Math.exp(-elapsed / 0.18) * (1 - smooth((elapsed - 0.42) / 0.13));
             const fade = 1 - smooth((elapsed - 0.14) / 0.36);
             const collapse = smooth((elapsed - 0.04) / 0.44);
             ticks = [0, 1, 2].map((j) => (j < fromLit ? 1 + 0.6 * fl : rise * (1 + 0.6 * fl)) * fade) as [number, number, number];
-            motes = [0, 1, 2].map((j) => (j < fromLit ? 1 : rise) * (1 - collapse)) as [number, number, number];
+            motes = [0, 1, 2].map((j) => (j < fromOrbs ? 1 : j < peakOrbs ? rise : 0) * (1 - collapse)) as [number, number, number];
             flare = fl;
-            size = lerp(CAP_SIZE[fromLit] ?? 0, 1.0, rise) * (1 + 0.22 * fl) * (1 - collapse);
-            charge = lerp(fromLit / 3, 1.0, rise) * Math.exp(-elapsed / 0.26) * (1 - smooth((elapsed - 0.36) / 0.19));
+            size = lerp(CAP_SIZE[fromOrbs] ?? 0, CAP_SIZE[peakOrbs] ?? 0, rise) * (1 + 0.22 * fl) * (1 - collapse);
+            charge = lerp(fromOrbs / 3, peakOrbs / 3, rise) * Math.exp(-elapsed / 0.26) * (1 - smooth((elapsed - 0.36) / 0.19));
             return true;
           };
 
-          const evalSwell = (fromLit: number, toLit: number, elapsed: number): boolean => {
-            if (elapsed >= CAP_SWELL_DUR) return false;
+          const evalSwell = (
+            fromLit: number,
+            toLit: number,
+            fromOrbs: number,
+            toOrbs: number,
+            elapsed: number,
+          ): boolean => {
+            const orbsChanging = toOrbs > fromOrbs;
+            const dur = orbsChanging ? CAP_SWELL_DUR : CAP_TICK_ON;
+            if (elapsed >= dur) return false;
             const onK = smooth(elapsed / CAP_TICK_ON);
             const swK = smooth(elapsed / CAP_SWELL_DUR);
             ticks = [0, 1, 2].map((j) => (j < fromLit ? 1 : j < toLit ? onK : 0)) as [number, number, number];
-            motes = [0, 1, 2].map((j) => (j < fromLit ? 1 : j < toLit ? swK : 0)) as [number, number, number];
+            motes = [0, 1, 2].map((j) => (j < fromOrbs ? 1 : j < toOrbs ? swK : 0)) as [number, number, number];
             flare = 0;
-            size = lerp(CAP_SIZE[fromLit] ?? 0, CAP_SIZE[toLit] ?? 0, easeOutBack(clamp01(elapsed / CAP_SWELL_DUR)));
-            charge = lerp(fromLit / 3, toLit / 3, swK);
+            size = orbsChanging
+              ? lerp(CAP_SIZE[fromOrbs] ?? 0, CAP_SIZE[toOrbs] ?? 0, easeOutBack(clamp01(elapsed / CAP_SWELL_DUR)))
+              : (CAP_SIZE[fromOrbs] ?? 0);
+            charge = orbsChanging ? lerp(fromOrbs / 3, toOrbs / 3, swK) : fromOrbs / 3;
             return true;
           };
 
-          const continuePriorTail = (fallbackLit: number): void => {
+          const continuePriorTail = (fallbackLit: number, fallbackOrbs: number): void => {
             if (rec.release && (!t || rec.release.tickId !== t.anim.tickId)) {
-              if (evalRelease(rec.release.fromLit, Math.max(0, time - rec.release.at))) return;
+              if (evalRelease(rec.release.fromLit, rec.release.fromOrbs, rec.release.peakOrbs, Math.max(0, time - rec.release.at))) return;
               rec.release = null;
             }
             if (rec.swell && (!t || rec.swell.tickId !== t.anim.tickId)) {
-              if (evalSwell(rec.swell.fromLit, rec.swell.toLit, Math.max(0, time - rec.swell.at))) return;
+              if (evalSwell(rec.swell.fromLit, rec.swell.toLit, rec.swell.fromOrbs, rec.swell.toOrbs, Math.max(0, time - rec.swell.at))) return;
               rec.swell = null;
             }
-            steadyFor(fallbackLit);
+            steadyFor(fallbackLit, fallbackOrbs);
           };
 
           if (t && relEv) {
             if (!phaseReached(t.anim, "machine")) {
-              continuePriorTail(prevLit);
+              continuePriorTail(prevLit, prevOrbs);
             } else {
               if (rec.releaseTickId !== t.anim.tickId) {
                 const rawRel = since(t, "machine", 0) ?? 0;
+                let arriving = 0;
+                if (chargeEv) {
+                  for (const ev of t.anim.events) {
+                    if (ev.type === "orb_move" && ev.side === side && ev.toX === m.x && ev.toY === m.y) arriving++;
+                  }
+                  if (arriving === 0) arriving = 1;
+                }
+                const peakOrbs = Math.min(3, rawOrbsOf(prevSt) + arriving);
                 rec.releaseTickId = t.anim.tickId;
                 rec.swell = null;
-                rec.release = { tickId: t.anim.tickId, at: time - Math.max(0, rawRel), fromLit: prevLit };
+                rec.release = {
+                  tickId: t.anim.tickId,
+                  at: time - Math.max(0, rawRel),
+                  fromLit: prevLit,
+                  fromOrbs: prevOrbs,
+                  peakOrbs,
+                };
               }
               if (rec.release) {
-                if (!evalRelease(rec.release.fromLit, Math.max(0, time - rec.release.at))) {
+                if (!evalRelease(rec.release.fromLit, rec.release.fromOrbs, rec.release.peakOrbs, Math.max(0, time - rec.release.at))) {
                   rec.release = null;
-                  steadyFor(nextLit);
+                  steadyFor(nextLit, nextOrbs);
                 }
               } else {
-                steadyFor(nextLit);
+                steadyFor(nextLit, nextOrbs);
               }
             }
-          } else if (t && nextLit > prevLit) {
+          } else if (t && (nextLit > prevLit || nextOrbs > prevOrbs)) {
             const hasMachine = !!t.anim.phaseWindows.machine;
             const started = hasMachine ? phaseReached(t.anim, "machine") : t.anim.progress >= 0.5;
             if (!started) {
-              continuePriorTail(prevLit);
+              continuePriorTail(prevLit, prevOrbs);
             } else {
               if (rec.swellTickId !== t.anim.tickId) {
                 const rawSw = hasMachine ? (since(t, "machine", 0) ?? 0) : Math.max(0, (t.anim.progress - 0.5) * t.dur);
                 rec.swellTickId = t.anim.tickId;
                 rec.release = null;
-                rec.swell = { tickId: t.anim.tickId, at: time - Math.max(0, rawSw), fromLit: prevLit, toLit: nextLit };
+                rec.swell = {
+                  tickId: t.anim.tickId,
+                  at: time - Math.max(0, rawSw),
+                  fromLit: prevLit,
+                  toLit: nextLit,
+                  fromOrbs: prevOrbs,
+                  toOrbs: nextOrbs,
+                };
               }
               if (rec.swell) {
-                if (!evalSwell(rec.swell.fromLit, rec.swell.toLit, Math.max(0, time - rec.swell.at))) {
+                if (!evalSwell(rec.swell.fromLit, rec.swell.toLit, rec.swell.fromOrbs, rec.swell.toOrbs, Math.max(0, time - rec.swell.at))) {
                   rec.swell = null;
-                  steadyFor(nextLit);
+                  steadyFor(nextLit, nextOrbs);
                 }
               } else {
-                steadyFor(nextLit);
+                steadyFor(nextLit, nextOrbs);
               }
             }
           } else if (!anim && rec.release) {
-            if (evalRelease(rec.release.fromLit, Math.max(0, time - rec.release.at))) {
+            if (evalRelease(rec.release.fromLit, rec.release.fromOrbs, rec.release.peakOrbs, Math.max(0, time - rec.release.at))) {
               ctx.hasTail = true;
             } else {
               rec.release = null;
-              steadyFor(nextLit);
+              steadyFor(nextLit, nextOrbs);
             }
           } else if (!anim && rec.swell) {
-            if (evalSwell(rec.swell.fromLit, rec.swell.toLit, Math.max(0, time - rec.swell.at))) {
+            if (evalSwell(rec.swell.fromLit, rec.swell.toLit, rec.swell.fromOrbs, rec.swell.toOrbs, Math.max(0, time - rec.swell.at))) {
               ctx.hasTail = true;
             } else {
               rec.swell = null;
-              steadyFor(nextLit);
+              steadyFor(nextLit, nextOrbs);
             }
           } else {
-            continuePriorTail(t ? prevLit : nextLit);
+            continuePriorTail(t ? prevLit : nextLit, t ? prevOrbs : nextOrbs);
           }
 
           // Advance vortex angle smoothly ONLY during active tick animations or transient tails (never at idle -> 0 fps idle).

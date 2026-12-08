@@ -296,6 +296,9 @@ function validateCellState(raw: unknown): CellRuntimeState | null {
   ) {
     return null;
   }
+  if (raw.storedCount !== undefined && !isFiniteNonNegInt(raw.storedCount)) {
+    return null;
+  }
   if (raw.storedEchoFromPieceId !== undefined && !isNonEmptyString(raw.storedEchoFromPieceId)) {
     return null;
   }
@@ -311,6 +314,9 @@ function validateCellState(raw: unknown): CellRuntimeState | null {
     altIndex: raw.altIndex,
     secondaryOrb,
   };
+  if (typeof raw.storedCount === "number" && raw.storedCount > 0) {
+    cell.storedCount = raw.storedCount;
+  }
   if (typeof raw.storedEchoFromPieceId === "string") {
     cell.storedEchoFromPieceId = raw.storedEchoFromPieceId;
   }

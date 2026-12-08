@@ -238,6 +238,8 @@ export interface CellRuntimeState {
   countdown: number;
   /** Charge held by accumulators. */
   storedValue: number;
+  /** Number of orbs ingested by an accumulator since its last release. Omitted when `0`. */
+  storedCount?: number;
   /**
    * Socket-scoped wrapper echo tag banked by an accumulator while sitting inside an Echo Frame's
    * socket, so a second-pass orb exits cleanly instead of looping infinitely.
