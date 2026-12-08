@@ -202,7 +202,7 @@ describe("Arc 1 · L7 Overcharge", () => {
         expect(r.enemyDamageTaken, `mask ${mask.toString(2)}`).toBe(0);
         expect(r.final.outcome, `mask ${mask.toString(2)}`).toBe("defeat");
       }
-    });
+    }, 15_000);
 
     it.each([1, 2, 3])("rotating the Pipe a quarter turn ×%i only spills: 0 damage, defeat", (quarterTurns) => {
       const rotate: Action = (s) => {

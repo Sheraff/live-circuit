@@ -8,12 +8,12 @@ import type { EncounterDefinition, ScriptedEnemyAction } from "../../../engine/t
  * First open "breathe and build" yard in Arc 3: a clean 100% open 5×5 board (zero blocked cells),
  * two UNLOCKED Pulse Cores at `(1, 4)` and `(3, 4)`, 4 mana a turn, and a curated pure-timing Arc 3
  * Bin featuring the brand-new `Fuse Cannon` weld (`Capacitor` welded straight into `Rail Cannon`),
- * generous basic pipes (`3 × Straight Pipe`, `2 × Elbow Pipe`), plus `Crossover` and `Portal` as
- * optional compact-routing and re-phasing tools. Zero `Sync Gate` (trimmed — all three cores share
- * cadence 2, so it conflicts with the 4-tick counterpunch beat; it shines in L09 and L10 instead),
- * zero `Booster Coil` (prevents a static 1-core `Booster → Cap` `⛨ 8` skip), zero Arc 2 compounding
- * engines (`Shuttle 2×`, `Echo Frame`, Momentum, `Combiner`, `Skim Pipe`), zero `Resonator` /
- * `Tuning Fork`, zero Cryo or Armor, and exactly ONE `Portal Out`.
+ * generous basic pipes (`3 × Straight Pipe`, `2 × Elbow Pipe`), plus `Echo Frame`, `Crossover`, and
+ * `Portal` as optional echo-merging, compact-routing, and re-phasing tools. Zero `Sync Gate`
+ * (trimmed — all three cores share cadence 2, so it conflicts with the 4-tick counterpunch beat; it
+ * shines in L09 and L10 instead), zero `Booster Coil` (prevents a static 1-core `Booster → Cap`
+ * `⛨ 8` skip), zero compounding engines (`Shuttle 2×`, Momentum, `Combiner`, `Skim Pipe`), zero
+ * `Resonator` / `Tuning Fork`, zero Cryo or Armor, and exactly ONE `Portal Out`.
  *
  * Player board (5×5, flows North, y=0 = front row facing the rival):
  *
@@ -90,6 +90,20 @@ import type { EncounterDefinition, ScriptedEnemyAction } from "../../../engine/t
  *        (**tick 23, 6/10 HP**) or turn 6 (**tick 27, 6/10 HP**).
  *      - **4C (No-Fuse Portal Retune):** swap `Rail Cannon (3,3)` for `Portal In/Out + Cap #2` on
  *        turn 6 + `Rail Cannon (3,0)` on turn 7 → **tick 23, 6/10 HP**.
+ *   5. **ECHO FRAME SIBLING LINES (`wrapper_echo` + `+IN` echo-merge onto the 4-tick beat):**
+ *      - **5A (Static `Echo Frame` Defense):** `Core B (3,4) → Echo Frame (3,3)` wrapping `Pipe (3,2)`
+ *        merges returning `2`-echoes into `4`-orbs on `8, 12, 16, 20, 24`, feeding `Capacitor (3,0)`
+ *        alongside `Bin Core (4,0)` to raise `⛨ 4` on tick 8 and `⛨ 8` on `12, 16, 20, 24`; `Core A`
+ *        routes `L = 3` into `Fuse Cannon` (`4` on `11, 15, 19, 23, 27`). Wins on **tick 27, 6/10 HP**
+ *        (deleting ONLY `echo_frame` flips Victory → literal Defeat on tick 16).
+ *      - **5B (Static `Echo Frame` Offense — NO `Fuse Cannon`, NO 2nd `Capacitor`, NO `Portal`):**
+ *        Col-3 banked `⛨ 8` + `Core A (1,4) → Echo Frame (1,3)` wrapping `Pipe (1,2)` → `Elbow (1,0)` →
+ *        `Elbow (0,0)` → `Crossover (0,1)` → `Rail Cannon (0,2)` (`4` on `11, 15, 19, 23, 27`). Wins on
+ *        **tick 27, 6/10 HP**.
+ *      - **5C (Adaptive `Echo Frame` Defense — tick 23):** Turn-1 early `Rail Cannon (1,3)` chip (`2`
+ *        on t3 & t5) + `Echo Frame` banked `⛨ 8` defense + Turn-6 Shift swap to `Crossover + Fuse
+ *        Cannon` (`4` on `11, 15, 19, 23`). Wins on **tick 23, 6/10 HP** (deleting ONLY `echo_frame`
+ *        flips Victory → literal Defeat on tick 16).
  */
 
 export const CLOCKTOWER_SHIFT_TURN = 6;
@@ -112,7 +126,7 @@ export const THE_CLOCKTOWER: EncounterDefinition = {
   levelKind: "mid",
   hints: [
     "Read The Clocktower's watchface first: its left Fuse Cannon chimes for 4 every fourth tick (4, 8, 12, 16…) while its right Shutter raises ⛨ 4 on every even tick starting on tick 4 and opens on every odd tick. On turn 6 it bolts a Retaliation Core into the middle lane that returns every HP it loses on the very next tick.",
-    "You have no Booster Coil here, so one core can't block both the 4-chime and a counterpunch. Bank TWO Pulse Cores into one Capacitor → 2 tiles → Aegis Clamp to raise ⛨ 8 on the chime beat (8, 12, 16, 20…). Then time your third core's Fuse Cannon (or Capacitor → Rail Cannon) with 1 tile of travel so your 4-volleys land on ticks 7, 11, 15, 19 and 23 — sending every 4-counterpunch straight onto your ⛨ 8 shield! Crossover and Portal are also in the Bin if you want to weave compact crossings or re-phase lanes across the yard.",
+    "You have no Booster Coil here, so one core can't block both the 4-chime and a counterpunch. Bank TWO Pulse Cores into one Capacitor → 2 tiles → Aegis Clamp to raise ⛨ 8 on the chime beat (8, 12, 16, 20…). Then time your third core's Fuse Cannon (or Capacitor → Rail Cannon) with 1 tile of travel so your 4-volleys land on ticks 7, 11, 15, 19 and 23 — sending every 4-counterpunch straight onto your ⛨ 8 shield! Crossover, Portal, and Echo Frame are also in the Bin if you want to weave compact crossings, re-phase lanes across the yard, or merge returning echoes into 4-orbs on the 4-tick beat.",
     "Turn 1 (4 mana): place the Bin's Pulse Core one tile left of the cell above your right starter core (rotated once clockwise to face right), and place a Capacitor directly above your right starter core so both cores feed its bottom and left inputs. Turn 2 (4 mana): place two Straight Pipes straight ahead above that Capacitor and cap them with Aegis Clamp on the front row — raising ⛨ 8 on ticks 8, 12, 16 and 20. Turn 3 (4 mana): place a Straight Pipe directly above your left starter core and Fuse Cannon right above that pipe. Your 4-volleys land in the open gaps on ticks 7, 11, 15, 19 and 23, every counterpunch stacks into your ⛨ 8 shield on 8, 12, 16 and 20, and you win on tick 23 with 6/10 HP.",
   ],
   description:
@@ -128,6 +142,7 @@ export const THE_CLOCKTOWER: EncounterDefinition = {
   ],
   playerTrayDefIds: [
     "fuse_cannon",
+    "echo_frame",
     "capacitor",
     "capacitor",
     "portal_in",

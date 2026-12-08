@@ -232,13 +232,14 @@ describe("Arc 3 · L9 — Synchromesh: metadata & legality", () => {
       expect(s.locked).toBeFalsy();
     }
 
-    // Trimmed 22-card Bin: single portal_in + portal_out pair, ZERO booster_coil, ZERO tuning_fork,
-    // ZERO Arc 2 engines, ZERO Cryo/Armor, and dead bloat (crossover_bridge, alternator_gate) trimmed out.
-    expect(SYNCHROMESH.playerTrayDefIds.length).toBe(22);
+    // 23-card Bin: single portal_in + portal_out pair, 1× shuttle_doubler, ZERO booster_coil,
+    // ZERO tuning_fork, ZERO other Arc 2 engines, ZERO Cryo/Armor, and dead bloat trimmed out.
+    expect(SYNCHROMESH.playerTrayDefIds.length).toBe(23);
     expect(SYNCHROMESH.playerTrayDefIds).not.toContain("crossover_bridge");
     expect(SYNCHROMESH.playerTrayDefIds).not.toContain("alternator_gate");
     expect(SYNCHROMESH.playerTrayDefIds.filter((id) => id === "portal_in").length).toBe(1);
     expect(SYNCHROMESH.playerTrayDefIds.filter((id) => id === "portal_out").length).toBe(1);
+    expect(SYNCHROMESH.playerTrayDefIds.filter((id) => id === "shuttle_doubler").length).toBe(1);
     const forbidden = new Set([
       "booster_coil",
       "boost_cannon",
@@ -246,7 +247,6 @@ describe("Arc 3 · L9 — Synchromesh: metadata & legality", () => {
       "tuning_fork",
       "cryo_rail",
       "armor_block",
-      "shuttle_doubler",
       "pingpong_shuttle",
       "echo_frame",
       "momentum_straight",
@@ -279,6 +279,7 @@ describe("Arc 3 · L9 — Synchromesh: metadata & legality", () => {
       "portal_in",
       "portal_out",
       "fuse_cannon",
+      "shuttle_doubler",
       "combiner",
     ]) {
       expect(SYNCHROMESH.playerTrayDefIds).toContain(required);
@@ -599,6 +600,93 @@ describe("Arc 3 · L9 — Synchromesh: verified defensive-sync wins", () => {
     expect(playerShieldOnTick(lateAdapt, 20)).toBe(12);
     expect(playerShieldOnTick(lateAdapt, 28)).toBe(12);
   });
+
+  it("Archetype 6a (Synchromesh Pendulum — Shuttle 2× Defense ↔ Offense Gearbox): ping-pongs 8 → 16 between open Shutter gaps and even Tuning Fork volleys for exact 112/112 victory on tick 31 (and zero-move Portal variant on tick 35)", () => {
+    // Left 2 cores (Core A (0,4) + Core B (1,5)) → Defense Capacitor (1,3) [even-beat arrivals 4,6… → releases 8 on 6,10,14,18,22,26]
+    // Right 2 cores (Core C (2,4) + moved Core D (3,3) W) → Offense Capacitor (2,3) [odd-beat arrivals 3,5… → releases 8 on 5,9,13,17,21,25,29]
+    // Flipped Shuttle 2× at (2,2)-(1,2): Track 0 = (2,2) Offense, Track 1 = (1,2) Defense!
+    //   t ≡ 2 mod 4 (6,10,14,18,22,26,30): Track 0 doubles 8 → 16 (slides 0→1) → Rail Cannon (2,1) blasts 16 into t ≡ 3 mod 4 open gap (7,11,15,19,23,27,31)!
+    //   t ≡ 3 mod 4 (7,11,15,19,23,27):    Track 1 doubles 8 → 16 (slides 1→0) → Aegis Clamp (1,1) raises ⛨ 16 on t ≡ 0 mod 4 volley (8,12,16,20,24,28)!
+    const pendulum = playScriptedTurns(
+      {
+        1: [tile("elbow_pipe", 0, 3, "S", "E"), tile("straight_pipe", 1, 4, "S", "N"), pose("capacitor", 1, 3, ["S", "W"], ["N"])],
+        2: [pose("capacitor", 2, 3, ["S", "E"], ["N"]), multi("shuttle_doubler", 2, 2, 0, true)],
+        3: [sink("aegis_clamp", 1, 1, "S"), sink("rail_cannon", 2, 1, "S")],
+      },
+      { actions: { 1: moveFromTo(5, 5, 3, 3, 3) } },
+    );
+    expect(pendulum.final.outcome).toBe("victory");
+    expect(pendulum.ticks).toBe(31);
+    expect(pendulum.final.player.hp).toBe(4);
+    expect(pendulum.clashes).toEqual([]);
+    expect(pendulum.spills.filter((s) => s.side === "player")).toEqual([]);
+    expect(rivalRawDamageOnTick(pendulum, 16)).toBe(12);
+    expect(rivalRawDamageOnTick(pendulum, 28)).toBe(12);
+    for (const t of [8, 12, 16, 20, 24, 28]) {
+      expect(playerShieldOnTick(pendulum, t)).toBe(16);
+    }
+    // Every single shot hits an open Shutter gap (7, 11, 15, 19, 23, 27, 31) for 16 unblocked damage = 112 exact!
+    expect(pendulum.playerShots.map((s) => [s.tick, s.raw, s.blocked, s.hpLoss])).toEqual([
+      [7, 16, 0, 16],
+      [11, 16, 0, 16],
+      [15, 16, 0, 16],
+      [19, 16, 0, 16],
+      [23, 16, 0, 16],
+      [27, 16, 0, 16],
+      [31, 16, 0, 16],
+    ]);
+    // Shuttle 2× genuinely fires shuttle_slide on BOTH tracks (ping-ponging 0→1 and 1→0 every cycle!)
+    const slides = pendulum.events.flatMap((evs) =>
+      evs.filter((e): e is Extract<TickEvent, { type: "shuttle_slide" }> => e.type === "shuttle_slide" && e.side === "player"),
+    );
+    expect(slides.filter((s) => s.fromX === 2 && s.toX === 1 && s.toLane === 1).length).toBe(7);
+    expect(slides.filter((s) => s.fromX === 1 && s.toX === 2 && s.toLane === 0).length).toBe(7);
+    expect(slides.every((s) => s.fromValue === 8 && s.toValue === 16)).toBe(true);
+
+    // Zero-move sibling variant: warp Core D (5,5) through Pipe (5,4) → Portal In (5,3) → Portal Out (3,3) W!
+    const zeroMovePendulum = playScriptedTurns({
+      1: [tile("elbow_pipe", 0, 3, "S", "E"), tile("straight_pipe", 1, 4, "S", "N"), pose("capacitor", 1, 3, ["S", "W"], ["N"])],
+      2: [pose("capacitor", 2, 3, ["S", "E"], ["N"]), multi("shuttle_doubler", 2, 2, 0, true)],
+      3: [sink("aegis_clamp", 1, 1, "S"), sink("rail_cannon", 2, 1, "S"), tile("straight_pipe", 5, 4, "S", "N")],
+      4: [sink("portal_in", 5, 3, "S"), pose("portal_out", 3, 3, [], ["W"])],
+    });
+    expect(zeroMovePendulum.final.outcome).toBe("victory");
+    expect(zeroMovePendulum.ticks).toBe(35);
+    expect(zeroMovePendulum.final.player.hp).toBe(4);
+    expect(zeroMovePendulum.clashes).toEqual([]);
+    const zmSlides = zeroMovePendulum.events.flatMap((evs) =>
+      evs.filter((e): e is Extract<TickEvent, { type: "shuttle_slide" }> => e.type === "shuttle_slide" && e.side === "player"),
+    );
+    expect(new Set(zmSlides.map((s) => s.toLane))).toEqual(new Set([0, 1]));
+  });
+
+  it("Archetype 6b (Staggered-Re-Sync Shuttle 2× Shield Wall): zero Capacitors & zero core moves — Shuttle 2× ping-pongs 4→8 and 2→4 across staggered lanes then re-syncs onto ⛨ 12 even volleys (tick 33, 4/4 HP)", () => {
+    // Core A (0,4) + Core B (1,5) → Combiner (1,3) [odd arrivals 5,7… at Shuttle Track 0 (1,2): 4 → 8 → Clamp (1,1) on even 6,8,10…]
+    // Core C (2,4) → Pipe (2,3) [even arrivals 4,6… at Shuttle Track 1 (2,2): 2 → 4 → 1-tick re-sync Pipe (2,1) → Clamp (2,0) on even 8,10…]
+    // Result: ⛨ 8 + ⛨ 4 = ⛨ 12 on EVERY volley (8,12,16,20,24,28,32) + Core D Portal-Resonator ring → Victory tick 33 at 4/4 HP!
+    const shieldWall = playScriptedTurns({
+      1: [tile("elbow_pipe", 0, 3, "S", "E"), tile("straight_pipe", 1, 4, "S", "N"), pose("combiner", 1, 3, ["S", "W"], ["N"])],
+      2: [tile("straight_pipe", 2, 3, "S", "N"), multi("shuttle_doubler", 1, 2, 0)],
+      3: [sink("aegis_clamp", 1, 1, "S"), tile("straight_pipe", 2, 1, "S", "N"), sink("aegis_clamp", 2, 0, "S")],
+      4: [tile("straight_pipe", 5, 4, "S", "N"), multi("resonator", 4, 3, 0)],
+      5: [sink("portal_in", 4, 2, "S"), pose("portal_out", 3, 4, [], ["N"]), sink("rail_cannon", 3, 2, "S")],
+      6: [sink("rail_cannon", 5, 2, "S")],
+    });
+    expect(shieldWall.final.outcome).toBe("victory");
+    expect(shieldWall.ticks).toBe(33);
+    expect(shieldWall.final.player.hp).toBe(4);
+    expect(shieldWall.clashes).toEqual([]);
+    expect(rivalRawDamageOnTick(shieldWall, 16)).toBe(12);
+    expect(rivalRawDamageOnTick(shieldWall, 28)).toBe(12);
+    for (const t of [8, 12, 16, 20, 24, 28]) {
+      expect(playerShieldOnTick(shieldWall, t)).toBe(12);
+    }
+    const wallSlides = shieldWall.events.flatMap((evs) =>
+      evs.filter((e): e is Extract<TickEvent, { type: "shuttle_slide" }> => e.type === "shuttle_slide" && e.side === "player"),
+    );
+    expect(wallSlides.filter((s) => s.toLane === 1 && s.fromValue === 4 && s.toValue === 8).length).toBeGreaterThanOrEqual(10);
+    expect(wallSlides.filter((s) => s.toLane === 0 && s.fromValue === 2 && s.toValue === 4).length).toBeGreaterThanOrEqual(10);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -859,6 +947,64 @@ describe("Arc 3 · L9 — Synchromesh: Astra bypass regressions & anti-cheese", 
     expect(offBeat.ticks).toBe(8);
     expect(playerShieldOnTick(offBeat, 8)).toBe(0);
   });
+
+  it("anti-cheese — naive un-synced Shuttle 2× spam (un-staggered shields, missing re-sync delay, Shutter-blind offense, and un-staggered Pendulum) all lose cleanly", () => {
+    // 1. Un-staggered 2-core raw Shuttle 2× shield spam: both cores arrive on the same tick → only 1 track doubles (4 + 2 = ⛨ 6) → Defeat tick 12!
+    const unstaggeredRaw = playScriptedTurns(
+      {
+        1: [multi("shuttle_doubler", 0, 3, 0), tile("straight_pipe", 5, 4, "S", "N")],
+        2: [sink("aegis_clamp", 0, 2, "S"), sink("aegis_clamp", 1, 2, "S")],
+        3: [multi("resonator", 4, 3, 0)],
+        4: [sink("portal_in", 4, 2, "S"), pose("portal_out", 3, 4, [], ["N"]), sink("rail_cannon", 3, 2, "S")],
+        5: [sink("rail_cannon", 5, 2, "S")],
+      },
+      { actions: { 1: moveFromTo(1, 5, 1, 4, 0) } },
+    );
+    expect(unstaggeredRaw.final.outcome).toBe("defeat");
+    expect(unstaggeredRaw.ticks).toBe(12);
+    expect(playerShieldOnTick(unstaggeredRaw, 8)).toBe(6);
+    expect(playerShieldOnTick(unstaggeredRaw, 12)).toBe(6);
+
+    // 2. Staggered Shuttle 2× shield WITHOUT the 1-tick re-sync Pipe on Track 1: ⛨ 8 lands on even volleys while ⛨ 4 wastes on odd ticks → Defeat tick 16!
+    const missingResyncPipe = playScriptedTurns({
+      1: [tile("elbow_pipe", 0, 3, "S", "E"), tile("straight_pipe", 1, 4, "S", "N"), pose("combiner", 1, 3, ["S", "W"], ["N"])],
+      2: [tile("straight_pipe", 2, 3, "S", "N"), multi("shuttle_doubler", 1, 2, 0)],
+      3: [sink("aegis_clamp", 1, 1, "S"), sink("aegis_clamp", 2, 1, "S")],
+      4: [tile("straight_pipe", 5, 4, "S", "N"), multi("resonator", 4, 3, 0)],
+      5: [sink("portal_in", 4, 2, "S"), pose("portal_out", 3, 4, [], ["N"]), sink("rail_cannon", 3, 2, "S")],
+      6: [sink("rail_cannon", 5, 2, "S")],
+    });
+    expect(missingResyncPipe.final.outcome).toBe("defeat");
+    expect(missingResyncPipe.ticks).toBe(16);
+    expect(playerShieldOnTick(missingResyncPipe, 8)).toBe(8);
+    expect(playerShieldOnTick(missingResyncPipe, 16)).toBe(8);
+
+    // 3. Naive Shuttle 2× pure-offense spam slamming into the ⛨ 16 even Shutter with no shield sync → 0 damage on even ticks & Defeat tick 8!
+    const blindOffenseSpam = playScriptedTurns({
+      1: [tile("elbow_pipe", 0, 3, "S", "E"), tile("straight_pipe", 1, 4, "S", "N"), pose("combiner", 1, 3, ["S", "W"], ["N"])],
+      2: [tile("straight_pipe", 2, 3, "S", "N"), multi("shuttle_doubler", 1, 2, 0)],
+      3: [sink("rail_cannon", 1, 1, "S"), sink("rail_cannon", 2, 1, "S")],
+    });
+    expect(blindOffenseSpam.final.outcome).toBe("defeat");
+    expect(blindOffenseSpam.ticks).toBe(8);
+    expect(blindOffenseSpam.playerShots.filter((s) => s.tick % 2 === 0).every((s) => s.hpLoss === 0)).toBe(true);
+    expect(blindOffenseSpam.final.enemy.hp).toBeGreaterThanOrEqual(100);
+
+    // 4. Un-staggered same-parity Pendulum: both Capacitors release on the SAME tick (6,10,14…) so Shuttle 2× can only double ONE track
+    //    per cycle — Defense drops to ⛨ 8 on alternating volleys AND Offense slams straight into the even ⛨ 16 Shutter → Defeat tick 16!
+    const sameParityPendulum = playScriptedTurns(
+      {
+        1: [tile("elbow_pipe", 0, 3, "S", "E"), tile("straight_pipe", 1, 4, "S", "N"), tile("straight_pipe", 2, 4, "S", "N")],
+        2: [pose("capacitor", 1, 3, ["S", "W"], ["N"]), tile("elbow_pipe", 3, 3, "S", "W"), pose("capacitor", 2, 3, ["S", "E"], ["N"])],
+        3: [multi("shuttle_doubler", 2, 2, 0, true), sink("aegis_clamp", 1, 1, "S")],
+        4: [sink("rail_cannon", 2, 1, "S")],
+      },
+      { actions: { 1: (s) => moveFromTo(5, 5, 3, 4, 0)(moveFromTo(2, 4, 2, 5, 0)(s)) } },
+    );
+    expect(sameParityPendulum.final.outcome).toBe("defeat");
+    expect(sameParityPendulum.ticks).toBe(16);
+    expect(sameParityPendulum.playerShots.every((s) => s.hpLoss === 0)).toBe(true);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -994,23 +1140,95 @@ describe("Arc 3 · L9 — Synchromesh: ablation & engine-state verification", ()
     expect(ablated.ticks).toBe(8);
   });
 
-  it("mandatory D18 Bin-dump test: plausibly placing ALL 22 Bin cards without synced ⛨ 12 defense loses cleanly", () => {
+  it("Shuttle 2× strict single-card deletion (AND bridge-replacement ablation) flips Victory → literal Defeat on both Archetype 6a and 6b", () => {
+    // 1. Archetype 6a (Synchromesh Pendulum): deleting ONLY shuttle_doubler flips tick-31 Victory → literal Defeat on tick 8!
+    const pendulumDeleted = playScriptedTurns(
+      {
+        1: [tile("elbow_pipe", 0, 3, "S", "E"), tile("straight_pipe", 1, 4, "S", "N"), pose("capacitor", 1, 3, ["S", "W"], ["N"])],
+        2: [pose("capacitor", 2, 3, ["S", "E"], ["N"])],
+        3: [sink("aegis_clamp", 1, 1, "S"), sink("rail_cannon", 2, 1, "S")],
+      },
+      { actions: { 1: moveFromTo(5, 5, 3, 3, 3) } },
+    );
+    expect(pendulumDeleted.final.outcome).toBe("defeat");
+    expect(pendulumDeleted.ticks).toBe(8);
+    expect(pendulumDeleted.final.player.hp).toBe(0);
+
+    // 1b. Stronger bridge-replacement ablation on Archetype 6a: replacing shuttle_doubler with two Straight Pipes
+    //     keeps both Capacitor lanes intact, but halves defense (⛨ 16 → ⛨ 8) & offense (16 → 8) → literal Defeat on tick 16!
+    const pendulumBridged = playScriptedTurns(
+      {
+        1: [tile("elbow_pipe", 0, 3, "S", "E"), tile("straight_pipe", 1, 4, "S", "N"), pose("capacitor", 1, 3, ["S", "W"], ["N"])],
+        2: [pose("capacitor", 2, 3, ["S", "E"], ["N"]), tile("straight_pipe", 1, 2, "S", "N"), tile("straight_pipe", 2, 2, "S", "N")],
+        3: [sink("aegis_clamp", 1, 1, "S"), sink("rail_cannon", 2, 1, "S")],
+      },
+      { actions: { 1: moveFromTo(5, 5, 3, 3, 3) } },
+    );
+    expect(pendulumBridged.final.outcome).toBe("defeat");
+    expect(pendulumBridged.ticks).toBe(16);
+    expect(playerShieldOnTick(pendulumBridged, 8)).toBe(8);
+    expect(playerShieldOnTick(pendulumBridged, 16)).toBe(8);
+    expect(pendulumBridged.final.enemy.hp).toBe(88);
+
+    // 2. Archetype 6b (Staggered-Re-Sync Shield Wall): deleting ONLY shuttle_doubler flips tick-31 Victory → literal Defeat on tick 8!
+    const wallDeleted = playScriptedTurns({
+      1: [tile("elbow_pipe", 0, 3, "S", "E"), tile("straight_pipe", 1, 4, "S", "N"), pose("combiner", 1, 3, ["S", "W"], ["N"])],
+      2: [tile("straight_pipe", 2, 3, "S", "N")],
+      3: [sink("aegis_clamp", 1, 1, "S"), tile("straight_pipe", 2, 1, "S", "N"), sink("aegis_clamp", 2, 0, "S")],
+      4: [tile("straight_pipe", 5, 4, "S", "N"), multi("resonator", 4, 3, 0)],
+      5: [sink("portal_in", 4, 2, "S"), pose("portal_out", 3, 4, [], ["N"]), sink("rail_cannon", 3, 2, "S")],
+      6: [sink("rail_cannon", 5, 2, "S")],
+    });
+    expect(wallDeleted.final.outcome).toBe("defeat");
+    expect(wallDeleted.ticks).toBe(8);
+    expect(wallDeleted.final.player.hp).toBe(0);
+
+    // 2b. Bridge-replacement ablation on Archetype 6b: two Straight Pipes in place of shuttle_doubler (on an encounter with
+    //     +2 spare straight pipes so the bridge itself is legal) drops shields ⛨ 12 → ⛨ 6 → literal Defeat on tick 12!
+    const wallBridged = playScriptedTurns(
+      {
+        1: [tile("elbow_pipe", 0, 3, "S", "E"), tile("straight_pipe", 1, 4, "S", "N"), pose("combiner", 1, 3, ["S", "W"], ["N"])],
+        2: [tile("straight_pipe", 2, 3, "S", "N"), tile("straight_pipe", 1, 2, "S", "N"), tile("straight_pipe", 2, 2, "S", "N")],
+        3: [sink("aegis_clamp", 1, 1, "S"), tile("straight_pipe", 2, 1, "S", "N"), sink("aegis_clamp", 2, 0, "S")],
+        4: [tile("straight_pipe", 5, 4, "S", "N"), multi("resonator", 4, 3, 0)],
+        5: [sink("portal_in", 4, 2, "S"), pose("portal_out", 3, 4, [], ["N"]), sink("rail_cannon", 3, 2, "S")],
+        6: [sink("rail_cannon", 5, 2, "S")],
+      },
+      { encounter: { ...SYNCHROMESH, playerTrayDefIds: [...SYNCHROMESH.playerTrayDefIds, "straight_pipe", "straight_pipe"] } },
+    );
+    expect(wallBridged.final.outcome).toBe("defeat");
+    expect(wallBridged.ticks).toBe(12);
+    expect(playerShieldOnTick(wallBridged, 8)).toBe(6);
+    expect(playerShieldOnTick(wallBridged, 12)).toBe(6);
+  });
+
+  it("mandatory D18 Bin-dump test: plausibly placing ALL 23 Bin cards including shuttle_doubler (tray.length === 0) without synced ⛨ 12 defense loses cleanly", () => {
     const sortedBin = [...SYNCHROMESH.playerTrayDefIds].sort();
-    // Place every single one of the 22 Bin cards (26 cells + 4 starters = 30/36 cells on 6×6!)
-    // into plausible unbanked / unsynced lanes: dies cleanly to tick-8/12/16 volleys.
-    const all22Dump: Record<number, Placement[]> = {
-      1: [sink("aegis_clamp", 0, 3, "S"), sink("aegis_clamp", 2, 3, "S")],
-      2: [tile("straight_pipe", 1, 4, "S", "N"), sink("aegis_clamp", 1, 3, "S"), tile("straight_pipe", 5, 4, "S", "N")],
-      3: [multi("fuse_cannon", 5, 3, 0), tile("straight_pipe", 3, 5, "S", "N")], // (5,3)&(5,2)
-      4: [multi("resonator", 3, 2, 0), tile("straight_pipe", 4, 5, "S", "N")], // (2,2),(3,2),(4,2)
-      5: [multi("sync_gate", 3, 3, 0), pose("capacitor", 3, 1, ["S", "W"], ["N"]), tile("elbow_pipe", 0, 2, "S", "E")], // sync_gate (3,3)&(4,3)
-      6: [pose("capacitor", 4, 1, ["S", "W"], ["N"]), pose("combiner", 1, 2, ["S", "W"], ["N"]), tile("elbow_pipe", 0, 1, "S", "E")],
-      7: [pose("combiner", 1, 1, ["S", "W"], ["N"]), sink("rail_cannon", 2, 1, "S"), tile("elbow_pipe", 0, 0, "S", "E")],
-      8: [sink("rail_cannon", 5, 1, "S"), pose("portal_in", 3, 4, ["S"], []), pose("portal_out", 4, 4, [], ["N"]), tile("elbow_pipe", 1, 0, "S", "E")],
+    // Place every single one of the 23 Bin cards (28 cells + 4 starters = 32/36 cells on 6×6, 42 mana across 9 turns!)
+    // including shuttle_doubler wired live onto Core A + Core B (firing shuttle_slide on both tracks, but unsynced:
+    // Track 0 lands ⛨ 4 even + Core C lands ⛨ 2 even = ⛨ 6, while Track 1's ⛨ 4 misses on odd ticks):
+    // survives tick 8 at 2/4 HP so Turn 9 empties the entire Bin (tray.length === 0), then loses cleanly on tick 12!
+    const all23Dump: Record<number, Placement[]> = {
+      1: [multi("shuttle_doubler", 0, 3, 0), tile("straight_pipe", 1, 4, "S", "N")],
+      2: [sink("aegis_clamp", 0, 2, "S"), sink("aegis_clamp", 1, 2, "S"), tile("straight_pipe", 2, 3, "S", "N")],
+      3: [sink("aegis_clamp", 2, 2, "S"), tile("straight_pipe", 5, 4, "S", "N"), pose("combiner", 3, 2, ["S", "W"], ["N"])],
+      4: [multi("fuse_cannon", 5, 3, 0), pose("combiner", 4, 2, ["S", "W"], ["N"])],
+      5: [multi("sync_gate", 3, 3, 0), pose("capacitor", 3, 1, ["S", "W"], ["N"])],
+      6: [multi("resonator", 4, 0, 0), tile("straight_pipe", 3, 5, "S", "N")],
+      7: [pose("capacitor", 4, 1, ["S", "W"], ["N"]), sink("rail_cannon", 2, 1, "S"), tile("elbow_pipe", 0, 1, "S", "E")],
+      8: [sink("rail_cannon", 5, 1, "S"), pose("portal_in", 3, 4, ["S"], []), pose("portal_out", 4, 4, [], ["N"])],
+      9: [tile("elbow_pipe", 1, 1, "S", "E"), tile("elbow_pipe", 0, 0, "S", "E"), tile("elbow_pipe", 4, 5, "S", "E")],
     };
-    expect(Object.values(all22Dump).flat().map((p) => p.defId).sort()).toEqual(sortedBin);
-    const run = playScriptedTurns(all22Dump);
+    expect(Object.values(all23Dump).flat().map((p) => p.defId).sort()).toEqual(sortedBin);
+    const run = playScriptedTurns(all23Dump);
+    expect(run.final.tray.length).toBe(0);
     expect(run.final.outcome).toBe("defeat");
+    expect(run.ticks).toBe(12);
     expect(run.final.player.hp).toBe(0);
+    // Verify shuttle_doubler actually slid on both tracks during the dump and still lost cleanly!
+    const dumpSlides = run.events.flatMap((evs) =>
+      evs.filter((e): e is Extract<TickEvent, { type: "shuttle_slide" }> => e.type === "shuttle_slide" && e.side === "player"),
+    );
+    expect(new Set(dumpSlides.map((s) => s.toLane))).toEqual(new Set([0, 1]));
   });
 });

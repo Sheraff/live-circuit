@@ -85,6 +85,7 @@ interface RunLog {
   rivalHits: Array<[tick: number, x: number, raw: number, blocked: number]>;
   retalProduces: Array<[tick: number, value: number]>;
   portalWarps: number;
+  wrapperEchoes: Array<[tick: number, value: number]>;
   crossoverLaneAHits: number;
   crossoverLaneBHits: number;
   crossoverOverlapTicks: number[];
@@ -104,6 +105,7 @@ function play(actions: Record<number, Act> = {}): RunLog {
     rivalHits: [],
     retalProduces: [],
     portalWarps: 0,
+    wrapperEchoes: [],
     crossoverLaneAHits: 0,
     crossoverLaneBHits: 0,
     crossoverOverlapTicks: [],
@@ -129,6 +131,7 @@ function play(actions: Record<number, Act> = {}): RunLog {
         log.retalProduces.push([t, e.value]);
       }
       if (e.type === "portal_warp" && e.side === "player") log.portalWarps++;
+      if (e.type === "wrapper_echo" && e.side === "player") log.wrapperEchoes.push([t, e.value]);
       if (e.type === "orb_spill" && e.side === "player") log.playerSpills++;
       if (e.type === "script_event") log.scriptEvents.push(e);
     }
@@ -389,6 +392,130 @@ const ADAPTIVE_SPAM_TO_PORTAL_NO_FUSE = merge(NAIVE_SPAM_COL1_BANKED_8, {
 });
 
 // ---------------------------------------------------------------------------
+// Echo Frame sibling builds (static, adaptive, ablation & anti-cheese)
+// ---------------------------------------------------------------------------
+
+/**
+ * WIN 5A — STATIC ECHO FRAME DEFENSE (explicit 5-turn static build, 0 live micro):
+ *   Defense (⛨ 4 on tick 8, ⛨ 8 on 12, 16, 20, 24):
+ *     Core B (3,4) → Echo Frame (3,3) wrapping Straight Pipe (3,2) [returning 2-echoes merge at +IN
+ *     into 4-orbs on 8, 12, 16, 20, 24] → Capacitor (3,0, rot 3) ← Bin Core (4,0, rot 3) →
+ *     Straight Pipe (2,0, rot 3) → Straight Pipe (1,0, rot 3) → Aegis Clamp (0,0, rot 3).
+ *   Offense (4 on 11, 15, 19, 23, 27):
+ *     Core A (1,4) → Elbow (1,3, rot 0: S→E) → Elbow (2,3, rot 1, flipped: W→N) →
+ *     Crossover (2,2, rot 0: S→N) → Fuse Cannon (2,1, rot 3: in S, fires W into (1,1)).
+ */
+const WIN_ECHO_DEFENSE_STATIC: Record<number, Act> = {
+  1: seq(place("pulse_core", 4, 0, 3), place("capacitor", 3, 0, 3)),
+  2: seq(place("straight_pipe", 2, 0, 3), place("straight_pipe", 1, 0, 3), place("aegis_clamp", 0, 0, 3)),
+  3: seq(place("echo_frame", 3, 3), place("straight_pipe", 3, 2)),
+  4: seq(place("elbow_pipe", 1, 3, 0), place("elbow_pipe", 2, 3, 1, true), place("crossover_bridge", 2, 2, 0)),
+  5: place("fuse_cannon", 2, 1, 3),
+};
+
+/** Pure single-card deletion of `echo_frame` from WIN 5A (identical turn schedule for every other piece). */
+const WIN_ECHO_DEFENSE_STATIC_NO_ECHO: Record<number, Act> = {
+  ...WIN_ECHO_DEFENSE_STATIC,
+  3: place("straight_pipe", 3, 2),
+};
+
+/**
+ * WIN 5B — STATIC ECHO FRAME OFFENSE (NO Fuse Cannon, NO 2nd Capacitor, NO Portal!):
+ *   Defense up col 3 (⛨ 8 on 8, 12, 16, 20, 24);
+ *   Offense: Core A (1,4) → Echo Frame (1,3) wrapping Straight Pipe (1,2) [+IN echo-merges 2+2=4] →
+ *   Elbow (1,0, S→W) → Elbow (0,0, E→S) → Crossover (0,1, rot 2: N→S) → Rail Cannon (0,2, rot 2)
+ *   [fires 4 on 11, 15, 19, 23, 27].
+ */
+const WIN_ECHO_OFFENSE_STATIC = timedBuild([
+  ...BANKED_SHIELD_8_PARTS,
+  [3, place("echo_frame", 1, 3)],
+  [1, place("straight_pipe", 1, 2)],
+  [1, place("elbow_pipe", 1, 0, 0, true)],
+  [1, place("elbow_pipe", 0, 0, 3, true)],
+  [1, place("crossover_bridge", 0, 1, 2)],
+  [2, place("rail_cannon", 0, 2, 2)],
+]);
+
+/**
+ * WIN 5C — ADAPTIVE ECHO FRAME DEFENSE (Turn-1 early chip + Turn-6 Shift swap → tick 23, 6/10 HP):
+ *   Chips 2 on ticks 3 & 5 (before Turn-6 Retaliation), builds Echo Frame banked ⛨ 8 defense, then
+ *   swaps Rail Cannon (1,3) for Crossover (1,3) + Fuse Cannon (1,2) on Turn 6 (4 on 11, 15, 19, 23).
+ */
+const WIN_ECHO_DEFENSE_ADAPTIVE: Record<number, Act> = {
+  1: seq(place("rail_cannon", 1, 3), place("pulse_core", 4, 0, 3)),
+  2: seq(place("capacitor", 3, 0, 3), place("straight_pipe", 2, 0, 3), place("straight_pipe", 1, 0, 3)),
+  3: seq(place("echo_frame", 3, 3), place("straight_pipe", 3, 2)),
+  4: place("aegis_clamp", 0, 0, 3),
+  6: seq(removeAt(1, 3), place("crossover_bridge", 1, 3), place("fuse_cannon", 1, 2)),
+};
+
+/** Pure single-card deletion of `echo_frame` from WIN 5C (identical turn schedule for every other piece). */
+const WIN_ECHO_DEFENSE_ADAPTIVE_NO_ECHO: Record<number, Act> = {
+  ...WIN_ECHO_DEFENSE_ADAPTIVE,
+  3: place("straight_pipe", 3, 2),
+};
+
+/** Anti-cheese: 1-core Echo Frame(Capacitor) → Rail Cannon pierces even-tick ⛨ 4 Shutter (8-4=4 on t12, t20), triggering unshielded Retaliation! */
+const ECHO_CAP_SHUTTER_PIERCE = timedBuild([
+  ...BANKED_SHIELD_8_PARTS,
+  [3, place("echo_frame", 1, 3)],
+  [2, place("capacitor", 1, 2)],
+  [2, place("rail_cannon", 1, 0)],
+]);
+
+/** Anti-cheese: 1-core Echo Frame(Capacitor) → Aegis Clamp (⛨ 8 only every 8t) trying to skip 2-core defense. */
+const ECHO_CAP_ONE_CORE_SHIELD = timedBuild([
+  [3, place("echo_frame", 3, 3)],
+  [2, place("capacitor", 3, 2)],
+  [2, place("aegis_clamp", 3, 0)],
+  [2, place("pulse_core", 0, 3, 1)],
+  [1, place("straight_pipe", 1, 3)],
+  [3, place("fuse_cannon", 1, 2)],
+]);
+
+/** Anti-cheese: Echo Frame(Pipe) directly into Rail Cannon fires 4 on even ticks (8, 12, 16…) straight into ⛨ 4 Shutter. */
+const ECHO_PIPE_SHUTTER_BOUNCE = timedBuild([
+  ...BANKED_SHIELD_8_PARTS,
+  [3, place("echo_frame", 1, 3)],
+  [1, place("straight_pipe", 1, 2)],
+  [2, place("rail_cannon", 1, 0)],
+]);
+
+/** Anti-cheese: Echo Frame(Pipe) off-beat t ≡ 1 (9, 13…) triggers unshielded 4-Retaliation on t10, t14. */
+const ECHO_PIPE_OFFBEAT_T1 = timedBuild([
+  ...BANKED_SHIELD_8_PARTS,
+  [3, place("echo_frame", 1, 3)],
+  [1, place("straight_pipe", 1, 2)],
+  [1, place("elbow_pipe", 1, 0, 0, true)],
+  [2, place("rail_cannon", 0, 0, 3)],
+]);
+
+/** Anti-cheese: static 2-core Echo Frame(Capacitor) → Rail Cannon (12 on even t10 / odd t11, or 16 on odd t13) dies to Retaliation. */
+const ECHO_CAP_2CORE_EVEN_12 = timedBuild([
+  [2, place("pulse_core", 2, 2, 1)],
+  [2, place("capacitor", 3, 2)],
+  [3, place("echo_frame", 3, 3)],
+  [2, place("rail_cannon", 3, 0)],
+  [1, place("straight_pipe", 1, 3)],
+  [2, place("aegis_clamp", 1, 2)],
+]);
+const ECHO_CAP_2CORE_ODD_12 = timedBuild([
+  [2, place("pulse_core", 2, 2, 1)],
+  [2, place("capacitor", 3, 2)],
+  [3, place("echo_frame", 3, 3)],
+  [1, place("elbow_pipe", 3, 0, 0)],
+  [2, place("rail_cannon", 4, 0, 1)],
+  [1, place("straight_pipe", 1, 3)],
+  [2, place("aegis_clamp", 1, 2)],
+]);
+const ECHO_CAP_2CORE_ODD_16: Record<number, Act> = {
+  1: seq(place("capacitor", 3, 2), place("aegis_clamp", 1, 2)),
+  2: seq(place("pulse_core", 2, 2, 1), place("straight_pipe", 1, 3)),
+  3: seq(place("echo_frame", 3, 3), place("elbow_pipe", 3, 0, 0)),
+  4: place("rail_cannon", 4, 0, 1),
+};
+
+// ---------------------------------------------------------------------------
 
 describe("Arc 3 · L6 The Clocktower ★", () => {
   it("is tagged as Arc 3's mid-arc open milestone on an M (5×5) board", () => {
@@ -426,13 +553,16 @@ describe("Arc 3 · L6 The Clocktower ★", () => {
       expect(s.enemy.hp).toBe(20);
     });
 
-    it("offers a curated pure-timing Arc 3 Bin featuring Fuse Cannon, generous pipes, Crossover, Portal, ZERO Sync Gate / Booster Coil / Arc 2 engines / Cryo / Armor", () => {
+    it("offers a curated pure-timing Arc 3 Bin featuring Fuse Cannon, Echo Frame, generous pipes, Crossover, Portal, ZERO Sync Gate / Booster Coil / other compounding engines / Cryo / Armor", () => {
       const bin = THE_CLOCKTOWER.playerTrayDefIds;
-      expect(bin).toHaveLength(14);
+      expect(bin).toHaveLength(15);
       expect(PIECE_DEFS["fuse_cannon"].name).toBe("Fuse Cannon");
       expect(PIECE_DEFS["fuse_cannon"].cost).toBe(3);
+      expect(PIECE_DEFS["echo_frame"].name).toBe("Echo Frame");
+      expect(PIECE_DEFS["echo_frame"].cost).toBe(3);
       for (const id of [
         "fuse_cannon",
+        "echo_frame",
         "capacitor",
         "portal_in",
         "portal_out",
@@ -445,6 +575,7 @@ describe("Arc 3 · L6 The Clocktower ★", () => {
       ]) {
         expect(bin).toContain(id);
       }
+      expect(bin.filter((id) => id === "echo_frame")).toHaveLength(1);
       expect(bin.filter((id) => id === "portal_out")).toHaveLength(1);
       expect(bin.filter((id) => id === "straight_pipe")).toHaveLength(3);
       expect(bin.filter((id) => id === "elbow_pipe")).toHaveLength(2);
@@ -455,7 +586,6 @@ describe("Arc 3 · L6 The Clocktower ★", () => {
         "boost_elbow",
         "shuttle_doubler",
         "pingpong_shuttle",
-        "echo_frame",
         "momentum_straight",
         "momentum_elbow",
         "momentum_bar",
@@ -637,31 +767,73 @@ describe("Arc 3 · L6 The Clocktower ★", () => {
       }
     });
 
-    it("mandatory D18 Bin-dump test: plausibly placing ALL 14 Bin cards without volley/shield alignment loses cleanly", () => {
+    it("Echo Frame anti-cheese: cannot brute-force past the ⛨ 4 even-tick Shutter, skip 2-core defense, or ignore Turn-6 Retaliation", () => {
+      // 1-core Echo(Cap) -> Rail Cannon pierces even-tick ⛨ 4 Shutter (8 - 4 = 4 on t12, t20), dying to unshielded Retaliation!
+      const rPierce = play(ECHO_CAP_SHUTTER_PIERCE);
+      expect(rPierce.final.outcome).toBe("defeat");
+      expect(rPierce.ticks).toBe(21);
+      expect(rPierce.final.enemy.hp).toBeGreaterThan(0);
+
+      // 1-core Echo(Cap) -> Clamp (⛨ 8 every 8t) trying to skip 2-core defense dies on tick 8.
+      const rOneCoreShield = play(ECHO_CAP_ONE_CORE_SHIELD);
+      expect(rOneCoreShield.final.outcome).toBe("defeat");
+      expect(rOneCoreShield.ticks).toBe(8);
+
+      // Echo(Pipe) directly on Core A fires 4 on even ticks (8, 12, 16…) straight into ⛨ 4 Shutter for 0 damage forever.
+      const rBounce = play(ECHO_PIPE_SHUTTER_BOUNCE);
+      expect(rBounce.final.outcome).not.toBe("victory");
+      expect(rBounce.final.enemy.hp).toBe(20);
+      expect(rBounce.playerHits.length).toBeGreaterThan(0);
+      expect(rBounce.playerHits.every(([, raw, blocked]) => raw === 4 && blocked === 4)).toBe(true);
+
+      // Off-beat Echo(Pipe) on t ≡ 1 (9, 13) dies to unshielded Retaliation on tick 14.
+      const rOffbeat = play(ECHO_PIPE_OFFBEAT_T1);
+      expect(rOffbeat.final.outcome).toBe("defeat");
+      expect(rOffbeat.ticks).toBe(14);
+
+      // Static 2-core Echo(Cap) bursts (12 on even t10, 12 on odd t11, 16 on odd t13) all die immediately to Retaliation.
+      for (const [label, script] of [
+        ["2-core Echo(Cap) even 12", ECHO_CAP_2CORE_EVEN_12],
+        ["2-core Echo(Cap) odd 12", ECHO_CAP_2CORE_ODD_12],
+        ["2-core Echo(Cap) odd 16", ECHO_CAP_2CORE_ODD_16],
+      ] as const) {
+        const r = play(script);
+        expect(r.final.outcome, label).toBe("defeat");
+        expect(r.final.enemy.hp, label).toBeGreaterThan(0);
+      }
+    });
+
+    it("mandatory D18 Bin-dump test: plausibly placing ALL 15 Bin cards (including echo_frame, tray.length === 0) without volley/shield alignment loses cleanly", () => {
       const sortedBin = [...THE_CLOCKTOWER.playerTrayDefIds].sort();
+      // Packed in six 4-mana turns (3+1, 2+2, 3+1, 2+2, 2+1+1, 1+1+1+1 = 24 mana) so all 15 cards land well before defeat.
       const dumpSpecs: Array<[string, number, number]> = [
-        // Off-beat Fuse Cannon directly on left starter core (1,4) → (1,3)-(1,2)
+        // Turn 1 (4): Off-beat Fuse Cannon directly on left starter core (1,4) → (1,3)-(1,2) + Straight Pipe (3,1)
         ["fuse_cannon", 1, 3],
-        // Raw 1-core Clamp on right starter core (3,4) → (3,3) [unbanked ⛨ 2]
+        ["straight_pipe", 3, 1],
+        // Turn 2 (4): Raw 1-core Clamp on right starter core (3,4) → (3,3) [unbanked ⛨ 2] + Bin Pulse Core (0,4)
         ["aegis_clamp", 3, 3],
-        // Bin Pulse Core (0,4) → Capacitor (0,3) → Rail Cannon (0,2) [1-core offense]
         ["pulse_core", 0, 4],
+        // Turn 3 (4): Echo Frame (3,2) wrapping Straight Pipe (3,1) + Straight Pipe (4,2)
+        ["echo_frame", 3, 2],
+        ["straight_pipe", 4, 2],
+        // Turn 4 (4): Capacitor (0,3) → Rail Cannon (0,2) [1-core offense]
         ["capacitor", 0, 3],
         ["rail_cannon", 0, 2],
-        // Remaining 9 Bin cards placed cleanly across open yard cells
+        // Turn 5 (4): Capacitor (2,3) + Crossover (2,2) + Portal In (2,1)
         ["capacitor", 2, 3],
         ["crossover_bridge", 2, 2],
         ["portal_in", 2, 1],
+        // Turn 6 (4): Portal Out (4,3) + Straight Pipe (4,1) + Elbow Pipes (0,0) & (2,0)
         ["portal_out", 4, 3],
-        ["straight_pipe", 4, 2],
         ["straight_pipe", 4, 1],
-        ["straight_pipe", 4, 0],
         ["elbow_pipe", 0, 0],
         ["elbow_pipe", 2, 0],
       ];
       expect(dumpSpecs.map(([id]) => id).sort()).toEqual(sortedBin);
       const dumpParts: Part[] = dumpSpecs.map(([id, x, y]) => [PIECE_DEFS[id].cost, place(id, x, y)]);
       const r = play(timedBuild(dumpParts, 1));
+      expect(r.final.tray).toHaveLength(0);
+      expect(r.final.player.board.pieces.some((p) => p.defId === "echo_frame")).toBe(true);
       expect(r.final.outcome).toBe("defeat");
       expect(r.final.player.hp).toBe(0);
     });
@@ -776,16 +948,95 @@ describe("Arc 3 · L6 The Clocktower ★", () => {
       expect(r.final.player.board.pieces.some((p) => p.defId === "fuse_cannon")).toBe(false);
     });
 
-    it("the winning archetypes are genuinely distinct (Straight Pipes vs 2-Lane Crossover vs Portal No-Fuse)", () => {
+    it("WIN 5A — STATIC ECHO FRAME DEFENSE merges returning echoes into 4-orbs to power ⛨ 8 shields (t27, 6/10 HP), and deleting ONLY echo_frame flips Victory → literal Defeat", () => {
+      const r = play(WIN_ECHO_DEFENSE_STATIC);
+      expectCleanWin(r, 28);
+      expect(r.ticks).toBe(27);
+      expect(r.final.player.hp).toBe(6);
+      expect(r.wrapperEchoes.length).toBeGreaterThanOrEqual(5);
+      expect(r.portalWarps).toBe(0);
+      expect(pooledByTick(r.playerShields)).toEqual([
+        [8, 4],
+        [12, 8],
+        [16, 8],
+        [20, 8],
+        [24, 8],
+      ]);
+      expect(r.playerHits.map(([t, raw]) => [t, raw])).toEqual([
+        [11, 4],
+        [15, 4],
+        [19, 4],
+        [23, 4],
+        [27, 4],
+      ]);
+
+      // Strict single-card deletion: omit ONLY echo_frame (identical turn schedule for every other piece)
+      const rNoEcho = play(WIN_ECHO_DEFENSE_STATIC_NO_ECHO);
+      expect(rNoEcho.wrapperEchoes).toEqual([]);
+      expect(rNoEcho.final.outcome).toBe("defeat");
+      expect(rNoEcho.final.player.hp).toBe(0);
+      expect(rNoEcho.ticks).toBe(16);
+    });
+
+    it("WIN 5B — STATIC ECHO FRAME OFFENSE (NO Fuse Cannon, NO 2nd Capacitor, NO Portal) forges 4-volleys via +IN echo-merge and wins on tick 27 with 6/10 HP", () => {
+      const r = play(WIN_ECHO_OFFENSE_STATIC);
+      expectCleanWin(r, 28);
+      expect(r.ticks).toBe(27);
+      expect(r.final.player.hp).toBe(6);
+      expect(r.wrapperEchoes.length).toBeGreaterThanOrEqual(5);
+      expect(r.portalWarps).toBe(0);
+      expect(r.final.player.board.pieces.some((p) => p.defId === "fuse_cannon")).toBe(false);
+      expect(r.final.player.board.pieces.filter((p) => p.defId === "capacitor")).toHaveLength(1);
+      expect(r.playerHits.map(([t, raw]) => [t, raw])).toEqual([
+        [11, 4],
+        [15, 4],
+        [19, 4],
+        [23, 4],
+        [27, 4],
+      ]);
+    });
+
+    it("WIN 5C — ADAPTIVE ECHO FRAME DEFENSE (early chip + Turn-6 Shift swap) wins on tick 23 with 6/10 HP, and deleting ONLY echo_frame flips Victory → literal Defeat", () => {
+      const r = play(WIN_ECHO_DEFENSE_ADAPTIVE);
+      expectCleanWin(r);
+      expect(r.ticks).toBe(23);
+      expect(r.final.player.hp).toBe(6);
+      expect(r.wrapperEchoes.length).toBeGreaterThanOrEqual(5);
+      expect(pooledByTick(r.playerShields)).toEqual([
+        [8, 4],
+        [12, 8],
+        [16, 8],
+        [20, 8],
+      ]);
+
+      // Strict single-card deletion: omit ONLY echo_frame (identical turn schedule for every other piece)
+      const rNoEcho = play(WIN_ECHO_DEFENSE_ADAPTIVE_NO_ECHO);
+      expect(rNoEcho.wrapperEchoes).toEqual([]);
+      expect(rNoEcho.final.outcome).toBe("defeat");
+      expect(rNoEcho.final.player.hp).toBe(0);
+      expect(rNoEcho.ticks).toBe(16);
+    });
+
+    it("the winning archetypes are genuinely distinct (Straight Pipes vs 2-Lane Crossover vs Portal No-Fuse vs Echo Frame)", () => {
       const wPlain = play(WIN_FUSE_STATIC);
       const wCross = play(WIN_CROSSOVER_COMPACT);
       const wNoFuse = play(WIN_PORTAL_NO_FUSE);
+      const wEchoDef = play(WIN_ECHO_DEFENSE_STATIC);
+      const wEchoOff = play(WIN_ECHO_OFFENSE_STATIC);
       expect(wPlain.portalWarps).toBe(0);
+      expect(wPlain.wrapperEchoes).toHaveLength(0);
       expect(wPlain.crossoverLaneAHits + wPlain.crossoverLaneBHits).toBe(0);
       expect(wCross.crossoverOverlapTicks.length).toBeGreaterThanOrEqual(5);
       expect(wCross.portalWarps).toBe(0);
+      expect(wCross.wrapperEchoes).toHaveLength(0);
       expect(wNoFuse.portalWarps).toBeGreaterThanOrEqual(10);
+      expect(wNoFuse.wrapperEchoes).toHaveLength(0);
       expect(wNoFuse.final.player.board.pieces.some((p) => p.defId === "fuse_cannon")).toBe(false);
+      expect(wEchoDef.wrapperEchoes.length).toBeGreaterThanOrEqual(5);
+      expect(wEchoDef.portalWarps).toBe(0);
+      expect(wEchoOff.wrapperEchoes.length).toBeGreaterThanOrEqual(5);
+      expect(wEchoOff.portalWarps).toBe(0);
+      expect(wEchoOff.final.player.board.pieces.some((p) => p.defId === "fuse_cannon")).toBe(false);
     });
 
     it("natural build orders of Hint 3 and 1-turn hesitation win cleanly within 18–26t", () => {

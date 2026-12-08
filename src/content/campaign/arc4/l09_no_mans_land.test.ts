@@ -32,6 +32,8 @@ type SiphonMissEvent = Extract<TickEvent, { type: "siphon_miss" }>;
 type ReflectEvent = Extract<TickEvent, { type: "beam_reflect" }>;
 type ProduceEvent = Extract<TickEvent, { type: "produce" }>;
 type ReleaseEvent = Extract<TickEvent, { type: "accumulate_release" }>;
+type WrapperEchoEvent = Extract<TickEvent, { type: "wrapper_echo" }>;
+type ShuttleSlideEvent = Extract<TickEvent, { type: "shuttle_slide" }>;
 
 interface RunLog {
   final: CombatState;
@@ -51,6 +53,8 @@ interface RunLog {
   enemyReflects: Array<{ tick: number; beamKind: "cryo" | "siphon"; column: number }>;
   playerArmorStops: number;
   playerPortalWarps: number;
+  playerWrapperEchoes: Array<{ tick: number; value: number; fromX: number; fromY: number; toX: number; toY: number }>;
+  playerShuttleSlides: Array<{ tick: number; fromX: number; fromY: number; toX: number; toY: number; fromValue: number; toValue: number; toLane: 0 | 1 }>;
   playerOverflowProduces: number;
   playerRetaliationProduces: number;
   playerCapReleases: Array<{ tick: number; value: number }>;
@@ -111,6 +115,8 @@ function play(
     enemyReflects: [],
     playerArmorStops: 0,
     playerPortalWarps: 0,
+    playerWrapperEchoes: [],
+    playerShuttleSlides: [],
     playerOverflowProduces: 0,
     playerRetaliationProduces: 0,
     playerCapReleases: [],
@@ -243,6 +249,28 @@ function play(
         log.playerCapReleases.push({ tick, value: rel.value });
       } else if (e.type === "portal_warp" && e.side === "player") {
         log.playerPortalWarps++;
+      } else if (e.type === "wrapper_echo" && e.side === "player") {
+        const w = e as WrapperEchoEvent;
+        log.playerWrapperEchoes.push({
+          tick,
+          value: w.value,
+          fromX: w.fromX,
+          fromY: w.fromY,
+          toX: w.toX,
+          toY: w.toY,
+        });
+      } else if (e.type === "shuttle_slide" && e.side === "player") {
+        const s = e as ShuttleSlideEvent;
+        log.playerShuttleSlides.push({
+          tick,
+          fromX: s.fromX,
+          fromY: s.fromY,
+          toX: s.toX,
+          toY: s.toY,
+          fromValue: s.fromValue,
+          toValue: s.toValue,
+          toLane: s.toLane,
+        });
       } else if (e.type === "orb_clash") {
         (e.side === "player" ? log.playerClashes : log.rivalClashes).push({ tick, x: e.x, y: e.y });
       } else if (e.type === "orb_spill") {
@@ -335,6 +363,21 @@ const ADAPT_PLACE_BASE: Placement[][] = [
   [at("aegis_clamp", 0, 3)],
 ];
 
+/** Win 6 (Cross-Arc Echo Frame showcase, static): Reflector → Portal jumps stolen Col-1 5-orbs into Echo Frame wrapping Booster Coil in safe Col 3 (5 → 7 → 9 dmg!) while Cryo Rail disrupts Col 4's Shield Wall and Armored Col 2 Heavy feeds Aegis Clamp. */
+const WIN6_ECHO_FRAME_DOUBLE_BOOST: Placement[][] = [
+  [at("reflector", 1, 1, 1), at("portal_in", 1, 2, 2), at("portal_out", 3, 4)],
+  [at("echo_frame", 3, 3), at("booster_coil", 3, 2)],
+  [at("rail_cannon", 3, 0), at("cryo_rail", 4, 3), at("armor_block", 2, 0)],
+  [at("aegis_clamp", 2, 3)],
+];
+
+/** Win 7 (Cross-Arc Shuttle 2× showcase, static): Shuttle 2× bridges safe Cols 3–4 — stolen Col-1 5-orbs double to 10 dmg on Track A while Col 4's starter Pulse Core doubles to ⛨ 4 Hammer-aligned shield on Track B and slides the 2× head straight back! */
+const WIN7_SHUTTLE_SAFE_BRIDGE: Placement[][] = [
+  [at("reflector", 1, 1, 1), at("portal_in", 1, 2, 2), at("portal_out", 3, 4)],
+  [at("shuttle_doubler", 3, 3), at("rail_cannon", 3, 2)],
+  [at("aegis_clamp", 4, 2)],
+];
+
 describe("Arc 4 · Level 10 — No Man's Land", () => {
   describe("1. Structural, honest rivalTwin hardware, NO player lightning_rod & landmark hints", () => {
     it("exports required metadata, M 5×5 board, legal initial placement, and excludes lightning_rod from Bin", () => {
@@ -352,17 +395,19 @@ describe("Arc 4 · Level 10 — No Man's Land", () => {
       expect(state.enemy.board.pieces).toHaveLength(ARC4_L09_NO_MANS_LAND.enemyInitialPieces.length);
       expect(state.tray.map((t) => t.defId)).toEqual(ARC4_L09_NO_MANS_LAND.playerTrayDefIds);
 
-      // Trimmed rev. 3 Bin: ≤ 16 cards, scarce plates (1 Armor + 1 Reflector for 3 danger columns), zero pipe bloat.
-      expect(ARC4_L09_NO_MANS_LAND.playerTrayDefIds.length).toBeLessThanOrEqual(16);
+      // Curated Bin (18 cards — still leaner than L11's 19-card Bin): scarce plates (1 Armor + 1 Reflector for 3 danger columns), zero pipe bloat.
+      expect(ARC4_L09_NO_MANS_LAND.playerTrayDefIds.length).toBeLessThanOrEqual(18);
       expect(ARC4_L09_NO_MANS_LAND.playerTrayDefIds.filter((id) => id === "armor_block")).toHaveLength(1);
       expect(ARC4_L09_NO_MANS_LAND.playerTrayDefIds.filter((id) => id === "reflector")).toHaveLength(1);
+      expect(ARC4_L09_NO_MANS_LAND.playerTrayDefIds.filter((id) => id === "echo_frame")).toHaveLength(1);
+      expect(ARC4_L09_NO_MANS_LAND.playerTrayDefIds.filter((id) => id === "shuttle_doubler")).toHaveLength(1);
       expect(ARC4_L09_NO_MANS_LAND.playerTrayDefIds).not.toContain("elbow_pipe");
 
       // CRITICAL: lightning_rod debuts for the player at L11 ☠ — must NOT be in L10's Bin or starters.
       expect(ARC4_L09_NO_MANS_LAND.playerTrayDefIds).not.toContain("lightning_rod");
       expect(ARC4_L09_NO_MANS_LAND.playerStarterPieces.map((p) => p.defId)).not.toContain("lightning_rod");
 
-      // Required Arc 4 kit + Hijack Cannon + Arc 3 column-map tools present in Bin.
+      // Required Arc 4 kit + Hijack Cannon + Arc 2/3 cross-arc column-map tools present in Bin.
       for (const requiredId of [
         "armor_block",
         "cryo_rail",
@@ -371,6 +416,8 @@ describe("Arc 4 · Level 10 — No Man's Land", () => {
         "retaliation_core",
         "overflow_core",
         "hijack_cannon",
+        "echo_frame",
+        "shuttle_doubler",
         "capacitor",
         "portal_in",
         "portal_out",
@@ -408,6 +455,8 @@ describe("Arc 4 · Level 10 — No Man's Land", () => {
       expect(hints).toHaveLength(3);
       for (const text of [...hints, ARC4_L09_NO_MANS_LAND.description]) {
         expect(text).not.toMatch(/\(\s*\d+\s*,\s*\d+\s*\)/);
+        expect(text).not.toMatch(/\b(col|column|row)\s*\d+\b/i);
+        expect(text).not.toMatch(/\bC[1-5]\b/);
         expect(text).not.toMatch(/\b(north|south|east|west|northward|southward|eastward|westward)\b/i);
         expect(text).not.toMatch(/\b[NSEW]\b/);
         expect(text).not.toMatch(/\b(time\s*spine|forecast|timeline|sidebar)\b/i);
@@ -479,9 +528,9 @@ describe("Arc 4 · Level 10 — No Man's Land", () => {
       expect(naive.final.enemy.hp).toBeGreaterThan(40);
     });
 
-    it("mandatory Dump Test (D18): plausibly dumping the entire 16-card Bin across the board ignoring column discipline loses cleanly", () => {
-      // Dump A: All 16 cards dumped legally — wires all 3 starter cores + Retaliation/Capacitor + Overflow/Clamp + Hijack
-      // + Siphon + Cryo + Portals, placing plates in safe columns and engines in unarmored danger columns.
+    it("mandatory Dump Test (D18): plausibly dumping the entire 18-card Bin across the board ignoring column discipline loses cleanly", () => {
+      // Dump A: All 18 cards dumped legally — wires all 3 starter cores + Retaliation/Capacitor + Overflow/Clamp + Hijack
+      // + Siphon + Cryo + Portals + Echo Frame + Shuttle 2×, placing plates in safe columns and engines in unarmored danger columns.
       const dumpAllWiredA = play([
         [at("booster_coil", 2, 3), at("rail_cannon", 2, 2), at("armor_block", 4, 0)],
         [at("straight_pipe", 0, 3), at("rail_cannon", 0, 2), at("aegis_clamp", 4, 3)],
@@ -490,28 +539,32 @@ describe("Arc 4 · Level 10 — No Man's Land", () => {
         [at("hijack_cannon", 3, 2, 0, false)],
         [at("siphon", 3, 1), at("cryo_rail", 2, 1)],
         [at("reflector", 3, 0), at("portal_in", 0, 1), at("portal_out", 4, 1)],
+        [at("echo_frame", 0, 0, 1)],
+        [at("shuttle_doubler", 3, 3, 1)],
       ]);
       expect(dumpAllWiredA.final.tray).toHaveLength(0);
       expect(dumpAllWiredA.final.outcome).toBe("defeat");
       expect(dumpAllWiredA.final.enemy.hp).toBeGreaterThan(50);
 
-      // Dump B: All 16 cards dumped legally — shields Col 0, guns Cols 2 & 4, reactive engines in Col 1,
-      // ignoring Barrage's column identities.
+      // Dump B: All 18 cards dumped legally — shields Col 0, guns Cols 2 & 4, reactive engines in Col 1,
+      // Echo Frame wrapping Col 2 Siphon & Shuttle 2× in Col 3, ignoring Barrage's column identities.
       const dumpAllWiredB = play([
         [at("booster_coil", 0, 3), at("aegis_clamp", 0, 2), at("straight_pipe", 4, 3)],
         [at("rail_cannon", 2, 3), at("rail_cannon", 4, 2), at("armor_block", 3, 0)],
         [at("retaliation_core", 1, 4), at("capacitor", 1, 3)],
         [at("overflow_core", 1, 2), at("aegis_clamp", 1, 1)],
         [at("reflector", 4, 0), at("cryo_rail", 3, 2)],
-        [at("siphon", 2, 1), at("portal_in", 3, 3), at("portal_out", 4, 1)],
+        [at("siphon", 2, 1), at("portal_in", 3, 1), at("portal_out", 4, 1)],
         [at("hijack_cannon", 0, 0, 0, false)],
+        [at("echo_frame", 2, 2, 0)],
+        [at("shuttle_doubler", 3, 3, 1)],
       ]);
       expect(dumpAllWiredB.final.tray).toHaveLength(0);
       expect(dumpAllWiredB.final.outcome).toBe("defeat");
       expect(dumpAllWiredB.enemySiphonTaps.length).toBeGreaterThan(0);
 
       // Dump C: Even with Hijack Cannon placed on exposed Col 4 + Standing Wave in Col 3 + Booster+Cannon in Col 2,
-      // dumping the rest of the 16-card Bin without column discipline (unplated Col 2 / unmirrored Col 1) still loses!
+      // dumping the rest of the 18-card Bin (including Echo Frame & Shuttle 2×) without column discipline still loses!
       const dumpWithHijackC = play([
         [at("hijack_cannon", 4, 3, 0, true)],
         [at("booster_coil", 2, 3), at("rail_cannon", 2, 2), at("straight_pipe", 0, 3)],
@@ -519,26 +572,47 @@ describe("Arc 4 · Level 10 — No Man's Land", () => {
         [at("capacitor", 1, 3), at("rail_cannon", 1, 2), at("armor_block", 4, 0)],
         [at("overflow_core", 3, 2), at("aegis_clamp", 3, 1)],
         [at("reflector", 3, 0), at("cryo_rail", 2, 1)],
-        [at("siphon", 4, 1), at("portal_in", 0, 1), at("portal_out", 2, 0)],
+        [at("siphon", 4, 1), at("portal_in", 0, 1), at("portal_out", 4, 2)],
+        [at("echo_frame", 0, 0, 1)],
+        [at("shuttle_doubler", 1, 0, 1)],
       ]);
       expect(dumpWithHijackC.final.tray).toHaveLength(0);
       expect(dumpWithHijackC.final.outcome).toBe("defeat");
       expect(dumpWithHijackC.lightningRodFires.length).toBeGreaterThan(0);
 
-      // Dump D (Astra regression): 16-card dump opening with Hijack on Col 4 and dumping the rest of the Bin
-      // without armoring Col 2 or mirroring Col 1 must lose cleanly (no T22 simultaneous-KO win).
-      const dumpAstra16 = play([
+      // Dump D (Astra regression): 18-card dump opening with Hijack on Col 4 and dumping the rest of the Bin
+      // (including Echo Frame & Shuttle 2×) without armoring Col 2 or mirroring Col 1 must lose cleanly.
+      const dumpAstra18 = play([
         [at("hijack_cannon", 4, 3, 0, true)],
         [at("booster_coil", 2, 3), at("rail_cannon", 0, 2), at("straight_pipe", 0, 3)],
         [at("aegis_clamp", 2, 2), at("retaliation_core", 3, 2)],
         [at("capacitor", 4, 1), at("rail_cannon", 1, 2), at("armor_block", 4, 0)],
         [at("overflow_core", 1, 3), at("aegis_clamp", 3, 1)],
         [at("reflector", 3, 0), at("cryo_rail", 2, 1)],
-        [at("siphon", 1, 4), at("portal_in", 0, 1), at("portal_out", 2, 0)],
+        [at("siphon", 1, 4), at("portal_in", 0, 1), at("portal_out", 4, 2)],
+        [at("echo_frame", 0, 0, 1)],
+        [at("shuttle_doubler", 1, 0, 1)],
       ]);
-      expect(dumpAstra16.final.tray).toHaveLength(0);
-      expect(dumpAstra16.final.outcome).toBe("defeat");
-      expect(dumpAstra16.final.enemy.hp).toBeGreaterThan(0);
+      expect(dumpAstra18.final.tray).toHaveLength(0);
+      expect(dumpAstra18.final.outcome).toBe("defeat");
+      expect(dumpAstra18.final.enemy.hp).toBeGreaterThan(0);
+
+      // Dump E: Actively wiring Echo Frame wrapping Booster Coil (unarmored Col 2) and Shuttle 2× (unarmored Cols 0–1)
+      // while dumping the entire 18-card Bin without column discipline still loses cleanly!
+      const dumpActiveEchoShuttleE = play([
+        [at("echo_frame", 2, 3), at("booster_coil", 2, 2)],
+        [at("rail_cannon", 2, 0), at("shuttle_doubler", 0, 3)],
+        [at("rail_cannon", 0, 2), at("aegis_clamp", 1, 2), at("armor_block", 4, 0)],
+        [at("retaliation_core", 1, 4), at("aegis_clamp", 4, 3)],
+        [at("hijack_cannon", 3, 2, 0, false)],
+        [at("overflow_core", 3, 4), at("capacitor", 3, 3)],
+        [at("reflector", 3, 0), at("cryo_rail", 3, 1)],
+        [at("siphon", 4, 1), at("portal_in", 0, 1), at("portal_out", 1, 1)],
+        [at("straight_pipe", 0, 0)],
+      ]);
+      expect(dumpActiveEchoShuttleE.final.tray).toHaveLength(0);
+      expect(dumpActiveEchoShuttleE.final.outcome).toBe("defeat");
+      expect(dumpActiveEchoShuttleE.final.enemy.hp).toBeGreaterThan(0);
     });
 
     it("column-map sensitivity: shifting Win 1's Reflector + Portal one column left (from Siphon Col 1 into Cryo Col 0) loses cleanly", () => {
@@ -712,7 +786,51 @@ describe("Arc 4 · Level 10 — No Man's Land", () => {
       expect(adapted.lightningRodFires.length).toBeGreaterThan(0);
     });
 
-    it("strict single-card deletion ablations: EVERY remaining non-pipe card in the Bin (all 15 instances, incl. both cannons & clamps) causes defeat when deleted alone", () => {
+    it("Win 6 (Cross-Arc Echo Frame showcase, static): Echo Frame wrapping Booster Coil in safe Col 3 double-dips stolen 5-orbs (5 → 7 → 9) and wins with 0 clashes", () => {
+      const run = play(WIN6_ECHO_FRAME_DOUBLE_BOOST);
+      expect(run.final.outcome).toBe("victory");
+      expect(run.final.player.hp).toBeGreaterThan(0);
+      expect(run.ticks).toBeGreaterThanOrEqual(22);
+      expect(run.ticks).toBeLessThanOrEqual(34);
+      expect(run.playerClashes).toEqual([]);
+      expect(run.playerReflects.some((r) => r.column === 1 && r.beamKind === "siphon")).toBe(true);
+      expect(run.playerPortalWarps).toBeGreaterThan(0);
+      expect(run.playerWrapperEchoes.length).toBeGreaterThanOrEqual(5);
+      expect(run.playerHits.some((h) => h.x === 3 && h.raw === 9)).toBe(true);
+
+      // Even closing the gap directly without Echo Frame (only 7 dmg instead of 9 dmg) must lose!
+      const withoutEchoDirect = play([
+        [at("reflector", 1, 1, 1), at("portal_in", 1, 2, 2), at("portal_out", 3, 2)],
+        [at("booster_coil", 3, 1), at("rail_cannon", 3, 0)],
+        [at("cryo_rail", 4, 3), at("armor_block", 2, 0)],
+        [at("aegis_clamp", 2, 3)],
+      ]);
+      expect(withoutEchoDirect.final.outcome).toBe("defeat");
+    });
+
+    it("Win 7 (Cross-Arc Shuttle 2× showcase, static): Shuttle 2× bridges safe Cols 3–4 (5 → 10 dmg on Track A, 2 → ⛨ 4 shield on Track B) and wins with 0 clashes", () => {
+      const run = play(WIN7_SHUTTLE_SAFE_BRIDGE);
+      expect(run.final.outcome).toBe("victory");
+      expect(run.final.player.hp).toBeGreaterThan(0);
+      expect(run.ticks).toBeGreaterThanOrEqual(22);
+      expect(run.ticks).toBeLessThanOrEqual(34);
+      expect(run.playerClashes).toEqual([]);
+      expect(run.playerReflects.some((r) => r.column === 1 && r.beamKind === "siphon")).toBe(true);
+      expect(run.playerPortalWarps).toBeGreaterThan(0);
+      // Real shuttle_slide events on BOTH tracks (Track A 5 → 10 sliding to lane 1, Track B 2 → 4 sliding back to lane 0).
+      expect(run.playerShuttleSlides.some((s) => s.toLane === 1 && s.fromValue === 5 && s.toValue === 10)).toBe(true);
+      expect(run.playerShuttleSlides.some((s) => s.toLane === 0 && s.fromValue === 2 && s.toValue === 4)).toBe(true);
+      expect(run.playerHits.some((h) => h.x === 3 && h.raw === 10)).toBe(true);
+
+      // Even replacing Shuttle 2× with straight wiring (no 2× doubling) must lose!
+      const withoutShuttleDirect = play([
+        [at("reflector", 1, 1, 1), at("portal_in", 1, 2, 2), at("portal_out", 3, 3)],
+        [at("rail_cannon", 3, 2), at("aegis_clamp", 4, 3)],
+      ]);
+      expect(withoutShuttleDirect.final.outcome).toBe("defeat");
+    });
+
+    it("strict single-card deletion ablations: EVERY remaining non-pipe card in the Bin (all 17 instances, incl. echo_frame, shuttle_doubler, both cannons & clamps) causes defeat when deleted alone", () => {
       // Standing Wave build (uses overflow_core + both aegis_clamp copies + armor + reflector + portal + booster + both cannons).
       const swBuild: Placement[][] = [
         [at("overflow_core", 3, 4), at("aegis_clamp", 3, 3)],
@@ -754,6 +872,8 @@ describe("Arc 4 · Level 10 — No Man's Land", () => {
         { defId: "hijack_cannon", occurrence: 0, label: "hijack_cannon (Win 2)", build: WIN2_REFLECTOR_HIJACK },
         { defId: "retaliation_core", occurrence: 0, label: "retaliation_core (Win 3)", build: WIN3_SIPHON_CRYO_RETAL, actions: WIN3_ACTIONS },
         { defId: "overflow_core", occurrence: 0, label: "overflow_core (Standing Wave)", build: swBuild },
+        { defId: "echo_frame", occurrence: 0, label: "echo_frame (Win 6 Echo Double-Boost)", build: WIN6_ECHO_FRAME_DOUBLE_BOOST },
+        { defId: "shuttle_doubler", occurrence: 0, label: "shuttle_doubler (Win 7 Shuttle Bridge)", build: WIN7_SHUTTLE_SAFE_BRIDGE },
         { defId: "capacitor", occurrence: 0, label: "capacitor (Win 4)", build: WIN4_STANDING_WAVE_RETAL_CAP },
         { defId: "portal_in", occurrence: 0, label: "portal_in (Win 1)", build: WIN1_ARMOR_PORTAL_MAP },
         { defId: "portal_out", occurrence: 0, label: "portal_out (Win 1)", build: WIN1_ARMOR_PORTAL_MAP },

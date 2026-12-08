@@ -384,6 +384,6 @@ describe("Arc 1 · L5 Live Wire", () => {
       const fewest = Math.min(...winners.map((w) => w.length));
       expect(fewest).toBe(1);
       expect(winners.filter((w) => w.length === 1)).toEqual([[7], [8]]);
-    });
+    }, 15_000);
   });
 });

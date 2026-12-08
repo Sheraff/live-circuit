@@ -16,14 +16,15 @@ import type { EncounterDefinition } from "../../../engine/types";
  *   y=3    .     .     .     .     .
  *   y=4   PLS    .    HVY    .    PLS     PLS = Pulse Core (2 every 2t), HVY = Heavy Core (3 every 3t)
  *
- * Parts Bin (16 cards — 13 distinct non-pipe defIds: 15 non-pipe cards + 1 phase-shift pipe;
+ * Parts Bin (18 cards — 15 distinct non-pipe defIds: 17 non-pipe cards + 1 phase-shift pipe;
  * NO `lightning_rod`, which debuts for the player at L11 ☠; EVERY remaining non-pipe card —
- * including both copies of `rail_cannon` and `aegis_clamp` — passes a strict single-card
- * deletion test):
+ * including `echo_frame`, `shuttle_doubler`, and both copies of `rail_cannon` and `aegis_clamp` —
+ * passes a strict single-card deletion test):
  *   - Arc 4 full kit (scarce plates: 1 Armor + 1 Reflector for 3 danger columns): `armor_block`,
  *     `reflector`, `cryo_rail`, `siphon`, `retaliation_core`, `overflow_core`
  *   - Arc 4 mid-arc weld: `hijack_cannon`
- *   - Arc 3 column-map tools: `capacitor`, `portal_in`, `portal_out`
+ *   - Cross-arc Arc 2/3 safe-lane engines & column-map tools: `echo_frame`, `shuttle_doubler`,
+ *     `capacitor`, `portal_in`, `portal_out`
  *   - Fundamentals: `booster_coil`, `rail_cannon` ×2, `aegis_clamp` ×2, `straight_pipe`
  *
  * Rival — *Barrage* (5×5, flows South, y=4 = front row; 100% honest `rivalTwin` hardware ONLY,
@@ -57,13 +58,15 @@ import type { EncounterDefinition } from "../../../engine/types";
  *                              4, 6, 8, 10…) sits completely exposed to player Cryo, Siphon, or
  *                              Hijack Cannon.
  *
- * Verified winning builds (ALL 0 player clashes, ALL 22–32 ticks):
+ * Verified winning builds (ALL 0 player clashes, ALL 22–34 ticks):
  *   1. Armor, Mirror & Portal Map (Hint-3 primary, static):  Victory tick 29 (16/40 HP).
  *   2. Reflector & Hijack Economy (static):                  Victory tick 22 (16/40 HP).
  *   3. Primitive Siphon-to-Clamp + Cryo + Retaliation:       Victory tick 23 (0 spills).
  *   4. Standing Wave + Retaliation Capacitor Bank + Hijack:  Victory tick 26 (12/40 HP).
  *   5. Adaptive 2-edit (`movePiece` + `rotatePiece` on T7):  Flips t18 Defeat → Victory tick 22.
  *   6. Adaptive 2-edit (`placePiece` Armor + Reflector T6):  Flips t18 Defeat → Victory tick 22.
+ *   7. Cross-Arc Echo Frame Double-Boost (static):           Victory tick 34 (1/40 HP, 5 → 7 → 9 dmg).
+ *   8. Cross-Arc Shuttle 2× Safe Bridge (static):            Victory tick 30 (20/40 HP, 5 → 10 dmg & 2 → ⛨ 4).
  */
 export const ARC4_L09_NO_MANS_LAND: EncounterDefinition = {
   id: "arc4-09-no-mans-land",
@@ -76,7 +79,7 @@ export const ARC4_L09_NO_MANS_LAND: EncounterDefinition = {
   levelKind: "mid",
   hints: [
     "Read Barrage column by column before you build. Its far-left column fires a heavy Cryo beam every third tick, the second column has a Hijack Cannon at the back that fires Siphon down that column with a loaded 5-damage barrel in front of it, and the middle column houses a welded Lightning Rod that fires Cryo down the middle whenever you hurt Barrage. On the right side, the fourth column fires a 6-damage Hammer every fourth tick from behind a Reflector wired into a trap Cannon (safe to build in, but any beam you fire up it bounces straight back), while the far-right column has no incoming beam and leaves Barrage's shield lane wide open. Run a few ticks, watch each column fire, and rewind to plan your counter.",
-    "Treat your board as a map — you only have one Armor Block and one Reflector for three danger columns, so decide which column to armor, which to mirror, and which to vacate. Put your Armor Block at the front of the danger column you want to build behind, place your Reflector in the Siphon column to bounce Barrage's theft back into its own 5-orb barrel (denying its 5-damage shot and handing you the orb), and use your Portal pair to jump that loot cleanly over the Lightning Rod column into the safe fourth column. Never fire Cryo or Siphon up the fourth column's Reflector — aim your own Hijack Cannon, Siphon, or Cryo Rail up the exposed far-right shield lane instead.",
+    "Treat your board as a map — you only have one Armor Block and one Reflector for three danger columns, so decide which column to armor, which to mirror, and which to vacate. Put your Armor Block at the front of the danger column you want to build behind, place your Reflector in the Siphon column to bounce Barrage's theft back into its own 5-orb barrel (denying its 5-damage shot and handing you the orb), and use your Portal pair to jump that loot cleanly over the Lightning Rod column into the safe fourth column — where an Echo Frame or a Shuttle 2× bridging the two safe right-hand lanes can amplify it in peace. Never fire Cryo or Siphon up the fourth column's Reflector — aim your own Hijack Cannon, Siphon, or Cryo Rail up the exposed far-right shield lane instead.",
     "Turn 1: in the second column, place your Reflector on the second row from the divider with its side port pointing toward your back row, put Portal In directly behind it turned so its opening faces the Reflector, and put your Armor Block at the very front of the middle column. Turn 2: put Portal Out in the fourth column on the same row as Portal In, place a Rail Cannon directly in front of Portal Out, and put your Straight Pipe directly in front of your far-right Pulse Core to align its rhythm with Barrage's Hammer. Turn 3: put an Aegis Clamp directly in front of that Straight Pipe, and place your Booster Coil directly in front of your middle Heavy Core. Turn 4: put your second Rail Cannon directly in front of the Booster Coil, and leave your far-left Pulse Core idle and build nothing else in the Cryo column.",
   ],
   description:
@@ -99,6 +102,8 @@ export const ARC4_L09_NO_MANS_LAND: EncounterDefinition = {
     "hijack_cannon",
     "retaliation_core",
     "overflow_core",
+    "echo_frame",
+    "shuttle_doubler",
     "capacitor",
     "portal_in",
     "portal_out",

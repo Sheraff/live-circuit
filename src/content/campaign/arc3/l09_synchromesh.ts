@@ -17,10 +17,11 @@ import type { EncounterDefinition, ScriptedEnemyEvent } from "../../../engine/ty
  *   y=4   PLS    .    PLS    .     .     .      PLS = Pulse Core (UNLOCKED, rot 0, 2 every 2 ticks)
  *   y=5    .    PLS    .     .     .    PLS
  *
- * Bin (22 cards): pure Arc 3 clockwork kit (`capacitor` ×2, `sync_gate`, `resonator`, `portal_in` ×1,
- * `portal_out` ×1), Arc 3 mid-arc weld (`fuse_cannon`), `combiner` ×2, and Arc 1 routing/sink staples
- * (`aegis_clamp` ×3, `rail_cannon` ×2, `straight_pipe` ×4, `elbow_pipe` ×4). ZERO `booster_coil`,
- * ZERO Arc 2 engines, ZERO `tuning_fork`, ZERO Cryo/Armor, and a single `portal_in` / `portal_out` pair.
+ * Bin (23 cards): pure Arc 3 clockwork kit (`capacitor` ×2, `sync_gate`, `resonator`, `portal_in` ×1,
+ * `portal_out` ×1), Arc 3 mid-arc weld (`fuse_cannon`), `shuttle_doubler` ×1, `combiner` ×2, and Arc 1
+ * routing/sink staples (`aegis_clamp` ×3, `rail_cannon` ×2, `straight_pipe` ×4, `elbow_pipe` ×4). ZERO
+ * `booster_coil`, ZERO other Arc 2 engines, ZERO `tuning_fork`, ZERO Cryo/Armor, and a single
+ * `portal_in` / `portal_out` pair.
  *
  * Rival — *Synchromesh* (6×6, flows South, front row y=5, 112 HP, 100% honest `rivalTwin` hardware,
  * ZERO Cryo/Armor, zero spills, zero clashes):
@@ -63,6 +64,13 @@ import type { EncounterDefinition, ScriptedEnemyEvent } from "../../../engine/ty
  *      holds Phase 1 at 4/4 HP) + Core D Portal-Resonator ring — unadapted dies on tick 16; dropping
  *      `Capacitor (2,3)` + `Aegis Clamp (2,2)` on Turn 12 (`⛨ 8 + ⛨ 4 = ⛨ 12`) wins on tick 31 at
  *      4/4 HP, and even a late `⛨ 10` scramble on tick 16 upgraded before tick 20 wins at 2/4 HP!
+ *   6. Synchromesh Pendulum (`Shuttle 2×` Defense ↔ Offense Gearbox): two staggered Capacitors
+ *      (even-beat defense bank `8` + odd-gap offense bank `8`) bridged by one `Shuttle 2×` whose `2×`
+ *      head ping-pongs back and forth every 4-tick cycle — doubling `8 → 16` into the `t ≡ 3 mod 4`
+ *      open Shutter gap and `8 → ⛨ 16` onto the `t ≡ 0 mod 4` Tuning Fork volley → exact 112/112
+ *      Victory on tick 31 at 4/4 HP (or tick 35 with zero core moves via Portal In/Out)! Also pairs
+ *      with a zero-Capacitor Staggered-Re-Sync `Shuttle 2×` Shield Wall (`⛨ 8 + ⛨ 4 = ⛨ 12` on every
+ *      volley) + Core D Portal-Resonator ring → Victory on tick 33 at 4/4 HP.
  */
 
 export const SYNCHROMESH_SHIFT_TURN = 11;
@@ -99,7 +107,7 @@ export const SYNCHROMESH: EncounterDefinition = {
   levelKind: "mid",
   hints: [
     "Read Synchromesh's rhythm: its Tuning Fork slams on EVEN beats every 4 ticks — 8 damage on ticks 8 and 12, then on turn 11 it bolts on a +2 Booster Coil to hit for 12 from tick 16 onward. Its heavy ⛨ 16 Shutter seals every even tick and every other odd beat, leaving only the t ≡ 3 mod 4 gaps (7, 11, 15, 19…) wide open. With 4 HP and no Booster Coils, you can survive one small 2-damage slip, not two — you need synced shields that scale to ⛨ 12.",
-    "Raise a pooled ⛨ 12 shield volley on the exact EVEN volley beat (ticks 8, 12, 16, 20, 24…): merge two left cores in a Combiner and bank them with your third left core in a Capacitor → Aegis Clamp, OR latch three cores in a Sync Gate driving two Capacitors into two Aegis Clamps, OR ring the outer two left cores through a Resonator into two Capacitors + two Clamps (⛨ 8 + ⛨ 4 = ⛨ 12), OR wind an EVEN-tick Portal-Resonator Mainspring ring into Aegis Clamps to out-scale every volley. For the fast, clean finish (~tick 31), spin an ODD-tick Portal-Resonator ring (or time a Fuse Cannon + banked cannons) straight into the open Shutter gaps (7, 11, 15, 19…).",
+    "Raise a pooled ⛨ 12 shield volley on the exact EVEN volley beat (ticks 8, 12, 16, 20, 24…): merge two left cores in a Combiner and bank them with your third left core in a Capacitor → Aegis Clamp, OR latch three cores in a Sync Gate driving two Capacitors into two Aegis Clamps, OR ring the outer two left cores through a Resonator into two Capacitors + two Clamps (⛨ 8 + ⛨ 4 = ⛨ 12), OR wind an EVEN-tick Portal-Resonator Mainspring ring into Aegis Clamps to out-scale every volley, OR bridge staggered offense and defense Capacitors through Shuttle 2× so its sliding 2× head ping-pongs between doubling your open-gap shots and doubling your even-beat shields (⛨ 16). For the fast, clean finish (~tick 31), spin an ODD-tick Portal-Resonator ring (or time a Fuse Cannon + banked cannons, or a Shuttle 2× pendulum) straight into the open Shutter gaps (7, 11, 15, 19…).",
     "Turn 1 (4 mana): place an Elbow Pipe (turning right) directly above the far-left core, a Straight Pipe directly above the back-left core, and a Combiner directly above that Straight Pipe so both left cores merge upward. Turn 2 (4 mana): place a Straight Pipe above the third left core, an Elbow Pipe (turning left) above that pipe, and a flipped Capacitor directly above the Combiner so all three left cores feed it. Turn 3 (3 mana): cap the Capacitor with an Aegis Clamp — raising ⛨ 12 on every volley (8, 12, 16, 20, 24, 28) at full HP! — and place a Straight Pipe directly above your far-right Pulse Core. Turn 4 (5 mana): place a Resonator above that right-side Straight Pipe so its right wing sits on top of the pipe, and place Portal In directly above the Resonator's center core. Turn 5 (5 mana): place Portal Out directly beneath the Resonator's left wing, plus Rail Cannons directly above both wings — your odd-tick ring punches through the open gaps and wins on tick 31 at full HP!",
   ],
   description:
@@ -123,6 +131,7 @@ export const SYNCHROMESH: EncounterDefinition = {
     "portal_in",
     "portal_out",
     "fuse_cannon",
+    "shuttle_doubler",
     "combiner",
     "combiner",
     "aegis_clamp",
